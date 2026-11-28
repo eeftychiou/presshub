@@ -11,14 +11,14 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
 | Connections (`connections`) | 27 | 3 | 9 |
-| AI models (`ai-models`) | 37 | 0 | 0 |
+| AI models (`ai-models`) | 39 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 28 | 0 | 0 |
 | Daily Briefing (`daily-briefing`) | 82 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 17 | 0 | 0 |
 | Social publishing (`social-publishing`) | 83 | 0 | 0 |
 | Social listening (`social-listening`) | 35 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **324** | | |
+| **Total** | **326** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 34 option(s); both lists are at the end.
 
@@ -54,7 +54,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_youtube_client_id` | YouTube OAuth Client ID | string |  | social / credentials |  |
 | `presshub_social_youtube_client_secret` | YouTube OAuth Client Secret | string |  | social / credentials | secret, masked |
 
-## AI models (`ai-models`, 37)
+## AI models (`ai-models`, 39)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -95,6 +95,8 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_ai_max_tokens` | Social copy maximum tokens | integer | tokens | social / ai | was: Max Tokens |
 | `presshub_social_ai_timeout` | Social copy timeout (s) | integer | s | social / ai | was: Request Timeout |
 | `presshub_social_tiktok_shorts_music_model` | Music Model | string |  | social / shorts | needs `presshub_social_tiktok_shorts_music_enabled` on |
+| `presshub_ai_gemini_flex_tasks` | Tasks on Gemini Flex | array |  | ai / copilot | was: Flex; service tier; cheaper Gemini; lower cost |
+| `presshub_ai_gemini_flex_wait` | Flex wait (s) | integer | s | ai / copilot |  |
 
 ## Writing & QA (`writing-qa`, 28)
 

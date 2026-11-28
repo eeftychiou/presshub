@@ -3599,6 +3599,9 @@ jQuery(document).ready(function($) {
                 if (summary.cost_unpriced > 0) {
                     notes.push(sprintf(__('%d calls use a model with no known price and count as $0.', 'presshub-ai-editor'), summary.cost_unpriced));
                 }
+                if (summary.flex_calls > 0 || summary.flex_fallbacks > 0) {
+                    notes.push(sprintf(__('Gemini Flex: %1$d calls at half price saved ≈ %2$s; %3$d were turned away and sent again at the normal price.', 'presshub-ai-editor'), summary.flex_calls || 0, formatUsd(summary.flex_saved_usd || 0), summary.flex_fallbacks || 0));
+                }
                 $('#presshub-cost-notes').text(notes.join(' '));
 
                 // Render Table Rows

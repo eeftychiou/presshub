@@ -647,6 +647,9 @@ class PressHub_AI_Token_Logger {
                 'cost_unpriced'        => 0,
                 'cost_estimated_usd'   => 0.0,
                 'thoughts_tokens'      => 0,
+                'flex_calls'           => 0,
+                'flex_saved_usd'       => 0.0,
+                'flex_fallbacks'       => 0,
                 'prices_as_of'         => PressHub_AI_Cost_Estimator::PRICES_AS_OF,
             ];
         }
@@ -700,6 +703,9 @@ class PressHub_AI_Token_Logger {
         $cost_by_action       = [];
         $cost_by_model        = [];
         $thoughts_total       = 0;
+        $flex_calls           = 0;
+        $flex_saved           = 0.0;
+        $flex_fallbacks       = 0;
         $first_ts             = null;
 
         foreach ( $rows as $row ) {
@@ -773,6 +779,13 @@ class PressHub_AI_Token_Logger {
                 $cost_by_model[ $model_key ]['estimated'] += $cost['estimated'] ? 1 : 0;
             }
             $thoughts_total += (int) $cost['thoughts_tokens'];
+            // 2.92.0: Gemini Flex calls, what they saved, and the ones sent again on Standard.
+            if ( 'flex' === ( $cost['tier'] ?? '' ) ) {
+                $flex_calls++;
+                $flex_saved += (float) ( $cost['saved_usd'] ?? 0 );
+            } elseif ( 0 === strpos( (string) ( $row['error_message'] ?? '' ), 'Flex not available' ) ) {
+                $flex_fallbacks++;
+            }
             $ts = strtotime( (string) ( $row['created_at'] ?? '' ) );
             if ( false !== $ts && ( null === $first_ts || $ts < $first_ts ) ) {
                 $first_ts = $ts;
@@ -820,6 +833,9 @@ class PressHub_AI_Token_Logger {
             'cost_unpriced'        => $cost_unpriced,
             'cost_estimated_usd'   => round( $cost_estimated_usd, 4 ),
             'thoughts_tokens'      => $thoughts_total,
+            'flex_calls'           => $flex_calls,
+            'flex_saved_usd'       => round( $flex_saved, 4 ),
+            'flex_fallbacks'       => $flex_fallbacks,
             'prices_as_of'         => PressHub_AI_Cost_Estimator::PRICES_AS_OF,
         ];
     }

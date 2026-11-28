@@ -195,6 +195,41 @@ class PressHub_Model_Tasks {
         ];
     }
 
+    /**
+     * Text tasks that may run on the Gemini Flex tier (2.92.0): id => label.
+     * Text rows only; speech, image and music models have no Flex tier.
+     *
+     * @return array<string,string>
+     */
+    public static function flex_tasks(): array {
+        $out = [];
+        foreach ( self::rows() as $id => $row ) {
+            if ( PressHub_Model_Catalog::TEXT === $row['kind'] ) {
+                $out[ $id ] = (string) $row['label'];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The text task a call belongs to, for the Flex choice: the row of the
+     * client's module, or Social copy for the Social calls (built from the
+     * Social provider config, with no module, and a social_* action).
+     * '' when the call belongs to no text row (the default provider).
+     */
+    public static function task_of_call( ?string $module, string $action ): string {
+        $module = (string) $module;
+        if ( '' !== $module ) {
+            foreach ( self::rows() as $id => $row ) {
+                if ( PressHub_Model_Catalog::TEXT === $row['kind'] && $module === (string) $row['module'] ) {
+                    return $id;
+                }
+            }
+            return '';
+        }
+        return 0 === strpos( $action, 'social_' ) ? 'social_copy' : '';
+    }
+
     /** Rows the current user can see. */
     public static function visible_rows(): array {
         $social = PressHub_Settings_Sections::can_social();
