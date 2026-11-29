@@ -143,6 +143,8 @@ echo '  [5] Refused field pauses Flex: OK' . PHP_EOL;
 flex_check( [] === PressHub_AI_API_Client::gemini_tier_meta( [ 'usageMetadata' => [ 'serviceTier' => 'standard' ] ], 'flex' ), 'served on Standard: no tier, full price' );
 flex_check( [ 'service_tier' => 'flex' ] === PressHub_AI_API_Client::gemini_tier_meta( [], 'flex' ), 'asked for Flex, response silent: flex' );
 flex_check( [] === PressHub_AI_API_Client::gemini_tier_meta( [], '' ), 'Standard: nothing' );
+$busy = PressHub_AI_API_Client::gemini_flex_turned_away( [ 'response' => [ 'code' => 503 ], 'body' => '{"error":{"code":503,"message":"The system is currently at capacity"}}' ] );
+flex_check( 'busy' === $busy['kind'] && 'HTTP 503: The system is currently at capacity' === $busy['reason'], 'busy reason carries Google\'s message' );
 echo '  [6] Tier metadata: OK' . PHP_EOL;
 
 update_option( 'presshub_ai_gemini_flex_tasks', [] );
