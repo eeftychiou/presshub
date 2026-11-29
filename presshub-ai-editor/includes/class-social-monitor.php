@@ -631,6 +631,11 @@ class PressHub_AI_Social_Monitor {
             if ( '' !== $alignment ) {
                 $article['source_alignment'] = $alignment;
             }
+            // A transcript that arrives after the caption was read makes the
+            // post a new item for the dossier, so the spoken words reach it.
+            if ( '' !== trim( (string) ( $p['transcript'] ?? '' ) ) ) {
+                $article['dossier_variant'] = 'transcript';
+            }
             $articles[] = $article;
         }
         return $articles;

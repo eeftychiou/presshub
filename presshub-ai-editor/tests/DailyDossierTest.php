@@ -196,10 +196,19 @@ dd_check( 'empty answer: nothing changes but the item is read', is_array( $res )
 // ---------------------------------------------------------------------
 // 7. A refresh already running: busy, retried later by the cron.
 // ---------------------------------------------------------------------
-set_transient( $D::LOCK_PREFIX . $date, $now, 600 );
+update_option( $D::LOCK_PREFIX . $date, ( $now - 60 ) . ':other', false );
 $res = $D::refresh( $date, 'test' );
 dd_check( 'lock: busy', is_wp_error( $res ) && 'dossier_busy' === $res->get_error_code() );
-delete_transient( $D::LOCK_PREFIX . $date );
+dd_check( 'lock: a busy refresh leaves the other request\'s lock alone', ( $now - 60 ) . ':other' === get_option( $D::LOCK_PREFIX . $date ) );
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$GLOBALS['NEXT_SCHEDULED']   = [];
+$D::handle_cron( $date );
+$queued = array_values( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static fn( $e ) => $D::CRON_HOOK === $e['hook'] ) );
+dd_check( 'cron: a busy dossier is tried again later', 1 === count( $queued ) && abs( $queued[0]['time'] - ( $now + $D::BUSY_RETRY ) ) <= 1 && [ $date ] === $queued[0]['args'] );
+update_option( $D::LOCK_PREFIX . $date, ( $now - $D::LOCK_TTL - 5 ) . ':stale', false );
+$res = $D::refresh( $date, 'test' );
+dd_check( 'lock: a stale lock is taken over', ! is_wp_error( $res ) );
+dd_check( 'lock: released after the refresh', false === get_option( $D::LOCK_PREFIX . $date, false ) );
 
 // ---------------------------------------------------------------------
 // 8. What the brief, podcast and shorts get.
@@ -243,6 +252,17 @@ $mat = PressHub_AI_Knowledge_Cuts::last_material();
 dd_check( 'prompt chars: block clipped and the cut recorded on the podcast call', is_array( $mat ) && 'daily dossier' === ( $mat[0]['item'] ?? '' ) && 'clipped' === ( $mat[0]['reason'] ?? '' ) );
 dd_check( 'prompt chars: most important story kept', false !== strpos( $cut, 'Προϋπολογισμός 2027' ) );
 update_option( 'presshub_ai_dossier_prompt_chars', 40000 );
+
+// Podcast, harvested mode: the dossier stories are the articles in both
+// prompts (system placeholders too), not the raw pool.
+add_filter( 'presshub_ai_podcast_producer_system_prompt', $dd_sys = static function ( $p ) { return $p . "\n\nΥΛΙΚΟ:\n{articles_context}"; } );
+$producer = new PressHub_AI_Podcast_Producer();
+$pp       = $producer->build_dialogue_prompt( $morning['articles'], '', '5_min', $date, 'harvested_articles', [], null, 'morning' );
+remove_filter( 'presshub_ai_podcast_producer_system_prompt', $dd_sys );
+dd_check( 'podcast (harvested): user prompt has the dossier stories', false !== strpos( $pp['user_prompt'], 'Προϋπολογισμός 2027' ) );
+dd_check( 'podcast (harvested): system prompt has the dossier stories, not the raw pool', false !== strpos( $pp['system_prompt'], 'Προϋπολογισμός 2027' ) && false === strpos( $pp['system_prompt'], 'Βροχές σήμερα στην Κύπρο' ) );
+$pp = $producer->build_dialogue_prompt( $morning['articles'], '', '5_min', $date, 'harvested_articles', [ 'a2' ], null, 'morning' );
+dd_check( 'podcast (harvested): an article selection still wins over the dossier', false === strpos( $pp['user_prompt'], 'Προϋπολογισμός 2027' ) );
 
 update_option( 'presshub_ai_dossier_enabled', 0 );
 dd_check( 'off again: usable() null, podcast block empty', null === $D::usable( $date ) && '' === PressHub_AI_Podcast_Producer::dossier_block( $date ) );
@@ -301,6 +321,33 @@ dd_check( 'verbatim: needs three characters', ! $D::is_verbatim( 'Ο', 'Ο πρ�
 dd_check( 'verbatim: case and quote marks ignored', $D::is_verbatim( '"ο προϋπολογισμός"', 'Είπε «Ο προϋπολογισμός» χθες' ) );
 dd_check( 'verbatim: a changed word is not verbatim', ! $D::is_verbatim( 'ο νέος προϋπολογισμός', 'Είπε «Ο προϋπολογισμός» χθες' ) );
 dd_check( 'verbatim: dash and quote kinds ignored', $D::is_verbatim( 'είναι — σωστό', 'Αυτό είναι – σωστό, είπε.' ) );
+dd_check( 'verbatim: final sigma matches a capitals source', $D::is_verbatim( 'Τέλος της συζήτησης', 'ΤΕΛΟΣ ΤΗΣ ΣΥΖΗΤΗΣΗΣ' ) || $D::is_verbatim( 'Τελος της συζητησης', 'ΤΕΛΟΣ ΤΗΣ ΣΥΖΗΤΗΣΗΣ' ) );
+dd_check( 'verbatim: final sigma, no accents', $D::is_verbatim( 'τελος', 'ΤΕΛΟΣ' ) );
+dd_check( 'verbatim: a short word inside another word does not match', ! $D::is_verbatim( 'των', 'Αντώνης και ντωνάκης' ) && ! $D::is_verbatim( 'και', 'καινούργιο' ) );
+dd_check( 'verbatim: a short whole word matches', $D::is_verbatim( 'και', 'αυτό και εκείνο' ) );
+
+// Update prompt: the current stories stay inside the prompt size setting.
+update_option( 'presshub_ai_dossier_prompt_chars', 2000 );
+$many = $D::empty_dossier( $date );
+for ( $i = 0; $i < 40; $i++ ) {
+    $many['stories'][ 'th-' . $i ] = [ 'key' => 'th-' . $i, 'title' => 'Θέμα ' . $i, 'importance' => 0 === $i ? 5 : 1, 'status' => 'new', 'summary' => str_repeat( 'περίληψη ', 40 ), 'whats_new' => '', 'facts' => [ str_repeat( 'γεγονός ', 20 ) ], 'quotes' => [], 'sources' => [], 'updated_at' => '' ];
+}
+$ref    = new ReflectionMethod( $D, 'render_current' );
+$ref->setAccessible( true );
+PressHub_AI_Knowledge_Cuts::clear_pending();
+$cur = $ref->invoke( null, $many );
+dd_check( 'update prompt: current stories kept near the budget', mb_strlen( $cur, 'UTF-8' ) < 2000 + 40 * 80 );
+dd_check( 'update prompt: every key is still listed', 40 === substr_count( $cur, '- key: th-' ) );
+dd_check( 'update prompt: the most important story in full', false !== strpos( $cur, "- key: th-0 | Θέμα 0 | σημασία 5/5 | new\n  Σύνοψη:" ) );
+PressHub_AI_Knowledge_Cuts::start_call( $D::ACTION );
+$mat = (array) PressHub_AI_Knowledge_Cuts::last_material();
+dd_check( 'update prompt: the cut is recorded', in_array( 'current stories sent in full', array_column( $mat, 'item' ), true ) );
+$within = $D::articles_within( $many, 'podcast_script' );
+dd_check( 'articles_within: most important first, cut to the budget', count( $within ) >= 1 && count( $within ) < 40 && 'dossier:th-0' === $within[0]['id'] );
+update_option( 'presshub_ai_dossier_prompt_chars', 40000 );
+
+// A transcript that arrives after the caption is a new item.
+dd_check( 'item key: transcript variant is a new key', 'id:sm_x_9#transcript' === $D::item_key( [ 'id' => 'sm_x_9', 'dossier_variant' => 'transcript' ] ) && 'id:sm_x_9' === $D::item_key( [ 'id' => 'sm_x_9' ] ) );
 
 $D::set_ai_caller( null );
 $D::set_now( null );

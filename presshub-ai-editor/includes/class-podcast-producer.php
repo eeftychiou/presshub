@@ -412,6 +412,23 @@ class PressHub_AI_Podcast_Producer {
         $has_memory_in_system = ( false !== strpos( $base_prompt, '{memory_context}' ) );
         $articles_in_system   = ( false !== strpos( $base_prompt, '{articles_context}' ) );
 
+        // 2.93.0: when the script is written from articles (harvested mode, or
+        // curated mode with no brief yet) and there is a daily dossier, its
+        // stories are the articles, before anything is hydrated with them.
+        if ( empty( $selected_article_ids ) && class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
+            $from_articles = 'curated_briefing' !== $context_mode;
+            if ( ! $from_articles ) {
+                if ( null === $briefing_text ) {
+                    $briefing_text = ( new PressHub_AI_News_Curator() )->get_briefing_content( $date, $edition );
+                }
+                $from_articles = '' === trim( (string) $briefing_text );
+            }
+            $dossier = $from_articles ? PressHub_AI_Daily_Dossier::usable( $date ) : null;
+            if ( null !== $dossier ) {
+                $articles = PressHub_AI_Daily_Dossier::articles_within( $dossier, 'podcast_script' );
+            }
+        }
+
         // 2. Hydrate placeholders (Issue #90: no host-name args).
         $system_prompt = $this->hydrate_prompt( $base_prompt, $date, $articles, $duration );
 
@@ -551,14 +568,8 @@ class PressHub_AI_Podcast_Producer {
             }
         }
 
-        // Default / Fallback: 'harvested_articles' mode. 2.93.0: with a daily
-        // dossier (and no article selection), its stories are the material.
-        if ( empty( $selected_article_ids ) && class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
-            $dossier = PressHub_AI_Daily_Dossier::usable( $date );
-            if ( null !== $dossier ) {
-                $articles = PressHub_AI_Daily_Dossier::as_articles( $dossier );
-            }
-        }
+        // Default / Fallback: 'harvested_articles' mode (with a daily dossier,
+        // $articles already holds its stories, see above).
         $sources = $this->get_sources_list( $articles );
         $context = $this->format_articles_context( $articles );
         $articles_chars = function_exists( 'mb_strlen' ) ? (int) mb_strlen( $context, 'UTF-8' ) : (int) strlen( $context );

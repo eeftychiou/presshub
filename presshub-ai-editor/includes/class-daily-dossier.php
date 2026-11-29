@@ -243,13 +243,16 @@ class PressHub_AI_Daily_Dossier {
         }
         $days   = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_memory_retention_days() : 365;
         $cutoff = gmdate( 'Y-m-d', self::now() - max( 1, $days ) * DAY_IN_SECONDS );
-        $names  = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( self::OPTION_PREFIX ) . '%' ) );
         $done   = 0;
-        foreach ( (array) $names as $name ) {
-            $date = substr( (string) $name, strlen( self::OPTION_PREFIX ) );
-            if ( self::valid_date( $date ) && $date < $cutoff ) {
-                delete_option( (string) $name );
-                $done++;
+        // The day's dossiers, and any lock a fatal error left behind.
+        foreach ( [ self::OPTION_PREFIX, self::LOCK_PREFIX ] as $prefix ) {
+            $names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( $prefix ) . '%' ) );
+            foreach ( (array) $names as $name ) {
+                $date = substr( (string) $name, strlen( $prefix ) );
+                if ( self::valid_date( $date ) && $date < $cutoff ) {
+                    delete_option( (string) $name );
+                    $done++;
+                }
             }
         }
         return $done;
@@ -268,19 +271,60 @@ class PressHub_AI_Daily_Dossier {
         if ( ! self::valid_date( $date ) ) {
             return new WP_Error( 'dossier_bad_date', 'Invalid dossier date.' );
         }
-        $lock = self::LOCK_PREFIX . $date;
-        if ( function_exists( 'get_transient' ) && false !== get_transient( $lock ) ) {
+        $lock = self::take_lock( $date );
+        if ( null === $lock ) {
             return new WP_Error( 'dossier_busy', 'Another update of this dossier is running.' );
-        }
-        if ( function_exists( 'set_transient' ) ) {
-            set_transient( $lock, self::now(), self::LOCK_TTL );
         }
         try {
             return self::run_refresh( $date, $trigger, $api_client );
         } finally {
-            if ( function_exists( 'delete_transient' ) ) {
-                delete_transient( $lock );
+            self::release_lock( $date, $lock );
+        }
+    }
+
+    /**
+     * Take the day's lock atomically. The row is inserted with INSERT IGNORE,
+     * so only one request gets it; a lock older than LOCK_TTL is taken over
+     * with a compare-and-set UPDATE. Without $wpdb (tests) it falls back to
+     * the options API.
+     *
+     * @return string|null The token that holds the lock, or null when busy.
+     */
+    private static function take_lock( string $date ): ?string {
+        global $wpdb;
+        $name  = self::LOCK_PREFIX . $date;
+        $now   = self::now();
+        $value = $now . ':' . ( function_exists( 'wp_generate_password' ) ? wp_generate_password( 12, false ) : bin2hex( random_bytes( 6 ) ) );
+        if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'query' ) && method_exists( $wpdb, 'prepare' ) ) {
+            if ( 1 === (int) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')", $name, $value ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                return $value;
             }
+            $held = (string) $wpdb->get_var( $wpdb->prepare( "SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s", $name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            if ( '' !== $held && $now - (int) $held >= self::LOCK_TTL
+                && 1 === (int) $wpdb->query( $wpdb->prepare( "UPDATE `{$wpdb->options}` SET `option_value` = %s WHERE `option_name` = %s AND `option_value` = %s", $value, $name, $held ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                return $value;
+            }
+            return null;
+        }
+        $held = (string) get_option( $name, '' );
+        if ( '' !== $held && $now - (int) $held < self::LOCK_TTL ) {
+            return null;
+        }
+        update_option( $name, $value, false );
+        return $value;
+    }
+
+    /** Release the lock only while it still holds this request's token. */
+    private static function release_lock( string $date, string $value ): void {
+        global $wpdb;
+        $name = self::LOCK_PREFIX . $date;
+        if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'query' ) && method_exists( $wpdb, 'prepare' ) ) {
+            $wpdb->query( $wpdb->prepare( "DELETE FROM `{$wpdb->options}` WHERE `option_name` = %s AND `option_value` = %s", $name, $value ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            if ( function_exists( 'wp_cache_delete' ) ) {
+                wp_cache_delete( $name, 'options' );
+            }
+        } elseif ( (string) get_option( $name, '' ) === $value ) {
+            delete_option( $name );
         }
     }
 
@@ -497,7 +541,8 @@ class PressHub_AI_Daily_Dossier {
     public static function item_key( array $article ): string {
         $id = trim( (string) ( $article['id'] ?? '' ) );
         if ( '' !== $id ) {
-            return 'id:' . $id;
+            $variant = trim( (string) ( $article['dossier_variant'] ?? '' ) );
+            return 'id:' . $id . ( '' !== $variant ? '#' . $variant : '' );
         }
         $url = trim( (string) ( $article['url'] ?? '' ) );
         if ( '' !== $url ) {
@@ -633,19 +678,42 @@ class PressHub_AI_Daily_Dossier {
         return $out;
     }
 
-    /** The current stories, as the update call sees them. */
+    /**
+     * The current stories, as the update call sees them. Kept inside the
+     * Dossier prompt size setting: the most important stories go in full,
+     * the rest as one line with their key, so the AI keeps those keys and
+     * the prompt stops growing through the day.
+     */
     private static function render_current( array $dossier ): string {
-        $out = [];
-        foreach ( self::sorted_stories( $dossier ) as $s ) {
-            $block  = sprintf( '- key: %s | %s | σημασία %d/5 | %s', $s['key'], $s['title'], (int) $s['importance'], $s['status'] );
-            $block .= "\n  Σύνοψη: " . $s['summary'];
+        $budget = PressHub_AI_Settings_Storage::get_dossier_prompt_chars();
+        $used   = 0;
+        $out    = [];
+        $short  = 0;
+        $total  = 0;
+        $all    = self::sorted_stories( $dossier );
+        foreach ( $all as $s ) {
+            $head  = sprintf( '- key: %s | %s | σημασία %d/5 | %s', $s['key'], $s['title'], (int) $s['importance'], $s['status'] );
+            $block = $head . "\n  Σύνοψη: " . $s['summary'];
             foreach ( (array) $s['facts'] as $fact ) {
                 $block .= "\n  • " . $fact;
             }
             if ( ! empty( $s['quotes'] ) ) {
                 $block .= "\n  Δηλώσεις ήδη στον φάκελο: " . count( $s['quotes'] );
             }
+            $total += mb_strlen( $block, 'UTF-8' ) + 1;
+            if ( $used + mb_strlen( $block, 'UTF-8' ) > $budget ) {
+                $block = $head;
+                ++$short;
+            }
+            $used += mb_strlen( $block, 'UTF-8' ) + 1;
             $out[] = $block;
+        }
+        if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+            if ( $short > 0 ) {
+                PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, 'current stories sent in full', 'prompt_chars', $budget, $total, $used );
+            } else {
+                PressHub_AI_Knowledge_Cuts::forget_material( self::ACTION, 'current stories sent in full' );
+            }
         }
         return implode( "\n", $out );
     }
@@ -825,15 +893,22 @@ class PressHub_AI_Daily_Dossier {
         return [ 'stories' => $stories, 'quotes_dropped' => $quotes_dropped, 'stories_dropped' => $stories_dropped ];
     }
 
-    /** Whether $quote appears in $source, ignoring case, spacing and the kind of quote marks and dashes. */
+    /**
+     * Whether $quote appears in $source as whole words, ignoring case,
+     * spacing, the Greek final sigma and the kind of quote marks and dashes.
+     */
     public static function is_verbatim( string $quote, string $source ): bool {
         $norm = static function ( string $t ): string {
             $t = strtr( $t, [ '“' => '"', '”' => '"', '„' => '"', '«' => '"', '»' => '"', '‘' => "'", '’' => "'", '–' => '-', '—' => '-', "\u{00A0}" => ' ' ] );
             $t = (string) preg_replace( '/\s+/u', ' ', $t );
-            return trim( function_exists( 'mb_strtolower' ) ? mb_strtolower( $t, 'UTF-8' ) : strtolower( $t ) );
+            $t = trim( function_exists( 'mb_strtolower' ) ? mb_strtolower( $t, 'UTF-8' ) : strtolower( $t ) );
+            return strtr( $t, [ 'ς' => 'σ' ] );
         };
         $q = $norm( $quote );
-        return mb_strlen( $q ) >= 3 && false !== mb_strpos( $norm( $source ), $q );
+        if ( mb_strlen( $q, 'UTF-8' ) < 3 ) {
+            return false;
+        }
+        return 1 === preg_match( '/(?<![\p{L}\p{N}])' . preg_quote( $q, '/' ) . '(?![\p{L}\p{N}])/u', $norm( $source ) );
     }
 
     private static function text( $value, int $max ): string {
@@ -841,7 +916,7 @@ class PressHub_AI_Daily_Dossier {
             return '';
         }
         $v = trim( (string) preg_replace( '/\s+/u', ' ', (string) $value ) );
-        return mb_strlen( $v ) > $max ? mb_substr( $v, 0, $max ) : $v;
+        return mb_strlen( $v, 'UTF-8' ) > $max ? mb_substr( $v, 0, $max, 'UTF-8' ) : $v;
     }
 
     public static function sanitize_key_slug( string $key ): string {
@@ -1036,6 +1111,38 @@ class PressHub_AI_Daily_Dossier {
             ];
         }
         return $articles;
+    }
+
+    /**
+     * The stories as articles, kept inside the Dossier prompt size setting
+     * (most important first). A cut is recorded on the $for call.
+     */
+    public static function articles_within( array $dossier, string $for ): array {
+        $budget = PressHub_AI_Settings_Storage::get_dossier_prompt_chars();
+        $all    = self::as_articles( $dossier );
+        $kept   = [];
+        $used   = 0;
+        $total  = 0;
+        $full   = false;
+        foreach ( $all as $article ) {
+            $len    = mb_strlen( (string) $article['title'] . (string) $article['content'], 'UTF-8' );
+            $total += $len;
+            // Most important first: once one does not fit, the rest stay out.
+            if ( $full || ( ! empty( $kept ) && $used + $len > $budget ) ) {
+                $full = true;
+                continue;
+            }
+            $used  += $len;
+            $kept[] = $article;
+        }
+        if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+            if ( count( $kept ) < count( $all ) ) {
+                PressHub_AI_Knowledge_Cuts::note_material( $for, 'daily dossier stories', 'prompt_chars', $budget, $total, $used );
+            } else {
+                PressHub_AI_Knowledge_Cuts::forget_material( $for, 'daily dossier stories' );
+            }
+        }
+        return $kept;
     }
 
     /**
