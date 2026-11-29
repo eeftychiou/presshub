@@ -53,6 +53,9 @@ class PressHub_AI_Cost_Estimator {
     /** Prompt size above which models with long-context prices cost more. */
     const LONG_CONTEXT_TOKENS = 200000;
 
+    /** Price of a Gemini serving tier against Standard (2.92.0). Flex is half price. */
+    const TIER_FACTORS = [ 'flex' => 0.5 ];
+
     /** Greek text in Gemini's tokenizer, about three characters per token. */
     const CHARS_PER_TEXT_TOKEN = 3.0;
 
@@ -164,9 +167,11 @@ class PressHub_AI_Cost_Estimator {
      * Estimated cost of one token-log row.
      *
      * @param array $row Row of the token-log table (metadata as JSON text or array).
-     * @return array{usd: float, priced: bool, estimated: bool, basis: string, thoughts_tokens: int}
+     * @return array{usd: float, priced: bool, estimated: bool, basis: string, thoughts_tokens: int, tier: string, saved_usd: float}
      *               basis: text | tts | cloud_tts | image | free | none (nothing billed) | unpriced.
      *               thoughts_tokens: Gemini thinking tokens billed on a text row (0 otherwise).
+     *               tier: the Gemini serving tier with its own price ('flex'), '' for Standard.
+     *               saved_usd: what the tier saved against the Standard price.
      */
     public static function estimate( array $row ): array {
         $action    = (string) ( $row['action_trigger'] ?? '' );
@@ -248,6 +253,13 @@ class PressHub_AI_Cost_Estimator {
         $cache_rate = (float) ( $long && isset( $price['cache_long'] ) ? $price['cache_long'] : ( $price['cache'] ?? $in_rate ) );
 
         $usd = ( ( $prompt - $cached ) * $in_rate + $cached * $cache_rate + ( $output + $thoughts ) * $out_rate ) / 1000000;
+
+        // Gemini Flex (2.92.0): every token at half the Standard price.
+        $tier = 'gemini' === $provider ? strtolower( (string) ( $meta['service_tier'] ?? '' ) ) : '';
+        if ( isset( self::TIER_FACTORS[ $tier ] ) ) {
+            $tiered = $usd * self::TIER_FACTORS[ $tier ];
+            return self::result( $tiered, true, $guess, 'text', $thoughts, $tier, $usd - $tiered );
+        }
         return self::result( $usd, true, $guess, 'text', $thoughts );
     }
 
@@ -373,13 +385,15 @@ class PressHub_AI_Cost_Estimator {
         return [];
     }
 
-    private static function result( float $usd, bool $priced, bool $estimated, string $basis, int $thoughts = 0 ): array {
+    private static function result( float $usd, bool $priced, bool $estimated, string $basis, int $thoughts = 0, string $tier = '', float $saved = 0.0 ): array {
         return [
             'usd'             => round( max( 0.0, $usd ), 6 ),
             'priced'          => $priced,
             'estimated'       => $estimated,
             'basis'           => $basis,
             'thoughts_tokens' => $thoughts,
+            'tier'            => $tier,
+            'saved_usd'       => round( max( 0.0, $saved ), 6 ),
         ];
     }
 }

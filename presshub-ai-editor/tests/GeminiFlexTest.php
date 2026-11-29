@@ -1,0 +1,149 @@
+<?php
+/**
+ * Gemini Flex tier (2.92.0): the AI models setting, the Flex request with its
+ * fall back to Standard, the logged tier, and the half price on Usage & logs.
+ */
+
+require_once __DIR__ . '/wordpress-stubs.php';
+require_once __DIR__ . '/../includes/class-provider-defaults.php';
+require_once __DIR__ . '/../includes/class-provider-store.php';
+require_once __DIR__ . '/../includes/class-token-logger.php';
+require_once __DIR__ . '/../includes/class-settings-storage.php';
+require_once __DIR__ . '/../includes/class-model-tasks.php';
+require_once __DIR__ . '/../includes/class-api-client.php';
+
+function flex_check( bool $ok, string $what ): void {
+    if ( ! $ok ) {
+        throw new RuntimeException( 'FAILED: ' . $what );
+    }
+}
+
+function flex_answer( array $usage = [] ): array {
+    return [
+        'response' => [ 'code' => 200 ],
+        'body'     => json_encode( [
+            'candidates'    => [ [ 'content' => [ 'parts' => [ [ 'text' => 'ok' ] ] ] ] ],
+            'usageMetadata' => array_merge( [ 'promptTokenCount' => 1000000, 'candidatesTokenCount' => 100000 ], $usage ),
+        ] ),
+    ];
+}
+
+function flex_client(): PressHub_AI_API_Client {
+    $client = new PressHub_AI_API_Client( [
+        'type'          => 'gemini',
+        'name'          => 'Gemini',
+        'api_key'       => 'test-key',
+        'model'         => 'gemini-3.5-flash',
+        'default_model' => 'gemini-3.5-flash',
+        'timeout'       => 60,
+    ] );
+    $client->set_action( 'social_story_tag' );
+    return $client;
+}
+
+function flex_reset(): void {
+    global $wpdb;
+    $GLOBALS['CAPTURED_REQUESTS'] = [];
+    unset( $GLOBALS['CAPTURE_FILTER'] );
+    delete_transient( PressHub_AI_API_Client::GEMINI_FLEX_UNSUPPORTED );
+    $wpdb->tables = [];
+    PressHub_AI_Token_Logger::create_table();
+}
+
+function flex_bodies(): array {
+    $out = [];
+    foreach ( $GLOBALS['CAPTURED_REQUESTS'] as $req ) {
+        if ( false !== strpos( (string) $req[0], 'generativelanguage.googleapis.com' ) ) {
+            $out[] = [ json_decode( (string) ( $req[1]['body'] ?? '{}' ), true ), (int) ( $req[1]['timeout'] ?? 0 ) ];
+        }
+    }
+    return $out;
+}
+
+echo 'Running GeminiFlexTest...' . PHP_EOL;
+
+// 1. Settings: known text tasks only, wait clamped, defaults.
+flex_check( [] === PressHub_AI_Settings_Storage::get_gemini_flex_tasks(), 'default: no task on Flex' );
+flex_check( 900 === PressHub_AI_Settings_Storage::get_gemini_flex_wait(), 'default wait 900 s' );
+flex_check( [ 'briefing_text', 'social_copy' ] === PressHub_AI_Settings_Storage::sanitize_gemini_flex_tasks( [ 'social_copy', 'speech', 'nope', '', 'briefing_text' ] ), 'text tasks only, in table order' );
+flex_check( 30 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5 ) && 900 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5000 ), 'wait clamped to 30..900' );
+flex_check( ! isset( PressHub_Model_Tasks::flex_tasks()['speech'] ) && ! isset( PressHub_Model_Tasks::flex_tasks()['image_generation'] ), 'no Flex for speech or image' );
+flex_check( 'briefing_podcast' === PressHub_Model_Tasks::task_of_call( 'briefing_podcast', 'podcast_script' ), 'module maps to its row' );
+flex_check( 'social_copy' === PressHub_Model_Tasks::task_of_call( null, 'social_copy_facebook' ), 'Social calls map to Social copy' );
+flex_check( '' === PressHub_Model_Tasks::task_of_call( null, 'url_extract' ) && '' === PressHub_Model_Tasks::task_of_call( 'tts', 'podcast_audio' ), 'other calls map to no row' );
+echo '  [1] Setting and task mapping: OK' . PHP_EOL;
+
+// 2. Off: no tier field, normal timeout.
+flex_reset();
+$GLOBALS['CAPTURE_FILTER'] = function () { return flex_answer(); };
+flex_check( 'ok' === flex_client()->call_provider( 'S', 'U', false, [] ), 'answer when off' );
+$b = flex_bodies();
+flex_check( 1 === count( $b ) && ! isset( $b[0][0]['serviceTier'] ) && 60 === $b[0][1], 'off: one Standard request with the task timeout' );
+echo '  [2] Off by default: OK' . PHP_EOL;
+
+// 3. On: asks for Flex with the Flex wait; logs the served tier; half price.
+flex_reset();
+update_option( 'presshub_ai_gemini_flex_tasks', [ 'social_copy' ] );
+update_option( 'presshub_ai_gemini_flex_wait', 240 );
+$GLOBALS['CAPTURE_FILTER'] = function () { return flex_answer( [ 'serviceTier' => 'flex' ] ); };
+flex_check( 'ok' === flex_client()->call_provider( 'S', 'U', false, [] ), 'answer on Flex' );
+$b = flex_bodies();
+flex_check( 1 === count( $b ) && 'flex' === ( $b[0][0]['serviceTier'] ?? '' ) && 240 === $b[0][1], 'Flex request with the Flex wait' );
+$stats = PressHub_AI_Token_Logger::get_summary_stats( 'all' );
+flex_check( 1 === $stats['flex_calls'] && 0 === $stats['flex_fallbacks'], 'one Flex call counted' );
+// 3.5 Flash: 1M in at $1.50 + 100k out at $9.00 = $2.40 Standard, $1.20 on Flex.
+flex_check( abs( $stats['cost_total'] - 1.20 ) < 0.0001, 'Flex call at half price (got ' . $stats['cost_total'] . ')' );
+flex_check( abs( $stats['flex_saved_usd'] - 1.20 ) < 0.0001, 'saving shown' );
+// A task that is not ticked stays on Standard.
+$GLOBALS['CAPTURED_REQUESTS'] = [];
+$other = flex_client();
+$other->set_action( 'url_extract' );
+$other->call_provider( 'S', 'U', false, [] );
+$b = flex_bodies();
+flex_check( ! isset( $b[0][0]['serviceTier'] ), 'unticked call on Standard' );
+echo '  [3] Flex request, tier logged, half price: OK' . PHP_EOL;
+
+// 4. Turned away (503 / timeout): sent again on Standard, both rows logged.
+foreach ( [ 'busy' => [ 'response' => [ 'code' => 503 ], 'body' => '{"error":{"code":503,"message":"The system is currently at capacity"}}' ], 'timeout' => new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' ) ] as $label => $first ) {
+    flex_reset();
+    $n = 0;
+    $GLOBALS['CAPTURE_FILTER'] = function () use ( &$n, $first ) {
+        return 0 === $n++ ? $first : flex_answer();
+    };
+    flex_check( 'ok' === flex_client()->call_provider( 'S', 'U', false, [] ), "$label: answer after the Standard retry" );
+    $b = flex_bodies();
+    flex_check( 2 === count( $b ) && 'flex' === $b[0][0]['serviceTier'] && ! isset( $b[1][0]['serviceTier'] ) && 60 === $b[1][1], "$label: Flex, then Standard with the task timeout" );
+    $stats = PressHub_AI_Token_Logger::get_summary_stats( 'all' );
+    flex_check( 0 === $stats['flex_calls'] && 1 === $stats['flex_fallbacks'], "$label: fallback counted" );
+    flex_check( ( 'timeout' === $label ? 1 : 0 ) === $stats['flex_timeouts'], "$label: timeouts counted apart (possible double charge)" );
+    flex_check( abs( $stats['cost_total'] - 2.40 ) < 0.0001, "$label: retry at the Standard price" );
+    flex_check( false === get_transient( PressHub_AI_API_Client::GEMINI_FLEX_UNSUPPORTED ), "$label: Flex still tried next time" );
+}
+echo '  [4] Busy or slow Flex falls back to Standard: OK' . PHP_EOL;
+
+// 5. Field refused (400 naming the tier): Standard now, and no Flex for a day.
+flex_reset();
+$n = 0;
+$GLOBALS['CAPTURE_FILTER'] = function () use ( &$n ) {
+    return 0 === $n++
+        ? [ 'response' => [ 'code' => 400 ], 'body' => '{"error":{"code":400,"message":"Invalid JSON payload received. Unknown name \"serviceTier\": Cannot find field."}}' ]
+        : flex_answer();
+};
+flex_check( 'ok' === flex_client()->call_provider( 'S', 'U', false, [] ), 'refused: answer on Standard' );
+flex_check( false !== get_transient( PressHub_AI_API_Client::GEMINI_FLEX_UNSUPPORTED ), 'refused: Flex paused for a day' );
+$GLOBALS['CAPTURED_REQUESTS'] = [];
+flex_client()->call_provider( 'S', 'U', false, [] );
+$b = flex_bodies();
+flex_check( 1 === count( $b ) && ! isset( $b[0][0]['serviceTier'] ), 'refused: next call goes straight to Standard' );
+// Another 400 is the caller's error, not a Flex refusal.
+flex_check( null === PressHub_AI_API_Client::gemini_flex_turned_away( [ 'response' => [ 'code' => 400 ], 'body' => '{"error":{"message":"Request contains an invalid argument."}}' ] ), 'other 400 not a Flex refusal' );
+echo '  [5] Refused field pauses Flex: OK' . PHP_EOL;
+
+// 6. Tier metadata.
+flex_check( [] === PressHub_AI_API_Client::gemini_tier_meta( [ 'usageMetadata' => [ 'serviceTier' => 'standard' ] ], 'flex' ), 'served on Standard: no tier, full price' );
+flex_check( [ 'service_tier' => 'flex' ] === PressHub_AI_API_Client::gemini_tier_meta( [], 'flex' ), 'asked for Flex, response silent: flex' );
+flex_check( [] === PressHub_AI_API_Client::gemini_tier_meta( [], '' ), 'Standard: nothing' );
+echo '  [6] Tier metadata: OK' . PHP_EOL;
+
+update_option( 'presshub_ai_gemini_flex_tasks', [] );
+echo 'GeminiFlexTest: ALL TESTS PASSED! OK' . PHP_EOL;

@@ -204,6 +204,7 @@ class PressHub_Settings_Sections {
                 'intro'  => __( 'Which provider and model each AI task uses, in one table. AI provider keys are in Connections.', 'presshub-ai-editor' ),
                 'groups' => [
                     'task-models' => __( 'Models by task', 'presshub-ai-editor' ),
+                    'flex'        => __( 'Lower-cost Gemini (Flex)', 'presshub-ai-editor' ),
                 ],
             ],
             'writing-qa'          => [

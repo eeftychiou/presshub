@@ -575,6 +575,18 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
         ] );
 
+        // Gemini Flex tier (2.92.0): which text tasks try it, and how long they wait.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_gemini_flex_tasks', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_gemini_flex_tasks' ],
+            'type'              => 'array',
+            'default'           => [],
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_gemini_flex_wait', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_gemini_flex_wait' ],
+            'type'              => 'integer',
+            'default'           => self::GEMINI_FLEX_WAIT_DEFAULT,
+        ] );
+
         // Automated AI Editorial QA Review System (v2.3.9)
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_qa_enabled', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_checkbox' ],
@@ -2130,6 +2142,47 @@ class PressHub_AI_Settings_Storage {
     public static function get_briefing_audio_split_by_topic(): bool {
         $val = get_option( 'presshub_ai_briefing_audio_split_by_topic', 1 );
         return (bool) (int) $val;
+    }
+
+    /** Seconds a Flex call waits before it is sent again on Standard: default and bounds. */
+    const GEMINI_FLEX_WAIT_DEFAULT = 900;
+    const GEMINI_FLEX_WAIT_MIN     = 30;
+    const GEMINI_FLEX_WAIT_MAX     = 900;
+
+    /**
+     * Text tasks (ids of PressHub_Model_Tasks::flex_tasks()) whose Gemini calls
+     * ask for the Flex tier: half price, slower, and turned away when Google is
+     * busy (then the call is sent again on Standard). Default: none.
+     *
+     * @return string[]
+     */
+    public static function get_gemini_flex_tasks(): array {
+        return self::sanitize_gemini_flex_tasks( get_option( 'presshub_ai_gemini_flex_tasks', [] ) );
+    }
+
+    /** Known text task ids only, in table order, each once. */
+    public static function sanitize_gemini_flex_tasks( $value ): array {
+        if ( null === $value ) {
+            // Not in this save (another section's form): keep what is stored.
+            $value = get_option( 'presshub_ai_gemini_flex_tasks', [] );
+        }
+        $value = is_array( $value ) ? array_map( 'strval', $value ) : [];
+        if ( ! class_exists( 'PressHub_Model_Tasks' ) ) {
+            require_once __DIR__ . '/class-model-tasks.php';
+        }
+        return array_values( array_intersect( array_keys( PressHub_Model_Tasks::flex_tasks() ), $value ) );
+    }
+
+    /** Seconds a Flex call waits for Gemini before it is sent again on Standard (30 to 900). Default 900, Google's 15-minute Flex target. */
+    public static function get_gemini_flex_wait(): int {
+        return self::sanitize_gemini_flex_wait( get_option( 'presshub_ai_gemini_flex_wait', self::GEMINI_FLEX_WAIT_DEFAULT ) );
+    }
+
+    public static function sanitize_gemini_flex_wait( $value ): int {
+        if ( null === $value || '' === $value || ! is_numeric( $value ) ) {
+            return self::GEMINI_FLEX_WAIT_DEFAULT;
+        }
+        return max( self::GEMINI_FLEX_WAIT_MIN, min( self::GEMINI_FLEX_WAIT_MAX, (int) $value ) );
     }
 
     /**

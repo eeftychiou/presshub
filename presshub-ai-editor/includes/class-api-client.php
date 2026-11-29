@@ -3221,6 +3221,73 @@ class PressHub_AI_API_Client {
      * @param mixed  $body   Decoded response body.
      * @return array<string,int>
      */
+    /** Transient set for a day when Gemini refuses the Flex field (value: the model). */
+    const GEMINI_FLEX_UNSUPPORTED = 'presshub_ai_gemini_flex_unsupported';
+
+    /**
+     * Whether this Gemini text call asks for the Flex tier: its task is ticked
+     * under AI models → Lower-cost Gemini (Flex), and Gemini has not refused
+     * the field in the last day. Speech models have no Flex tier.
+     */
+    private function wants_gemini_flex( bool $is_tts_model ): bool {
+        if ( $is_tts_model || 'gemini' !== $this->provider || ! class_exists( 'PressHub_AI_Settings_Storage' ) ) {
+            return false;
+        }
+        $tasks = PressHub_AI_Settings_Storage::get_gemini_flex_tasks();
+        if ( empty( $tasks ) ) {
+            return false;
+        }
+        if ( function_exists( 'get_transient' ) && false !== get_transient( self::GEMINI_FLEX_UNSUPPORTED ) ) {
+            return false;
+        }
+        if ( ! class_exists( 'PressHub_Model_Tasks' ) ) {
+            require_once __DIR__ . '/class-model-tasks.php';
+        }
+        $task = PressHub_Model_Tasks::task_of_call( $this->module, $this->get_action() );
+        return '' !== $task && in_array( $task, $tasks, true );
+    }
+
+    /**
+     * Why a Flex call was not served, or null when it was answered.
+     * busy: 429 / 503 / 504, refused before it ran, so not billed (Google sheds
+     * Flex work and never moves it to Standard on its own). timeout: no answer
+     * within the Flex wait; Google may still finish and bill the Flex job, so
+     * the Standard retry can mean paying for the call 1.5 times.
+     * unsupported: a 400 that names the tier field.
+     *
+     * @param array|WP_Error $response
+     * @return array{kind: string, reason: string}|null
+     */
+    public static function gemini_flex_turned_away( $response ): ?array {
+        if ( is_wp_error( $response ) ) {
+            return [ 'kind' => 'timeout', 'reason' => $response->get_error_message() ];
+        }
+        $code = (int) wp_remote_retrieve_response_code( $response );
+        if ( 429 === $code || 503 === $code || 504 === $code ) {
+            return [ 'kind' => 'busy', 'reason' => 'HTTP ' . $code ];
+        }
+        if ( 400 === $code ) {
+            $decoded = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+            $message = (string) ( $decoded['error']['message'] ?? '' );
+            if ( false !== stripos( $message, 'tier' ) ) {
+                return [ 'kind' => 'unsupported', 'reason' => 'HTTP 400: ' . substr( $message, 0, 160 ) ];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The serving tier of a Gemini answer for the token log: the response's
+     * usageMetadata.serviceTier, or the tier asked for when the response does
+     * not say. Nothing for Standard, so old and new Standard rows look alike.
+     */
+    public static function gemini_tier_meta( $body, string $requested ): array {
+        $served = is_array( $body ) ? strtolower( (string) ( $body['usageMetadata']['serviceTier'] ?? '' ) ) : '';
+        $served = str_replace( 'service_tier_', '', $served );
+        $tier   = ( '' === $served || 'unspecified' === $served ) ? $requested : $served;
+        return ( '' === $tier || 'standard' === $tier ) ? [] : [ 'service_tier' => $tier ];
+    }
+
     /**
      * Token counts of a Gemini TTS response (2.90.0), for PressHub_AI_Cost_Estimator:
      * prompt_tokens (text in) and output_tokens (audio out). Empty when not reported.
@@ -3623,21 +3690,53 @@ class PressHub_AI_API_Client {
             $body['generationConfig']['responseMimeType'] = 'application/json';
         }
 
-        $start_time = microtime( true );
-        $action     = $this->get_action();
-
+        $action  = $this->get_action();
         $referer = function_exists( 'home_url' ) ? trailingslashit( home_url() ) : 'https://presshub.cy/';
-        $response = wp_remote_post( $url, [
+        $request = [
             'headers' => [
                 'Content-Type'   => 'application/json',
                 'x-goog-api-key' => $this->api_key,
                 'Referer'        => $referer,
             ],
-            'body' => wp_json_encode( $body ),
-            'timeout' => $this->timeout
-        ] );
+            'timeout' => $this->timeout,
+        ];
 
-        $duration_ms = (int) round( ( microtime( true ) - $start_time ) * 1000 );
+        // Gemini Flex tier (2.92.0): half price, slower, shed when Google is busy.
+        // A Flex call that is turned away or not answered within the Flex wait is
+        // sent again on Standard, so a task never fails because of Flex.
+        $tier = '';
+        if ( $this->wants_gemini_flex( $is_tts_model ) ) {
+            $flex_body                = $body;
+            $flex_body['serviceTier'] = 'flex';
+            $flex_wait                = PressHub_AI_Settings_Storage::get_gemini_flex_wait();
+            if ( function_exists( 'set_time_limit' ) ) {
+                // Room for the Flex wait plus a Standard retry.
+                @set_time_limit( $flex_wait + max( 60, (int) $this->timeout ) + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+            }
+            $start_time               = microtime( true );
+            $response                 = wp_remote_post( $url, [ 'body' => wp_json_encode( $flex_body ), 'timeout' => $flex_wait ] + $request );
+            $duration_ms              = (int) round( ( microtime( true ) - $start_time ) * 1000 );
+            $turned_away              = self::gemini_flex_turned_away( $response );
+            if ( null === $turned_away ) {
+                $tier = 'flex';
+            } else {
+                if ( 'unsupported' === $turned_away['kind'] && function_exists( 'set_transient' ) ) {
+                    // The model or the API refused the field: stop asking for a day.
+                    set_transient( self::GEMINI_FLEX_UNSUPPORTED, (string) $this->model, DAY_IN_SECONDS );
+                }
+                if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
+                    PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, 0, 0, $duration_ms, 'error', sprintf( 'Flex not available (%s); sent again on Standard.', $turned_away['reason'] ), [ 'service_tier' => 'flex', 'flex_fallback' => $turned_away['kind'] ] );
+                }
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::info( sprintf( '[Gemini Flex] %s on model "%s" not served on Flex (%s); retrying on Standard.', $action, $this->model, $turned_away['reason'] ) );
+                }
+            }
+        }
+        if ( 'flex' !== $tier ) {
+            $start_time  = microtime( true );
+            $response    = wp_remote_post( $url, [ 'body' => wp_json_encode( $body ) ] + $request );
+            $duration_ms = (int) round( ( microtime( true ) - $start_time ) * 1000 );
+        }
 
         if ( is_wp_error( $response ) ) {
             if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
@@ -3662,7 +3761,7 @@ class PressHub_AI_API_Client {
                 PressHub_AI_Logger::warning( sprintf( 'LLM output truncated: provider "gemini", model "%s" reached maximum output tokens limit (%d tokens).', $this->model, $this->max_tokens ) );
             }
             if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
-                PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'error', 'LLM output truncated: maximum output tokens limit reached (finishReason: MAX_TOKENS).', array_merge( [ 'truncated' => true, 'finish_reason' => $finish_reason, 'max_tokens' => $this->max_tokens ], self::usage_extras( 'gemini', $body ) ) );
+                PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'error', 'LLM output truncated: maximum output tokens limit reached (finishReason: MAX_TOKENS).', array_merge( [ 'truncated' => true, 'finish_reason' => $finish_reason, 'max_tokens' => $this->max_tokens ], self::usage_extras( 'gemini', $body ), self::gemini_tier_meta( $body, $tier ) ) );
             }
             return new WP_Error( 'output_truncated', __( 'The AI response was truncated because it reached the maximum output tokens limit. Please increase Maximum Output Tokens in settings or request a shorter response.', 'presshub-ai-editor' ) );
         }
@@ -3683,7 +3782,7 @@ class PressHub_AI_API_Client {
         $extracted_parts = ! empty( $answer_parts ) ? $answer_parts : $any_parts;
         if ( ! empty( $extracted_parts ) ) {
             if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
-                PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'success', null, array_merge( $metadata, self::usage_extras( 'gemini', $body ) ) );
+                PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'success', null, array_merge( $metadata, self::usage_extras( 'gemini', $body ), self::gemini_tier_meta( $body, $tier ) ) );
             }
             return implode( '', $extracted_parts );
         }
@@ -3710,7 +3809,7 @@ class PressHub_AI_API_Client {
             : __( 'Invalid response from Gemini.', 'presshub-ai-editor' );
 
         if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
-            PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'error', $err_msg, self::usage_extras( 'gemini', $body ) );
+            PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'error', $err_msg, array_merge( self::usage_extras( 'gemini', $body ), self::gemini_tier_meta( $body, $tier ) ) );
         }
         $this->log_provider_error( 'gemini', $this->model, $err_msg, $response, $duration_ms );
         return new WP_Error( 'api_error', $err_msg );

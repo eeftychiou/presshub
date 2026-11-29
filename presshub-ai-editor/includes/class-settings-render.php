@@ -322,6 +322,46 @@ class PressHub_AI_Settings_Render {
         $this->group_start( PressHub_Model_Tasks::GROUP, $groups[ PressHub_Model_Tasks::GROUP ], __( 'Pick a provider and model for each task. A task on Default uses the default model. Open a row\'s settings for its temperature, max tokens and timeout.', 'presshub-ai-editor' ) );
         echo PressHub_Model_Tasks::render_table(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in render_table().
         $this->group_end();
+
+        $this->group_start( 'flex', $groups['flex'], __( 'Google answers Flex calls at half the price when it has spare capacity. An answer can take minutes, so use it for work that runs in the background. It applies only to tasks whose model is a Gemini text model. Usage & logs shows what Flex saved.', 'presshub-ai-editor' ) );
+        $this->render_gemini_flex_fields();
+        $this->group_end();
+    }
+
+    /** Settings → AI models → Lower-cost Gemini (Flex), 2.92.0. */
+    private function render_gemini_flex_fields() {
+        $tasks   = PressHub_Model_Tasks::flex_tasks();
+        $enabled = PressHub_AI_Settings_Storage::get_gemini_flex_tasks();
+        $wait    = PressHub_AI_Settings_Storage::get_gemini_flex_wait();
+        ?>
+                        <table class="form-table" role="presentation">
+                            <tbody>
+                                <tr>
+                                    <th scope="row"><?php echo esc_html__( 'Tasks on Gemini Flex', 'presshub-ai-editor' ); ?></th>
+                                    <td>
+                                        <input type="hidden" name="presshub_ai_gemini_flex_tasks[]" value="" />
+                                        <fieldset>
+                                            <legend class="screen-reader-text"><?php echo esc_html__( 'Tasks on Gemini Flex', 'presshub-ai-editor' ); ?></legend>
+                                            <?php foreach ( $tasks as $id => $label ) : ?>
+                                                <label>
+                                                    <input type="checkbox" name="presshub_ai_gemini_flex_tasks[]" id="<?php echo esc_attr( 'presshub_ai_gemini_flex_tasks_' . $id ); ?>" value="<?php echo esc_attr( $id ); ?>" <?php checked( in_array( $id, $enabled, true ) ); ?> />
+                                                    <?php echo esc_html( $label ); ?>
+                                                </label><br />
+                                            <?php endforeach; ?>
+                                        </fieldset>
+                                        <p class="description"><?php echo esc_html__( 'Gemini calls of these tasks ask for the Flex tier. When Google is busy, or no answer comes within the wait below, the call is sent again at the normal price. Co-author and Copilot answer you on screen, so they are better left off. Default: none.', 'presshub-ai-editor' ); ?></p>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row"><label for="presshub_ai_gemini_flex_wait"><?php echo esc_html__( 'Flex wait (s)', 'presshub-ai-editor' ); ?></label></th>
+                                    <td>
+                                        <input type="number" min="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GEMINI_FLEX_WAIT_MIN ); ?>" max="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GEMINI_FLEX_WAIT_MAX ); ?>" step="1" name="presshub_ai_gemini_flex_wait" id="presshub_ai_gemini_flex_wait" value="<?php echo esc_attr( (string) $wait ); ?>" class="small-text" />
+                                        <p class="description"><?php echo esc_html__( 'Seconds a Flex call waits for an answer before it is sent again at the normal price (30 to 900). A call given up on may still be billed by Google at the Flex price. Default: 900.', 'presshub-ai-editor' ); ?></p>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+        <?php
     }
 
     /** The read-only "Model: …" line of a feature (#236). */
