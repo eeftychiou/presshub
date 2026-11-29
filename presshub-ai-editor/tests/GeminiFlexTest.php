@@ -64,7 +64,7 @@ echo 'Running GeminiFlexTest...' . PHP_EOL;
 
 // 1. Settings: known text tasks only, wait clamped, defaults.
 flex_check( [] === PressHub_AI_Settings_Storage::get_gemini_flex_tasks(), 'default: no task on Flex' );
-flex_check( 180 === PressHub_AI_Settings_Storage::get_gemini_flex_wait(), 'default wait 180 s' );
+flex_check( 900 === PressHub_AI_Settings_Storage::get_gemini_flex_wait(), 'default wait 900 s' );
 flex_check( [ 'briefing_text', 'social_copy' ] === PressHub_AI_Settings_Storage::sanitize_gemini_flex_tasks( [ 'social_copy', 'speech', 'nope', '', 'briefing_text' ] ), 'text tasks only, in table order' );
 flex_check( 30 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5 ) && 900 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5000 ), 'wait clamped to 30..900' );
 flex_check( ! isset( PressHub_Model_Tasks::flex_tasks()['speech'] ) && ! isset( PressHub_Model_Tasks::flex_tasks()['image_generation'] ), 'no Flex for speech or image' );
@@ -115,6 +115,7 @@ foreach ( [ 'busy' => [ 'response' => [ 'code' => 503 ], 'body' => '{"error":{"c
     flex_check( 2 === count( $b ) && 'flex' === $b[0][0]['serviceTier'] && ! isset( $b[1][0]['serviceTier'] ) && 60 === $b[1][1], "$label: Flex, then Standard with the task timeout" );
     $stats = PressHub_AI_Token_Logger::get_summary_stats( 'all' );
     flex_check( 0 === $stats['flex_calls'] && 1 === $stats['flex_fallbacks'], "$label: fallback counted" );
+    flex_check( ( 'timeout' === $label ? 1 : 0 ) === $stats['flex_timeouts'], "$label: timeouts counted apart (possible double charge)" );
     flex_check( abs( $stats['cost_total'] - 2.40 ) < 0.0001, "$label: retry at the Standard price" );
     flex_check( false === get_transient( PressHub_AI_API_Client::GEMINI_FLEX_UNSUPPORTED ), "$label: Flex still tried next time" );
 }

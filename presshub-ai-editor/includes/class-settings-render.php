@@ -356,7 +356,7 @@ class PressHub_AI_Settings_Render {
                                     <th scope="row"><label for="presshub_ai_gemini_flex_wait"><?php echo esc_html__( 'Flex wait (s)', 'presshub-ai-editor' ); ?></label></th>
                                     <td>
                                         <input type="number" min="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GEMINI_FLEX_WAIT_MIN ); ?>" max="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GEMINI_FLEX_WAIT_MAX ); ?>" step="1" name="presshub_ai_gemini_flex_wait" id="presshub_ai_gemini_flex_wait" value="<?php echo esc_attr( (string) $wait ); ?>" class="small-text" />
-                                        <p class="description"><?php echo esc_html__( 'Seconds a Flex call waits for an answer before it is sent again at the normal price (30 to 900). Default: 180.', 'presshub-ai-editor' ); ?></p>
+                                        <p class="description"><?php echo esc_html__( 'Seconds a Flex call waits for an answer before it is sent again at the normal price (30 to 900). A call given up on may still be billed by Google at the Flex price. Default: 900.', 'presshub-ai-editor' ); ?></p>
                                     </td>
                                 </tr>
                             </tbody>

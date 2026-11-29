@@ -650,6 +650,7 @@ class PressHub_AI_Token_Logger {
                 'flex_calls'           => 0,
                 'flex_saved_usd'       => 0.0,
                 'flex_fallbacks'       => 0,
+                'flex_timeouts'        => 0,
                 'prices_as_of'         => PressHub_AI_Cost_Estimator::PRICES_AS_OF,
             ];
         }
@@ -706,6 +707,7 @@ class PressHub_AI_Token_Logger {
         $flex_calls           = 0;
         $flex_saved           = 0.0;
         $flex_fallbacks       = 0;
+        $flex_timeouts        = 0;
         $first_ts             = null;
 
         foreach ( $rows as $row ) {
@@ -785,6 +787,11 @@ class PressHub_AI_Token_Logger {
                 $flex_saved += (float) ( $cost['saved_usd'] ?? 0 );
             } elseif ( 0 === strpos( (string) ( $row['error_message'] ?? '' ), 'Flex not available' ) ) {
                 $flex_fallbacks++;
+                // Given up on after the Flex wait: Google may have billed it anyway.
+                $flex_meta = is_array( $row['metadata'] ?? null ) ? $row['metadata'] : json_decode( (string) ( $row['metadata'] ?? '' ), true );
+                if ( is_array( $flex_meta ) && 'timeout' === ( $flex_meta['flex_fallback'] ?? '' ) ) {
+                    $flex_timeouts++;
+                }
             }
             $ts = strtotime( (string) ( $row['created_at'] ?? '' ) );
             if ( false !== $ts && ( null === $first_ts || $ts < $first_ts ) ) {
@@ -836,6 +843,7 @@ class PressHub_AI_Token_Logger {
             'flex_calls'           => $flex_calls,
             'flex_saved_usd'       => round( $flex_saved, 4 ),
             'flex_fallbacks'       => $flex_fallbacks,
+            'flex_timeouts'        => $flex_timeouts,
             'prices_as_of'         => PressHub_AI_Cost_Estimator::PRICES_AS_OF,
         ];
     }

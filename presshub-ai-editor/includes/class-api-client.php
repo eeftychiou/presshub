@@ -3249,16 +3249,18 @@ class PressHub_AI_API_Client {
 
     /**
      * Why a Flex call was not served, or null when it was answered.
-     * busy: 429 / 503 or no answer within the Flex wait (Google sheds Flex
-     * work and never moves it to Standard on its own). unsupported: a 400
-     * that names the tier field.
+     * busy: 429 / 503 / 504, refused before it ran, so not billed (Google sheds
+     * Flex work and never moves it to Standard on its own). timeout: no answer
+     * within the Flex wait; Google may still finish and bill the Flex job, so
+     * the Standard retry can mean paying for the call 1.5 times.
+     * unsupported: a 400 that names the tier field.
      *
      * @param array|WP_Error $response
      * @return array{kind: string, reason: string}|null
      */
     public static function gemini_flex_turned_away( $response ): ?array {
         if ( is_wp_error( $response ) ) {
-            return [ 'kind' => 'busy', 'reason' => $response->get_error_message() ];
+            return [ 'kind' => 'timeout', 'reason' => $response->get_error_message() ];
         }
         $code = (int) wp_remote_retrieve_response_code( $response );
         if ( 429 === $code || 503 === $code || 504 === $code ) {
@@ -3706,8 +3708,13 @@ class PressHub_AI_API_Client {
         if ( $this->wants_gemini_flex( $is_tts_model ) ) {
             $flex_body                = $body;
             $flex_body['serviceTier'] = 'flex';
+            $flex_wait                = PressHub_AI_Settings_Storage::get_gemini_flex_wait();
+            if ( function_exists( 'set_time_limit' ) ) {
+                // Room for the Flex wait plus a Standard retry.
+                @set_time_limit( $flex_wait + max( 60, (int) $this->timeout ) + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+            }
             $start_time               = microtime( true );
-            $response                 = wp_remote_post( $url, [ 'body' => wp_json_encode( $flex_body ), 'timeout' => PressHub_AI_Settings_Storage::get_gemini_flex_wait() ] + $request );
+            $response                 = wp_remote_post( $url, [ 'body' => wp_json_encode( $flex_body ), 'timeout' => $flex_wait ] + $request );
             $duration_ms              = (int) round( ( microtime( true ) - $start_time ) * 1000 );
             $turned_away              = self::gemini_flex_turned_away( $response );
             if ( null === $turned_away ) {
@@ -3718,7 +3725,7 @@ class PressHub_AI_API_Client {
                     set_transient( self::GEMINI_FLEX_UNSUPPORTED, (string) $this->model, DAY_IN_SECONDS );
                 }
                 if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
-                    PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, 0, 0, $duration_ms, 'error', sprintf( 'Flex not available (%s); sent again on Standard.', $turned_away['reason'] ), [ 'service_tier' => 'flex', 'flex_fallback' => true ] );
+                    PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, 0, 0, $duration_ms, 'error', sprintf( 'Flex not available (%s); sent again on Standard.', $turned_away['reason'] ), [ 'service_tier' => 'flex', 'flex_fallback' => $turned_away['kind'] ] );
                 }
                 if ( class_exists( 'PressHub_AI_Logger' ) ) {
                     PressHub_AI_Logger::info( sprintf( '[Gemini Flex] %s on model "%s" not served on Flex (%s); retrying on Standard.', $action, $this->model, $turned_away['reason'] ) );
