@@ -201,6 +201,32 @@ class PressHub_AI_Podcast_Producer {
         return self::$last_memory_tokens_estimate;
     }
 
+    /**
+     * The daily dossier block for the podcast script prompt (2.93.0), or ''
+     * when there is no usable dossier. A cut by "Dossier characters per
+     * prompt" is recorded on the podcast_script call.
+     */
+    public static function dossier_block( string $date ): string {
+        if ( ! class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
+            return '';
+        }
+        $dossier = PressHub_AI_Daily_Dossier::usable( $date );
+        if ( null === $dossier ) {
+            if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                PressHub_AI_Knowledge_Cuts::forget_material( 'podcast_script', 'daily dossier' );
+            }
+            return '';
+        }
+        try {
+            return PressHub_AI_Daily_Dossier::prompt_block( $dossier, 'podcast', 'podcast_script' );
+        } catch ( \Throwable $e ) {
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Podcast script: the daily dossier block could not be built; the script is written from the brief only.', [ 'date' => $date, 'error' => $e->getMessage() ] );
+            }
+            return '';
+        }
+    }
+
     public function get_sources_list( array $articles ): string {
         $sources = [];
         foreach ( $articles as $article ) {
@@ -386,6 +412,23 @@ class PressHub_AI_Podcast_Producer {
         $has_memory_in_system = ( false !== strpos( $base_prompt, '{memory_context}' ) );
         $articles_in_system   = ( false !== strpos( $base_prompt, '{articles_context}' ) );
 
+        // 2.93.0: when the script is written from articles (harvested mode, or
+        // curated mode with no brief yet) and there is a daily dossier, its
+        // stories are the articles, before anything is hydrated with them.
+        if ( empty( $selected_article_ids ) && class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
+            $from_articles = 'curated_briefing' !== $context_mode;
+            if ( ! $from_articles ) {
+                if ( null === $briefing_text ) {
+                    $briefing_text = ( new PressHub_AI_News_Curator() )->get_briefing_content( $date, $edition );
+                }
+                $from_articles = '' === trim( (string) $briefing_text );
+            }
+            $dossier = $from_articles ? PressHub_AI_Daily_Dossier::usable( $date ) : null;
+            if ( null !== $dossier ) {
+                $articles = PressHub_AI_Daily_Dossier::articles_within( $dossier, 'podcast_script' );
+            }
+        }
+
         // 2. Hydrate placeholders (Issue #90: no host-name args).
         $system_prompt = $this->hydrate_prompt( $base_prompt, $date, $articles, $duration );
 
@@ -438,12 +481,17 @@ class PressHub_AI_Podcast_Producer {
 
                 $briefing_chars = function_exists( 'mb_strlen' ) ? (int) mb_strlen( trim( $briefing_text ), 'UTF-8' ) : (int) strlen( trim( $briefing_text ) );
 
+                // 2.93.0: the daily dossier next to the brief, for exact facts,
+                // names and attributed quotes.
+                $dossier_block = self::dossier_block( $date );
+                $dossier_chars = function_exists( 'mb_strlen' ) ? (int) mb_strlen( $dossier_block, 'UTF-8' ) : (int) strlen( $dossier_block );
+
                 // Issue #135: Compute effective memory budget and build tiered memory context
                 $configured_mem_budget     = PressHub_AI_Settings_Storage::get_memory_podcast_budget_chars();
                 // Issue #188: the model's input window, not the module's max output tokens.
                 $configured_context_tokens = PressHub_AI_Context_Estimator::model_context_window_tokens( 'briefing_podcast' );
 
-                $full_prompt_chars    = mb_strlen( $system_prompt, 'UTF-8' ) + $briefing_chars;
+                $full_prompt_chars    = mb_strlen( $system_prompt, 'UTF-8' ) + $briefing_chars + $dossier_chars;
                 $effective_mem_budget = PressHub_AI_Context_Estimator::compute_memory_budget_for_context(
                     $configured_mem_budget,
                     $full_prompt_chars,
@@ -489,6 +537,7 @@ class PressHub_AI_Podcast_Producer {
                     'context_used'              => 'curated_briefing',
                     'briefing_text_used'        => true,
                     'briefing_chars'            => $briefing_chars,
+                    'dossier_chars'             => $dossier_chars,
                     'memory_chars'              => self::$last_memory_chars,
                     'memory_tokens_estimate'    => self::$last_memory_tokens_estimate,
                     'articles_in_system_prompt' => $articles_in_system,
@@ -508,6 +557,9 @@ class PressHub_AI_Podcast_Producer {
                     $presenter_mention,
                     $briefing_ref_label
                 );
+                if ( '' !== $dossier_block ) {
+                    $user_prompt .= "\n\n" . $dossier_block;
+                }
 
                 return [
                     'system_prompt' => $system_prompt,
@@ -516,7 +568,8 @@ class PressHub_AI_Podcast_Producer {
             }
         }
 
-        // Default / Fallback: 'harvested_articles' mode
+        // Default / Fallback: 'harvested_articles' mode (with a daily dossier,
+        // $articles already holds its stories, see above).
         $sources = $this->get_sources_list( $articles );
         $context = $this->format_articles_context( $articles );
         $articles_chars = function_exists( 'mb_strlen' ) ? (int) mb_strlen( $context, 'UTF-8' ) : (int) strlen( $context );
