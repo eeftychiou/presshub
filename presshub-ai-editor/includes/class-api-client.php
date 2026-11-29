@@ -3267,7 +3267,7 @@ class PressHub_AI_API_Client {
         $message = is_array( $decoded ) ? trim( (string) ( $decoded['error']['message'] ?? '' ) ) : '';
         if ( 429 === $code || 503 === $code || 504 === $code ) {
             // Google's own words go in the log, so "at capacity" can be told
-            // apart from a model or project that Flex does not serve (2.92.1).
+            // apart from a model or project that Flex does not serve (2.93.1).
             return [ 'kind' => 'busy', 'reason' => 'HTTP ' . $code . ( '' !== $message ? ': ' . substr( $message, 0, 200 ) : '' ) ];
         }
         if ( 400 === $code ) {

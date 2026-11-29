@@ -178,6 +178,16 @@ __( 'Adds the text of PDF and Word attachments to the press release. Default: on
 __( 'Harvest time budget (s)', 'presshub-ai-editor' );
 __( 'Maximum execution time in seconds allocated for crawling news sources and extracting articles during each briefing cycle (10 to 900 seconds / 15 minutes). Default: 60s.', 'presshub-ai-editor' );
 __( 'Harvest Execution Time Budget (seconds)', 'presshub-ai-editor' );
+__( 'Daily dossier', 'presshub-ai-editor' );
+__( "After the morning harvest, one AI call (Briefing curator model) writes an internal dossier of the day's stories with their facts, verbatim quotes and sources, and updates it as later harvests and posts of monitored accounts arrive. The written brief, the podcast script and the shorts are then written from it. Never published. Default: off.", 'presshub-ai-editor' );
+__( 'Dossier update interval (minutes)', 'presshub-ai-editor' );
+__( 'At most one dossier update from new posts of the monitored accounts in this many minutes (0 to 240). 0 updates the dossier only at harvests and before each brief. Default: 30.', 'presshub-ai-editor' );
+__( 'Dossier items per update', 'presshub-ai-editor' );
+__( 'How many new pool items (articles, press releases, posts) one dossier build or update reads (10 to 400). The rest go into the next update a minute later. Default: 150.', 'presshub-ai-editor' );
+__( 'Dossier characters per item', 'presshub-ai-editor' );
+__( 'Characters of each pool item the dossier call reads (500 to 20000). A longer item is cut, and the cut is listed in its generation record. Default: 4000.', 'presshub-ai-editor' );
+__( 'Dossier characters for podcast and shorts', 'presshub-ai-editor' );
+__( 'Characters of the dossier added to the podcast script and shorts prompts, most important stories first (2000 to 200000). A cut is listed in the generation record. Default: 40000.', 'presshub-ai-editor' );
 __( 'Articles sent to the curator', 'presshub-ai-editor' );
 __( 'Upper bound on the number of harvested articles forwarded to the Daily Briefing curation LLM. The News Pool Inspector still shows every harvested article; only the first N (by snapshot order) are included in the curation prompt. Range: 1 to 200. Default: 40.', 'presshub-ai-editor' );
 __( 'Maximum Articles Sent to Curation LLM', 'presshub-ai-editor' );

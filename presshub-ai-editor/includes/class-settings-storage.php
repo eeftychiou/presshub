@@ -250,6 +250,32 @@ class PressHub_AI_Settings_Storage {
             'sanitize_callback' => [ __CLASS__, 'sanitize_harvest_time_budget' ],
             'type'              => 'integer',
         ] );
+        // 2.93.0: the daily dossier (PressHub_AI_Daily_Dossier).
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_dossier_enabled', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_checkbox' ],
+            'type'              => 'integer',
+            'default'           => 0,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_dossier_update_minutes', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_dossier_update_minutes' ],
+            'type'              => 'integer',
+            'default'           => 30,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_dossier_max_items', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_dossier_max_items' ],
+            'type'              => 'integer',
+            'default'           => 150,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_dossier_max_chars_per_item', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_dossier_max_chars_per_item' ],
+            'type'              => 'integer',
+            'default'           => 4000,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_dossier_prompt_chars', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_dossier_prompt_chars' ],
+            'type'              => 'integer',
+            'default'           => 40000,
+        ] );
         // Issue #61 — Settings-First: the curation LLM context cap (max articles
         // and max chars per article) must be operator-configurable, not
         // hard-coded apply_filters() defaults. Both knobs follow the same
@@ -1777,6 +1803,55 @@ class PressHub_AI_Settings_Storage {
 
     public static function sanitize_briefing_noon_generation_time( $value ) {
         return self::sanitize_time_format( $value, self::default_briefing_noon_generation_time() );
+    }
+
+    // ------------------------------------------------------------------
+    // Daily dossier (2.93.0)
+    // ------------------------------------------------------------------
+
+    /** Daily dossier on (default off). */
+    public static function get_dossier_enabled(): bool {
+        return 1 === (int) get_option( 'presshub_ai_dossier_enabled', 0 );
+    }
+
+    /** Minutes between dossier updates from new social posts (0 to 240, 0 = only at harvests, default 30). */
+    public static function sanitize_dossier_update_minutes( $value ): int {
+        $n = is_numeric( $value ) ? (int) $value : 30;
+        return max( 0, min( 240, $n ) );
+    }
+
+    public static function get_dossier_update_minutes(): int {
+        return self::sanitize_dossier_update_minutes( get_option( 'presshub_ai_dossier_update_minutes', 30 ) );
+    }
+
+    /** Pool items read per dossier build or update (10 to 400, default 150). */
+    public static function sanitize_dossier_max_items( $value ): int {
+        $n = is_numeric( $value ) ? (int) $value : 150;
+        return max( 10, min( 400, $n ) );
+    }
+
+    public static function get_dossier_max_items(): int {
+        return self::sanitize_dossier_max_items( get_option( 'presshub_ai_dossier_max_items', 150 ) );
+    }
+
+    /** Characters of each pool item sent to the dossier call (500 to 20000, default 4000). */
+    public static function sanitize_dossier_max_chars_per_item( $value ): int {
+        $n = is_numeric( $value ) ? (int) $value : 4000;
+        return max( 500, min( 20000, $n ) );
+    }
+
+    public static function get_dossier_max_chars_per_item(): int {
+        return self::sanitize_dossier_max_chars_per_item( get_option( 'presshub_ai_dossier_max_chars_per_item', 4000 ) );
+    }
+
+    /** Characters of the dossier sent to the podcast script and the shorts (2000 to 200000, default 40000). */
+    public static function sanitize_dossier_prompt_chars( $value ): int {
+        $n = is_numeric( $value ) ? (int) $value : 40000;
+        return max( 2000, min( 200000, $n ) );
+    }
+
+    public static function get_dossier_prompt_chars(): int {
+        return self::sanitize_dossier_prompt_chars( get_option( 'presshub_ai_dossier_prompt_chars', 40000 ) );
     }
 
     public static function sanitize_harvest_time_budget( $value ): int {

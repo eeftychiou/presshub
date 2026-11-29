@@ -101,7 +101,7 @@ class PressHub_Model_Tasks {
             ],
             'briefing_text'    => [
                 'label'     => __( 'Briefing curator', 'presshub-ai-editor' ),
-                'used_for'  => __( 'Daily Briefing text story', 'presshub-ai-editor' ),
+                'used_for'  => __( 'Daily Briefing text story and daily dossier', 'presshub-ai-editor' ),
                 'kind'      => PressHub_Model_Catalog::TEXT,
                 'provider'  => 'presshub_ai_briefing_text_provider',
                 'providers' => 'text',
