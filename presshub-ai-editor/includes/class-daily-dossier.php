@@ -44,8 +44,8 @@ class PressHub_AI_Daily_Dossier {
     const RECORD_KIND   = 'daily_dossier';
     const POST_REFRESH  = 'presshub_ai_dossier_refresh_now';
     const LOCK_PREFIX   = 'presshub_ai_dossier_lock_';
-    /** Seconds a refresh may hold the day's lock (covers a Flex wait plus a Standard retry). */
-    const LOCK_TTL      = 1800;
+    /** Seconds a refresh may hold the day's lock (two attempts, each a 15-minute Flex wait plus a Standard retry). */
+    const LOCK_TTL      = 3600;
     /** Seconds before a refresh queued by a harvest runs (lets the request finish). */
     const HARVEST_DELAY = 15;
     /** Seconds before a busy refresh tries again. */
@@ -736,6 +736,12 @@ class PressHub_AI_Daily_Dossier {
         }
         if ( method_exists( $api_client, 'set_action' ) ) {
             $api_client->set_action( self::ACTION );
+        }
+        // Gemini Flex (AI models → Lower-cost Gemini, "Daily dossier"): the
+        // background builds and updates may wait for it; the update the brief
+        // waits on stays on Standard so the brief is not held up.
+        if ( property_exists( $api_client, 'allow_flex' ) ) {
+            $api_client->allow_flex = 'generation' !== $trigger;
         }
         if ( class_exists( 'PressHub_AI_Token_Logger' ) && method_exists( 'PressHub_AI_Token_Logger', 'reset_last_llm_request' ) ) {
             PressHub_AI_Token_Logger::reset_last_llm_request();
