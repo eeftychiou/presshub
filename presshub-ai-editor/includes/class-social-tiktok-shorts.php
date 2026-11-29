@@ -1543,6 +1543,19 @@ class PressHub_Social_TikTok_Shorts {
         if ( '' !== $block ) {
             $user_prompt .= "\n\n" . $block;
         }
+        // 2.93.0: a podcast's shorts also read the day's dossier (exact facts,
+        // names and attributed quotes, and stories the podcast left out). It is
+        // not part of the plan hash, so a dossier update never re-plans shorts.
+        if ( ! $article && class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
+            $dossier = PressHub_AI_Daily_Dossier::usable( self::plan_date( $post_id ) );
+            if ( null !== $dossier ) {
+                try {
+                    $user_prompt .= "\n\n" . PressHub_AI_Daily_Dossier::prompt_block( $dossier, 'shorts', 'social_tiktok_shorts' );
+                } catch ( \Throwable $e ) {
+                    PressHub_Social_Logger::warning( sprintf( 'Shorts of post #%d: the daily dossier block could not be built (%s); the plan reads the podcast script only.', $post_id, $e->getMessage() ) );
+                }
+            }
+        }
         if ( ! empty( $trending ) ) {
             try {
                 $user_prompt .= "\n\n" . PressHub_Social_Trending_Short::prompt_block( $trending );

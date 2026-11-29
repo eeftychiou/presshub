@@ -2057,7 +2057,12 @@ class PressHub_AI_News_Harvester {
             return false;
         }
 
-        return false !== @file_put_contents( $path, $json );
+        $saved = false !== @file_put_contents( $path, $json );
+        if ( $saved && function_exists( 'do_action' ) ) {
+            // The daily dossier reads what this harvest added (PressHub_AI_Daily_Dossier).
+            do_action( 'presshub_ai_harvest_snapshot_saved', $clean_date, $edition );
+        }
+        return $saved;
     }
 
     /**

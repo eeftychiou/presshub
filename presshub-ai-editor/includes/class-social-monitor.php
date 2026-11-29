@@ -542,36 +542,11 @@ class PressHub_AI_Social_Monitor {
         if ( ! PressHub_AI_Settings_Storage::get_social_monitor_enabled() ) {
             return [];
         }
-        $now     = $now ?? time();
-        $targets = self::target_index();
-        $store   = self::load();
-        $floor   = $now - PressHub_AI_Settings_Storage::get_social_monitor_max_age_hours() * 3600;
-        $limit   = PressHub_AI_Settings_Storage::get_social_monitor_max_posts_per_harvest();
-        $transcribe = PressHub_AI_Settings_Storage::get_social_monitor_transcribe_videos();
-        $max_secs   = PressHub_AI_Settings_Storage::get_social_monitor_max_video_seconds();
-
-        $candidates = [];
-        foreach ( $store as $id => $p ) {
-            if ( '' !== (string) $p['used_in'] || (int) $p['created_ts'] < $floor || ! isset( $targets[ $p['platform'] . ':' . $p['handle'] ] ) ) {
-                continue;
-            }
-            if ( '' === trim( (string) $p['text'] ) && '' === trim( (string) $p['transcript'] ) ) {
-                continue;
-            }
-            // A transcript was requested and may still be on its way: wait for it a little.
-            $awaiting = $transcribe && 'video' === ( $p['media_type'] ?? '' ) && in_array( $p['platform'] ?? '', self::MEDIA_PLATFORMS, true ) && (int) ( $p['duration_sec'] ?? 0 ) <= $max_secs
-                && '' === (string) ( $p['transcript'] ?? '' ) && '' === (string) ( $p['media_failed'] ?? '' );
-            if ( $awaiting && ( $now - (int) ( $p['received_ts'] ?? 0 ) ) < self::MEDIA_WAIT_SEC ) {
-                continue;
-            }
-            // A long video the worker is transcribing itself: wait longer (whisper runs at about real time).
-            $local_wait = $transcribe && (int) ( $p['local_requested'] ?? 0 ) > 0
-                && '' === (string) ( $p['transcript'] ?? '' ) && '' === (string) ( $p['media_failed'] ?? '' );
-            if ( $local_wait && ( $now - (int) $p['local_requested'] ) < self::LOCAL_WAIT_SEC ) {
-                continue;
-            }
-            $candidates[ $id ] = $p;
-        }
+        $now        = $now ?? time();
+        $targets    = self::target_index();
+        $store      = self::load();
+        $limit      = PressHub_AI_Settings_Storage::get_social_monitor_max_posts_per_harvest();
+        $candidates = self::ready_posts( $store, $targets, $now, false );
         uasort( $candidates, static function ( $a, $b ) {
             return (int) $b['created_ts'] <=> (int) $a['created_ts'];
         } );
@@ -593,6 +568,70 @@ class PressHub_AI_Social_Monitor {
         }
         if ( ! empty( $picked ) ) {
             self::save( $store );
+        }
+        return $articles;
+    }
+
+    /**
+     * Stored posts that are ready for a briefing: from a current source,
+     * inside "Oldest post kept", with text or a transcript, and not waiting
+     * for a transcript any more. $include_used keeps posts an edition already
+     * took (the daily dossier reads them again).
+     */
+    private static function ready_posts( array $store, array $targets, int $now, bool $include_used ): array {
+        $floor      = $now - PressHub_AI_Settings_Storage::get_social_monitor_max_age_hours() * 3600;
+        $transcribe = PressHub_AI_Settings_Storage::get_social_monitor_transcribe_videos();
+        $max_secs   = PressHub_AI_Settings_Storage::get_social_monitor_max_video_seconds();
+        $candidates = [];
+        foreach ( $store as $id => $p ) {
+            if ( ( ! $include_used && '' !== (string) $p['used_in'] ) || (int) $p['created_ts'] < $floor || ! isset( $targets[ $p['platform'] . ':' . $p['handle'] ] ) ) {
+                continue;
+            }
+            if ( '' === trim( (string) $p['text'] ) && '' === trim( (string) $p['transcript'] ) ) {
+                continue;
+            }
+            // A transcript was requested and may still be on its way: wait for it a little.
+            $awaiting = $transcribe && 'video' === ( $p['media_type'] ?? '' ) && in_array( $p['platform'] ?? '', self::MEDIA_PLATFORMS, true ) && (int) ( $p['duration_sec'] ?? 0 ) <= $max_secs
+                && '' === (string) ( $p['transcript'] ?? '' ) && '' === (string) ( $p['media_failed'] ?? '' );
+            if ( $awaiting && ( $now - (int) ( $p['received_ts'] ?? 0 ) ) < self::MEDIA_WAIT_SEC ) {
+                continue;
+            }
+            // A long video the worker is transcribing itself: wait longer (whisper runs at about real time).
+            $local_wait = $transcribe && (int) ( $p['local_requested'] ?? 0 ) > 0
+                && '' === (string) ( $p['transcript'] ?? '' ) && '' === (string) ( $p['media_failed'] ?? '' );
+            if ( $local_wait && ( $now - (int) $p['local_requested'] ) < self::LOCAL_WAIT_SEC ) {
+                continue;
+            }
+            $candidates[ $id ] = $p;
+        }
+        return $candidates;
+    }
+
+    /**
+     * Posts for the daily dossier, as pool articles, without marking them
+     * used: the next harvest still takes them for its edition. The dossier
+     * skips the ones it has already read (same article id).
+     *
+     * @return array[] Articles, newest first.
+     */
+    public static function peek_for_dossier( ?int $now = null ): array {
+        if ( ! PressHub_AI_Settings_Storage::get_social_monitor_enabled() ) {
+            return [];
+        }
+        $now        = $now ?? time();
+        $targets    = self::target_index();
+        $candidates = self::ready_posts( self::load(), $targets, $now, true );
+        uasort( $candidates, static function ( $a, $b ) {
+            return (int) $b['created_ts'] <=> (int) $a['created_ts'];
+        } );
+        $articles = [];
+        foreach ( $candidates as $p ) {
+            $article   = self::to_article( $p );
+            $alignment = (string) ( $targets[ $p['platform'] . ':' . $p['handle'] ]['alignment'] ?? '' );
+            if ( '' !== $alignment ) {
+                $article['source_alignment'] = $alignment;
+            }
+            $articles[] = $article;
         }
         return $articles;
     }
@@ -712,7 +751,18 @@ class PressHub_AI_Social_Monitor {
         self::mark_scan_done();
         $local = self::param( $request, 'local_transcribe' );
         $local_max = is_array( $local ) ? (int) ( $local['max_sec'] ?? 0 ) : 0;
-        return self::response( self::ingest_posts( $posts, null, $local_max ) );
+        $result    = self::ingest_posts( $posts, null, $local_max );
+        if ( $result['accepted'] > 0 ) {
+            self::posts_ready();
+        }
+        return self::response( $result );
+    }
+
+    /** New posts (or a transcript) can go into the day's dossier (PressHub_AI_Daily_Dossier). */
+    private static function posts_ready(): void {
+        if ( function_exists( 'do_action' ) ) {
+            do_action( 'presshub_ai_social_monitor_posts_ready' );
+        }
     }
 
     /**
@@ -727,6 +777,9 @@ class PressHub_AI_Social_Monitor {
         $failed = sanitize_key( (string) self::param( $request, 'failed' ) );
         if ( '' !== $failed ) {
             $res = self::mark_media_failed( $id, 'worker: ' . $failed );
+            if ( ! is_wp_error( $res ) ) {
+                self::posts_ready();
+            }
             return is_wp_error( $res ) ? $res : self::response( [ 'id' => $id, 'media_failed' => true ] );
         }
         $mime  = strtolower( (string) self::param( $request, 'mime' ) );
@@ -735,6 +788,9 @@ class PressHub_AI_Social_Monitor {
             @set_time_limit( 300 ); // Gemini can take a while on a long clip.
         }
         $res = self::attach_media( $id, $bytes, $mime );
+        if ( ! is_wp_error( $res ) ) {
+            self::posts_ready();
+        }
         return is_wp_error( $res ) ? $res : self::response( $res );
     }
 
@@ -745,6 +801,9 @@ class PressHub_AI_Social_Monitor {
             return new WP_Error( 'invalid_transcript', 'id and text are required.', [ 'status' => 400 ] );
         }
         $res = self::attach_transcript( $id, $text, (string) self::param( $request, 'engine' ) );
+        if ( ! is_wp_error( $res ) ) {
+            self::posts_ready();
+        }
         return is_wp_error( $res ) ? $res : self::response( $res );
     }
 

@@ -565,6 +565,7 @@ class PressHub_AI_Generation_Inspector {
             'tiktok_short_script' => __( 'Shorts script (TikTok/YouTube)', 'presshub-ai-editor' ),
             'post_images_plan'    => __( 'Post image plan (social)', 'presshub-ai-editor' ),
             'seo'              => __( 'SEO & media metadata', 'presshub-ai-editor' ),
+            'daily_dossier'    => __( 'Daily dossier', 'presshub-ai-editor' ),
         ];
         return $labels[ $kind ] ?? $kind;
     }

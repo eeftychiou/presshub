@@ -45,6 +45,7 @@ class PressHub_AI_Generation_Recorder {
      * YouTube shorts of a post; a response the plan cannot use is marked error.
      * post_images_plan: the LLM call that describes the AI images of a social post
      * (X, Facebook, Instagram, TikTok); same error marking.
+     * daily_dossier: a build or update of the day's internal news dossier (2.93.0).
      */
     const KINDS = [
         'briefing_text',
@@ -65,6 +66,7 @@ class PressHub_AI_Generation_Recorder {
         'tiktok_short_script',
         'post_images_plan',
         'seo',
+        'daily_dossier',
     ];
 
     /**
