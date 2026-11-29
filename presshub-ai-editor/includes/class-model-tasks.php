@@ -201,7 +201,7 @@ class PressHub_Model_Tasks {
     /**
      * Text tasks that may run on the Gemini Flex tier (2.92.0): id => label.
      * Text rows only; speech, image and music models have no Flex tier.
-     * The daily dossier (2.93.1) has its own choice next to the Briefing
+     * The daily dossier (2.93.2) has its own choice next to the Briefing
      * curator, whose model it uses: it runs in the background, the brief
      * does not.
      *

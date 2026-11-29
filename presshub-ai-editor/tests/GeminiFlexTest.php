@@ -64,9 +64,9 @@ echo 'Running GeminiFlexTest...' . PHP_EOL;
 
 // 1. Settings: known text tasks only, wait clamped, defaults.
 flex_check( [] === PressHub_AI_Settings_Storage::get_gemini_flex_tasks(), 'default: no task on Flex' );
-flex_check( 900 === PressHub_AI_Settings_Storage::get_gemini_flex_wait(), 'default wait 900 s' );
+flex_check( 960 === PressHub_AI_Settings_Storage::get_gemini_flex_wait(), 'default wait 960 s' );
 flex_check( [ 'briefing_text', 'social_copy' ] === PressHub_AI_Settings_Storage::sanitize_gemini_flex_tasks( [ 'social_copy', 'speech', 'nope', '', 'briefing_text' ] ), 'text tasks only, in table order' );
-flex_check( 30 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5 ) && 900 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5000 ), 'wait clamped to 30..900' );
+flex_check( 30 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5 ) && 1800 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5000 ), 'wait clamped to 30..1800' );
 flex_check( ! isset( PressHub_Model_Tasks::flex_tasks()['speech'] ) && ! isset( PressHub_Model_Tasks::flex_tasks()['image_generation'] ), 'no Flex for speech or image' );
 flex_check( 'briefing_podcast' === PressHub_Model_Tasks::task_of_call( 'briefing_podcast', 'podcast_script' ), 'module maps to its row' );
 flex_check( 'social_copy' === PressHub_Model_Tasks::task_of_call( null, 'social_copy_facebook' ), 'Social calls map to Social copy' );
@@ -157,6 +157,8 @@ echo '  [5] Refused field pauses Flex: OK' . PHP_EOL;
 flex_check( [] === PressHub_AI_API_Client::gemini_tier_meta( [ 'usageMetadata' => [ 'serviceTier' => 'standard' ] ], 'flex' ), 'served on Standard: no tier, full price' );
 flex_check( [ 'service_tier' => 'flex' ] === PressHub_AI_API_Client::gemini_tier_meta( [], 'flex' ), 'asked for Flex, response silent: flex' );
 flex_check( [] === PressHub_AI_API_Client::gemini_tier_meta( [], '' ), 'Standard: nothing' );
+$busy = PressHub_AI_API_Client::gemini_flex_turned_away( [ 'response' => [ 'code' => 503 ], 'body' => '{"error":{"code":503,"message":"The system is currently at capacity"}}' ] );
+flex_check( 'busy' === $busy['kind'] && 'HTTP 503: The system is currently at capacity' === $busy['reason'], 'busy reason carries Google\'s message' );
 echo '  [6] Tier metadata: OK' . PHP_EOL;
 
 update_option( 'presshub_ai_gemini_flex_tasks', [] );

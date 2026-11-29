@@ -44,8 +44,8 @@ class PressHub_AI_Daily_Dossier {
     const RECORD_KIND   = 'daily_dossier';
     const POST_REFRESH  = 'presshub_ai_dossier_refresh_now';
     const LOCK_PREFIX   = 'presshub_ai_dossier_lock_';
-    /** Seconds a refresh may hold the day's lock (two attempts, each a 15-minute Flex wait plus a Standard retry). */
-    const LOCK_TTL      = 3600;
+    /** Seconds a refresh may hold the day's lock (two attempts, each a Flex wait of up to 30 minutes plus a Standard retry). */
+    const LOCK_TTL      = 5400;
     /** Seconds before a refresh queued by a harvest runs (lets the request finish). */
     const HARVEST_DELAY = 15;
     /** Seconds before a busy refresh tries again. */
