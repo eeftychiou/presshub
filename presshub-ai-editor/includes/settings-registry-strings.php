@@ -709,4 +709,4 @@ __( 'service tier', 'presshub-ai-editor' );
 __( 'cheaper Gemini', 'presshub-ai-editor' );
 __( 'lower cost', 'presshub-ai-editor' );
 __( 'Flex wait (s)', 'presshub-ai-editor' );
-__( 'Seconds a Flex call waits for an answer before it is sent again at the normal price (30 to 900). A call given up on may still be billed by Google at the Flex price. Default: 900.', 'presshub-ai-editor' );
+__( 'Seconds a Flex call waits for an answer before it is sent again at the normal price (30 to 1,800). A call given up on may still be billed by Google at the Flex price. Default: 960 (16 minutes).', 'presshub-ai-editor' );

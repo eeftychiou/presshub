@@ -64,9 +64,9 @@ echo 'Running GeminiFlexTest...' . PHP_EOL;
 
 // 1. Settings: known text tasks only, wait clamped, defaults.
 flex_check( [] === PressHub_AI_Settings_Storage::get_gemini_flex_tasks(), 'default: no task on Flex' );
-flex_check( 900 === PressHub_AI_Settings_Storage::get_gemini_flex_wait(), 'default wait 900 s' );
+flex_check( 960 === PressHub_AI_Settings_Storage::get_gemini_flex_wait(), 'default wait 960 s' );
 flex_check( [ 'briefing_text', 'social_copy' ] === PressHub_AI_Settings_Storage::sanitize_gemini_flex_tasks( [ 'social_copy', 'speech', 'nope', '', 'briefing_text' ] ), 'text tasks only, in table order' );
-flex_check( 30 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5 ) && 900 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5000 ), 'wait clamped to 30..900' );
+flex_check( 30 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5 ) && 1800 === PressHub_AI_Settings_Storage::sanitize_gemini_flex_wait( 5000 ), 'wait clamped to 30..1800' );
 flex_check( ! isset( PressHub_Model_Tasks::flex_tasks()['speech'] ) && ! isset( PressHub_Model_Tasks::flex_tasks()['image_generation'] ), 'no Flex for speech or image' );
 flex_check( 'briefing_podcast' === PressHub_Model_Tasks::task_of_call( 'briefing_podcast', 'podcast_script' ), 'module maps to its row' );
 flex_check( 'social_copy' === PressHub_Model_Tasks::task_of_call( null, 'social_copy_facebook' ), 'Social calls map to Social copy' );

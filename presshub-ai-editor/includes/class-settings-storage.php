@@ -2145,9 +2145,9 @@ class PressHub_AI_Settings_Storage {
     }
 
     /** Seconds a Flex call waits before it is sent again on Standard: default and bounds. */
-    const GEMINI_FLEX_WAIT_DEFAULT = 900;
+    const GEMINI_FLEX_WAIT_DEFAULT = 960;
     const GEMINI_FLEX_WAIT_MIN     = 30;
-    const GEMINI_FLEX_WAIT_MAX     = 900;
+    const GEMINI_FLEX_WAIT_MAX     = 1800;
 
     /**
      * Text tasks (ids of PressHub_Model_Tasks::flex_tasks()) whose Gemini calls
@@ -2173,7 +2173,7 @@ class PressHub_AI_Settings_Storage {
         return array_values( array_intersect( array_keys( PressHub_Model_Tasks::flex_tasks() ), $value ) );
     }
 
-    /** Seconds a Flex call waits for Gemini before it is sent again on Standard (30 to 900). Default 900, Google's 15-minute Flex target. */
+    /** Seconds a Flex call waits for Gemini before it is sent again on Standard (30 to 1800). Default 960: Google's 15-minute Flex target plus a minute. */
     public static function get_gemini_flex_wait(): int {
         return self::sanitize_gemini_flex_wait( get_option( 'presshub_ai_gemini_flex_wait', self::GEMINI_FLEX_WAIT_DEFAULT ) );
     }
