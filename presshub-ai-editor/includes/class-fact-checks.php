@@ -34,6 +34,7 @@ class PressHub_AI_Fact_Checks {
      */
     const BUDGETS = [
         'briefing_curation'       => 1500,
+        'daily_dossier'           => 1500,
         'podcast_script'          => 1000,
         'coauthor_draft'          => 1200,
         'copilot_chat'            => 1200,

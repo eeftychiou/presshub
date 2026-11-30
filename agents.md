@@ -341,6 +341,7 @@ php dev-env/scripts/reset-db.php
    - Without a usable dossier (switch off, not built, failed) every consumer reads exactly what it read before. Keep that fallback.
    - Quotes stay verbatim: `parse_response()` drops any quote not found in the item it names. Do not relax this check; a paraphrase belongs in `facts` with attribution.
    - Gemini Flex (2.93.2): dossier calls map to their own Flex task `daily_dossier` (`PressHub_Model_Tasks::FLEX_DAILY_DOSSIER`, by action on the `briefing_text` module). The `generation` trigger sets the client's `allow_flex = false`, because the brief waits on it; keep `LOCK_TTL` above two Flex waits plus Standard retries.
+   - Editorial knowledge (2.94.0): the dossier call (`daily_dossier`) has budgets for people fiches, policy fiches (`PARTS['dossier']`: facts and claims, no framing) and fact checks, but none for the editorial agenda. Keep the agenda out of the dossier: it is the factual record every output reads, and the agenda is applied on each output's own call.
    - Reading the social monitor for the dossier must never mark posts used (`peek_for_dossier()`); only `take_for_harvest()` does.
 
 ## 🔒 Security & Hardening Standards

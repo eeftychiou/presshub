@@ -3110,6 +3110,7 @@ class PressHub_AI_Settings_Render {
         ];
         $task_names = [
             'briefing_curation'     => __( 'Briefing curation', 'presshub-ai-editor' ),
+            'daily_dossier'         => __( 'Daily dossier', 'presshub-ai-editor' ),
             'podcast_script'        => __( 'Podcast script', 'presshub-ai-editor' ),
             'coauthor_draft'        => __( 'Co-Author draft', 'presshub-ai-editor' ),
             'copilot_chat'          => __( 'Copilot chat', 'presshub-ai-editor' ),

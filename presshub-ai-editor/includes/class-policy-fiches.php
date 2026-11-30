@@ -78,6 +78,8 @@ class PressHub_AI_Policy_Fiches {
      */
     const BUDGETS = [
         'briefing_curation'    => 3000,
+        // 2.94.0: facts and claims to check only (see PARTS['dossier']).
+        'daily_dossier'        => 2500,
         'podcast_script'       => 2000,
         'coauthor_draft'       => 2500,
         'copilot_chat'         => 2500,
@@ -97,6 +99,9 @@ class PressHub_AI_Policy_Fiches {
         // Social copy and Shorts: the framing, plus the claims a fiche marks
         // as not confirmed (short form), so a post never states one as fact.
         'social'  => [ 'framing', 'claims' ],
+        // The daily dossier is the day's factual record: background facts and
+        // the claims to check, no framing (the outputs get that on their calls).
+        'dossier' => [ 'facts', 'claims' ],
     ];
 
     private static ?array $last_applied = null;
@@ -607,6 +612,9 @@ class PressHub_AI_Policy_Fiches {
         }
         if ( 'podcast_script' === $action ) {
             return self::PARTS['podcast'];
+        }
+        if ( 'daily_dossier' === $action ) {
+            return self::PARTS['dossier'];
         }
         if ( self::is_social( $action ) ) {
             return self::PARTS['social'];
@@ -1810,6 +1818,7 @@ class PressHub_AI_Policy_Fiches {
         // fiche will be left out of (design principle: cuts are never silent).
         $calls = [
             'briefing_curation'    => __( 'daily briefing', 'presshub-ai-editor' ),
+            'daily_dossier'        => __( 'daily dossier', 'presshub-ai-editor' ),
             'podcast_script'       => __( 'podcast', 'presshub-ai-editor' ),
             'coauthor_draft'       => __( 'co-author', 'presshub-ai-editor' ),
             'copilot_chat'         => __( 'co-pilot', 'presshub-ai-editor' ),

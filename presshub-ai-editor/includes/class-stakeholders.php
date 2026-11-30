@@ -42,6 +42,8 @@ class PressHub_AI_Stakeholders {
     const BUDGETS = [
         'briefing_curation' => 2500,
         'podcast_script'    => 1500,
+        // 2.94.0: the daily dossier names speakers, roles and parties.
+        'daily_dossier'     => 2500,
     ];
     const MAX_INJECTED          = 12;
     const POSITIONS_PER_INJECT  = 3;
