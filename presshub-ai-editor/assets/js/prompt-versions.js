@@ -23,6 +23,8 @@
     var data = window.presshubPromptVersions || {};
     var prompts = data.prompts || {};
     var t = data.strings || {};
+    var SEP = t.sep || ' · ';
+    function vlabel(n) { return (t.version_n || 'v%d').replace('%d', String(n)); }
 
     function fmt(str) {
         var args = Array.prototype.slice.call(arguments, 1);
@@ -136,15 +138,15 @@
         });
         $.each(this.versions, function (i, v) {
             var $tr = $('<tr></tr>');
-            var $ver = $('<td></td>').append($('<strong></strong>').text('v' + v.version));
+            var $ver = $('<td></td>').attr('data-label', t.version).append($('<strong></strong>').text(vlabel(v.version)));
             if (v.current) {
                 $ver.append(' ').append($('<span class="presshub-pv-current"></span>').text(t.current));
             }
             $tr.append($ver);
-            $tr.append($('<td></td>').text(v.created_at));
-            $tr.append($('<td></td>').text(v.user));
-            $tr.append($('<td></td>').text(v.source));
-            $tr.append($('<td></td>').append(v.uses > 0 ? $('<a></a>').attr('href', v.records_url).text(String(v.uses)) : document.createTextNode('0')));
+            $tr.append($('<td></td>').attr('data-label', t.saved).text(v.created_at));
+            $tr.append($('<td></td>').attr('data-label', t.by).text(v.user));
+            $tr.append($('<td></td>').attr('data-label', t.origin).text(v.source));
+            $tr.append($('<td></td>').attr('data-label', t.used).append(v.uses > 0 ? $('<a></a>').attr('href', v.records_url).text(String(v.uses)) : document.createTextNode('0')));
             var $actions = $('<td class="presshub-pv-actions"></td>');
             $actions.append(self.action(t.view, function () { self.view(v.id); }));
             if (i < self.versions.length - 1) {
@@ -164,8 +166,8 @@
             var $from = $('<select></select>').attr('id', fromId);
             var $to = $('<select></select>').attr('id', toId);
             $.each(this.versions, function (i, v) {
-                $from.append($('<option></option>').val(v.id).text('v' + v.version + ' (' + v.created_at + ')'));
-                $to.append($('<option></option>').val(v.id).text('v' + v.version + ' (' + v.created_at + ')'));
+                $from.append($('<option></option>').val(v.id).text(vlabel(v.version) + ' (' + v.created_at + ')'));
+                $to.append($('<option></option>').val(v.id).text(vlabel(v.version) + ' (' + v.created_at + ')'));
             });
             $from.val(String(this.versions[1].id));
             $to.val(String(this.versions[0].id));
@@ -202,7 +204,7 @@
             }
             var v = res.data;
             var $box = $('<div></div>');
-            $box.append($('<h5 class="presshub-pv-subtitle"></h5>').text('v' + v.version + ' · ' + v.created_at + ' · ' + v.user + ' · ' + v.source));
+            $box.append($('<h5 class="presshub-pv-subtitle"></h5>').text([vlabel(v.version), v.created_at, v.user, v.source].join(SEP)));
             $box.append($('<div class="presshub-pv-text"></div>').text(v.content));
             $box.append($('<h5 class="presshub-pv-subtitle"></h5>').text(t.uses_heading + ' (' + v.uses_count + ')'));
             if (!v.uses.length) {
@@ -211,11 +213,11 @@
                 var $ul = $('<ul class="presshub-pv-uses"></ul>');
                 $.each(v.uses, function (i, u) {
                     var $li = $('<li></li>');
-                    $li.append(document.createTextNode(u.created_at + ' · ' + u.kind + (u.status === 'error' ? ' (error)' : '') + ' · '));
+                    $li.append(document.createTextNode(u.created_at + SEP + u.kind + (u.status === 'error' ? ' ' + (t.failed || '(error)') : '') + SEP));
                     if (u.post_id && u.post_url) {
-                        $li.append($('<a></a>').attr('href', u.post_url).text(u.post_title)).append(' · ');
+                        $li.append($('<a></a>').attr('href', u.post_url).text(u.post_title)).append(SEP);
                     } else if (u.post_title) {
-                        $li.append(document.createTextNode(u.post_title + ' · '));
+                        $li.append(document.createTextNode(u.post_title + SEP));
                     }
                     $li.append($('<a></a>').attr('href', u.record_url).text(t.record + ' #' + u.record_id));
                     $ul.append($li);

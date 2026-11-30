@@ -668,4 +668,5 @@ html:has(#presshub-settings-page) { scroll-padding-top: 90px; scroll-padding-bot
     .presshub-pv-table tr, .presshub-pv-table td { display: block; }
     .presshub-pv-table td { border-bottom: 0; padding: 2px 8px; }
     .presshub-pv-table tr { border-bottom: 1px solid #dcdcde; padding: 6px 0; }
+    .presshub-pv-table td[data-label]::before { content: attr(data-label) ": "; font-weight: 600; }
 }

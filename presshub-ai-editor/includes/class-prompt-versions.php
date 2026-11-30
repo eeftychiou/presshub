@@ -1062,6 +1062,11 @@ class PressHub_AI_Prompt_Versions {
                 'record'        => __( 'Record', 'presshub-ai-editor' ),
                 'error'         => __( 'The history could not be loaded.', 'presshub-ai-editor' ),
                 'first'         => __( 'First version: nothing earlier to compare with.', 'presshub-ai-editor' ),
+                /* translators: %d: prompt version number */
+                'version_n'     => __( 'v%d', 'presshub-ai-editor' ),
+                /* translators: separator between the parts of a version line, with its spaces */
+                'sep'           => __( ' · ', 'presshub-ai-editor' ),
+                'failed'        => __( '(error)', 'presshub-ai-editor' ),
             ],
         ];
     }
