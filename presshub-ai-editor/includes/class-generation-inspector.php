@@ -391,7 +391,9 @@ class PressHub_AI_Generation_Inspector {
         }
         if ( isset( $filters['prompt_version'] ) ) {
             $ids = class_exists( 'PressHub_AI_Prompt_Versions' )
-                ? PressHub_AI_Prompt_Versions::record_ids_for_version( (int) $filters['prompt_version'], max( 1, (int) $limit ) )
+                // Every record of the version: the other filters and the LIMIT
+                // below pick from them (a cap here would hide older matches).
+                ? PressHub_AI_Prompt_Versions::record_ids_for_version( (int) $filters['prompt_version'] )
                 : [];
             if ( empty( $ids ) ) {
                 return [];

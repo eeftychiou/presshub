@@ -172,6 +172,10 @@ pv_check( 'records filter: only the generations that used the version', 2 === co
 pv_check( 'records filter: list rows carry prompt_versions', ! empty( $filtered[0]['prompt_versions'] ) );
 pv_check( 'records filter: unused version lists nothing', [] === PressHub_AI_Generation_Inspector::query_records( [ 'prompt_version' => $ref_new['version_id'] ] ) );
 pv_check( 'records filter: sanitised', [ 'prompt_version' => 5 ] === PressHub_AI_Generation_Inspector::sanitize_filters( [ 'prompt_version' => '5' ] ) && [] === PressHub_AI_Generation_Inspector::sanitize_filters( [ 'prompt_version' => '-3' ] ) );
+// The version filter must not cap the record ids before the other filters:
+// with LIMIT 1 the newest use is the podcast record, the briefing is older.
+$older = PressHub_AI_Generation_Inspector::query_records( [ 'prompt_version' => $ref['version_id'], 'kind' => 'briefing_text' ], 1 );
+pv_check( 'records filter: older match found under a small limit', 1 === count( $older ) && $rid === (int) $older[0]['id'] );
 
 $overview = PressHub_AI_Generation_Inspector::render_tab( $rec, 'overview' );
 pv_check( 'inspector: shows the versions used', false !== strpos( $overview, 'Prompt versions used' ) && false !== strpos( $overview, 'v3' ) && false !== strpos( $overview, 'Daily Briefing: curator system prompt' ) );
@@ -292,6 +296,52 @@ pv_check( 'history url: the prompt\'s section and field', false !== strpos( $url
 pv_check( 'history url: social prompts open Social publishing', false !== strpos( PressHub_AI_Prompt_Versions::history_url( 'presshub_social_prompt_tiktok_shorts' ), 'section=social-publishing' ) );
 pv_check( 'capability: social prompts use the social capability', PressHub_Capabilities::social() === PressHub_AI_Prompt_Versions::capability_for( 'presshub_social_prompt_system' ) );
 pv_check( 'capability: others use the settings capability', PressHub_Capabilities::manage() === PressHub_AI_Prompt_Versions::capability_for( $key ) );
+
+// AJAX: a user who may read no prompt history is refused (403) by all three
+// actions before anything is said about the request, even for a missing id.
+$pv_ajax = static function ( string $method, array $request ): array {
+    $GLOBALS['JSON_RESPONSES'] = [];
+    $_REQUEST = $request;
+    $_POST    = $request;
+    try {
+        PressHub_AI_Prompt_Versions::$method();
+    } catch ( RuntimeException $e ) {
+        // wp_send_json_* stubs throw to end the request.
+    }
+    $_REQUEST = [];
+    $_POST    = [];
+    return $GLOBALS['JSON_RESPONSES'][0] ?? [];
+};
+$GLOBALS['NONCE_VALID'] = true;
+$saved_caps = $GLOBALS['CURRENT_USER_CAPS'];
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read' ];
+$some_id = (int) PressHub_AI_Prompt_Versions::latest( $key )['id'];
+foreach ( [
+    'list'           => [ 'ajax_list', [ 'key' => $key ] ],
+    'get'            => [ 'ajax_get', [ 'id' => $some_id ] ],
+    'get missing id' => [ 'ajax_get', [ 'id' => 999999 ] ],
+    'diff'           => [ 'ajax_diff', [ 'from' => $some_id, 'text' => 'x' ] ],
+    'diff missing'   => [ 'ajax_diff', [ 'from' => 999999 ] ],
+] as $label => $call ) {
+    $res = $pv_ajax( $call[0], $call[1] );
+    pv_check( "ajax {$label}: refused without the capability (403)", false === ( $res['success'] ?? null ) && 403 === ( $res['status'] ?? 0 ) );
+}
+$GLOBALS['CURRENT_USER_CAPS'] = [ PressHub_Capabilities::manage(), PressHub_Capabilities::social() ];
+$res = $pv_ajax( 'ajax_list', [ 'key' => $key ] );
+pv_check( 'ajax list: allowed with the capability', true === ( $res['success'] ?? null ) && $key === ( $res['data']['key'] ?? '' ) );
+$res = $pv_ajax( 'ajax_get', [ 'id' => 999999 ] );
+pv_check( 'ajax get: missing id is a 400 for an allowed user', false === ( $res['success'] ?? null ) && 400 === ( $res['status'] ?? 0 ) );
+$GLOBALS['NONCE_VALID'] = false;
+$caught = '';
+try {
+    $_REQUEST = [ 'key' => $key ];
+    PressHub_AI_Prompt_Versions::ajax_list();
+} catch ( RuntimeException $e ) {
+    $caught = $e->getMessage();
+}
+$_REQUEST = [];
+pv_check( 'ajax list: bad nonce rejected', 'check_ajax_referer failed' === $caught );
+$GLOBALS['CURRENT_USER_CAPS'] = $saved_caps;
 
 $settings_src = (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-settings.php' );
 pv_check( 'settings page enqueues the history script with its data', false !== strpos( $settings_src, "assets/js/prompt-versions.js" ) && false !== strpos( $settings_src, "'presshubPromptVersions', PressHub_AI_Prompt_Versions::script_data()" ) );

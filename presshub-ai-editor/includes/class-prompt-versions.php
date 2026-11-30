@@ -861,6 +861,12 @@ class PressHub_AI_Prompt_Versions {
 
     private static function guard( string $key ): void {
         check_ajax_referer( self::NONCE_ACTION, 'nonce' );
+        // Refuse users who may read no prompt history at all before saying
+        // anything about the request (so a missing version is not revealed).
+        if ( class_exists( 'PressHub_Capabilities' )
+            && ! current_user_can( PressHub_Capabilities::manage() ) && ! current_user_can( PressHub_Capabilities::social() ) ) {
+            wp_send_json_error( [ 'message' => __( 'You do not have permission to view this prompt history.', 'presshub-ai-editor' ) ], 403 );
+        }
         if ( ! self::is_tracked( $key ) ) {
             wp_send_json_error( [ 'message' => __( 'This prompt has no history.', 'presshub-ai-editor' ) ], 400 );
         }
