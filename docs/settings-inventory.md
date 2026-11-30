@@ -11,14 +11,14 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
 | Connections (`connections`) | 27 | 3 | 9 |
-| AI models (`ai-models`) | 37 | 0 | 0 |
+| AI models (`ai-models`) | 39 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 28 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 81 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 87 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 17 | 0 | 0 |
-| Social publishing (`social-publishing`) | 74 | 0 | 0 |
+| Social publishing (`social-publishing`) | 83 | 0 | 0 |
 | Social listening (`social-listening`) | 35 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **314** | | |
+| **Total** | **331** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 34 option(s); both lists are at the end.
 
@@ -54,7 +54,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_youtube_client_id` | YouTube OAuth Client ID | string |  | social / credentials |  |
 | `presshub_social_youtube_client_secret` | YouTube OAuth Client Secret | string |  | social / credentials | secret, masked |
 
-## AI models (`ai-models`, 37)
+## AI models (`ai-models`, 39)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -95,6 +95,8 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_ai_max_tokens` | Social copy maximum tokens | integer | tokens | social / ai | was: Max Tokens |
 | `presshub_social_ai_timeout` | Social copy timeout (s) | integer | s | social / ai | was: Request Timeout |
 | `presshub_social_tiktok_shorts_music_model` | Music Model | string |  | social / shorts | needs `presshub_social_tiktok_shorts_music_enabled` on |
+| `presshub_ai_gemini_flex_tasks` | Tasks on Gemini Flex | array |  | ai / copilot | was: Flex; service tier; cheaper Gemini; lower cost |
+| `presshub_ai_gemini_flex_wait` | Flex wait (s) | integer | s | ai / copilot |  |
 
 ## Writing & QA (`writing-qa`, 28)
 
@@ -129,7 +131,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 81)
+## Daily Briefing (`daily-briefing`, 87)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -149,6 +151,11 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_press_inbox_max_attachment_mb` | Largest attachment read (MB) | integer | MB | ai / briefing | needs `presshub_ai_press_inbox_enabled` on, was: Inbox Limits |
 | `presshub_ai_press_inbox_extract_attachments` | Read press release attachments | string |  | ai / briefing | checkbox, needs `presshub_ai_press_inbox_enabled` on, was: Inbox Limits |
 | `presshub_ai_harvest_time_budget` | Harvest time budget (s) | integer | s | ai / briefing | was: Harvest Execution Time Budget (seconds) |
+| `presshub_ai_dossier_enabled` | Daily dossier | integer |  | ai / briefing | checkbox |
+| `presshub_ai_dossier_update_minutes` | Dossier update interval (minutes) | integer | minutes | ai / briefing | needs `presshub_ai_dossier_enabled` on |
+| `presshub_ai_dossier_max_items` | Dossier items per update | integer | items | ai / briefing | needs `presshub_ai_dossier_enabled` on |
+| `presshub_ai_dossier_max_chars_per_item` | Dossier characters per item | integer | characters | ai / briefing | needs `presshub_ai_dossier_enabled` on |
+| `presshub_ai_dossier_prompt_chars` | Dossier characters for podcast and shorts | integer | characters | ai / briefing | needs `presshub_ai_dossier_enabled` on |
 | `presshub_ai_curation_max_articles` | Articles sent to the curator | integer | articles | ai / briefing | was: Maximum Articles Sent to Curation LLM |
 | `presshub_ai_curation_max_chars_per_article` | Characters per article sent to the curator | integer | characters | ai / briefing | was: Maximum Characters per Article (Curation) |
 | `presshub_ai_briefing_text_preset` | Text Instruction Preset | string |  | ai / briefing |  |
@@ -176,6 +183,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_briefing_tts_custom_style` | Custom Speaking Style Prompt | string |  | ai / briefing |  |
 | `presshub_ai_briefing_tts_payload_mode` | Gemini Speech Payload Structure | string |  | ai / briefing |  |
 | `presshub_ai_briefing_tts_system_instruction` | Gemini Speech System Instruction | string |  | ai / briefing |  |
+| `presshub_ai_tts_pronunciations` | Pronunciation list | string |  | ai / briefing | was: Pronunciation dictionary; TTS pronunciation |
 | `presshub_ai_briefing_tts_turn_pause_ms` | Turn Pause Duration (ms) | integer | ms | ai / briefing |  |
 | `presshub_ai_briefing_tts_topic_pause_ms` | Topic Transition Pause (ms) | integer | ms | ai / briefing |  |
 | `presshub_ai_briefing_tts_request_delay_ms` | Inter-Turn Throttle Delay (ms) | integer | ms | ai / briefing |  |
@@ -237,12 +245,14 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_editorial_agenda_budgets` | Editorial agenda context per AI task (characters) | array | characters | ai / knowledge |  |
 | `presshub_ai_fact_checks_budgets` | Fact check context per AI task (characters) | array | characters | ai / knowledge |  |
 
-## Social publishing (`social-publishing`, 74)
+## Social publishing (`social-publishing`, 83)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
 | `presshub_social_auto_publish_enabled` | Auto-Publish on Post | boolean |  | social / general | checkbox |
 | `presshub_social_enabled_platforms` | Active Platforms | array |  | social / general | checkbox |
+| `presshub_social_story_repeat_hours` | Story Window | integer | hours | social / general |  |
+| `presshub_social_story_max_posts` | Most Posts per Story per Platform | integer | posts | social / general |  |
 | `presshub_social_copy_mode` | Copy Generation Mode | string |  | social / general |  |
 | `presshub_social_engine_twitter` | Twitter Engine | string |  | social / general |  |
 | `presshub_social_engine_facebook` | Facebook Engine | string |  | social / general |  |
@@ -269,6 +279,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_tiktok_shorts_enabled` | TikTok Shorts | boolean |  | social / shorts | checkbox |
 | `presshub_social_instagram_shorts_enabled` | Instagram Reels (Shorts) | boolean |  | social / shorts | checkbox |
 | `presshub_social_facebook_shorts_enabled` | Facebook Reels (Shorts) | boolean |  | social / shorts | checkbox |
+| `presshub_social_twitter_shorts_enabled` | X Video Posts | boolean |  | social / shorts | checkbox |
 | `presshub_social_tiktok_slides_enabled` | TikTok Photo Slides | boolean |  | social / shorts | checkbox |
 | `presshub_social_youtube_shorts_enabled` | YouTube Shorts | boolean |  | social / shorts | checkbox |
 | `presshub_social_youtube_podcast_enabled` | YouTube Podcast Episodes | boolean |  | social / shorts | checkbox |
@@ -278,18 +289,23 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_youtube_podcast_language_playlists` | English and Turkish Playlists | array |  | social / shorts | needs `presshub_social_youtube_podcast_enabled` on |
 | `presshub_social_youtube_privacy_status` | YouTube Visibility | string |  | social / shorts |  |
 | `presshub_social_youtube_category_id` | YouTube Category | integer | category ID | social / shorts |  |
-| `presshub_social_tiktok_article_shorts_enabled` | Article Shorts | boolean |  | social / shorts | checkbox, needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on |
-| `presshub_social_tiktok_shorts_count` | Shorts per Podcast | integer | shorts | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on |
+| `presshub_social_tiktok_article_shorts_enabled` | Article Shorts | boolean |  | social / shorts | checkbox, needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on |
+| `presshub_social_tiktok_shorts_count` | Shorts per Podcast | integer | shorts | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on |
+| `presshub_social_tiktok_shorts_format` | Podcast Shorts Format | string |  | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on |
+| `presshub_social_tiktok_brief_max_words` | Daily Brief Script Length | integer | words | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on |
+| `presshub_social_tiktok_full_podcast_enabled` | TikTok Full Podcast | boolean |  | social / shorts | checkbox, needs `presshub_social_tiktok_shorts_enabled` on |
+| `presshub_social_tiktok_story_posts` | TikTok Story Posts | integer | posts | social / shorts | needs `presshub_social_tiktok_shorts_enabled` on |
+| `presshub_social_tiktok_story_posts_format` | TikTok Story Post Format | string |  | social / shorts | needs `presshub_social_tiktok_shorts_enabled` on |
 | `presshub_social_tiktok_slides_words` | Words per Photo Slide | integer | words | social / shorts | needs `presshub_social_tiktok_slides_enabled` on |
 | `presshub_social_tiktok_slides_max` | Most Photo Slides per Post | integer | slides | social / shorts | needs `presshub_social_tiktok_slides_enabled` on |
-| `presshub_social_tiktok_shorts_spacing_minutes` | Time between shorts (min) | integer | min | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on, was: Time Between Shorts |
-| `presshub_social_tiktok_shorts_max_words` | Short Script Length | integer | words | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on |
-| `presshub_social_tiktok_shorts_images` | Story Images per Short | integer | images | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on |
-| `presshub_social_tiktok_shorts_caption_words` | Short Post Text Length | integer | words | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on |
-| `presshub_social_tiktok_shorts_narrators` | Short Narrators | integer | narrators | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on |
-| `presshub_social_tiktok_shorts_voice_1` | Short Narrator Voice | string |  | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on |
-| `presshub_social_tiktok_shorts_voice_2` | Second Narrator Voice | string |  | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on |
-| `presshub_social_tiktok_shorts_voice_speed` | Short voice speed (%) | integer | % | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on, was: Short Voice Speed |
+| `presshub_social_tiktok_shorts_spacing_minutes` | Time between shorts (min) | integer | min | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on, was: Time Between Shorts |
+| `presshub_social_tiktok_shorts_max_words` | Short Script Length | integer | words | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on |
+| `presshub_social_tiktok_shorts_images` | Story Images per Short | integer | images | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on |
+| `presshub_social_tiktok_shorts_caption_words` | Short Post Text Length | integer | words | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on |
+| `presshub_social_tiktok_shorts_narrators` | Short Narrators | integer | narrators | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on |
+| `presshub_social_tiktok_shorts_voice_1` | Short Narrator Voice | string |  | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on |
+| `presshub_social_tiktok_shorts_voice_2` | Second Narrator Voice | string |  | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on |
+| `presshub_social_tiktok_shorts_voice_speed` | Short voice speed (%) | integer | % | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on, was: Short Voice Speed |
 | `presshub_social_tiktok_shorts_music_enabled` | Shorts Background Music | boolean |  | social / shorts | checkbox |
 | `presshub_social_tiktok_shorts_music_volume` | Music volume (%) | integer | % | social / shorts | needs `presshub_social_tiktok_shorts_music_enabled` on, was: Music Volume |
 | `presshub_social_tiktok_shorts_music_tracks` | Music Tracks per Mood | integer | tracks | social / shorts | needs `presshub_social_tiktok_shorts_music_enabled` on |
@@ -303,6 +319,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_prompt_tiktok_shorts_tts_style` | TikTok Shorts: Narration Style | string |  | social / shorts |  |
 | `presshub_social_prompt_tiktok_shorts_music` | TikTok Shorts: Music Prompts | string |  | social / shorts |  |
 | `presshub_social_prompt_tiktok_slides_sounds` | TikTok Photo Slides: Sound Searches | string |  | social / shorts | needs `presshub_social_tiktok_slides_enabled` on |
+| `presshub_social_prompt_tiktok_brief` | Daily Brief: Script Prompt | string |  | social / shorts |  |
 | `presshub_social_prompt_tiktok_article_short` | Article Shorts: Script Prompt | string |  | social / shorts |  |
 | `presshub_social_prompt_tiktok_shorts` | TikTok Shorts: Script Prompt | string |  | social / shorts |  |
 | `presshub_social_prompt_twitter` | X/Twitter Caption Prompt | string |  | social / prompts |  |
@@ -399,6 +416,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_composed_podcast_system_prompt` | code only |
 | `presshub_ai_composed_research_system_prompt` | code only |
 | `presshub_ai_composed_system_prompt` | code only |
+| `presshub_ai_cost_prices` | code only |
 | `presshub_ai_crawl_delay_ms` | code only |
 | `presshub_ai_curator_system_prompt` | code only |
 | `presshub_ai_debug_prompts` | `presshub_ai_debug_prompts` |
@@ -407,6 +425,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_editorial_agenda_budgets` | `presshub_ai_editorial_agenda_budgets` |
 | `presshub_ai_enable_llm_extractor` | code only |
 | `presshub_ai_enable_social_meta` | code only |
+| `presshub_ai_fact_check_hosts` | code only |
 | `presshub_ai_fact_checks_budgets` | code only |
 | `presshub_ai_fact_checks_enabled` | code only |
 | `presshub_ai_fetch_source_urls` | `presshub_ai_fetch_urls` |
@@ -428,6 +447,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_policy_fiches_budgets` | `presshub_ai_policy_fiches_budgets` |
 | `presshub_ai_policy_fiches_enabled` | `presshub_ai_policy_fiches_enabled` |
 | `presshub_ai_pool_cleanup_enabled` | `presshub_ai_pool_cleanup_enabled` |
+| `presshub_ai_pool_drop_told` | code only |
 | `presshub_ai_pool_duplicate_similarity` | `presshub_ai_pool_duplicate_similarity` |
 | `presshub_ai_pool_max_age_hours` | `presshub_ai_pool_max_age_hours` |
 | `presshub_ai_pool_min_scraped_words` | code only |
@@ -442,11 +462,16 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_url_fetcher_headers` | code only |
 | `presshub_legacy_admin_redirects` | code only |
 | `presshub_settings_registry` | code only |
+| `presshub_social_briefing_text_video` | code only |
+| `presshub_social_post_gate_checks` | code only |
 | `presshub_social_post_image_aspect` | code only |
 | `presshub_social_settings_cap` | code only |
+| `presshub_social_shorts_platform_stagger_minutes` | code only |
 | `presshub_social_tiktok_shorts_cancel_superseded` | code only |
+| `presshub_social_tiktok_story_post_format` | code only |
 | `presshub_social_trending_max_per_account` | `presshub_ai_social_trending_max_per_account` |
 | `presshub_social_trending_share_after_hour` | `presshub_ai_social_trending_share_after_hour` |
+| `presshub_social_twitter_max_video_seconds` | code only |
 
 ## Scheduled for removal
 

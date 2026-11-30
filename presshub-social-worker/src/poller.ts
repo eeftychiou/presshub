@@ -2,7 +2,8 @@ import { SessionManager, Platform } from './automation/session-manager';
 import { dispatchBrowserPost, PosterHandler, PostResult } from './automation/posters';
 import { generateCard, CardResult } from './media/card-generator';
 import { generateVideo, VideoResult } from './media/video-generator';
-import { generateShortVideo, ShortSegment, ShortVideoResult, GenerateShortOptions, siteEndCardLine, YOUTUBE_SHORT_MAX_SECONDS } from './media/short-video';
+import { generateShortVideo, ShortSegment, ShortVideoResult, GenerateShortOptions, siteEndCardLine, YOUTUBE_SHORT_MAX_SECONDS, CardSpan } from './media/short-video';
+import { PostCard } from './media/post-card';
 import { generateEpisodeVideo, GenerateEpisodeOptions, EpisodeVideoResult } from './media/episode-video';
 import { generatePhotoSlides, GeneratePhotoSlidesOptions, PhotoSlidesResult, removePhotoSlides } from './media/photo-slides';
 import { WorkerLogger } from './logger';
@@ -13,7 +14,11 @@ import { TrendingClient } from './trending/trending-client';
 import { Mp3Converter } from './media/mp3-converter';
 import { uploadToYouTube, YouTubeUploadMeta, YouTubeUploadOptions, YouTubeUploadResult } from './youtube/uploader';
 import { findUpload, recordUpload } from './youtube/upload-log';
+import { ShortRenderCache, shortRenderKey, SHORT_CACHE_DIRNAME, DEFAULT_SHORT_CACHE_TTL_MS } from './media/short-cache';
 import { uploadFacebookReel, FacebookReelOptions, FacebookReelResult } from './facebook/reels-uploader';
+
+/** Longest video X takes from a standard (non-Premium) account: 2 minutes 20 seconds. */
+export const TWITTER_VIDEO_MAX_SECONDS = 140;
 
 export interface ClaimedJob {
   id: number | string;
@@ -46,6 +51,12 @@ export interface ClaimedJob {
     source?: string;
     /** On-screen badge set by the site (e.g. the article's category); replaces ΕΙΔΗΣΗ n/N. */
     badge?: string;
+    /** X: longest video the account may post, in seconds (default TWITTER_VIDEO_MAX_SECONDS). */
+    max_seconds?: number;
+    /** Trending roundup: the social media posts the voice talks about, drawn as post cards. */
+    cards?: PostCard[];
+    /** When each card is on screen, in seconds of the voice track. */
+    card_spans?: CardSpan[];
   };
   /**
    * Set on TikTok photo slide jobs (#333): a short's hook and script as text on photo
@@ -98,6 +109,11 @@ export interface PollerOptions {
   generateCardFn?: (params: any) => Promise<CardResult>;
   generateVideoFn?: (params: any) => Promise<VideoResult>;
   generateShortFn?: (params: GenerateShortOptions) => Promise<ShortVideoResult>;
+  /**
+   * How long a rendered short is kept for the story's other platforms (ms, default 24 h);
+   * 0 renders every platform's copy again and removes it after posting.
+   */
+  shortCacheTtlMs?: number;
   generateEpisodeFn?: (params: GenerateEpisodeOptions) => Promise<EpisodeVideoResult>;
   /** Renders the slides of a TikTok photo post (tests inject a fake). */
   generateSlidesFn?: (params: GeneratePhotoSlidesOptions) => Promise<PhotoSlidesResult>;
@@ -145,6 +161,8 @@ export class PressHubPoller {
   private readonly generateCardFn: (params: any) => Promise<CardResult>;
   private readonly generateVideoFn: (params: any) => Promise<VideoResult>;
   private readonly generateShortFn: (params: GenerateShortOptions) => Promise<ShortVideoResult>;
+  private readonly shortCacheTtlMs: number;
+  private shortCacheInstance?: ShortRenderCache;
   private readonly generateEpisodeFn: (params: GenerateEpisodeOptions) => Promise<EpisodeVideoResult>;
   private readonly generateSlidesFn: (params: GeneratePhotoSlidesOptions) => Promise<PhotoSlidesResult>;
   private readonly youtubeUploadFn: (options: YouTubeUploadOptions) => Promise<YouTubeUploadResult>;
@@ -181,6 +199,7 @@ export class PressHubPoller {
     this.generateCardFn = options.generateCardFn || generateCard;
     this.generateVideoFn = options.generateVideoFn || generateVideo;
     this.generateShortFn = options.generateShortFn || generateShortVideo;
+    this.shortCacheTtlMs = typeof options.shortCacheTtlMs === 'number' ? Math.max(0, options.shortCacheTtlMs) : DEFAULT_SHORT_CACHE_TTL_MS;
     this.generateEpisodeFn = options.generateEpisodeFn || generateEpisodeVideo;
     this.generateSlidesFn = options.generateSlidesFn || generatePhotoSlides;
     this.youtubeUploadFn = options.youtubeUploadFn || uploadToYouTube;
@@ -392,6 +411,15 @@ export class PressHubPoller {
    * Executes a single poll cycle: claims jobs from WordPress, executes them,
    * and reports results back to WordPress.
    */
+  /** The render cache of shorts, under the output folder. */
+  private shortCache(): ShortRenderCache {
+    if (!this.shortCacheInstance) {
+      const base = this.outputDir ? path.resolve(this.outputDir) : path.resolve(process.cwd(), 'output');
+      this.shortCacheInstance = new ShortRenderCache(path.join(base, SHORT_CACHE_DIRNAME), this.shortCacheTtlMs);
+    }
+    return this.shortCacheInstance;
+  }
+
   public async pollOnce(): Promise<PollStats> {
     if (this.isPolling) {
       return { claimed: 0, succeeded: 0, failed: 0 };
@@ -414,8 +442,8 @@ export class PressHubPoller {
         body: JSON.stringify({
           sessions,
           // This worker can post Facebook Reels through the Graph API, without a browser session.
-          // ...and TikTok photo slide posts (#333).
-          capabilities: ['facebook_reels_api', 'tiktok_photo_slides'],
+          // ...and TikTok photo slide posts (#333), and shorts as X videos (1.12.0).
+          capabilities: ['facebook_reels_api', 'tiktok_photo_slides', 'twitter_video'],
           limit: 5
         })
       });
@@ -539,6 +567,13 @@ export class PressHubPoller {
           }
 
           let mediaPath: string | undefined;
+          // True when mediaPath is a cached short that the story's other platforms reuse.
+          let mediaCached = false;
+          const dropMedia = () => {
+            if (mediaPath && !mediaCached) {
+              try { fs.unlinkSync(mediaPath); } catch {}
+            }
+          };
           let episodeNote: string | undefined;
           let mediaPaths: string[] | undefined;
           let downloadedImages: string[] = [];
@@ -575,6 +610,7 @@ export class PressHubPoller {
                 photoPost: true,
                 soundQuery: typeof sl.sound_query === 'string' ? sl.sound_query : '',
                 sessionsDir: this.sessionsDir,
+                stateDir: this.uploadLogDir(),
                 // The story images are AI-generated: TikTok requires the label.
                 aiGenerated: true
               });
@@ -604,7 +640,7 @@ export class PressHubPoller {
             copy.toLowerCase().includes('podcast')
           );
 
-          if ((platform === 'tiktok' || platform === 'instagram' || platform === 'youtube' || platform === 'facebook') && job.tiktok_short) {
+          if ((platform === 'tiktok' || platform === 'instagram' || platform === 'youtube' || platform === 'facebook' || platform === 'twitter') && job.tiktok_short) {
             // A short is rendered with synced captions over its own story images. It
             // never falls back to the podcast's featured image.
             const short = job.tiktok_short;
@@ -617,7 +653,7 @@ export class PressHubPoller {
               'Poller',
               `${jobTag} Rendering ${platformLabel(platform)} short ${short.index + 1}${Number(short.count) > 0 ? `/${short.count}` : ''} (${images.length} story image(s), ${Array.isArray(short.segments) ? short.segments.length : 0} timed turns, ${short.music_url ? `${short.mood || 'music'} music` : 'no music'})...`
             );
-            const video = await this.generateShortFn({
+            const shortOptions: GenerateShortOptions = {
               audioUrl,
               imageUrls: images,
               hook: String(job.video_title || short.hook || title),
@@ -627,18 +663,47 @@ export class PressHubPoller {
               segments: Array.isArray(short.segments) ? short.segments : [],
               musicUrl: typeof short.music_url === 'string' && short.music_url !== '' ? short.music_url : undefined,
               musicVolume: typeof short.music_volume === 'number' ? short.music_volume : undefined,
-              ...(platform === 'youtube' ? { endCardLine: siteEndCardLine(this.wpUrl) } : {}),
-              outputDir: this.outputDir
-            });
+              // One end line for every platform: the site's name, true everywhere,
+              // where "link in bio" was true only on TikTok and Instagram.
+              endCardLine: siteEndCardLine(this.wpUrl),
+              outputDir: this.outputDir,
+              ...postCardOptions(short)
+            };
+            // A story is rendered once and reused by its other platforms; a test
+            // render is always made fresh, since it is moved away for review.
+            const cache = job.test_render ? null : this.shortCache();
+            const renderKey = cache ? shortRenderKey(shortOptions) : '';
+            let video: { filePath: string; duration: number } | null = cache ? cache.get(renderKey) : null;
+            if (video) {
+              mediaCached = true;
+              WorkerLogger.info('Poller', `${jobTag} Reusing this story's render from another platform (${renderKey}).`);
+            } else {
+              if (cache) {
+                const pruned = cache.prune();
+                if (pruned > 0) WorkerLogger.info('Poller', `Removed ${pruned} cached short render(s) older than a day.`);
+              }
+              const fresh = await this.generateShortFn(shortOptions);
+              if (cache) {
+                const stored = cache.put(renderKey, fresh);
+                video = stored;
+                mediaCached = stored.cached;
+              } else {
+                video = fresh;
+              }
+            }
             mediaPath = video?.filePath;
             shortRendering = false;
             WorkerLogger.info('Poller', `${jobTag} Short rendered at: ${mediaPath}`);
             if (platform === 'youtube' && !job.test_render && Number(video?.duration) > YOUTUBE_SHORT_MAX_SECONDS) {
               // Longer than 3 minutes, YouTube files it as a normal video, not a Short.
-              if (mediaPath) {
-                try { fs.unlinkSync(mediaPath); } catch {}
-              }
+              dropMedia();
               throw new Error(`The short is ${Math.round(Number(video.duration))}s long, over YouTube's ${YOUTUBE_SHORT_MAX_SECONDS}s limit for Shorts. Lower the words per short or raise the voice speed.`);
+            }
+            const xMax = Number(short.max_seconds) > 0 ? Number(short.max_seconds) : TWITTER_VIDEO_MAX_SECONDS;
+            if (platform === 'twitter' && !job.test_render && Number(video?.duration) > xMax) {
+              // WordPress checks the voice's length first; this catches what it could not know.
+              dropMedia();
+              throw new Error(`The video is ${Math.round(Number(video?.duration))}s long, over X's ${xMax}s limit. Shorten the Daily Brief Script Length or raise the short voice speed.`);
             }
 
             if (job.test_render) {
@@ -776,9 +841,7 @@ export class PressHubPoller {
                 onPublished: (videoId, url) => remember(videoId, url)
               });
             } finally {
-              if (mediaPath) {
-                try { fs.unlinkSync(mediaPath); } catch {}
-              }
+              dropMedia();
             }
             if (reel.success && reel.videoId) {
               await this.reportReelPublished(job, reel.videoId, reel.url || `https://www.facebook.com/reel/${reel.videoId}`, reel.note);
@@ -833,9 +896,7 @@ export class PressHubPoller {
                 onUploaded: (videoId, url) => remember(videoId, url)
               });
             } finally {
-              if (mediaPath) {
-                try { fs.unlinkSync(mediaPath); } catch {}
-              }
+              dropMedia();
             }
             if (upload.success && upload.videoId) {
               // Remember the video before telling WordPress, so a lost report never
@@ -884,8 +945,8 @@ export class PressHubPoller {
             }
             // A rendered short is made for this one post: remove it once posted (or failed),
             // as the YouTube upload does, so each platform's copy does not pile up in output/.
-            if (job.tiktok_short && mediaPath) {
-              try { fs.unlinkSync(mediaPath); } catch {}
+            if (job.tiktok_short) {
+              dropMedia();
             }
           }
 
@@ -1035,7 +1096,24 @@ export function platformLabel(platform: string): string {
   if (platform === 'instagram') return 'Instagram Reel';
   if (platform === 'youtube') return 'YouTube';
   if (platform === 'facebook') return 'Facebook Reel';
+  if (platform === 'twitter') return 'X';
   return 'TikTok';
+}
+
+/**
+ * The post cards of a trending roundup short, checked: cards with a platform, and spans
+ * with a card that exists and an end after the start. Empty for any other short.
+ */
+export function postCardOptions(short: { cards?: unknown; card_spans?: unknown }): Pick<GenerateShortOptions, 'postCards' | 'cardSpans'> {
+  const cards = Array.isArray(short.cards) ? short.cards.filter((c: any) => c && typeof c === 'object' && typeof c.platform === 'string') as PostCard[] : [];
+  if (cards.length !== (Array.isArray(short.cards) ? short.cards.length : 0)) {
+    // A broken entry would shift the card numbers the spans use.
+    return {};
+  }
+  const spans = (Array.isArray(short.card_spans) ? short.card_spans : [])
+    .map((s: any) => ({ card: Number(s?.card), start: Number(s?.start), end: Number(s?.end) }))
+    .filter((s) => Number.isInteger(s.card) && s.card >= 0 && s.card < cards.length && Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start);
+  return cards.length && spans.length ? { postCards: cards, cardSpans: spans } : {};
 }
 
 /** Badge of a short: the site's own badge (an article's category), else ΕΙΔΗΣΗ n/N. */

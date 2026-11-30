@@ -234,6 +234,45 @@ class PressHub_Social_Settings {
 
 
         add_settings_section(
+            'presshub_social_gate_sec',
+            __( 'Social post gate', 'presshub-social-autopost' ),
+            '__return_empty_string',
+            'presshub_social_general'
+        );
+
+        add_settings_field(
+            'presshub_social_story_repeat_hours',
+            __( 'Story Window', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_general',
+            'presshub_social_gate_sec',
+            [
+                'option'  => 'presshub_social_story_repeat_hours',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_STORY_REPEAT_HOURS,
+                'min'     => 0,
+                'max'     => 168,
+                'unit'    => __( 'hours', 'presshub-social-autopost' ),
+                'desc'    => __( 'Every social post, on every platform, is checked before it is prepared and again before it goes out. A story a platform already posted in this time goes out there again only with a new development, and then it leads with what is new. Stopped posts stay in the Social Queue as cancelled, with the reason. 0 turns the story check off.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_story_max_posts',
+            __( 'Most Posts per Story per Platform', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_general',
+            'presshub_social_gate_sec',
+            [
+                'option'  => 'presshub_social_story_max_posts',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_STORY_MAX_POSTS,
+                'min'     => 1,
+                'max'     => 6,
+                'unit'    => __( 'posts', 'presshub-social-autopost' ),
+                'desc'    => __( 'How many times one story may go out on one platform within Story Window, even when it keeps developing. Used while Story Window is above 0.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_section(
             'presshub_social_engines_sec',
             __( 'Platform Dispatch Engines', 'presshub-social-autopost' ),
             '__return_empty_string',
@@ -733,6 +772,14 @@ class PressHub_Social_Settings {
         );
 
         add_settings_field(
+            'presshub_social_twitter_shorts_enabled',
+            __( 'X Video Posts', 'presshub-social-autopost' ),
+            [ $render, 'render_twitter_shorts_enabled_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_where_sec'
+        );
+
+        add_settings_field(
             'presshub_social_tiktok_slides_enabled',
             __( 'TikTok Photo Slides', 'presshub-social-autopost' ),
             [ $render, 'render_tiktok_slides_enabled_field' ],
@@ -767,8 +814,64 @@ class PressHub_Social_Settings {
                 'default' => 3,
                 'min'     => 1,
                 'max'     => 5,
-                'desc'    => __( 'How many top stories of each podcast become their own TikTok video.', 'presshub-social-autopost' ),
+                'desc'    => __( 'How many top stories of each podcast become their own TikTok video, when Podcast Shorts Format is one short per story.', 'presshub-social-autopost' ),
             ]
+        );
+
+        add_settings_field(
+            'presshub_social_tiktok_shorts_format',
+            __( 'Podcast Shorts Format', 'presshub-social-autopost' ),
+            [ $render, 'render_tiktok_shorts_format_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_script_sec'
+        );
+
+        add_settings_field(
+            'presshub_social_tiktok_brief_max_words',
+            __( 'Daily Brief Script Length', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_script_sec',
+            [
+                'option'  => 'presshub_social_tiktok_brief_max_words',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_TIKTOK_BRIEF_MAX_WORDS,
+                'min'     => 150,
+                'max'     => 380,
+                'unit'    => __( 'words', 'presshub-social-autopost' ),
+                'desc'    => __( 'Most words in the daily brief script, about 150 words a minute. 300 is about two minutes; the top stays under YouTube\'s three-minute limit for Shorts.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_tiktok_full_podcast_enabled',
+            __( 'TikTok Full Podcast', 'presshub-social-autopost' ),
+            [ $render, 'render_tiktok_full_podcast_enabled_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_script_sec'
+        );
+
+        add_settings_field(
+            'presshub_social_tiktok_story_posts',
+            __( 'TikTok Story Posts', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_script_sec',
+            [
+                'option'  => 'presshub_social_tiktok_story_posts',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_TIKTOK_STORY_POSTS,
+                'min'     => 0,
+                'max'     => 5,
+                'unit'    => __( 'posts', 'presshub-social-autopost' ),
+                'desc'    => __( 'With Podcast Shorts Format on Daily brief, how many of each podcast\'s top stories also go to TikTok as their own post of 30-60 seconds, after the brief and the Time Between Shorts apart. With YouTube Shorts on, each also goes to YouTube as a Short (always a video). Each story is checked by the social post gate first, so a story already posted is not posted again. 0 posts none.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_tiktok_story_posts_format',
+            __( 'TikTok Story Post Format', 'presshub-social-autopost' ),
+            [ $render, 'render_tiktok_story_posts_format_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_script_sec'
         );
 
         add_settings_field(
@@ -1142,6 +1245,19 @@ class PressHub_Social_Settings {
                 'option' => 'presshub_social_prompt_tiktok_shorts',
                 'rows'   => 10,
                 'desc'   => __( 'Used for podcast posts when TikTok Shorts, TikTok Photo Slides, Instagram Reels or YouTube Shorts are on. One call writes every short as JSON {"shorts":[{"topic","hook","script","visuals","mood","caption"}]}: the spoken script, the on-screen hook, the image descriptions, the mood of the background music and the caption. Placeholders from the Shorts tab: {count} (Shorts per Podcast), {max_words} (Short Script Length), {image_count} (Story Images per Short), {caption_words} (Short Post Text Length), {moods} (the moods of TikTok Shorts: Music Prompts, plus none), {speakers} (Short Narrators). From the podcast post: {title}, {date}, {script} (the podcast script). {site_name} is the site title.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_prompt_tiktok_brief',
+            __( 'Daily Brief: Script Prompt', 'presshub-social-autopost' ),
+            [ $render, 'render_textarea_field' ],
+            'presshub_social_shorts_prompts',
+            'presshub_social_shorts_prompts_sec',
+            [
+                'option' => 'presshub_social_prompt_tiktok_brief',
+                'rows'   => 10,
+                'desc'   => __( 'Used for podcast posts when Podcast Shorts Format is Daily brief. One call writes the brief as JSON {"shorts":[{"topic","hook","intro","stories":[{"topic","script","visual"}],"outro","mood","caption"}]}: the intro, one spoken part and one image description per story, and the outro are read in that order, and each story\'s image is shown while it is read. Placeholders: {max_words} (Daily Brief Script Length), {caption_words}, {moods} and {speakers} as in the Script Prompt above. From the podcast post: {title}, {date}, {script} (the podcast script). {site_name} is the site title. Emptied, the brief fails instead of being posted.', 'presshub-social-autopost' ),
             ]
         );
 

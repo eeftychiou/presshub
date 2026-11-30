@@ -250,7 +250,7 @@ class PressHub_Social_AI_Copywriter {
                 if ( method_exists( $client, 'set_action' ) ) {
                     $client->set_action( 'social_copy_' . $platform );
                 }
-                // 2.82.0: the generation record names the prompt versions used.
+                // 2.94.0: the generation record names the prompt versions used.
                 if ( class_exists( 'PressHub_AI_Prompt_Versions' ) && property_exists( $client, 'generation_record_config' ) ) {
                     $client->generation_record_config = [
                         'prompt_versions' => PressHub_AI_Prompt_Versions::clean_refs( [
@@ -302,6 +302,12 @@ class PressHub_Social_AI_Copywriter {
         if ( ( str_starts_with( $copy, '"' ) && str_ends_with( $copy, '"' ) ) ||
              ( str_starts_with( $copy, '“' ) && str_ends_with( $copy, '”' ) ) ) {
             $copy = trim( mb_substr( $copy, 1, -1, 'UTF-8' ) );
+        }
+
+        // A podcast's script spells numbers out for the voice and the model copies that;
+        // post text is read, so they become digits ("είκοσι οκτώ" → "28", 2.91.0).
+        if ( class_exists( 'PressHub_AI_Number_Digits' ) ) {
+            $copy = PressHub_AI_Number_Digits::apply( $copy );
         }
 
         // Every post carries hashtags: when the model left them out, add the post's own.

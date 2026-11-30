@@ -171,53 +171,110 @@ class PressHub_Social_Dispatcher {
         $job_ids      = [];
         $needs_images = false;
 
+        // Platforms that get the post's shorts (platform => engine), the article captions
+        // already made for them, and the Facebook link post's time (its Reels follow it).
+        $short_targets      = [];
+        $short_copies       = [];
+        $facebook_link_time = null;
+        $twitter_link_time  = null;
+
+        // A post whose stories another post tells in video gets no video of its own (the
+        // written daily brief, 2.84.0).
+        $no_video = self::no_video_reason( $post_id );
+
         foreach ( $platforms as $index => $platform ) {
             // Determine engine for platform
             $engine = class_exists( 'PressHub_Social_Settings_Storage' ) && method_exists( 'PressHub_Social_Settings_Storage', 'get_platform_engine' )
                 ? PressHub_Social_Settings_Storage::get_platform_engine( $platform )
                 : 'api';
 
-            // YouTube only gets videos: the shorts (as YouTube Shorts) and, for a podcast
-            // post, the full episode for the podcast playlist. Anything else is not posted there.
-            if ( 'youtube' === $platform ) {
-                $job_ids = array_merge( $job_ids, self::enqueue_youtube( $post_id, $engine, $media_url, $media_type, $base_time + ( $index * $interval ) ) );
+            if ( '' !== $no_video && in_array( $platform, self::VIDEO_PLATFORMS, true ) ) {
+                PressHub_Social_Logger::info( sprintf( 'Post #%d is not queued for %s: %s', $post_id, $platform, $no_video ) );
                 continue;
             }
 
-            // TikTok photo slides (#333): each short also as a photo post, between the shorts.
-            // An article's slides and video short share one caption, made once.
-            $article_copy = null;
-            if ( 'tiktok' === $platform ) {
-                if ( class_exists( 'PressHub_Social_TikTok_Shorts' )
-                    && PressHub_Social_TikTok_Shorts::SOURCE_ARTICLE === PressHub_Social_TikTok_Shorts::source_type( $post_id )
-                    && PressHub_Social_TikTok_Shorts::slides_wanted( $post_id, $engine, false ) ) {
-                    $article_copy = self::article_short_copy( $post_id, 'tiktok' );
+            // YouTube only gets videos: the shorts (as YouTube Shorts) and, for a podcast
+            // post, the full episode for the podcast playlist. Anything else is not posted there.
+            if ( 'youtube' === $platform ) {
+                // Social post gate, before the episode's AI description and the shorts.
+                $gate_reason = PressHub_Social_Post_Gate::check_post( $post_id, $platform );
+                if ( '' !== $gate_reason ) {
+                    PressHub_Social_Post_Gate::record_blocked( $post_id, $platform, $engine, $gate_reason );
+                    continue;
                 }
-                $job_ids = array_merge( $job_ids, self::enqueue_tiktok_slides( $post_id, $engine, $base_time + ( $index * $interval ), $article_copy ) );
+                $yt_shorts = self::shorts_wanted( $post_id, 'youtube', $engine );
+                if ( $yt_shorts ) {
+                    $short_targets['youtube'] = $engine;
+                }
+                $job_ids = array_merge( $job_ids, self::enqueue_youtube( $post_id, $engine, $media_url, $media_type, $base_time + ( $index * $interval ), $yt_shorts ) );
+                continue;
             }
 
-            // Podcast posts can go to TikTok and Instagram as several short videos, one per top story.
-            // Their copy is written with the short when the worker claims the job.
-            // Articles go there as one short each, with the platform's usual AI caption as its
-            // post text (when that fails, the short's own caption is used).
-            if ( in_array( $platform, [ 'tiktok', 'instagram' ], true ) && class_exists( 'PressHub_Social_TikTok_Shorts' ) && PressHub_Social_TikTok_Shorts::should_split( $post_id, $engine, $platform ) ) {
-                $short_copy = null;
-                if ( PressHub_Social_TikTok_Shorts::SOURCE_ARTICLE === PressHub_Social_TikTok_Shorts::source_type( $post_id ) ) {
-                    $short_copy = $article_copy ?? self::article_short_copy( $post_id, $platform );
-                } else {
-                    PressHub_Social_TikTok_Shorts::cancel_superseded( $post_id, $platform );
+            // TikTok photo slides (#333): a story goes to TikTok once, as a video short or,
+            // when TikTok gets no video of it, as a photo post in place of the classic post
+            // (2.84.0). An article's slides use its usual TikTok caption.
+            $platform_shorts = in_array( $platform, [ 'tiktok', 'instagram' ], true ) && self::shorts_wanted( $post_id, $platform, $engine );
+            if ( 'tiktok' === $platform && ! $platform_shorts
+                && class_exists( 'PressHub_Social_TikTok_Shorts' ) && PressHub_Social_TikTok_Shorts::slides_wanted( $post_id, $engine, false ) ) {
+                // Social post gate, before the slides' AI copy and images.
+                $gate_reason = PressHub_Social_Post_Gate::check_post( $post_id, $platform );
+                if ( '' !== $gate_reason ) {
+                    PressHub_Social_Post_Gate::record_blocked( $post_id, $platform, $engine, $gate_reason );
+                    continue;
                 }
-                $short_jobs = PressHub_Social_TikTok_Shorts::build_jobs( $post_id, $engine, $media_url, $media_type, $base_time + ( $index * $interval ), false, $platform, $short_copy );
-                foreach ( $short_jobs as $short_job ) {
-                    $job_id = PressHub_Social_Queue::enqueue( $short_job );
-                    if ( is_wp_error( $job_id ) ) {
-                        PressHub_Social_Logger::error( sprintf( 'Failed to enqueue %s short for post #%d: %s', $platform, $post_id, $job_id->get_error_message() ) );
-                    } elseif ( $job_id > 0 ) {
-                        $job_ids[] = $job_id;
-                        PressHub_Social_Logger::info( sprintf( 'Enqueued %s short job #%d for post #%d (scheduled: %s)', $platform, $job_id, $post_id, $short_job['scheduled_at'] ) );
-                    }
+                $slide_ids = self::enqueue_tiktok_slides( $post_id, $engine, $base_time + ( $index * $interval ), null, false );
+                if ( ! empty( $slide_ids ) ) {
+                    $job_ids = array_merge( $job_ids, $slide_ids );
+                    continue;
                 }
-                PressHub_Social_TikTok_Shorts::schedule_prepare( $post_id );
+            }
+
+            // TikTok and Instagram get the shorts instead of their usual post. They are queued
+            // with the other platforms' shorts after this loop, on one story schedule.
+            if ( $platform_shorts ) {
+                // Social post gate, before any caption or plan is made: an article's short
+                // tells its one story, checked now; a podcast's stories are checked when planned.
+                $gate_reason = PressHub_Social_Post_Gate::check_post( $post_id, $platform );
+                if ( '' !== $gate_reason ) {
+                    PressHub_Social_Post_Gate::record_blocked( $post_id, $platform, $engine, $gate_reason );
+                    continue;
+                }
+                $short_targets[ $platform ] = $engine;
+                // With the daily brief, TikTok also gets the full podcast (2.85.0): the classic
+                // TikTok post below, half a spacing after the brief.
+                if ( 'tiktok' !== $platform || ! PressHub_Social_TikTok_Shorts::full_podcast_wanted( $post_id ) ) {
+                    continue;
+                }
+                $full_podcast = true;
+            } else {
+                $full_podcast = false;
+            }
+
+            // X video posts (2.86.0): an article's X post is its short, with the usual X
+            // text and link (the image post is its fallback). A podcast keeps its link
+            // tweet below and gets its daily brief as an extra post after it.
+            $twitter_shorts = 'twitter' === $platform && self::shorts_wanted( $post_id, 'twitter', $engine );
+            if ( $twitter_shorts && PressHub_Social_TikTok_Shorts::SOURCE_ARTICLE === PressHub_Social_TikTok_Shorts::source_type( $post_id ) ) {
+                $gate_reason = PressHub_Social_Post_Gate::check_post( $post_id, $platform );
+                if ( '' !== $gate_reason ) {
+                    PressHub_Social_Post_Gate::record_blocked( $post_id, $platform, $engine, $gate_reason );
+                    continue;
+                }
+                $x_copy = self::article_short_copy( $post_id, 'twitter' );
+                if ( '' !== $x_copy && class_exists( 'PressHub_Social_AI_Copywriter' ) && method_exists( 'PressHub_Social_AI_Copywriter', 'sanitize_twitter_copy' ) ) {
+                    $x_copy = PressHub_Social_AI_Copywriter::sanitize_twitter_copy( $x_copy, function_exists( 'get_permalink' ) ? (string) ( get_permalink( $post_id ) ?: '' ) : '' );
+                }
+                $short_copies['twitter']  = $x_copy;
+                $short_targets['twitter'] = $engine;
+                continue;
+            }
+
+            // Social post gate, before any AI copy or images are made for the post.
+            $gate_reason = $full_podcast ? '' : PressHub_Social_Post_Gate::check_post( $post_id, $platform );
+            if ( '' !== $gate_reason ) {
+                PressHub_Social_Post_Gate::record_blocked( $post_id, $platform, $engine, $gate_reason );
+                // The post's Reels are stopped with its link post: an article's Reel tells the
+                // same story, and any other post is only stopped here by another check.
                 continue;
             }
 
@@ -226,6 +283,9 @@ class PressHub_Social_Dispatcher {
             $copy      = is_string( $copy_meta ) ? trim( $copy_meta ) : '';
 
             $scheduled_at = gmdate( 'Y-m-d H:i:s', $base_time + ( $index * $interval ) );
+            if ( $full_podcast ) {
+                $scheduled_at = gmdate( 'Y-m-d H:i:s', $base_time + (int) floor( PressHub_Social_Settings_Storage::get_tiktok_shorts_spacing_minutes() * 60 / 2 ) );
+            }
             $failed_error = null;
 
             if ( '' === $copy ) {
@@ -267,6 +327,11 @@ class PressHub_Social_Dispatcher {
             if ( $with_images ) {
                 $job_data['metadata'] = PressHub_Social_Post_Images::job_metadata( $platform );
             }
+            // The post's story tag, so the story ledger knows what this job told.
+            $with_story = PressHub_Social_Post_Gate::with_story( $post_id, $job_data['metadata'] ?? null );
+            if ( null !== $with_story ) {
+                $job_data['metadata'] = $with_story;
+            }
 
             $job_id = PressHub_Social_Queue::enqueue( $job_data );
             if ( is_wp_error( $job_id ) ) {
@@ -282,16 +347,32 @@ class PressHub_Social_Dispatcher {
                 }
                 if ( class_exists( 'PressHub_Social_Logger' ) && method_exists( 'PressHub_Social_Logger', 'info' ) ) {
                     PressHub_Social_Logger::info(
-                        sprintf( 'Enqueued social job #%d for post #%d on %s (engine: %s, scheduled: %s%s)', $job_id, $post_id, $platform, $engine, $scheduled_at, $with_images ? ', with AI images' : '' )
+                        sprintf( 'Enqueued social job #%d for post #%d on %s (engine: %s, scheduled: %s%s%s)', $job_id, $post_id, $platform, $engine, $scheduled_at, $with_images ? ', with AI images' : '', $full_podcast ? ', the full podcast next to the daily brief' : '' )
                     );
                 }
             }
 
             // Facebook Reels: the shorts go to the Page too, after its link post (which is
             // kept), with the short's own caption.
-            if ( 'facebook' === $platform ) {
-                $job_ids = array_merge( $job_ids, self::enqueue_facebook_shorts( $post_id, $engine, $media_url, $media_type, strtotime( $scheduled_at . ' UTC' ) ?: $base_time ) );
+            if ( 'facebook' === $platform && self::shorts_wanted( $post_id, 'facebook', $engine ) ) {
+                $short_targets['facebook'] = $engine;
+                $facebook_link_time        = strtotime( $scheduled_at . ' UTC' ) ?: $base_time;
             }
+            // X: a podcast's daily brief follows its link tweet as an extra video post.
+            if ( $twitter_shorts ) {
+                $short_targets['twitter'] = $engine;
+                $twitter_link_time        = strtotime( $scheduled_at . ' UTC' ) ?: $base_time;
+            }
+        }
+
+        // The shorts of every platform, from one story schedule.
+        if ( ! empty( $short_targets ) ) {
+            $job_ids = array_merge( $job_ids, self::enqueue_shorts( $post_id, $short_targets, $media_url, $media_type, $base_time, $short_copies, $facebook_link_time, $twitter_link_time ) );
+        }
+        // TikTok story posts (2.85.0): instant news of one story each, after the daily brief.
+        // YouTube Shorts get the same stories as videos (2.88.0).
+        if ( isset( $short_targets['tiktok'] ) ) {
+            $job_ids = array_merge( $job_ids, self::enqueue_tiktok_story_posts( $post_id, (string) $short_targets['tiktok'], $base_time, $short_targets['youtube'] ?? null ) );
         }
 
         if ( ! empty( $needs_images ) ) {
@@ -322,15 +403,18 @@ class PressHub_Social_Dispatcher {
 
     /**
      * Queue a post's TikTok photo slides when TikTok Photo Slides are on: one photo post per
-     * short, each halfway between two shorts. A podcast's slides take the short's own caption
-     * at claim time; an article's take its usual TikTok caption, as its video short does.
+     * story. A podcast's slides take the short's own caption at claim time; an article's
+     * take its usual TikTok caption. enqueue_for_post() queues them only when TikTok gets no
+     * video short of the post (2.84.0), so a story is not posted to TikTok twice.
      *
      * @param int         $start_time Unix time of the post's first TikTok post.
      * @param string|null $copy       An article's TikTok caption when the caller already has it;
      *                                null makes it here.
+     * @param bool        $between    Place each photo post halfway between two shorts (true),
+     *                                or on the story's own slot (false, no shorts on TikTok).
      * @return int[] IDs of the queued slide jobs.
      */
-    public static function enqueue_tiktok_slides( int $post_id, string $engine, int $start_time, ?string $copy = null ): array {
+    public static function enqueue_tiktok_slides( int $post_id, string $engine, int $start_time, ?string $copy = null, bool $between = true ): array {
         if ( ! class_exists( 'PressHub_Social_TikTok_Shorts' ) || ! PressHub_Social_TikTok_Shorts::slides_wanted( $post_id, $engine ) ) {
             return [];
         }
@@ -343,7 +427,7 @@ class PressHub_Social_Dispatcher {
             PressHub_Social_TikTok_Shorts::cancel_superseded( $post_id, 'tiktok' );
         }
         $ids = [];
-        foreach ( PressHub_Social_TikTok_Shorts::build_slides_jobs( $post_id, $start_time, $copy ) as $slides_job ) {
+        foreach ( PressHub_Social_TikTok_Shorts::build_slides_jobs( $post_id, $start_time, $copy, $between ) as $slides_job ) {
             $job_id = PressHub_Social_Queue::enqueue( $slides_job );
             if ( is_wp_error( $job_id ) ) {
                 PressHub_Social_Logger::error( sprintf( 'Failed to enqueue TikTok photo slides for post #%d: %s', $post_id, $job_id->get_error_message() ) );
@@ -359,32 +443,175 @@ class PressHub_Social_Dispatcher {
     }
 
     /**
-     * Queue a post's shorts as Facebook Reels when Facebook Reels are on: Shorts per Podcast
-     * jobs for a podcast post, one for an article. The first Reel follows the link post by
-     * the time between shorts. The Reel's text is the short's own caption, so no AI call is
-     * made here.
+     * Queue a podcast's TikTok story posts (2.85.0) when the daily brief is on and TikTok
+     * Story Posts is above 0: one video short or photo slides post per story, the first one
+     * Time Between Shorts after the brief ($start_time). Their stories are planned and
+     * checked against the story ledger when prepared.
      *
-     * @param int $link_time Unix time of the post's Facebook link post.
-     * @return int[] IDs of the queued Reel jobs.
+     * With YouTube Shorts on ($youtube_engine set), each story post also goes to YouTube as
+     * a Short (2.88.0), the platform stagger after its TikTok post: always a video, also when
+     * TikTok posts that story as photo slides (YouTube takes only videos). Both share the
+     * story posts' plan, voice and images, so the worker renders a video story once.
+     *
+     * @param string|null $youtube_engine The YouTube engine when YouTube gets the post's shorts.
+     * @return int[] IDs of the queued story post jobs.
      */
-    public static function enqueue_facebook_shorts( int $post_id, string $engine, ?string $media_url, ?string $media_type, int $link_time ): array {
-        if ( ! class_exists( 'PressHub_Social_TikTok_Shorts' ) || ! PressHub_Social_TikTok_Shorts::should_split( $post_id, $engine, 'facebook' ) ) {
+    public static function enqueue_tiktok_story_posts( int $post_id, string $engine, int $start_time, ?string $youtube_engine = null ): array {
+        if ( ! class_exists( 'PressHub_Social_TikTok_Shorts' ) || ! PressHub_Social_TikTok_Shorts::story_posts_wanted( $post_id, $engine ) ) {
             return [];
         }
-        if ( PressHub_Social_TikTok_Shorts::SOURCE_ARTICLE !== PressHub_Social_TikTok_Shorts::source_type( $post_id ) ) {
-            PressHub_Social_TikTok_Shorts::cancel_superseded( $post_id, 'facebook' );
+        $story_jobs = PressHub_Social_TikTok_Shorts::build_story_post_jobs( $post_id, $start_time );
+        if ( null !== $youtube_engine ) {
+            $story_jobs = array_merge( $story_jobs, PressHub_Social_TikTok_Shorts::youtube_story_post_jobs( $story_jobs, $youtube_engine, self::shorts_stagger_minutes() * 60 ) );
         }
-        $start = $link_time + PressHub_Social_Settings_Storage::get_tiktok_shorts_spacing_minutes() * 60;
-        $ids   = [];
-        // A Reel is always the worker's job (it renders the video), also when the link post
-        // goes through the API: the worker then uploads it through the Graph API.
-        foreach ( PressHub_Social_TikTok_Shorts::build_jobs( $post_id, 'automation', $media_url, $media_type, $start, false, 'facebook' ) as $short_job ) {
-            $job_id = PressHub_Social_Queue::enqueue( $short_job );
+        $ids = [];
+        foreach ( $story_jobs as $story_job ) {
+            $job_id = PressHub_Social_Queue::enqueue( $story_job );
             if ( is_wp_error( $job_id ) ) {
-                PressHub_Social_Logger::error( sprintf( 'Failed to enqueue Facebook Reel for post #%d: %s', $post_id, $job_id->get_error_message() ) );
+                PressHub_Social_Logger::error( sprintf( 'Failed to enqueue a %s story post for post #%d: %s', PressHub_Social_TikTok_Shorts::platform_label( (string) $story_job['platform'] ), $post_id, $job_id->get_error_message() ) );
             } elseif ( $job_id > 0 ) {
                 $ids[] = (int) $job_id;
-                PressHub_Social_Logger::info( sprintf( 'Enqueued Facebook Reel job #%d for post #%d (scheduled: %s)', $job_id, $post_id, $short_job['scheduled_at'] ) );
+                $format = PressHub_Social_TikTok_Shorts::FORMAT_SLIDES === ( $story_job['metadata'][ PressHub_Social_TikTok_Shorts::JOB_META_KEY ]['format'] ?? '' ) ? 'photo slides' : 'video short';
+                PressHub_Social_Logger::info( sprintf( 'Enqueued %s story post job #%d for post #%d (%s, scheduled: %s)', PressHub_Social_TikTok_Shorts::platform_label( (string) $story_job['platform'] ), $job_id, $post_id, $format, $story_job['scheduled_at'] ) );
+            }
+        }
+        if ( $ids ) {
+            PressHub_Social_TikTok_Shorts::schedule_prepare( $post_id );
+        }
+        return $ids;
+    }
+
+    /** Platforms that take only video (or photo posts) of a post's stories. */
+    public const VIDEO_PLATFORMS = [ 'tiktok', 'instagram', 'youtube' ];
+
+    /** Post meta that marks a trending roundup (PressHub_AI_Social_Trending::META_KEY). */
+    public const TRENDING_META_KEY = '_presshub_social_trending_key';
+
+    /**
+     * Why a post gets no video posts (TikTok, Instagram, YouTube, Facebook Reels), or ''.
+     * - The written daily brief (`_presshub_briefing_type` = text): its podcast follows and
+     *   tells the same stories in video. Filter `presshub_social_briefing_text_video`
+     *   (default false) gives it videos again, e.g. on a site without podcasts.
+     * Its X and Facebook link posts go out as usual.
+     */
+    public static function no_video_reason( int $post_id ): string {
+        if ( $post_id <= 0 || ! function_exists( 'get_post_meta' ) ) {
+            return '';
+        }
+        if ( 'text' === (string) get_post_meta( $post_id, '_presshub_briefing_type', true ) ) {
+            $video = function_exists( 'apply_filters' ) ? (bool) apply_filters( 'presshub_social_briefing_text_video', false, $post_id ) : false;
+            if ( ! $video ) {
+                return 'it is the written daily brief, and its podcast tells the same stories in video.';
+            }
+        }
+        return '';
+    }
+
+    /** Order of the platforms inside one story's slot. Facebook and X last: their link posts go first. */
+    public const SHORTS_PLATFORM_ORDER = [ 'tiktok', 'instagram', 'youtube', 'facebook', 'twitter' ];
+
+    /**
+     * Minutes between two platforms' posts of the same story (filter
+     * `presshub_social_shorts_platform_stagger_minutes`, 0 to 60).
+     */
+    public const SHORTS_PLATFORM_STAGGER_MINUTES = 5;
+
+    public static function shorts_stagger_minutes(): int {
+        $minutes = function_exists( 'apply_filters' )
+            ? (int) apply_filters( 'presshub_social_shorts_platform_stagger_minutes', self::SHORTS_PLATFORM_STAGGER_MINUTES )
+            : self::SHORTS_PLATFORM_STAGGER_MINUTES;
+        return max( 0, min( 60, $minutes ) );
+    }
+
+    /**
+     * Whether a platform gets this post's shorts now: its shorts switch, a source to cut
+     * them from and an engine that can post them (should_split()), and for Facebook on the
+     * Graph API, a short of 90 seconds or less (the two-minute daily brief is not).
+     */
+    public static function shorts_wanted( int $post_id, string $platform, string $engine ): bool {
+        if ( ! class_exists( 'PressHub_Social_TikTok_Shorts' ) || ! PressHub_Social_TikTok_Shorts::should_split( $post_id, $engine, $platform ) ) {
+            return false;
+        }
+        if ( in_array( $platform, [ 'facebook', 'twitter' ], true ) && '' !== self::no_video_reason( $post_id ) ) {
+            return false; // No video either; the Facebook or X link post stays.
+        }
+        if ( 'twitter' === $platform
+            && PressHub_Social_TikTok_Shorts::SOURCE_ARTICLE !== PressHub_Social_TikTok_Shorts::source_type( $post_id )
+            && ! PressHub_Social_Settings_Storage::get_tiktok_brief_enabled() ) {
+            // X gets a podcast's daily brief only, never one tweet per story.
+            PressHub_Social_Logger::info( sprintf( 'X video posts are on but podcast post #%d gets no X video: X gets only the daily brief, and Podcast Shorts Format is one short per story. Its X link post goes out as usual.', $post_id ) );
+            return false;
+        }
+        if ( 'facebook' === $platform && 'api' === $engine
+            && PressHub_Social_TikTok_Shorts::SOURCE_ARTICLE !== PressHub_Social_TikTok_Shorts::source_type( $post_id )
+            && PressHub_Social_Settings_Storage::get_tiktok_brief_enabled() ) {
+            // The Graph API takes Reels of 3 to 90 seconds, so the two-minute daily brief
+            // cannot go there; the browser session posts it as a video.
+            PressHub_Social_Logger::warning( sprintf( 'Facebook Reels are on but podcast post #%d gets no Reel: the daily brief is about two minutes and the Graph API takes Reels of up to 90 seconds. Use the Facebook automation engine, or set Podcast Shorts Format to one short per story.', $post_id ) );
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Queue a post's shorts for every platform that gets them, from one story schedule:
+     * story n goes out at $start_time + n x the time between shorts on every platform, the
+     * platforms SHORTS_PLATFORM_STAGGER_MINUTES apart in SHORTS_PLATFORM_ORDER. A Facebook
+     * Reel never goes out before the post's Facebook link post. The superseded shorts of
+     * earlier podcasts are cancelled once per platform, and the preparation (one plan, one
+     * voice track and image set per story, whatever the platforms) is scheduled once.
+     *
+     * Article shorts take each platform's usual caption ($copies, else made here); a
+     * Facebook Reel and a podcast short take the short's own caption at claim time.
+     *
+     * @param array<string,string> $targets   Platform => engine.
+     * @param array<string,string> $copies    Article captions already made, by platform.
+     * @param int|null             $link_time Unix time of the Facebook link post, if any.
+     * @param int|null             $twitter_link_time Unix time of a podcast's X link post, if any
+     *                                                (its daily brief video follows it).
+     * @return int[] IDs of the queued short jobs.
+     */
+    public static function enqueue_shorts( int $post_id, array $targets, ?string $media_url, ?string $media_type, int $start_time, array $copies = [], ?int $link_time = null, ?int $twitter_link_time = null ): array {
+        if ( ! class_exists( 'PressHub_Social_TikTok_Shorts' ) || empty( $targets ) ) {
+            return [];
+        }
+        $article = PressHub_Social_TikTok_Shorts::SOURCE_ARTICLE === PressHub_Social_TikTok_Shorts::source_type( $post_id );
+        $stagger = self::shorts_stagger_minutes() * 60;
+        $ids     = [];
+        $slot    = 0;
+        foreach ( self::SHORTS_PLATFORM_ORDER as $platform ) {
+            if ( ! isset( $targets[ $platform ] ) ) {
+                continue;
+            }
+            $engine = (string) $targets[ $platform ];
+            if ( ! $article ) {
+                PressHub_Social_TikTok_Shorts::cancel_superseded( $post_id, $platform );
+            }
+            $start = $start_time + ( $slot * $stagger );
+            ++$slot;
+            $copy = null;
+            if ( 'facebook' === $platform ) {
+                // A Reel is always the worker's job (it renders the video), also when the link
+                // post goes through the API: the worker then uploads it through the Graph API.
+                $engine = 'automation';
+                if ( null !== $link_time ) {
+                    $start = max( $start, $link_time + $stagger );
+                }
+            } elseif ( $article ) {
+                $copy = $copies[ $platform ] ?? self::article_short_copy( $post_id, $platform );
+            }
+            if ( 'twitter' === $platform && null !== $twitter_link_time ) {
+                $start = max( $start, $twitter_link_time + $stagger );
+            }
+            $label = 'facebook' === $platform ? 'Facebook Reel' : ( 'twitter' === $platform ? 'X video' : $platform . ' short' );
+            foreach ( PressHub_Social_TikTok_Shorts::build_jobs( $post_id, $engine, $media_url, $media_type, $start, false, $platform, $copy ) as $short_job ) {
+                $job_id = PressHub_Social_Queue::enqueue( $short_job );
+                if ( is_wp_error( $job_id ) ) {
+                    PressHub_Social_Logger::error( sprintf( 'Failed to enqueue %s for post #%d: %s', $label, $post_id, $job_id->get_error_message() ) );
+                } elseif ( $job_id > 0 ) {
+                    $ids[] = (int) $job_id;
+                    PressHub_Social_Logger::info( sprintf( 'Enqueued %s job #%d for post #%d (scheduled: %s)', $label, $job_id, $post_id, $short_job['scheduled_at'] ) );
+                }
             }
         }
         if ( $ids ) {
@@ -394,14 +621,29 @@ class PressHub_Social_Dispatcher {
     }
 
     /**
-     * Queue a post's YouTube videos: its shorts when YouTube Shorts are on, and the full
-     * episode of a podcast post when podcast episodes are on. The description is the
-     * YouTube post copy (an editor's copy, else the AI copywriter's); a podcast short
-     * uses its own caption.
+     * Queue a post's shorts as Facebook Reels when Facebook Reels are on: Shorts per Podcast
+     * jobs for a podcast post, one for an article, the first one the stagger after the link post.
+     *
+     * @param int $link_time Unix time of the post's Facebook link post.
+     * @return int[] IDs of the queued Reel jobs.
+     */
+    public static function enqueue_facebook_shorts( int $post_id, string $engine, ?string $media_url, ?string $media_type, int $link_time ): array {
+        if ( ! self::shorts_wanted( $post_id, 'facebook', $engine ) ) {
+            return [];
+        }
+        return self::enqueue_shorts( $post_id, [ 'facebook' => $engine ], $media_url, $media_type, $link_time, [], $link_time );
+    }
+
+    /**
+     * Queue a post's full YouTube podcast episode when podcast episodes are on (its YouTube
+     * Shorts are queued with the other platforms' shorts by enqueue_shorts()). The
+     * description is the YouTube post copy (an editor's copy, else the AI copywriter's).
+     *
+     * @param bool $with_shorts Whether the post's shorts go to YouTube (only for the log line).
      *
      * @return array<int> Enqueued job IDs.
      */
-    private static function enqueue_youtube( int $post_id, string $engine, ?string $media_url, ?string $media_type, int $start_time ): array {
+    private static function enqueue_youtube( int $post_id, string $engine, ?string $media_url, ?string $media_type, int $start_time, bool $with_shorts = false ): array {
         $job_ids = [];
 
         $copy_for = static function () use ( $post_id ): array {
@@ -416,28 +658,6 @@ class PressHub_Social_Dispatcher {
             }
             return [ (string) $generated, null ];
         };
-
-        if ( class_exists( 'PressHub_Social_TikTok_Shorts' ) && PressHub_Social_TikTok_Shorts::should_split( $post_id, $engine, 'youtube' ) ) {
-            $short_copy = null;
-            if ( PressHub_Social_TikTok_Shorts::SOURCE_ARTICLE === PressHub_Social_TikTok_Shorts::source_type( $post_id ) ) {
-                [ $short_copy, $copy_error ] = $copy_for();
-                if ( null !== $copy_error ) {
-                    PressHub_Social_Logger::warning( sprintf( 'YouTube description for the article short of post #%d failed (%s); the short\'s own caption is used.', $post_id, $copy_error ) );
-                }
-            } else {
-                PressHub_Social_TikTok_Shorts::cancel_superseded( $post_id, 'youtube' );
-            }
-            foreach ( PressHub_Social_TikTok_Shorts::build_jobs( $post_id, $engine, $media_url, $media_type, $start_time, false, 'youtube', $short_copy ) as $short_job ) {
-                $job_id = PressHub_Social_Queue::enqueue( $short_job );
-                if ( is_wp_error( $job_id ) ) {
-                    PressHub_Social_Logger::error( sprintf( 'Failed to enqueue YouTube short for post #%d: %s', $post_id, $job_id->get_error_message() ) );
-                } elseif ( $job_id > 0 ) {
-                    $job_ids[] = $job_id;
-                    PressHub_Social_Logger::info( sprintf( 'Enqueued YouTube short job #%d for post #%d (scheduled: %s)', $job_id, $post_id, $short_job['scheduled_at'] ) );
-                }
-            }
-            PressHub_Social_TikTok_Shorts::schedule_prepare( $post_id );
-        }
 
         if ( class_exists( 'PressHub_Social_YouTube' ) && PressHub_Social_YouTube::wants_episode( $post_id ) ) {
             [ $copy, $copy_error ] = $copy_for();
@@ -460,7 +680,7 @@ class PressHub_Social_Dispatcher {
             }
         }
 
-        if ( empty( $job_ids ) ) {
+        if ( empty( $job_ids ) && ! $with_shorts ) {
             PressHub_Social_Logger::info( sprintf( 'Post #%d is not posted to YouTube: it gets only shorts (YouTube Shorts off, or no short for this post) and podcast episodes (podcast episodes off, or not a podcast post).', $post_id ) );
         }
         return $job_ids;
@@ -469,10 +689,11 @@ class PressHub_Social_Dispatcher {
     /**
      * Dispatch an individual social job immediately.
      *
-     * @param int $job_id
+     * @param int  $job_id
+     * @param bool $gate False skips the social post gate (a job reposted by hand).
      * @return bool|WP_Error True on success, WP_Error on failure.
      */
-    public static function dispatch_job( int $job_id ): bool|WP_Error {
+    public static function dispatch_job( int $job_id, bool $gate = true ): bool|WP_Error {
         $job = PressHub_Social_Queue::get_job( $job_id );
         if ( ! $job ) {
             return new WP_Error( 'job_not_found', sprintf( __( 'Social job #%d not found.', 'presshub-social-autopost' ), $job_id ) );
@@ -486,6 +707,16 @@ class PressHub_Social_Dispatcher {
         $platform = sanitize_key( (string) ( $job['platform'] ?? '' ) );
         $engine   = sanitize_key( (string) ( $job['engine'] ?? 'api' ) );
         $post_id  = (int) ( $job['post_id'] ?? 0 );
+
+        // Social post gate: checked again, before any copy is rewritten or anything
+        // is sent, against what went out since the job was queued. A manual repost skips it.
+        if ( $gate ) {
+            $gate_reason = PressHub_Social_Post_Gate::check_job( $job );
+            if ( '' !== $gate_reason ) {
+                PressHub_Social_Post_Gate::block_job( $job_id, $gate_reason );
+                return new WP_Error( PressHub_Social_Post_Gate::BLOCKED_CODE, 'Not posted: ' . $gate_reason );
+            }
+        }
 
         // If this job previously failed during AI copy generation, regenerate copy BEFORE
         // entering Pull Mode or dispatching so an error placeholder is never queued as pending.
@@ -679,6 +910,8 @@ class PressHub_Social_Dispatcher {
                 $summary['succeeded']++;
             } elseif ( is_wp_error( $res ) && in_array( $res->get_error_code(), [ PressHub_Social_Meta_API_Client::INSTAGRAM_PENDING_CODE, 'social_post_images_pending' ], true ) ) {
                 $summary['deferred']++;
+            } elseif ( is_wp_error( $res ) && PressHub_Social_Post_Gate::BLOCKED_CODE === $res->get_error_code() ) {
+                $summary['skipped']++;
             } else {
                 $summary['failed']++;
             }

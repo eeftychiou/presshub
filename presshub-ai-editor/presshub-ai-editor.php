@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.82.0
+ * Version: 2.94.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.82.0' );
+define( 'PRESSHUB_AI_VERSION', '2.94.0' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -241,11 +241,13 @@ require_once PRESSHUB_AI_DIR . 'includes/class-podcast-mp3.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-briefing-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-token-logger.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-generation-recorder.php';
-// 2.82.0: numbered versions of the prompt studio's prompts, linked to the generations that used them.
+// 2.94.0: numbered versions of the prompt studio's prompts, linked to the generations that used them.
 require_once PRESSHUB_AI_DIR . 'includes/class-prompt-versions.php';
 PressHub_AI_Prompt_Versions::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-tts-call-recorder.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-tts-rate-limiter.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-tts-pronunciations.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-number-digits.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-generation-inspector.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-audit-logger.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-memory-store.php';
@@ -256,6 +258,7 @@ require_once PRESSHUB_AI_DIR . 'includes/class-memory-editor.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-editorial-agenda.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-stakeholders.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-knowledge-cuts.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-daily-dossier.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-policy-fiches.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-fact-checks.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-fiches-admin.php';
@@ -276,6 +279,9 @@ require_once PRESSHUB_AI_DIR . 'includes/class-social-image-library.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-ai-json.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-post-images.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-tiktok-shorts.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-social-story-check.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-social-trending-short.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-social-post-gate.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-tiktok-music.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-youtube.php';
 PressHub_Social_TikTok_Shorts::register_hooks();
@@ -483,6 +489,7 @@ function presshub_ai_init() {
     PressHub_AI_Stakeholders::register_hooks();
     PressHub_AI_Policy_Fiches::register_hooks();
     PressHub_AI_Fact_Checks::register_hooks();
+    PressHub_AI_Daily_Dossier::register_hooks();
     new PressHub_AI_Fiches_Admin();
     new PressHub_AI_Help_Admin();
     new PressHub_AI_Update_Backup();

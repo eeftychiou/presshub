@@ -496,12 +496,18 @@ if ( file_exists( $base_dir . '/includes/class-social-settings-render.php' ) ) {
 if ( file_exists( $base_dir . '/includes/class-social-ai-copywriter.php' ) ) {
     require_once $base_dir . '/includes/class-social-ai-copywriter.php';
 }
+if ( file_exists( $base_dir . '/includes/class-number-digits.php' ) ) {
+    require_once $base_dir . '/includes/class-number-digits.php';
+}
 require_once $base_dir . '/includes/class-social-activator.php';
 require_once $base_dir . '/includes/class-social-queue.php';
 require_once $base_dir . '/includes/class-social-tiktok-narrator.php';
 require_once $base_dir . '/includes/class-social-image-library.php';
 require_once $base_dir . '/includes/class-social-post-images.php';
 require_once $base_dir . '/includes/class-social-tiktok-shorts.php';
+require_once $base_dir . '/includes/class-social-story-check.php';
+require_once $base_dir . '/includes/class-social-trending-short.php';
+require_once $base_dir . '/includes/class-social-post-gate.php';
 require_once $base_dir . '/includes/class-social-tiktok-music.php';
 require_once $base_dir . '/includes/class-podcast-timeline.php';
 require_once $base_dir . '/includes/class-podcast-translations.php';
@@ -1035,6 +1041,15 @@ PressHub_Social_AI_Copywriter::set_ai_caller( function( $sys, $user, $config ) {
 } );
 $tagged = PressHub_Social_AI_Copywriter::generate_from_data( [ 'title' => 'Big Story', 'url' => 'https://presshub.ai/story', 'hashtags' => '#Κύπρος' ], 'instagram' );
 assert_equals( "Είδηση.\n\n#cyprus #news", $tagged, 'AI copy that has hashtags is left as written' );
+
+// 2.91.0: numbers the podcast script spelled out are digits in the AI post text.
+PressHub_Social_AI_Copywriter::set_ai_caller( function( $sys, $user, $config ) {
+    return "Σάββατο είκοσι οκτώ Νοεμβρίου: ανεργία είκοσι έξι τοις εκατό και δύο υπουργοί.\n\n#cyprus";
+} );
+foreach ( [ 'facebook', 'instagram', 'tiktok', 'youtube', 'twitter' ] as $digits_platform ) {
+    $digits_copy = PressHub_Social_AI_Copywriter::generate_from_data( [ 'title' => 'Big Story', 'url' => 'https://presshub.ai/story', 'hashtags' => '#Κύπρος' ], $digits_platform );
+    assert_true( is_string( $digits_copy ) && str_contains( $digits_copy, 'Σάββατο 28 Νοεμβρίου: ανεργία 26% και δύο υπουργοί.' ), "AI {$digits_platform} copy writes spelled-out numbers as digits" );
+}
 assert_true( PressHub_Social_AI_Copywriter::has_hashtag( 'Νέα #κύπρος' ), 'has_hashtag finds a Greek hashtag' );
 assert_false( PressHub_Social_AI_Copywriter::has_hashtag( 'https://presshub.cy/a#section C# &#8217; #2026' ), 'has_hashtag ignores URL fragments, C#, HTML entities and bare numbers' );
 assert_equals( 'Κείμενο', PressHub_Social_AI_Copywriter::ensure_hashtags( 'Κείμενο', '' ), 'ensure_hashtags adds nothing when the post has no hashtags' );
@@ -2019,6 +2034,32 @@ assert_equals( 60, PressHub_Social_Settings_Storage::sanitize_tiktok_shorts_max_
 assert_equals( 3, PressHub_Social_Settings_Storage::get_tiktok_shorts_images(), 'Story images per short default to 3' );
 assert_equals( 4, PressHub_Social_Settings_Storage::sanitize_tiktok_shorts_images( 9 ), 'Story images per short clamp to 4' );
 assert_equals( 0, PressHub_Social_Settings_Storage::sanitize_tiktok_shorts_images( -1 ), 'Story images per short clamp to 0' );
+assert_equals( 'brief', PressHub_Social_Settings_Storage::get_tiktok_shorts_format(), 'Podcast Shorts Format defaults to the daily brief' );
+assert_equals( 'brief', PressHub_Social_Settings_Storage::sanitize_tiktok_shorts_format( 'other' ), 'An unknown Podcast Shorts Format becomes the daily brief' );
+assert_equals( 'stories', PressHub_Social_Settings_Storage::sanitize_tiktok_shorts_format( ' Stories ' ), 'Podcast Shorts Format keeps one short per story' );
+assert_equals( 300, PressHub_Social_Settings_Storage::get_tiktok_brief_max_words(), 'Daily brief script length defaults to 300 words' );
+assert_equals( 380, PressHub_Social_Settings_Storage::sanitize_tiktok_brief_max_words( 900 ), 'Daily brief script length clamps to 380 words' );
+assert_equals( 150, PressHub_Social_Settings_Storage::sanitize_tiktok_brief_max_words( 5 ), 'Daily brief script length clamps to 150 words' );
+assert_true( str_contains( PressHub_Social_Settings_Storage::get_tiktok_brief_prompt(), '"stories"' ), 'The daily brief prompt seeds from its asset file' );
+assert_true( str_contains( PressHub_Social_Settings_Storage::get_tiktok_brief_prompt(), '3 έως 4 κύριες ειδήσεις' ), 'The daily brief prompt asks for the 3-4 main stories' );
+$legacy_brief = str_replace(
+    [ 'με τις 3 έως 4 κύριες ειδήσεις της ημέρας', '50 έως 70 λέξεις', 'Αριθμοί με ψηφία, όπως σε ειδησεογραφικό κείμενο (π.χ. 45, 15%, 1.200 ευρώ, 2,5 εκατομμύρια), χωρίς συντομογραφίες όπως «εκατ.» ή «χλμ.». Ημερομηνίες με τον μήνα σε λέξη (π.χ. «3 Μαΐου»), ποτέ 03/05. Χωρίς άλλα σύμβολα, emoji ή συνδέσμους.' ],
+    [ 'με τις 6 έως 8 πιο σημαντικές ειδήσεις', '30 έως 45 λέξεις', 'Ημερομηνίες και αριθμοί γραμμένοι όπως εκφωνούνται (π.χ. «3 Μαΐου»), χωρίς σύμβολα, emoji ή συνδέσμους.' ],
+    PressHub_Social_Prompt_Loader::load( 'social_tiktok_brief.txt' )
+);
+// Without the 2.91.0 caption and hook digits rule either.
+$legacy_brief = str_replace(
+    [ ' Αριθμοί με ψηφία (π.χ. 28, 15%).', "\n4. Αριθμοί με ψηφία, όπως στο σενάριο (π.χ. 28 Νοεμβρίου, 45, 15%, 1.200 ευρώ), ακόμη κι αν το podcast τους γράφει ολογράφως.", "\n5. Η ίδια", "\n6. Στο τέλος", "\n7. 3 έως" ],
+    [ '', '', "\n4. Η ίδια", "\n5. Στο τέλος", "\n6. 3 έως" ],
+    $legacy_brief
+);
+update_option( 'presshub_social_prompt_tiktok_brief', $legacy_brief );
+assert_true( str_contains( PressHub_Social_Settings_Storage::get_tiktok_brief_prompt(), '3 έως 4 κύριες ειδήσεις' ), 'An unedited 6-8 story brief prompt is upgraded to the 3-4 story default' );
+update_option( 'presshub_social_prompt_tiktok_brief', 'Δικό μου prompt "stories"' );
+assert_equals( 'Δικό μου prompt "stories"', PressHub_Social_Settings_Storage::get_tiktok_brief_prompt(), 'An edited brief prompt is kept' );
+delete_option( 'presshub_social_prompt_tiktok_brief' );
+// The shorts tests below cover one short per story; the daily brief has its own block.
+update_option( 'presshub_social_tiktok_shorts_format', 'stories' );
 
 // #189: a new podcast cancels the earlier edition's unposted shorts.
 PressHub_Social_Queue::reset_memory_store();
@@ -2139,6 +2180,14 @@ $short_json = function ( int $n ): string {
 };
 
 $parsed = PressHub_Social_TikTok_Shorts::parse_plan( "```json\n" . $short_json( 4 ) . "\n```", 3 );
+$digits_plan = PressHub_Social_TikTok_Shorts::parse_plan( wp_json_encode( [ 'shorts' => [ [
+    'hook'    => 'Είκοσι έξι τοις εκατό ανεργία',
+    'script'  => '[SPEAKER_1]: Είκοσι έξι τοις εκατό των νέων.',
+    'caption' => 'Τριάντα τρία από ογδόντα οκτώ πάρκα #κύπρος',
+] ] ] ), 1 );
+assert_equals( '33 από 88 πάρκα #κύπρος', $digits_plan[0]['caption'] ?? '', 'parse_plan writes the caption numbers as digits (2.91.0)' );
+assert_equals( '26% ανεργία', $digits_plan[0]['hook'] ?? '', 'parse_plan writes the hook numbers as digits' );
+assert_equals( '[SPEAKER_1]: Είκοσι έξι τοις εκατό των νέων.', $digits_plan[0]['script'] ?? '', 'parse_plan keeps the script (the voice) as written' );
 assert_true( is_array( $parsed ) && 3 === count( $parsed ), 'parse_plan strips code fences and keeps at most the configured count' );
 assert_equals( 'Hook 1 σε λίγες λέξεις', $parsed[0]['hook'] ?? '', 'parse_plan keeps the hook' );
 assert_equals( [ 'Limassol harbour at dawn 1', 'Close-up of a payslip 1' ], $parsed[0]['visuals'] ?? null, 'parse_plan keeps the image descriptions, trimmed, without empty ones' );
@@ -2468,6 +2517,307 @@ for ( $run = 2; $run <= PressHub_Social_Settings_Storage::get_max_attempts(); $r
     PressHub_Social_TikTok_Shorts::prepare_post( 880 );
 }
 assert_equals( 'failed', PressHub_Social_Queue::get_job( $fail_ids[0] )['status'], 'After the max attempts the unprepared shorts fail permanently' );
+
+// Daily brief: one ~2 minute video per podcast, one image per story in the order they are read.
+echo "\n--- Daily brief ---\n";
+$brief_story = fn( int $i, int $words ) => [
+    'topic'  => "Θέμα {$i}",
+    'script' => '[SPEAKER_1]: ' . trim( str_repeat( "λέξη{$i} ", $words ) ),
+    'visual' => "Nicosia street scene {$i}",
+];
+$brief_json = function ( int $stories, int $words = 30, array $extra = [] ) use ( $brief_story ): string {
+    $list = [];
+    for ( $i = 1; $i <= $stories; $i++ ) {
+        $list[] = $brief_story( $i, $words );
+    }
+    return wp_json_encode( [ 'shorts' => [ array_merge( [
+        'topic'   => 'Οι ειδήσεις της ημέρας',
+        'hook'    => 'Οι ειδήσεις της Κυριακής',
+        'intro'   => '[SPEAKER_1]: Αυτές είναι οι ειδήσεις της ημέρας.',
+        'stories' => $list,
+        'outro'   => '[SPEAKER_1]: Ακολούθησε το PressHub.',
+        'mood'    => 'neutral',
+        'caption' => 'Οι ειδήσεις της ημέρας #κύπρος',
+    ], $extra ) ] ] );
+};
+
+$bp = PressHub_Social_TikTok_Shorts::parse_brief( $brief_json( 7 ), 300, 10 );
+assert_true( is_array( $bp ) && 1 === count( $bp ) && ! empty( $bp[0]['brief'] ), 'parse_brief returns one brief short' );
+assert_equals( 7, count( $bp[0]['stories'] ?? [] ), 'parse_brief keeps every story' );
+assert_equals( 7, count( $bp[0]['visuals'] ?? [] ), 'parse_brief keeps one image description per story' );
+assert_equals( 6, $bp[0]['stories'][0]['from'] ?? null, 'The first story starts after the intro words' );
+assert_equals( 6 + 30, $bp[0]['stories'][1]['from'] ?? null, 'Each story starts where the one before ends' );
+assert_equals( 6 + 7 * 30 + 3, $bp[0]['words'] ?? null, 'parse_brief counts the spoken words of intro, stories and outro' );
+assert_true( str_starts_with( $bp[0]['script'], '[SPEAKER_1]: Αυτές είναι' ) && str_contains( $bp[0]['script'], "λέξη7\n[SPEAKER_1]: Ακολούθησε" ), 'The brief script is the intro, the stories and the outro in order' );
+assert_equals( 3, count( PressHub_Social_TikTok_Shorts::parse_brief( $brief_json( 7 ), 300, 3 )[0]['visuals'] ), 'parse_brief keeps at most the allowed image descriptions' );
+assert_true( is_wp_error( PressHub_Social_TikTok_Shorts::parse_brief( $brief_json( 7, 60 ), 300, 10 ) ), 'A brief far over its word cap is rejected (YouTube three-minute limit)' );
+assert_true( is_wp_error( PressHub_Social_TikTok_Shorts::parse_brief( $brief_json( 1 ), 300, 10 ) ), 'A brief with a single story is rejected' );
+assert_true( is_wp_error( PressHub_Social_TikTok_Shorts::parse_brief( $brief_json( 3, 30, [ 'hook' => '' ] ), 300, 10 ) ), 'A brief without its hook is rejected' );
+assert_equals( 10, count( PressHub_Social_TikTok_Shorts::parse_brief( $brief_json( 12, 10 ), 300, 20 )[0]['stories'] ), 'A brief keeps at most BRIEF_MAX_STORIES stories' );
+// 2.91.0: the brief's caption and hook (post text, YouTube title) get digits; the script keeps its words.
+$bp_digits = PressHub_Social_TikTok_Shorts::parse_brief( $brief_json( 3, 30, [
+    'hook'    => 'Οι ειδήσεις της είκοσι οκτώ Νοεμβρίου',
+    'intro'   => '[SPEAKER_1]: Σάββατο είκοσι οκτώ Νοεμβρίου.',
+    'caption' => 'Σάββατο είκοσι οκτώ Νοεμβρίου με είκοσι εννέα εκατομμύρια ευρώ #κύπρος',
+] ), 300, 10 );
+assert_equals( 'Σάββατο 28 Νοεμβρίου με 29 εκατομμύρια ευρώ #κύπρος', $bp_digits[0]['caption'] ?? '', 'The brief caption writes spelled-out numbers as digits' );
+assert_equals( 'Οι ειδήσεις της 28 Νοεμβρίου', $bp_digits[0]['hook'] ?? '', 'The brief hook writes spelled-out numbers as digits' );
+assert_true( str_contains( $bp_digits[0]['script'] ?? '', 'Σάββατο είκοσι οκτώ Νοεμβρίου.' ), 'The brief script (the voice) keeps its spelling' );
+
+// Image order: each worker slot shows the story being read.
+$seq_short = [
+    'images'   => [
+        [ 'url' => 'https://img/1.png', 'prompt' => 'v1' ],
+        [ 'url' => 'https://img/3.png', 'prompt' => 'v3' ],
+    ],
+    'stories'  => [
+        [ 'topic' => 'a', 'visual' => 'v1', 'from' => 2, 'to' => 12 ],
+        [ 'topic' => 'b', 'visual' => 'v2', 'from' => 12, 'to' => 22 ],
+        [ 'topic' => 'c', 'visual' => 'v3', 'from' => 22, 'to' => 32 ],
+    ],
+    'words'    => 32,
+    'audio'    => [ 'segments' => [
+        [ 'speaker' => 1, 'text' => trim( str_repeat( 'α ', 22 ) ), 'start' => 0.0, 'end' => 11.0 ],
+        [ 'speaker' => 2, 'text' => trim( str_repeat( 'β ', 10 ) ), 'start' => 11.0, 'end' => 23.0 ],
+    ] ],
+];
+$seq = PressHub_Social_TikTok_Shorts::brief_image_sequence( $seq_short );
+assert_equals( 6, count( $seq ), 'The brief image list has one image per 4-second worker slot (23 s voice + 1 s tail)' );
+assert_equals( [ 'https://img/1.png', 'https://img/1.png', 'https://img/1.png', 'https://img/3.png', 'https://img/3.png', 'https://img/3.png' ], $seq, 'Each slot shows the image of the story being read; a story without an image keeps the one before' );
+assert_equals( [], PressHub_Social_TikTok_Shorts::brief_image_sequence( array_merge( $seq_short, [ 'images' => [] ] ) ), 'A brief without images leaves the image order to the worker' );
+
+// Enqueue: one job per platform, no photo slides. (TikTok's full podcast and story
+// posts are off here; they have their own block below.)
+update_option( 'presshub_social_tiktok_shorts_format', 'brief' );
+update_option( 'presshub_social_tiktok_slides_enabled', true );
+update_option( 'presshub_social_tiktok_full_podcast_enabled', false );
+update_option( 'presshub_social_tiktok_story_posts', 0 );
+update_post_meta( 880, PressHub_Social_TikTok_Shorts::PLAN_META, '' );
+delete_post_meta( 880, PressHub_Social_TikTok_Shorts::PREP_ATTEMPTS_META );
+PressHub_Social_Queue::reset_memory_store();
+$brief_ids = PressHub_Social_Dispatcher::enqueue_for_post( 880, [ 'tiktok' ] );
+assert_equals( 1, count( $brief_ids ), 'A podcast gets one daily brief job on TikTok and no photo slides' );
+$brief_meta = json_decode( (string) PressHub_Social_Queue::get_job( $brief_ids[0] )['metadata'], true )['tiktok_short'] ?? [];
+assert_true( ! empty( $brief_meta['brief'] ) && 1 === ( $brief_meta['count'] ?? 0 ), 'The daily brief job is marked as a brief' );
+assert_false( PressHub_Social_TikTok_Shorts::slides_wanted( 880, 'automation', false ), 'A podcast daily brief gets no photo slides' );
+assert_equals( [], PressHub_Social_TikTok_Shorts::build_slides_jobs( 880, time() ), 'No photo slide jobs are built for a podcast daily brief' );
+
+// Prepare with the brief prompt and claim with the images in reading order.
+$brief_calls = [];
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$brief_calls, $brief_json ) {
+    $brief_calls[] = $user;
+    return $brief_json( 6 );
+} );
+PressHub_Social_TikTok_Shorts::set_synthesizer( fn( array $short, array $job ) => [
+    'url'      => 'https://example.com/uploads/brief.wav',
+    'id'       => 990,
+    'segments' => [ [ 'speaker' => 1, 'text' => trim( (string) preg_replace( '/\[SPEAKER_1\]:/', ' ', $short['script'] ) ), 'start' => 0.0, 'end' => 119.0 ] ],
+] );
+PressHub_Social_TikTok_Shorts::set_image_generator( fn( string $prompt ) => [ 'url' => 'https://example.com/uploads/' . md5( $prompt ) . '.png', 'id' => 7 ] );
+PressHub_Social_TikTok_Shorts::prepare_post( 880 );
+assert_equals( 1, count( $brief_calls ), 'The daily brief is written with one AI call' );
+assert_true( str_contains( $brief_calls[0] ?? '', '"stories"' ) && str_contains( $brief_calls[0] ?? '', 'το πολύ 300 λέξεις' ), 'The daily brief uses its own prompt and word cap' );
+$brief_job = PressHub_Social_Queue::get_job( $brief_ids[0] );
+$brief_prep = json_decode( (string) $brief_job['metadata'], true )['tiktok_short'] ?? [];
+assert_equals( 6, count( $brief_prep['images'] ?? [] ), 'The daily brief gets one story image per story' );
+assert_equals( 6, count( $brief_prep['stories'] ?? [] ), 'The prepared brief keeps where each story starts' );
+PressHub_Social_Queue::update_job( $brief_ids[0], [ 'scheduled_at' => gmdate( 'Y-m-d H:i:s', time() - 60 ) ] );
+$brief_claimed = PressHub_Social_TikTok_Shorts::attach_short( PressHub_Social_Queue::get_job( $brief_ids[0] ) );
+assert_equals( PressHub_Social_TikTok_Shorts::BRIEF_BADGE, $brief_claimed['tiktok_short']['badge'] ?? '', 'The daily brief shows the ΕΝΗΜΕΡΩΣΗ badge' );
+assert_equals( 30, count( $brief_claimed['tiktok_short']['images'] ?? [] ), 'The claimed brief has one image per worker slot (119 s voice + 1 s tail)' );
+assert_equals( 6, count( array_unique( $brief_claimed['tiktok_short']['images'] ?? [] ) ), 'Every story image is shown' );
+assert_equals( $brief_prep['images'][5]['url'] ?? 'x', end( $brief_claimed['tiktok_short']['images'] ), 'The last slots show the last story' );
+// A plan made before 2.91.0 kept the spelled-out hook: the claim writes it as digits.
+$old_meta = json_decode( (string) PressHub_Social_Queue::get_job( $brief_ids[0] )['metadata'], true );
+$old_meta['tiktok_short']['hook'] = 'Οι ειδήσεις της είκοσι οκτώ Νοεμβρίου';
+PressHub_Social_Queue::update_job( $brief_ids[0], [ 'metadata' => wp_json_encode( $old_meta ) ] );
+$old_claimed = PressHub_Social_TikTok_Shorts::attach_short( PressHub_Social_Queue::get_job( $brief_ids[0] ) );
+assert_equals( 'Οι ειδήσεις της 28 Νοεμβρίου', $old_claimed['video_title'] ?? '', 'An older plan gets a digits video title at claim' );
+assert_equals( 'Οι ειδήσεις της 28 Νοεμβρίου', $old_claimed['tiktok_short']['hook'] ?? '', 'An older plan gets a digits on-screen hook at claim' );
+
+// YouTube episode scenes take one image group per story of the brief.
+$groups = PressHub_Social_YouTube::short_image_groups( 880 );
+assert_equals( 6, count( $groups ), 'A brief gives the YouTube episode one image group per story' );
+assert_equals( 'Θέμα 2', $groups[1]['topic'] ?? '', 'Each brief image group carries its story topic' );
+
+// Facebook Reels through the Graph API take up to 90 seconds: no brief Reel there.
+update_option( 'presshub_social_facebook_shorts_enabled', true );
+$fb_brief = PressHub_Social_Dispatcher::enqueue_facebook_shorts( 880, 'api', null, null, time() );
+assert_equals( [], $fb_brief, 'The daily brief is not queued as a Graph API Facebook Reel' );
+delete_option( 'presshub_social_facebook_shorts_enabled' );
+
+
+// TikTok story posts and full podcast (2.85.0): next to the daily brief, TikTok gets the
+// full podcast and three instant news posts, each a video short or photo slides.
+echo "\n--- TikTok story posts and full podcast ---\n";
+assert_true( PressHub_Social_Settings_Storage::sanitize_tiktok_full_podcast_enabled( '1' ), 'TikTok Full Podcast saves on' );
+assert_equals( 3, PressHub_Social_Settings_Storage::DEFAULT_TIKTOK_STORY_POSTS, 'TikTok Story Posts defaults to 3' );
+assert_equals( 5, PressHub_Social_Settings_Storage::sanitize_tiktok_story_posts( 9 ), 'TikTok Story Posts clamps to 5' );
+assert_equals( 0, PressHub_Social_Settings_Storage::sanitize_tiktok_story_posts( -2 ), 'TikTok Story Posts clamps to 0' );
+assert_equals( 'random', PressHub_Social_Settings_Storage::sanitize_tiktok_story_posts_format( 'other' ), 'An unknown TikTok Story Post Format becomes random' );
+assert_equals( 'slides', PressHub_Social_Settings_Storage::sanitize_tiktok_story_posts_format( 'slides' ), 'TikTok Story Post Format keeps slides' );
+delete_option( 'presshub_social_tiktok_full_podcast_enabled' );
+delete_option( 'presshub_social_tiktok_story_posts' );
+delete_option( 'presshub_social_tiktok_story_posts_format' );
+assert_true( PressHub_Social_Settings_Storage::get_tiktok_full_podcast_enabled(), 'TikTok Full Podcast is on by default' );
+assert_equals( 3, PressHub_Social_Settings_Storage::get_tiktok_story_posts(), 'TikTok gets 3 story posts by default' );
+assert_equals( 'random', PressHub_Social_Settings_Storage::get_tiktok_story_posts_format(), 'TikTok Story Post Format defaults to random' );
+assert_true( PressHub_Social_TikTok_Shorts::full_podcast_wanted( 880 ), 'A podcast with the daily brief also gets its full podcast on TikTok' );
+assert_false( PressHub_Social_TikTok_Shorts::full_podcast_wanted( 890 ), 'An article gets no full podcast' );
+assert_false( PressHub_Social_TikTok_Shorts::story_posts_wanted( 890, 'automation' ), 'An article gets no story posts' );
+assert_false( PressHub_Social_TikTok_Shorts::story_posts_wanted( 880, 'api' ), 'Story posts need the automation engine' );
+
+$formats_seen = [];
+for ( $k = 0; $k < 40; $k++ ) {
+    $formats_seen[ PressHub_Social_TikTok_Shorts::story_post_format( 0 ) ] = true;
+}
+assert_equals( 2, count( $formats_seen ), 'Random story post format picks both video shorts and photo slides' );
+update_option( 'presshub_social_tiktok_story_posts_format', 'video' );
+
+PressHub_Social_AI_Copywriter::set_ai_caller( fn() => 'Ολόκληρο το podcast της ημέρας #κύπρος' );
+update_post_meta( 880, PressHub_Social_TikTok_Shorts::PLAN_META, '' );
+update_post_meta( 880, PressHub_Social_TikTok_Shorts::STORY_POSTS_PLAN_META, '' );
+delete_post_meta( 880, PressHub_Social_TikTok_Shorts::PREP_ATTEMPTS_META );
+PressHub_Social_Queue::reset_memory_store();
+$sp_before = time();
+$sp_ids    = PressHub_Social_Dispatcher::enqueue_for_post( 880, [ 'tiktok' ] );
+assert_equals( 5, count( $sp_ids ), 'TikTok gets the brief, the full podcast and 3 story posts' );
+$sp_jobs   = array_map( fn( $id ) => PressHub_Social_Queue::get_job( $id ), $sp_ids );
+$sp_brief  = array_values( array_filter( $sp_jobs, fn( $j ) => ! empty( json_decode( (string) ( $j['metadata'] ?? '' ), true )['tiktok_short']['brief'] ) ) );
+$sp_full   = array_values( array_filter( $sp_jobs, fn( $j ) => ! PressHub_Social_TikTok_Shorts::is_short_job( $j ) ) );
+$sp_story  = array_values( array_filter( $sp_jobs, [ 'PressHub_Social_TikTok_Shorts', 'is_story_post_job' ] ) );
+assert_equals( [ 1, 1, 3 ], [ count( $sp_brief ), count( $sp_full ), count( $sp_story ) ], 'One brief, one full podcast and three story posts' );
+assert_equals( 'Ολόκληρο το podcast της ημέρας #κύπρος', $sp_full[0]['post_copy'] ?? '', 'The full podcast is the classic TikTok post with its AI caption' );
+$sp_spacing = PressHub_Social_Settings_Storage::get_tiktok_shorts_spacing_minutes() * 60;
+$sp_brief_t = strtotime( $sp_brief[0]['scheduled_at'] . ' UTC' );
+assert_true( abs( strtotime( $sp_full[0]['scheduled_at'] . ' UTC' ) - ( $sp_brief_t + (int) floor( $sp_spacing / 2 ) ) ) <= 2, 'The full podcast goes out half a spacing after the brief' );
+assert_true( abs( strtotime( $sp_story[0]['scheduled_at'] . ' UTC' ) - ( $sp_brief_t + $sp_spacing ) ) <= 2, 'The first story post goes out one spacing after the brief' );
+assert_true( abs( strtotime( $sp_story[2]['scheduled_at'] . ' UTC' ) - ( $sp_brief_t + 3 * $sp_spacing ) ) <= 2, 'The story posts are one spacing apart' );
+assert_false( PressHub_Social_TikTok_Shorts::is_slides_job( $sp_story[0] ), 'Story Post Format video makes video shorts' );
+
+// Two plans: the brief's prompt and the shorts prompt for the story posts.
+$sp_calls = [];
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$sp_calls, $brief_json, $short_json ) {
+    $sp_calls[] = $user;
+    return str_contains( $user, '"stories"' ) ? $brief_json( 6 ) : $short_json( 3 );
+} );
+PressHub_Social_TikTok_Shorts::prepare_post( 880 );
+assert_equals( 2, count( $sp_calls ), 'The brief and the story posts are planned with one AI call each' );
+assert_true( is_array( get_post_meta( 880, PressHub_Social_TikTok_Shorts::PLAN_META, true ) ) && is_array( get_post_meta( 880, PressHub_Social_TikTok_Shorts::STORY_POSTS_PLAN_META, true ) ), 'The brief and the story posts keep separate plans' );
+foreach ( $sp_story as $k => $j ) {
+    $prep = json_decode( (string) PressHub_Social_Queue::get_job( (int) $j['id'] )['metadata'], true )['tiktok_short'] ?? [];
+    assert_true( ! empty( $prep['audio']['audio_url'] ) && 'Hook ' . ( $k + 1 ) . ' σε λίγες λέξεις' === ( $prep['hook'] ?? '' ), 'Story post ' . ( $k + 1 ) . ' is prepared from its own story' );
+    assert_true( array_key_exists( 'story_key', $prep ) && empty( $prep['brief'] ), 'Story post ' . ( $k + 1 ) . ' records its story for the story ledger' );
+}
+$sp_brief_prep = json_decode( (string) PressHub_Social_Queue::get_job( (int) $sp_brief[0]['id'] )['metadata'], true )['tiktok_short'] ?? [];
+assert_equals( 6, count( $sp_brief_prep['stories'] ?? [] ), 'The brief is still prepared from its own plan' );
+PressHub_Social_TikTok_Shorts::prepare_post( 880 );
+assert_equals( 2, count( $sp_calls ), 'Preparing again makes no AI call: both plans are kept' );
+
+// YouTube Shorts get the TikTok story posts too (2.88.0): always as videos, the platform
+// stagger after their TikTok post, from the same plan, voice and images.
+$ys_sessions = get_option( 'presshub_social_worker_sessions', null );
+$ys_yt_on    = PressHub_Social_Settings_Storage::is_platform_enabled( 'youtube' );
+PressHub_Social_Settings_Storage::set_platform_enabled( 'youtube', true );
+update_option( 'presshub_social_worker_sessions', array_merge( is_array( $ys_sessions ) ? $ys_sessions : [], [ 'tiktok' => true, 'youtube' => true ] ) );
+update_option( 'presshub_social_youtube_client_id', '123-abc.apps.googleusercontent.com' );
+update_option( 'presshub_social_youtube_client_secret', 'GOCSPX-secret' );
+update_option( PressHub_Social_YouTube::REFRESH_TOKEN_OPTION, '1//REFRESH' );
+update_option( 'presshub_social_youtube_shorts_enabled', true );
+update_option( 'presshub_social_youtube_podcast_enabled', false );
+update_option( 'presshub_social_tiktok_story_posts_format', 'slides' );
+update_post_meta( 880, PressHub_Social_TikTok_Shorts::PLAN_META, '' );
+update_post_meta( 880, PressHub_Social_TikTok_Shorts::STORY_POSTS_PLAN_META, '' );
+delete_post_meta( 880, PressHub_Social_TikTok_Shorts::PREP_ATTEMPTS_META );
+PressHub_Social_Queue::reset_memory_store();
+$ys_ids  = PressHub_Social_Dispatcher::enqueue_for_post( 880, [ 'tiktok', 'youtube' ] );
+$ys_jobs = array_map( fn( $id ) => PressHub_Social_Queue::get_job( $id ), $ys_ids );
+$ys_tt   = array_values( array_filter( $ys_jobs, fn( $j ) => 'tiktok' === $j['platform'] && PressHub_Social_TikTok_Shorts::is_story_post_job( $j ) ) );
+$ys_yt   = array_values( array_filter( $ys_jobs, fn( $j ) => 'youtube' === $j['platform'] && PressHub_Social_TikTok_Shorts::is_story_post_job( $j ) ) );
+$ys_ytb  = array_values( array_filter( $ys_jobs, fn( $j ) => 'youtube' === $j['platform'] && ! empty( json_decode( (string) ( $j['metadata'] ?? '' ), true )['tiktok_short']['brief'] ) ) );
+assert_equals( [ 3, 3, 1 ], [ count( $ys_tt ), count( $ys_yt ), count( $ys_ytb ) ], 'YouTube gets the daily brief and the same 3 story posts as TikTok' );
+$ys_stagger = PressHub_Social_Dispatcher::shorts_stagger_minutes() * 60;
+foreach ( $ys_yt as $k => $j ) {
+    assert_true( PressHub_Social_TikTok_Shorts::is_slides_job( $ys_tt[ $k ] ) && ! PressHub_Social_TikTok_Shorts::is_slides_job( $j ), 'YouTube story post ' . ( $k + 1 ) . ' is a video even when TikTok posts photo slides' );
+    assert_true( abs( strtotime( $j['scheduled_at'] . ' UTC' ) - ( strtotime( $ys_tt[ $k ]['scheduled_at'] . ' UTC' ) + $ys_stagger ) ) <= 2, 'YouTube story post ' . ( $k + 1 ) . ' goes out the platform stagger after its TikTok post' );
+}
+$ys_calls = [];
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$ys_calls, $brief_json, $short_json ) {
+    $ys_calls[] = $user;
+    return str_contains( $user, '"stories"' ) ? $brief_json( 6 ) : $short_json( 3 );
+} );
+PressHub_Social_TikTok_Shorts::prepare_post( 880 );
+assert_equals( 2, count( $ys_calls ), 'TikTok and YouTube story posts share one plan (and the brief its own)' );
+foreach ( $ys_yt as $k => $j ) {
+    $yp = PressHub_Social_Queue::get_job( (int) $j['id'] );
+    $tp = PressHub_Social_Queue::get_job( (int) $ys_tt[ $k ]['id'] );
+    $ym = json_decode( (string) $yp['metadata'], true )['tiktok_short'] ?? [];
+    $tm = json_decode( (string) $tp['metadata'], true )['tiktok_short'] ?? [];
+    assert_true( PressHub_Social_TikTok_Shorts::is_ready( $yp ) && ! empty( $ym['audio']['audio_url'] ), 'YouTube story post ' . ( $k + 1 ) . ' is prepared with a voice track' );
+    assert_equals( $tm['hook'] ?? 'tt', $ym['hook'] ?? 'yt', 'YouTube story post ' . ( $k + 1 ) . ' tells the same story as TikTok\'s' );
+    assert_equals( $tm['images_hash'] ?? 'tt', $ym['images_hash'] ?? 'yt', 'YouTube story post ' . ( $k + 1 ) . ' uses the same images as TikTok\'s' );
+}
+update_option( 'presshub_social_youtube_shorts_enabled', false );
+PressHub_Social_Queue::reset_memory_store();
+$ys_off = array_map( fn( $id ) => PressHub_Social_Queue::get_job( $id ), PressHub_Social_Dispatcher::enqueue_for_post( 880, [ 'tiktok', 'youtube' ] ) );
+assert_equals( 0, count( array_filter( $ys_off, fn( $j ) => 'youtube' === $j['platform'] && PressHub_Social_TikTok_Shorts::is_story_post_job( $j ) ) ), 'With YouTube Shorts off YouTube gets no story posts' );
+delete_option( 'presshub_social_youtube_shorts_enabled' );
+delete_option( 'presshub_social_youtube_podcast_enabled' );
+delete_option( 'presshub_social_youtube_client_id' );
+delete_option( 'presshub_social_youtube_client_secret' );
+delete_option( PressHub_Social_YouTube::REFRESH_TOKEN_OPTION );
+PressHub_Social_Settings_Storage::set_platform_enabled( 'youtube', $ys_yt_on );
+if ( null === $ys_sessions ) {
+    delete_option( 'presshub_social_worker_sessions' );
+} else {
+    update_option( 'presshub_social_worker_sessions', $ys_sessions );
+}
+update_option( 'presshub_social_tiktok_story_posts_format', 'video' );
+update_post_meta( 880, PressHub_Social_TikTok_Shorts::PLAN_META, '' );
+update_post_meta( 880, PressHub_Social_TikTok_Shorts::STORY_POSTS_PLAN_META, '' );
+delete_post_meta( 880, PressHub_Social_TikTok_Shorts::PREP_ATTEMPTS_META );
+PressHub_Social_Queue::reset_memory_store();
+
+// Photo slides format, and the switches off.
+update_option( 'presshub_social_tiktok_story_posts_format', 'slides' );
+$sp_slides = PressHub_Social_TikTok_Shorts::build_story_post_jobs( 880, time() );
+assert_true( PressHub_Social_TikTok_Shorts::is_slides_job( array_merge( $sp_slides[0], [ 'metadata' => wp_json_encode( $sp_slides[0]['metadata'] ) ] ) ), 'Story Post Format slides makes photo slide posts' );
+update_option( 'presshub_social_tiktok_story_posts', 0 );
+update_option( 'presshub_social_tiktok_full_podcast_enabled', false );
+PressHub_Social_Queue::reset_memory_store();
+assert_equals( 1, count( PressHub_Social_Dispatcher::enqueue_for_post( 880, [ 'tiktok' ] ) ), 'With both off TikTok gets only the brief' );
+update_option( 'presshub_social_tiktok_shorts_format', 'stories' );
+assert_false( PressHub_Social_TikTok_Shorts::full_podcast_wanted( 880 ), 'One short per story gets no extra full podcast' );
+update_option( 'presshub_social_tiktok_story_posts', 3 );
+assert_false( PressHub_Social_TikTok_Shorts::story_posts_wanted( 880, 'automation' ), 'One short per story gets no extra story posts' );
+update_option( 'presshub_social_tiktok_story_posts', 0 );
+delete_option( 'presshub_social_tiktok_story_posts_format' );
+update_post_meta( 880, PressHub_Social_TikTok_Shorts::STORY_POSTS_PLAN_META, '' );
+PressHub_Social_Queue::reset_memory_store();
+
+update_option( 'presshub_social_tiktok_shorts_format', 'stories' );
+update_option( 'presshub_social_tiktok_slides_enabled', false );
+update_post_meta( 880, PressHub_Social_TikTok_Shorts::PLAN_META, '' );
+delete_post_meta( 880, PressHub_Social_TikTok_Shorts::PREP_ATTEMPTS_META );
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$shorts_ai_calls, $short_json ) {
+    $shorts_ai_calls[] = $user;
+    return $short_json( 3 );
+} );
+PressHub_Social_TikTok_Shorts::set_synthesizer( function ( array $short, array $job ) use ( &$shorts_tts ) {
+    $shorts_tts[] = $short['script'];
+    return [
+        'url'      => 'https://example.com/uploads/short-' . count( $shorts_tts ) . '.wav',
+        'id'       => 950 + count( $shorts_tts ),
+        'segments' => [ [ 'speaker' => 1, 'text' => 'Γεγονός.', 'start' => 0.0, 'end' => 1.2 ], [ 'speaker' => 2, 'text' => 'Γιατί.', 'start' => 1.6, 'end' => 2.4 ] ],
+    ];
+} );
+PressHub_Social_TikTok_Shorts::set_image_generator( function ( string $prompt, int $post_id, array $short ) use ( &$shorts_images ) {
+    $shorts_images[] = $prompt;
+    if ( str_contains( $prompt, 'payslip 3' ) ) {
+        return new WP_Error( 'image_http_429', 'Image API rate limit' );
+    }
+    return [ 'url' => 'https://example.com/uploads/short-img-' . count( $shorts_images ) . '.png', 'id' => 1200 + count( $shorts_images ) ];
+} );
 
 // Article shorts: every other post goes to TikTok (and Instagram Reels) as one short.
 echo "\n--- Article Shorts ---\n";
@@ -3757,9 +4107,9 @@ assert_equals( 'facebook', $fb_first['platform'], 'The Reel job is a Facebook jo
 assert_true( PressHub_Social_TikTok_Shorts::is_short_job( $fb_first ), 'The Facebook Reel job is a short job' );
 assert_true( PressHub_Social_TikTok_Shorts::is_placeholder_copy( (string) $fb_first['post_copy'] ), 'The Reel keeps the placeholder until the short\'s own caption fills it' );
 assert_equals(
-    gmdate( 'Y-m-d H:i:s', $fb_link_time + PressHub_Social_Settings_Storage::get_tiktok_shorts_spacing_minutes() * 60 ),
+    gmdate( 'Y-m-d H:i:s', $fb_link_time + PressHub_Social_Dispatcher::shorts_stagger_minutes() * 60 ),
     (string) $fb_first['scheduled_at'],
-    'The first Reel follows the link post by the time between shorts'
+    'The first Reel follows the link post by the platform stagger'
 );
 
 update_option( 'presshub_social_facebook_shorts_enabled', false );
@@ -3786,6 +4136,194 @@ delete_option( 'presshub_social_engine_facebook' );
 delete_option( 'presshub_social_facebook_shorts_enabled' );
 null === $fb_saved_platforms ? delete_option( 'presshub_social_enabled_platforms' ) : update_option( 'presshub_social_enabled_platforms', $fb_saved_platforms );
 null === $fb_saved_sessions ? delete_option( 'presshub_social_worker_sessions' ) : update_option( 'presshub_social_worker_sessions', $fb_saved_sessions );
+
+// ----------------------------------------------------------------------
+// Suite: One story schedule for every platform's shorts
+// ----------------------------------------------------------------------
+echo "\n--- Suite: One story schedule for every platform's shorts ---\n";
+
+foreach ( [ 'tiktok', 'instagram', 'facebook', 'youtube' ] as $us_p ) {
+    update_option( 'presshub_social_' . $us_p . '_shorts_enabled', true );
+}
+PressHub_Social_Queue::reset_memory_store();
+$us_start   = time() + 300;
+$us_targets = [ 'facebook' => 'automation', 'youtube' => 'automation', 'tiktok' => 'automation', 'instagram' => 'automation' ];
+$us_ids     = PressHub_Social_Dispatcher::enqueue_shorts( $fb_short_post_id, $us_targets, null, null, $us_start );
+$us_jobs    = array_map( [ 'PressHub_Social_Queue', 'get_job' ], $us_ids );
+$us_by      = [];
+foreach ( $us_jobs as $us_j ) {
+    $us_by[ $us_j['platform'] ][] = $us_j;
+}
+assert_equals( [ 'tiktok', 'instagram', 'youtube', 'facebook' ], array_keys( $us_by ), 'Shorts are queued per platform in the fixed order, whatever order the targets come in' );
+$us_counts = array_map( 'count', $us_by );
+assert_equals( 1, count( array_unique( $us_counts ) ), 'Every platform gets the same number of story jobs' );
+$us_stagger = PressHub_Social_Dispatcher::shorts_stagger_minutes() * 60;
+assert_equals( 300, $us_stagger, 'Platforms of one story are 5 minutes apart by default' );
+foreach ( [ 'tiktok' => 0, 'instagram' => 1, 'youtube' => 2, 'facebook' => 3 ] as $us_p => $us_pos ) {
+    assert_equals( gmdate( 'Y-m-d H:i:s', $us_start + $us_pos * $us_stagger ), (string) $us_by[ $us_p ][0]['scheduled_at'], "The first story goes to {$us_p} in its place in the story slot" );
+}
+if ( count( $us_by['tiktok'] ) > 1 ) {
+    $us_gap = PressHub_Social_Settings_Storage::get_tiktok_shorts_spacing_minutes() * 60;
+    assert_equals( gmdate( 'Y-m-d H:i:s', $us_start + $us_gap + $us_stagger ), (string) $us_by['instagram'][1]['scheduled_at'], 'The second story keeps the same platform offset one spacing later' );
+}
+assert_equals( 'automation', $us_by['facebook'][0]['engine'], 'A Facebook Reel stays a worker job' );
+
+// A Facebook Reel never goes out before the Facebook link post.
+PressHub_Social_Queue::reset_memory_store();
+$us_link = $us_start + 3600;
+$us_two  = array_map( [ 'PressHub_Social_Queue', 'get_job' ], PressHub_Social_Dispatcher::enqueue_shorts( $fb_short_post_id, [ 'tiktok' => 'automation', 'facebook' => 'api' ], null, null, $us_start, [], $us_link ) );
+$us_fb   = array_values( array_filter( $us_two, fn( $j ) => 'facebook' === $j['platform'] ) )[0] ?? [];
+assert_equals( 'facebook', $us_fb['platform'] ?? '', 'The Reel is queued with the TikTok shorts' );
+assert_equals( gmdate( 'Y-m-d H:i:s', $us_link + $us_stagger ), (string) ( $us_fb['scheduled_at'] ?? '' ), 'A Reel whose slot comes before the link post waits until the stagger after it' );
+
+// The same story picks the same music on every platform, so the worker renders it once.
+$us_seed_a = PressHub_Social_TikTok_Shorts::story_seed( [ 'id' => 11, 'post_id' => 77, 'metadata' => [ 'tiktok_short' => [ 'index' => 1 ] ] ] );
+$us_seed_b = PressHub_Social_TikTok_Shorts::story_seed( [ 'id' => 12, 'post_id' => 77, 'metadata' => [ 'tiktok_short' => [ 'index' => 1 ] ] ] );
+$us_seed_c = PressHub_Social_TikTok_Shorts::story_seed( [ 'id' => 13, 'post_id' => 77, 'metadata' => [ 'tiktok_short' => [ 'index' => 2 ] ] ] );
+assert_equals( $us_seed_a, $us_seed_b, 'Two platforms\' jobs of one story share the music seed' );
+assert_true( $us_seed_a !== $us_seed_c, 'Two stories of a post take turns between tracks' );
+
+// Through the dispatcher: TikTok and Instagram shorts come from the same schedule.
+$us_saved_platforms = get_option( 'presshub_social_enabled_platforms', null );
+$us_saved_sessions  = get_option( 'presshub_social_worker_sessions', null );
+update_option( 'presshub_social_enabled_platforms', [ 'tiktok', 'instagram' ] );
+update_option( 'presshub_social_worker_sessions', [ 'tiktok' => true, 'instagram' => true ] );
+update_option( 'presshub_social_engine_tiktok', 'automation' );
+update_option( 'presshub_social_engine_instagram', 'automation' );
+update_option( 'presshub_social_tiktok_slides_enabled', false );
+PressHub_Social_Queue::reset_memory_store();
+$us_all  = array_map( [ 'PressHub_Social_Queue', 'get_job' ], PressHub_Social_Dispatcher::enqueue_for_post( $fb_short_post_id, [ 'tiktok', 'instagram' ] ) );
+$us_tt   = array_values( array_filter( $us_all, fn( $j ) => 'tiktok' === $j['platform'] ) );
+$us_ig   = array_values( array_filter( $us_all, fn( $j ) => 'instagram' === $j['platform'] ) );
+assert_true( count( $us_tt ) > 0 && count( $us_tt ) === count( $us_ig ), 'The dispatcher queues the same stories for TikTok and Instagram' );
+assert_true( (bool) array_filter( $us_all, [ 'PressHub_Social_TikTok_Shorts', 'is_short_job' ] ) && count( $us_all ) === count( array_filter( $us_all, [ 'PressHub_Social_TikTok_Shorts', 'is_short_job' ] ) ), 'With shorts on, TikTok and Instagram get only short jobs' );
+assert_equals( $us_stagger, strtotime( $us_ig[0]['scheduled_at'] . ' UTC' ) - strtotime( $us_tt[0]['scheduled_at'] . ' UTC' ), 'Instagram posts the story one stagger after TikTok' );
+PressHub_Social_Queue::reset_memory_store();
+delete_option( 'presshub_social_engine_tiktok' );
+delete_option( 'presshub_social_engine_instagram' );
+delete_option( 'presshub_social_tiktok_slides_enabled' );
+foreach ( [ 'tiktok', 'instagram', 'facebook', 'youtube' ] as $us_p ) {
+    delete_option( 'presshub_social_' . $us_p . '_shorts_enabled' );
+}
+null === $us_saved_platforms ? delete_option( 'presshub_social_enabled_platforms' ) : update_option( 'presshub_social_enabled_platforms', $us_saved_platforms );
+null === $us_saved_sessions ? delete_option( 'presshub_social_worker_sessions' ) : update_option( 'presshub_social_worker_sessions', $us_saved_sessions );
+
+// ----------------------------------------------------------------------
+// Suite: X video posts (2.86.0)
+// ----------------------------------------------------------------------
+echo "\n--- Suite: X video posts ---\n";
+
+delete_option( 'presshub_social_twitter_shorts_enabled' );
+assert_false( PressHub_Social_Settings_Storage::get_twitter_shorts_enabled(), 'X video posts are off by default' );
+update_option( 'presshub_social_twitter_shorts_enabled', true );
+$_POST = [ 'unrelated_tab' => '1' ];
+assert_true( PressHub_Social_Settings_Storage::sanitize_twitter_shorts_enabled( null ), 'sanitize_twitter_shorts_enabled keeps the stored value when the box is on another tab' );
+$_POST = [];
+assert_true( in_array( 'twitter', PressHub_Social_TikTok_Shorts::PLATFORMS, true ), 'X is a shorts platform' );
+assert_equals( 'X', PressHub_Social_TikTok_Shorts::platform_label( 'twitter' ), 'X is called X in log lines' );
+assert_true( PressHub_Social_TikTok_Shorts::has_classic_fallback( [ 'platform' => 'twitter' ] ), 'An X article short falls back to the image post' );
+assert_equals( 'twitter', array_slice( PressHub_Social_Dispatcher::SHORTS_PLATFORM_ORDER, -1 )[0], 'X comes last in a story slot (its link post goes first)' );
+
+$x_saved_platforms = get_option( 'presshub_social_enabled_platforms', null );
+$x_saved_format    = get_option( 'presshub_social_tiktok_shorts_format', null );
+$x_saved_article   = get_option( 'presshub_social_tiktok_article_shorts_enabled', null );
+$x_saved_sessions  = get_option( 'presshub_social_worker_sessions', null );
+update_option( 'presshub_social_enabled_platforms', [ 'twitter' ] );
+update_option( 'presshub_social_worker_sessions', [ 'twitter' => true ] );
+update_option( 'presshub_social_engine_twitter', 'automation' );
+
+// Podcast: the daily brief only, as an extra post after the link tweet.
+update_option( 'presshub_social_tiktok_shorts_format', 'stories' );
+assert_false( PressHub_Social_Dispatcher::shorts_wanted( $fb_short_post_id, 'twitter', 'automation' ), 'A podcast in one-short-per-story format gets no X video (X gets only the daily brief)' );
+update_option( 'presshub_social_tiktok_shorts_format', 'brief' );
+assert_true( PressHub_Social_Dispatcher::shorts_wanted( $fb_short_post_id, 'twitter', 'automation' ), 'A podcast in daily brief format gets its brief on X' );
+assert_false( PressHub_Social_Dispatcher::shorts_wanted( $fb_short_post_id, 'twitter', 'api' ), 'X videos need the automation engine' );
+PressHub_Social_Queue::reset_memory_store();
+$x_pod  = array_map( [ 'PressHub_Social_Queue', 'get_job' ], PressHub_Social_Dispatcher::enqueue_for_post( $fb_short_post_id, [ 'twitter' ] ) );
+$x_link = array_values( array_filter( $x_pod, fn( $j ) => ! PressHub_Social_TikTok_Shorts::is_short_job( $j ) ) );
+$x_vid  = array_values( array_filter( $x_pod, [ 'PressHub_Social_TikTok_Shorts', 'is_short_job' ] ) );
+assert_equals( 1, count( $x_link ), 'A podcast keeps its X link post' );
+assert_equals( 1, count( $x_vid ), 'A podcast gets one X video: its daily brief' );
+$x_vid_meta = is_array( $x_vid[0]['metadata'] ) ? $x_vid[0]['metadata'] : (array) json_decode( (string) $x_vid[0]['metadata'], true );
+assert_true( ! empty( $x_vid_meta['tiktok_short']['brief'] ), 'The X video is the daily brief' );
+assert_true( strtotime( $x_vid[0]['scheduled_at'] . ' UTC' ) > strtotime( $x_link[0]['scheduled_at'] . ' UTC' ), 'The X brief video goes out after the link tweet' );
+
+// The written daily brief gets no X video (its podcast tells the same stories).
+update_post_meta( $fb_short_post_id, '_presshub_briefing_type', 'text' );
+assert_false( PressHub_Social_Dispatcher::shorts_wanted( $fb_short_post_id, 'twitter', 'automation' ), 'The written daily brief gets no X video' );
+update_post_meta( $fb_short_post_id, '_presshub_briefing_type', 'podcast' );
+
+// Article: the X post is its short, with the usual X text and link.
+$x_article_id = 913;
+$GLOBALS['POSTS_STORE'][ $x_article_id ] = [
+    'ID'           => $x_article_id,
+    'post_title'   => 'X Video Article Test',
+    'post_content' => 'The council approved the new coastal road after a long debate on costs and safety.',
+    'post_status'  => 'publish',
+    'post_type'    => 'post',
+];
+$x_article_url = (string) get_permalink( $x_article_id );
+update_post_meta( $x_article_id, '_presshub_social_copy_twitter', 'The council approved the coastal road. ' . $x_article_url );
+update_option( 'presshub_social_tiktok_article_shorts_enabled', true );
+assert_equals( PressHub_Social_TikTok_Shorts::SOURCE_ARTICLE, PressHub_Social_TikTok_Shorts::source_type( $x_article_id ), 'The test post is an article' );
+PressHub_Social_Queue::reset_memory_store();
+$x_art = array_map( [ 'PressHub_Social_Queue', 'get_job' ], PressHub_Social_Dispatcher::enqueue_for_post( $x_article_id, [ 'twitter' ] ) );
+assert_equals( 1, count( $x_art ), 'An article gets one X post' );
+assert_true( PressHub_Social_TikTok_Shorts::is_short_job( $x_art[0] ), 'The article\'s X post is its short (the video replaces the image)' );
+assert_true( PressHub_Social_TikTok_Shorts::is_article_job( $x_art[0] ), 'The X short is an article short, so it can fall back to the image post' );
+assert_false( PressHub_Social_TikTok_Shorts::is_placeholder_copy( (string) $x_art[0]['post_copy'] ), 'The X short carries the usual X text, not a placeholder' );
+assert_true( '' !== $x_article_url && str_contains( (string) $x_art[0]['post_copy'], $x_article_url ), 'The X short keeps the article link' );
+update_option( 'presshub_social_twitter_shorts_enabled', false );
+PressHub_Social_Queue::reset_memory_store();
+$x_off = array_map( [ 'PressHub_Social_Queue', 'get_job' ], PressHub_Social_Dispatcher::enqueue_for_post( $x_article_id, [ 'twitter' ] ) );
+assert_true( 1 === count( $x_off ) && ! PressHub_Social_TikTok_Shorts::is_short_job( $x_off[0] ), 'With X video posts off, the article gets the usual X post' );
+update_option( 'presshub_social_twitter_shorts_enabled', true );
+
+// Claim: only a worker that can post X videos gets them; a brief over X's limit is cancelled.
+PressHub_Social_Queue::reset_memory_store();
+$x_ready = function ( float $end ) {
+    return [ 'tiktok_short' => [
+        'index' => 0, 'count' => 1, 'brief' => true, 'hook' => 'Brief hook', 'caption' => 'Today in Cyprus #news', 'images' => [],
+        'audio' => [ 'audio_url' => 'https://example.com/uploads/brief.wav', 'segments' => [ [ 'speaker' => 1, 'text' => 'Hi', 'start' => 0, 'end' => $end ] ] ],
+    ] ];
+};
+$x_ok_job = PressHub_Social_Queue::enqueue( [
+    'post_id' => $fb_short_post_id, 'platform' => 'twitter', 'engine' => 'automation', 'post_copy' => PressHub_Social_TikTok_Shorts::placeholder_copy( 0, 1 ),
+    'scheduled_at' => gmdate( 'Y-m-d H:i:s', time() - 60 ), 'status' => 'pending', 'metadata' => $x_ready( 100.0 ),
+] );
+$x_req = new WP_REST_Request( 'POST', '/worker/claim' );
+$x_req->set_param( 'sessions', [ 'twitter' => true ] );
+$x_req->set_param( 'limit', 5 );
+assert_equals( 0, count( PressHub_Social_REST_Controller::handle_claim( $x_req )['jobs'] ), 'A worker without the X video capability gets no X video' );
+assert_true( str_starts_with( (string) PressHub_Social_Queue::get_job( $x_ok_job )['last_error'], 'Waiting' ), 'The X video says it waits for a newer worker' );
+$x_req->set_param( 'capabilities', [ PressHub_Social_TikTok_Shorts::TWITTER_VIDEO_CAPABILITY ] );
+$x_claimed = PressHub_Social_REST_Controller::handle_claim( $x_req )['jobs'];
+assert_equals( [ (int) $x_ok_job ], array_map( fn( $j ) => (int) $j['id'], $x_claimed ), 'A worker that can post X videos gets the brief' );
+assert_equals( PressHub_Social_TikTok_Shorts::TWITTER_MAX_VIDEO_SECONDS, (int) ( $x_claimed[0]['tiktok_short']['max_seconds'] ?? 0 ), 'The claimed X video says how long X lets it be' );
+assert_true( str_contains( (string) $x_claimed[0]['post_copy'], 'http' ), 'The brief\'s X caption gets the post\'s link' );
+assert_equals( '', PressHub_Social_TikTok_Shorts::too_long_for_twitter( PressHub_Social_Queue::get_job( $x_ok_job ) ), 'A 101-second video fits X' );
+
+$x_long_job = PressHub_Social_Queue::enqueue( [
+    'post_id' => $fb_short_post_id, 'platform' => 'twitter', 'engine' => 'automation', 'post_copy' => PressHub_Social_TikTok_Shorts::placeholder_copy( 0, 1 ),
+    'scheduled_at' => gmdate( 'Y-m-d H:i:s', time() - 60 ), 'status' => 'pending', 'metadata' => $x_ready( 150.0 ),
+] );
+assert_equals( 0, count( PressHub_Social_REST_Controller::handle_claim( $x_req )['jobs'] ), 'A brief longer than X takes is not handed out' );
+$x_long = PressHub_Social_Queue::get_job( $x_long_job );
+assert_equals( 'cancelled', $x_long['status'], 'A brief longer than X takes is cancelled' );
+assert_true( str_starts_with( (string) $x_long['last_error'], 'Not posted:' ) && str_contains( (string) $x_long['last_error'], '140' ), 'Its note says it is too long for X' );
+add_filter( 'presshub_social_twitter_max_video_seconds', fn() => 600 );
+assert_equals( '', PressHub_Social_TikTok_Shorts::too_long_for_twitter( array_merge( $x_long, [ 'status' => 'pending' ] ) ), 'The limit can be raised with a filter (X Premium)' );
+remove_all_filters( 'presshub_social_twitter_max_video_seconds' );
+
+PressHub_Social_Queue::reset_memory_store();
+delete_post_meta( $x_article_id, '_presshub_social_copy_twitter' );
+null === $x_saved_article ? delete_option( 'presshub_social_tiktok_article_shorts_enabled' ) : update_option( 'presshub_social_tiktok_article_shorts_enabled', $x_saved_article );
+null === $x_saved_format ? delete_option( 'presshub_social_tiktok_shorts_format' ) : update_option( 'presshub_social_tiktok_shorts_format', $x_saved_format );
+unset( $GLOBALS['POSTS_STORE'][ $x_article_id ] );
+delete_option( 'presshub_social_engine_twitter' );
+delete_option( 'presshub_social_twitter_shorts_enabled' );
+null === $x_saved_platforms ? delete_option( 'presshub_social_enabled_platforms' ) : update_option( 'presshub_social_enabled_platforms', $x_saved_platforms );
+null === $x_saved_sessions ? delete_option( 'presshub_social_worker_sessions' ) : update_option( 'presshub_social_worker_sessions', $x_saved_sessions );
 
 // ----------------------------------------------------------------------
 // Suite: TikTok photo slides (#333)
@@ -3849,7 +4387,8 @@ assert_equals( gmdate( 'Y-m-d H:i:s', $sl_start + (int) floor( $sl_gap / 2 ) ), 
 assert_false( PressHub_Social_TikTok_Shorts::has_classic_fallback( $sl_first ), 'Photo slides never fall back to a classic post' );
 assert_false( PressHub_Social_TikTok_Shorts::is_ready( $sl_first ), 'An unprepared slide job is not ready' );
 
-// Through the dispatcher with TikTok video shorts on: the shorts and the slides are both queued.
+// Through the dispatcher with TikTok video shorts on: the shorts only, no photo posts of the
+// same stories (2.84.0, a story goes to TikTok once).
 $sl_saved_platforms = get_option( 'presshub_social_enabled_platforms', null );
 $sl_saved_sessions  = get_option( 'presshub_social_worker_sessions', null );
 update_option( 'presshub_social_enabled_platforms', [ 'tiktok' ] );
@@ -3860,8 +4399,10 @@ PressHub_Social_Queue::reset_memory_store();
 $sl_all    = array_map( [ 'PressHub_Social_Queue', 'get_job' ], PressHub_Social_Dispatcher::enqueue_for_post( $sl_post_id, [ 'tiktok' ] ) );
 $sl_slides = array_values( array_filter( $sl_all, [ 'PressHub_Social_TikTok_Shorts', 'is_slides_job' ] ) );
 $sl_videos = array_values( array_filter( $sl_all, fn( $j ) => ! PressHub_Social_TikTok_Shorts::is_slides_job( $j ) ) );
-assert_equals( $sl_count, count( $sl_slides ), 'The dispatcher queues the photo slides' );
+assert_equals( 0, count( $sl_slides ), 'With TikTok Shorts on, the dispatcher queues no photo slides of the same stories' );
 assert_equals( $sl_count, count( $sl_videos ), 'The video shorts are queued as before' );
+// The slides queued next to the shorts directly still share their plan (preparation below).
+PressHub_Social_Dispatcher::enqueue_tiktok_slides( $sl_post_id, 'automation', time() );
 
 // Preparation: shared plan and images, no speech for the slide jobs.
 $sl_synth = 0;
@@ -3927,10 +4468,20 @@ PressHub_Social_Queue::reset_memory_store();
 $sl_art_jobs   = array_map( [ 'PressHub_Social_Queue', 'get_job' ], PressHub_Social_Dispatcher::enqueue_for_post( $sl_art_id, [ 'tiktok' ] ) );
 $sl_art_slides = array_values( array_filter( $sl_art_jobs, [ 'PressHub_Social_TikTok_Shorts', 'is_slides_job' ] ) );
 $sl_art_videos = array_values( array_filter( $sl_art_jobs, fn( $j ) => ! PressHub_Social_TikTok_Shorts::is_slides_job( $j ) ) );
-assert_equals( 1, count( $sl_art_slides ), 'An article gets one photo slide job' );
-assert_equals( 'Λεζάντα άρθρου για TikTok #slides', $sl_art_slides[0]['post_copy'] ?? '', 'An article\'s slides post the TikTok caption prompt\'s copy' );
-assert_equals( 'Λεζάντα άρθρου για TikTok #slides', $sl_art_videos[0]['post_copy'] ?? '', 'The article\'s video short posts the same caption' );
-assert_equals( 1, $sl_copy_calls, 'The article\'s slides and video short share one caption call' );
+assert_equals( 0, count( $sl_art_slides ), 'With TikTok Shorts on, an article gets its video short and no photo slides' );
+assert_equals( 1, count( $sl_art_videos ), 'The article gets one video short' );
+assert_equals( 'Λεζάντα άρθρου για TikTok #slides', $sl_art_videos[0]['post_copy'] ?? '', 'The article\'s video short posts the TikTok caption' );
+assert_equals( 1, $sl_copy_calls, 'The article\'s video short makes one caption call' );
+// With TikTok Shorts off (Article Shorts still on), the photo slides take the classic post's place.
+update_option( 'presshub_social_tiktok_shorts_enabled', false );
+$sl_copy_calls = 0;
+PressHub_Social_Queue::reset_memory_store();
+$sl_art_jobs = array_map( [ 'PressHub_Social_Queue', 'get_job' ], PressHub_Social_Dispatcher::enqueue_for_post( $sl_art_id, [ 'tiktok' ] ) );
+assert_equals( 1, count( $sl_art_jobs ), 'Without TikTok Shorts an article goes to TikTok once' );
+assert_true( PressHub_Social_TikTok_Shorts::is_slides_job( $sl_art_jobs[0] ?? [] ), 'That one TikTok post is the photo slides, not the classic post' );
+assert_equals( 'Λεζάντα άρθρου για TikTok #slides', $sl_art_jobs[0]['post_copy'] ?? '', 'An article\'s slides post the TikTok caption prompt\'s copy' );
+assert_equals( 1, $sl_copy_calls, 'The article\'s slides make one caption call' );
+update_option( 'presshub_social_tiktok_shorts_enabled', true );
 update_post_meta( $sl_art_id, '_presshub_social_copy_tiktok', 'Δική μου λεζάντα' );
 PressHub_Social_Queue::reset_memory_store();
 $sl_art_own = PressHub_Social_Queue::get_job( PressHub_Social_Dispatcher::enqueue_tiktok_slides( $sl_art_id, 'automation', time() )[0] );
@@ -3954,6 +4505,442 @@ delete_option( 'presshub_social_engine_tiktok' );
 update_option( 'presshub_social_tiktok_slides_enabled', false );
 null === $sl_saved_platforms ? delete_option( 'presshub_social_enabled_platforms' ) : update_option( 'presshub_social_enabled_platforms', $sl_saved_platforms );
 null === $sl_saved_sessions ? delete_option( 'presshub_social_worker_sessions' ) : update_option( 'presshub_social_worker_sessions', $sl_saved_sessions );
+
+// =============================================================================
+// Suite: Story repeats (2.84.0): a story goes out again only when it changed
+// =============================================================================
+echo "\n--- Suite: Story repeats ---\n";
+
+assert_equals( 36, PressHub_Social_Settings_Storage::get_story_repeat_hours(), 'Story Window defaults to 36 hours' );
+assert_equals( 2, PressHub_Social_Settings_Storage::get_story_max_posts(), 'Most Posts per Story per Platform defaults to 2' );
+assert_equals( 168, PressHub_Social_Settings_Storage::sanitize_story_repeat_hours( 500 ), 'The repeat window is clamped to a week' );
+assert_equals( 0, PressHub_Social_Settings_Storage::sanitize_story_repeat_hours( -3 ), 'The repeat window can be 0 (off)' );
+assert_equals( 1, PressHub_Social_Settings_Storage::sanitize_story_max_posts( 0 ), 'At least one post per story per platform' );
+assert_equals( 6, PressHub_Social_Settings_Storage::sanitize_story_max_posts( 40 ), 'At most six posts per story per platform' );
+assert_true( PressHub_Social_Story_Check::enabled(), 'The story check is on by default' );
+
+// What was told: published, processing and prepared jobs of other posts, inside the window.
+PressHub_Social_Queue::reset_memory_store();
+$rp_told_job = static function ( int $post_id, string $platform, array $short, string $status = 'published', int $ago = 3600 ): int {
+    $id = PressHub_Social_Queue::enqueue( [
+        'post_id'      => $post_id,
+        'platform'     => $platform,
+        'engine'       => 'automation',
+        'post_copy'    => 'Caption',
+        'scheduled_at' => gmdate( 'Y-m-d H:i:s', time() - $ago ),
+        'status'       => 'pending',
+        'metadata'     => [ 'tiktok_short' => array_merge( [ 'index' => 0, 'count' => 1, 'hook' => 'Hook' ], $short ) ],
+    ] );
+    if ( 'published' === $status ) {
+        PressHub_Social_Queue::mark_published( (int) $id, 'x', 'https://example.com/v/' . $id );
+        PressHub_Social_Queue::update_job( (int) $id, [ 'dispatched_at' => gmdate( 'Y-m-d H:i:s', time() - $ago ) ] );
+    } elseif ( 'cancelled' === $status ) {
+        PressHub_Social_Queue::cancel_job( (int) $id );
+    }
+    return (int) $id;
+};
+$rp_told_job( 950, 'tiktok', [ 'topic' => 'Αποφυλάκιση Αϊκούτ', 'story_key' => 'aykut-release' ] );
+$rp_told_job( 950, 'youtube', [ 'topic' => 'Αποφυλάκιση Αϊκούτ', 'story_key' => 'aykut-release' ] );
+$rp_told_job( 960, 'tiktok', [ 'topic' => 'Τιμές καυσίμων', 'story_key' => 'fuel-prices', 'dev_hash' => 'abc' ] );
+$rp_told_job( 961, 'tiktok', [ 'topic' => 'Old story', 'story_key' => 'old-story' ], 'published', 40 * 3600 );
+$rp_told_job( 962, 'tiktok', [ 'topic' => 'Cancelled story', 'story_key' => 'cancelled-story' ], 'cancelled' );
+$rp_told_job( 963, 'tiktok', [ 'topic' => '', 'story_key' => 'unprepared' ], 'pending', -600 );
+$rp_told = PressHub_Social_Story_Check::told( 999, [ 'tiktok' ] );
+$rp_keys = array_column( $rp_told, 'key' );
+assert_true( in_array( 'aykut-release', $rp_keys, true ) && in_array( 'fuel-prices', $rp_keys, true ), 'Stories posted in the window count as told' );
+assert_false( in_array( 'old-story', $rp_keys, true ), 'A story posted before the window does not count' );
+assert_false( in_array( 'cancelled-story', $rp_keys, true ), 'A cancelled short does not count' );
+assert_false( in_array( 'unprepared', $rp_keys, true ), 'A short not prepared yet does not count' );
+assert_equals( [], array_filter( PressHub_Social_Story_Check::told( 950, [ 'tiktok' ] ), fn( $e ) => 950 === $e['post_id'] ), 'A post\'s own shorts never count against it' );
+assert_equals( [ 'aykut-release' ], array_values( array_unique( array_column( PressHub_Social_Story_Check::told( 999, [ 'youtube' ] ), 'key' ) ) ), 'Only the platforms asked about count' );
+$rp_since = PressHub_Social_Queue::query_jobs( [ 'statuses' => [ 'published' ], 'since' => gmdate( 'Y-m-d H:i:s', time() - 7200 ), 'limit' => 50 ] );
+assert_equals( 3, count( $rp_since ), 'query_jobs filters by a list of statuses and by time' );
+
+// The prompt block names what was told, with its key and platforms.
+$rp_block = PressHub_Social_Story_Check::prompt_block( PressHub_Social_Story_Check::told( 999 ), [ 'fuel-prices' => [ 'title' => 'Fuel', 'development' => 'Prices up', 'status' => 'developing', 'hash' => 'abc' ] ], 36, 'σε κάθε short' );
+assert_true( 1 === substr_count( $rp_block, '[aykut-release]' ) && (bool) preg_match( '/\[aykut-release\][^\n]*\((tiktok, youtube|youtube, tiktok)\)/u', $rp_block ), 'The prompt lists a told story once, with every platform it went to' );
+assert_true( str_contains( $rp_block, '- fuel-prices: Fuel, Prices up (developing)' ), 'The prompt lists the editorial memory\'s stories' );
+assert_true( str_contains( $rp_block, '"whats_new"' ) && str_contains( $rp_block, 'σε κάθε short' ), 'The prompt asks for story_key and whats_new' );
+assert_equals( '', PressHub_Social_Story_Check::prompt_block( [], [], 36, 'x' ), 'No block when nothing was told and the memory is empty' );
+
+// The check in code.
+$rp_find = fn( array $shorts, array $memory = [], ?int $max = null ) => PressHub_Social_Story_Check::find_repeats( PressHub_Social_Story_Check::annotate( $shorts, $memory ), $rp_told, $memory, $max );
+$rp_r = $rp_find( [ [ 'topic' => 'Aykut', 'story_key' => 'aykut-release', 'whats_new' => '' ] ] );
+assert_true( 1 === count( $rp_r ) && str_contains( $rp_r[0]['reason'], 'no new development' ), 'A story told already, with nothing new, is a repeat' );
+assert_equals( [], $rp_find( [ [ 'topic' => 'Aykut', 'story_key' => 'aykut-release', 'whats_new' => 'Η κυβέρνηση ζήτησε εξηγήσεις από το Ισραήλ' ] ] ), 'A told story with a new fact goes out again' );
+assert_equals( [], $rp_find( [ [ 'topic' => 'New', 'story_key' => 'brand-new', 'whats_new' => '' ] ] ), 'A story not told yet is fine' );
+$rp_mem_same = [ 'fuel-prices' => [ 'title' => 'Fuel', 'development' => 'd', 'status' => 'developing', 'hash' => 'abc' ] ];
+$rp_r = $rp_find( [ [ 'topic' => 'Fuel', 'story_key' => 'fuel-prices', 'whats_new' => 'Claims something new' ] ], $rp_mem_same );
+assert_true( 1 === count( $rp_r ) && str_contains( $rp_r[0]['reason'], 'nothing new' ), 'A "new fact" the editorial memory does not show is still a repeat' );
+$rp_mem_new = [ 'fuel-prices' => [ 'title' => 'Fuel', 'development' => 'd2', 'status' => 'developing', 'hash' => 'def' ] ];
+assert_equals( [], $rp_find( [ [ 'topic' => 'Fuel', 'story_key' => 'fuel-prices', 'whats_new' => 'New EU figures' ] ], $rp_mem_new ), 'A story whose memory record moved, with its new fact, goes out again' );
+$rp_mem_done = [ 'fuel-prices' => [ 'title' => 'Fuel', 'development' => 'd2', 'status' => 'resolved', 'hash' => 'zzz' ] ];
+assert_true( str_contains( $rp_find( [ [ 'topic' => 'Fuel', 'story_key' => 'fuel-prices', 'whats_new' => 'x' ] ], $rp_mem_done )[0]['reason'] ?? '', 'resolved' ), 'A told story the memory marks resolved is not told again' );
+assert_true( str_contains( $rp_find( [ [ 'topic' => 'Aykut', 'story_key' => 'aykut-release', 'whats_new' => 'x' ] ], [], 1 )[0]['reason'] ?? '', 'inside the story window' ), 'A story already posted Most Posts per Story per Platform times on a platform waits, even with news' );
+$rp_r = $rp_find( [ [ 'topic' => 'A', 'story_key' => 'same' ], [ 'topic' => 'B', 'story_key' => 'same' ] ] );
+assert_true( 1 === count( $rp_r ) && 1 === $rp_r[0]['short'], 'The same story twice in one plan is a repeat' );
+$rp_r = $rp_find( [ [ 'brief' => true, 'stories' => [ [ 'topic' => 'x', 'story_key' => 'brand-new' ], [ 'topic' => 'y', 'story_key' => 'aykut-release' ] ] ] ] );
+assert_true( 1 === count( $rp_r ) && 1 === $rp_r[0]['story'], 'A brief\'s repeated story is found by its place in the brief' );
+
+// A podcast plan (one short per story): asked again, then the repeat is left out.
+$rp_pod = 952;
+$GLOBALS['mock_posts'][ $rp_pod ] = (object) [ 'ID' => $rp_pod, 'post_title' => 'Noon podcast', 'post_content' => 'Body', 'post_status' => 'publish', 'post_type' => 'post' ];
+update_post_meta( $rp_pod, '_presshub_briefing_type', 'podcast' );
+update_post_meta( $rp_pod, '_presshub_podcast_script', '[SPEAKER_1]: Οι ειδήσεις.' );
+update_option( 'presshub_social_tiktok_shorts_format', 'stories' );
+update_option( 'presshub_social_tiktok_shorts_count', 2 );
+$rp_short = fn( string $topic, string $key, string $new = '' ) => [ 'topic' => $topic, 'hook' => 'Hook ' . $topic, 'script' => '[SPEAKER_1]: ' . $topic . '.', 'caption' => 'Caption ' . $topic . ' #news', 'mood' => 'neutral', 'visuals' => [], 'story_key' => $key, 'whats_new' => $new ];
+$rp_calls = [];
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$rp_calls, $rp_short ) {
+    $rp_calls[] = $user;
+    return json_encode( [ 'shorts' => [ $rp_short( 'Aykut', 'aykut-release' ), $rp_short( 'Budget', 'budget-225m' ), $rp_short( 'Water', 'groundwater' ), $rp_short( 'Fourth', 'fourth' ) ] ] );
+} );
+delete_post_meta( $rp_pod, PressHub_Social_TikTok_Shorts::PLAN_META );
+$rp_plan = PressHub_Social_TikTok_Shorts::get_plan( $rp_pod, 2, false, [ 'tiktok', 'youtube' ] );
+assert_equals( 2, count( $rp_calls ), 'A plan that repeats a story is asked for once more' );
+assert_true( str_contains( $rp_calls[0], '[aykut-release]' ), 'The plan prompt lists the stories already posted' );
+assert_true( str_contains( $rp_calls[1], 'repeats stories we already posted' ) && str_contains( $rp_calls[1], 'aykut-release' ), 'The second ask names the repeated story' );
+assert_equals( [ 'budget-225m', 'groundwater' ], array_column( $rp_plan['shorts'] ?? [], 'story_key' ), 'The repeat is left out and the next stories take its place' );
+assert_equals( 'aykut-release', $rp_plan['skipped'][0]['key'] ?? '', 'The plan records the skipped story' );
+
+// The prepared job keeps its story key, so the next plans can compare with it.
+update_option( 'presshub_social_enabled_platforms', [ 'tiktok' ] );
+update_option( 'presshub_social_worker_sessions', [ 'tiktok' => true ] );
+update_option( 'presshub_social_engine_tiktok', 'automation' );
+update_option( 'presshub_social_tiktok_shorts_enabled', true );
+update_option( 'presshub_social_tiktok_slides_enabled', false );
+PressHub_Social_TikTok_Shorts::set_synthesizer( fn( $short, $job ) => [ 'url' => 'https://example.com/rp.mp3', 'id' => 1, 'segments' => [ [ 'speaker' => 'SPEAKER_1', 'text' => 'x', 'start' => 0.0, 'end' => 1.0 ] ] ] );
+PressHub_Social_TikTok_Shorts::set_image_generator( fn() => new WP_Error( 'no', 'no images in this test' ) );
+$rp_jobs = PressHub_Social_Dispatcher::enqueue_for_post( $rp_pod, [ 'tiktok' ] );
+PressHub_Social_TikTok_Shorts::prepare_post( $rp_pod );
+$rp_meta = json_decode( (string) PressHub_Social_Queue::get_job( $rp_jobs[0] )['metadata'], true )['tiktok_short'] ?? [];
+assert_equals( 'budget-225m', $rp_meta['story_key'] ?? '', 'A prepared short stores its story key' );
+assert_true( array_key_exists( 'whats_new', $rp_meta ) && array_key_exists( 'dev_hash', $rp_meta ), 'A prepared short stores what was new and the memory hash' );
+
+// An article whose story was just told: its short is not made, the jobs are cancelled with the reason.
+$rp_art = 953;
+$GLOBALS['POSTS_STORE'][ $rp_art ] = [ 'ID' => $rp_art, 'post_title' => 'Άρθρο για τον Αϊκούτ', 'post_content' => '<p>Ο Αϊκούτ αφέθηκε ελεύθερος στο Ισραήλ, ξανά το ίδιο θέμα.</p>', 'post_excerpt' => '', 'post_status' => 'publish' ];
+$GLOBALS['test_posts'][ $rp_art ]  = new WP_Post( $GLOBALS['POSTS_STORE'][ $rp_art ] );
+update_option( 'presshub_social_tiktok_article_shorts_enabled', true );
+PressHub_Social_AI_Copywriter::set_ai_caller( fn() => 'Λεζάντα #news' );
+PressHub_Social_TikTok_Shorts::set_ai_caller( fn() => json_encode( [ 'shorts' => [ $rp_short( 'Aykut again', 'aykut-release' ) ] ] ) );
+$rp_art_jobs = PressHub_Social_Dispatcher::enqueue_for_post( $rp_art, [ 'tiktok' ] );
+PressHub_Social_TikTok_Shorts::prepare_post( $rp_art );
+$rp_art_job = PressHub_Social_Queue::get_job( $rp_art_jobs[0] );
+assert_equals( 'cancelled', $rp_art_job['status'] ?? '', 'An article short of a story just told is cancelled' );
+assert_true( str_starts_with( (string) ( $rp_art_job['last_error'] ?? '' ), 'Not posted: story already posted.' ), 'The cancelled short says why' );
+PressHub_Social_AI_Copywriter::set_ai_caller( null );
+unset( $GLOBALS['POSTS_STORE'][ $rp_art ], $GLOBALS['test_posts'][ $rp_art ] );
+
+// A daily brief: a repeated story's part is cut from the script.
+$rp_brief_story = fn( string $topic, string $key ) => [ 'topic' => $topic, 'script' => '[SPEAKER_1]: ' . $topic . ' λέξεις εδώ.', 'visual' => 'Scene ' . $topic, 'story_key' => $key, 'whats_new' => '' ];
+$rp_brief_calls = 0;
+PressHub_Social_TikTok_Shorts::set_ai_caller( function () use ( &$rp_brief_calls, $rp_brief_story ) {
+    $rp_brief_calls++;
+    return json_encode( [ 'shorts' => [ [ 'topic' => 'Brief', 'hook' => 'Οι ειδήσεις', 'intro' => '[SPEAKER_1]: Καλημέρα.', 'stories' => [ $rp_brief_story( 'Aykut', 'aykut-release' ), $rp_brief_story( 'Budget', 'budget-x' ), $rp_brief_story( 'Water', 'water-x' ) ], 'outro' => '[SPEAKER_1]: Τέλος.', 'mood' => 'neutral', 'caption' => 'Caption #news' ] ] ] );
+} );
+delete_post_meta( $rp_pod, PressHub_Social_TikTok_Shorts::PLAN_META );
+$rp_bplan = PressHub_Social_TikTok_Shorts::get_plan( $rp_pod, 1, true, [ 'tiktok' ] );
+assert_equals( 2, $rp_brief_calls, 'A brief that repeats a story is asked for once more' );
+assert_equals( [ 'budget-x', 'water-x' ], array_column( $rp_bplan['shorts'][0]['stories'] ?? [], 'story_key' ), 'The repeated story is cut from the brief' );
+assert_false( str_contains( (string) ( $rp_bplan['shorts'][0]['script'] ?? '' ), 'Aykut' ), 'The brief script no longer reads the repeated story' );
+
+// Off: Story Repeat Window 0 sends no block and keeps the plan.
+update_option( 'presshub_social_story_repeat_hours', 0 );
+$rp_calls = [];
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$rp_calls, $rp_short ) {
+    $rp_calls[] = $user;
+    return json_encode( [ 'shorts' => [ $rp_short( 'Aykut', 'aykut-release' ), $rp_short( 'Budget', 'budget-225m' ) ] ] );
+} );
+delete_post_meta( $rp_pod, PressHub_Social_TikTok_Shorts::PLAN_META );
+$rp_off = PressHub_Social_TikTok_Shorts::get_plan( $rp_pod, 2, false, [ 'tiktok' ] );
+assert_true( 1 === count( $rp_calls ) && ! str_contains( $rp_calls[0], 'ΗΔΗ ΔΗΜΟΣΙΕΥΣΕΙ' ), 'With the window at 0 the prompt has no repeat block' );
+assert_equals( 'aykut-release', $rp_off['shorts'][0]['story_key'] ?? '', 'With the window at 0 nothing is left out' );
+delete_option( 'presshub_social_story_repeat_hours' );
+
+// The written daily brief gets no video posts; its podcast tells the stories.
+$rp_text = 954;
+$GLOBALS['mock_posts'][ $rp_text ] = (object) [ 'ID' => $rp_text, 'post_title' => 'Πρωινή Ενημέρωση', 'post_content' => 'Body', 'post_status' => 'publish', 'post_type' => 'post' ];
+update_post_meta( $rp_text, '_presshub_briefing_type', 'text' );
+assert_true( '' !== PressHub_Social_Dispatcher::no_video_reason( $rp_text ), 'The written daily brief gets no videos' );
+PressHub_Social_Queue::reset_memory_store();
+assert_equals( [], PressHub_Social_Dispatcher::enqueue_for_post( $rp_text, [ 'tiktok' ] ), 'The written daily brief is not queued for TikTok' );
+assert_false( PressHub_Social_Dispatcher::shorts_wanted( $rp_text, 'facebook', 'automation' ), 'The written daily brief gets no Facebook Reel' );
+add_filter( 'presshub_social_briefing_text_video', '__return_true' );
+assert_equals( '', PressHub_Social_Dispatcher::no_video_reason( $rp_text ), 'A filter gives the written brief videos again (a site without podcasts)' );
+remove_filter( 'presshub_social_briefing_text_video', '__return_true' );
+
+// Trending roundups are not held back by a rule of their own (their post mode is a setting).
+$rp_r2 = 957;
+update_post_meta( $rp_r2, PressHub_Social_Dispatcher::TRENDING_META_KEY, 'run:abc' );
+assert_equals( '', PressHub_Social_Dispatcher::no_video_reason( $rp_r2 ), 'A trending roundup gets its video' );
+assert_false( PressHub_Social_Post_Gate::single_story( $rp_r2 ), 'A trending roundup is not tagged as one story' );
+assert_false( PressHub_Social_Post_Gate::single_story( $rp_text ), 'A daily brief is not tagged as one story' );
+
+// =============================================================================
+// Suite: Social post gate (2.84.0): every post on every platform passes it
+// =============================================================================
+echo "\n--- Suite: Social post gate ---\n";
+
+PressHub_Social_Queue::reset_memory_store();
+PressHub_Social_Post_Gate::reset_cache();
+update_option( 'presshub_social_enabled_platforms', [ 'twitter', 'facebook' ] );
+update_option( 'presshub_social_engine_twitter', 'automation' );
+update_option( 'presshub_social_engine_facebook', 'automation' );
+update_option( 'presshub_social_worker_sessions', [ 'twitter' => true, 'facebook' => true, 'tiktok' => true ] );
+$pg_link_job = static function ( int $post_id, string $platform, array $story, string $status = 'published', int $ago = 3600 ): int {
+    $id = PressHub_Social_Queue::enqueue( [
+        'post_id'      => $post_id,
+        'platform'     => $platform,
+        'engine'       => 'api',
+        'post_copy'    => 'Copy',
+        'scheduled_at' => gmdate( 'Y-m-d H:i:s', time() - $ago ),
+        'status'       => 'pending',
+        'metadata'     => [ PressHub_Social_Post_Gate::STORY_META => $story ],
+    ] );
+    if ( 'published' === $status ) {
+        PressHub_Social_Queue::mark_published( (int) $id, 'x', 'https://example.com/p/' . $id );
+        PressHub_Social_Queue::update_job( (int) $id, [ 'dispatched_at' => gmdate( 'Y-m-d H:i:s', time() - $ago ) ] );
+    }
+    return (int) $id;
+};
+$pg_article = static function ( int $id, string $title ) {
+    $GLOBALS['POSTS_STORE'][ $id ] = [ 'ID' => $id, 'post_title' => $title, 'post_content' => '<p>' . $title . ' κείμενο.</p>', 'post_excerpt' => '', 'post_status' => 'publish' ];
+    $GLOBALS['test_posts'][ $id ]  = new WP_Post( $GLOBALS['POSTS_STORE'][ $id ] );
+    delete_post_meta( $id, PressHub_Social_Post_Gate::POST_META );
+};
+$pg_copy_calls = 0;
+PressHub_Social_AI_Copywriter::set_ai_caller( function () use ( &$pg_copy_calls ) {
+    $pg_copy_calls++;
+    return 'Κείμενο ανάρτησης #news';
+} );
+
+// Nothing posted in the window: no story tag call, the posts go out, tagged by title.
+$pg_tag_calls = [];
+PressHub_Social_Post_Gate::set_ai_caller( function ( string $sys, string $user ) use ( &$pg_tag_calls ) {
+    $pg_tag_calls[] = $user;
+    return json_encode( [ 'story_key' => 'aykut-release', 'whats_new' => '' ] );
+} );
+$pg_article( 970, 'Αφέθηκε ελεύθερος ο Αϊκούτ' );
+$pg_ids = PressHub_Social_Dispatcher::enqueue_for_post( 970, [ 'twitter', 'facebook' ] );
+assert_equals( 2, count( $pg_ids ), 'With nothing posted in the window, the article goes to every platform' );
+assert_equals( [], $pg_tag_calls, 'With nothing posted in the window, no story tag is asked for' );
+$pg_meta = json_decode( (string) PressHub_Social_Queue::get_job( $pg_ids[0] )['metadata'], true );
+assert_equals( 'post-970', $pg_meta['story']['story_key'] ?? '', 'An untagged post is known in the ledger as post-<id>' );
+PressHub_Social_Queue::mark_published( $pg_ids[0], 'x', 'https://example.com/970' );
+PressHub_Social_Queue::mark_published( $pg_ids[1], 'x', 'https://example.com/970f' );
+
+// The same story again with nothing new: stopped before any copy is written, and the
+// queue shows why. The tag is asked for once for both platforms.
+$pg_copy_calls = 0;
+PressHub_Social_Post_Gate::set_ai_caller( function ( string $sys, string $user ) use ( &$pg_tag_calls ) {
+    $pg_tag_calls[] = $user;
+    return json_encode( [ 'story_key' => 'post-970', 'whats_new' => '' ] );
+} );
+$pg_article( 971, 'Ελεύθερος ο Αϊκούτ, ξανά' );
+$pg_ids = PressHub_Social_Dispatcher::enqueue_for_post( 971, [ 'twitter', 'facebook' ] );
+assert_equals( [], $pg_ids, 'A repeated story with nothing new is not queued' );
+assert_equals( 1, count( $pg_tag_calls ), 'The story tag is asked for once per post, not per platform' );
+assert_true( str_contains( $pg_tag_calls[0], '[post-970]' ) && str_contains( $pg_tag_calls[0], 'Ελεύθερος ο Αϊκούτ, ξανά' ), 'The tag prompt has the article and the stories already posted' );
+assert_equals( 0, $pg_copy_calls, 'No AI copy is written for a post the gate stops' );
+$pg_blocked = PressHub_Social_Queue::query_jobs( [ 'post_id' => 971, 'limit' => 10 ] );
+assert_equals( 2, count( $pg_blocked ), 'Each stopped platform shows in the Social Queue' );
+assert_true( 'cancelled' === $pg_blocked[0]['status'] && str_starts_with( (string) $pg_blocked[0]['last_error'], 'Not posted: ' ) && str_contains( (string) $pg_blocked[0]['last_error'], 'no new development' ), 'A stopped post is cancelled with the reason' );
+assert_true( PressHub_Social_Dispatcher::has_publish_jobs( 971 ), 'A stopped post is not queued again on its next save' );
+
+// With a new fact it goes out, leading with it.
+$pg_tag_calls = [];
+PressHub_Social_Post_Gate::set_ai_caller( fn() => json_encode( [ 'story_key' => 'post-970', 'whats_new' => 'Η Λευκωσία ζήτησε εξηγήσεις' ] ) );
+$pg_article( 972, 'Η Λευκωσία ζητά εξηγήσεις για τον Αϊκούτ' );
+$pg_ids = PressHub_Social_Dispatcher::enqueue_for_post( 972, [ 'twitter' ] );
+assert_equals( 1, count( $pg_ids ), 'A told story with a new fact is queued' );
+$pg_meta = json_decode( (string) PressHub_Social_Queue::get_job( $pg_ids[0] )['metadata'], true );
+assert_equals( 'Η Λευκωσία ζήτησε εξηγήσεις', $pg_meta['story']['whats_new'] ?? '', 'The job keeps what was new' );
+PressHub_Social_Queue::mark_published( $pg_ids[0], 'x', 'https://example.com/972' );
+
+// Most Posts per Story per Platform: even with news, a third post of the story waits.
+PressHub_Social_Post_Gate::set_ai_caller( fn() => json_encode( [ 'story_key' => 'post-970', 'whats_new' => 'Νέα δήλωση' ] ) );
+$pg_article( 973, 'Τρίτο άρθρο για τον Αϊκούτ' );
+assert_true( str_contains( PressHub_Social_Post_Gate::check_post( 973, 'twitter' ), 'posted 2 times on twitter' ), 'A story at the most posts on a platform is stopped there' );
+assert_equals( '', PressHub_Social_Post_Gate::check_post( 973, 'instagram' ), 'The limit is per platform' );
+
+// A failed tag call lets the post go (logged), untagged.
+PressHub_Social_Post_Gate::set_ai_caller( fn() => new WP_Error( 'down', 'provider down' ) );
+$pg_article( 974, 'Άλλη είδηση' );
+assert_equals( '', PressHub_Social_Post_Gate::check_post( 974, 'twitter' ), 'A failed story tag never stops a post' );
+assert_equals( 'post-974', PressHub_Social_Post_Gate::tag_post( 974, false )['story_key'] ?? '', 'The post keeps its untagged key' );
+
+// A failed tag call is not repeated for the post's other platforms in the same request.
+$pg_fail_calls = 0;
+PressHub_Social_Post_Gate::set_ai_caller( function () use ( &$pg_fail_calls ) {
+    $pg_fail_calls++;
+    return new WP_Error( 'down', 'provider down' );
+} );
+$pg_article( 975, 'Ακόμη μία είδηση' );
+PressHub_Social_Post_Gate::check_post( 975, 'twitter' );
+PressHub_Social_Post_Gate::check_post( 975, 'facebook' );
+assert_equals( 1, $pg_fail_calls, 'A failed story tag is asked for once per request' );
+assert_equals( '', get_post_meta( 975, PressHub_Social_Post_Gate::POST_META, true ), 'A failed story tag is not kept on the post, so a later request asks again' );
+
+// Other checks run at the queue stage even for a post with no story tag (gate off).
+update_option( 'presshub_social_story_repeat_hours', 0 );
+$pg_block_all = fn( array $checks ) => $checks + [ 'hold' => fn( array $c ) => 'queue' === $c['stage'] ? 'held for review' : '' ];
+add_filter( 'presshub_social_post_gate_checks', $pg_block_all );
+assert_equals( 'held for review', PressHub_Social_Post_Gate::check_post( 975, 'twitter' ), 'A custom check runs at the queue stage with no story tag' );
+remove_filter( 'presshub_social_post_gate_checks', $pg_block_all );
+delete_option( 'presshub_social_story_repeat_hours' );
+
+// One plan serves every platform: a story told on one platform only is kept for the others.
+$pg_told = [ [ 'key' => 'fuel-prices', 'topic' => 'Fuel', 'hook' => '', 'whats_new' => '', 'dev_hash' => '', 'platform' => 'facebook', 'post_id' => 1, 'job_id' => 1, 'when' => time() - 60, 'format' => 'post', 'status' => 'published' ] ];
+$pg_plan_one = [ [ 'topic' => 'Fuel', 'story_key' => 'fuel-prices', 'whats_new' => '' ] ];
+assert_equals( [], PressHub_Social_Post_Gate::check_stories( 990, $pg_plan_one, [ 'tiktok', 'facebook' ], $pg_told, [] ), 'A story told on one platform stays in a plan that serves others too' );
+assert_equals( 1, count( PressHub_Social_Post_Gate::check_stories( 990, $pg_plan_one, [ 'facebook' ], $pg_told, [] ) ), 'A story told on the only planned platform is left out' );
+$pg_told[] = array_merge( $pg_told[0], [ 'platform' => 'tiktok', 'job_id' => 2 ] );
+assert_equals( 1, count( PressHub_Social_Post_Gate::check_stories( 990, $pg_plan_one, [ 'tiktok', 'facebook' ], $pg_told, [] ) ), 'A story told on every planned platform is left out' );
+
+// An article's short is stopped at the queue, before its caption and plan are made.
+update_option( 'presshub_social_enabled_platforms', [ 'tiktok' ] );
+update_option( 'presshub_social_engine_tiktok', 'automation' );
+update_option( 'presshub_social_tiktok_shorts_enabled', true );
+update_option( 'presshub_social_tiktok_article_shorts_enabled', true );
+$rp_told_job( 976, 'tiktok', [ 'topic' => 'Fuel', 'story_key' => 'fuel-prices' ] );
+$pg_plan_calls = 0;
+PressHub_Social_TikTok_Shorts::set_ai_caller( function () use ( &$pg_plan_calls ) {
+    $pg_plan_calls++;
+    return '{}';
+} );
+PressHub_Social_Post_Gate::set_ai_caller( fn() => json_encode( [ 'story_key' => 'fuel-prices', 'whats_new' => '' ] ) );
+$pg_copy_calls = 0;
+$pg_article( 977, 'Τιμές καυσίμων ξανά' );
+assert_equals( [], PressHub_Social_Dispatcher::enqueue_for_post( 977, [ 'tiktok' ] ), 'An article short of a repeated story is not queued' );
+assert_equals( 0, $pg_copy_calls + $pg_plan_calls, 'No caption or plan AI call is made for it' );
+$pg_blocked = PressHub_Social_Queue::query_jobs( [ 'post_id' => 977, 'limit' => 5 ] );
+assert_true( 1 === count( $pg_blocked ) && 'cancelled' === $pg_blocked[0]['status'], 'The stopped short shows in the queue as cancelled' );
+PressHub_Social_TikTok_Shorts::set_ai_caller( null );
+delete_option( 'presshub_social_tiktok_shorts_enabled' );
+delete_option( 'presshub_social_engine_tiktok' );
+update_option( 'presshub_social_enabled_platforms', [ 'twitter', 'facebook' ] );
+
+// An article's short takes the story key its other posts got, so the article has one key.
+update_post_meta( 978, PressHub_Social_Post_Gate::POST_META, [ 'story_key' => 'fuel-prices', 'topic' => 'Fuel', 'whats_new' => 'New figures', 'dev_hash' => '' ] );
+$pg_applied = PressHub_Social_Post_Gate::apply_post_tag( 978, [ [ 'topic' => 'Fuel', 'story_key' => 'fuel-cost-rise', 'whats_new' => '' ] ] );
+assert_true( 'fuel-prices' === $pg_applied[0]['story_key'] && 'New figures' === $pg_applied[0]['whats_new'], 'An article short carries the article\'s kept story tag' );
+assert_equals( 'other', PressHub_Social_Post_Gate::apply_post_tag( 979, [ [ 'story_key' => 'other' ] ] )[0]['story_key'], 'Without a kept tag the plan keeps its own key' );
+assert_equals( 'Plan fact', PressHub_Social_Post_Gate::apply_post_tag( 978, [ [ 'story_key' => 'x', 'whats_new' => 'Plan fact' ] ] )[0]['whats_new'], 'A new fact the plan names is kept' );
+$pg_fb_id = PressHub_Social_Queue::enqueue( [ 'post_id' => 978, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'Caption ready', 'status' => 'pending',
+    'metadata' => [ 'tiktok_short' => [ 'index' => 0, 'count' => 1 ] ] ] );
+PressHub_Social_AI_Copywriter::set_ai_caller( fn() => 'Λεζάντα #news' );
+PressHub_Social_TikTok_Shorts::fallback_to_classic( PressHub_Social_Queue::get_job( $pg_fb_id ), new WP_Error( 'x', 'render failed' ) );
+$pg_fb_meta = json_decode( (string) PressHub_Social_Queue::get_job( $pg_fb_id )['metadata'], true );
+assert_equals( 'fuel-prices', $pg_fb_meta['story']['story_key'] ?? '', 'A short that falls back to the classic post keeps the story tag' );
+delete_post_meta( 978, PressHub_Social_Post_Gate::POST_META );
+
+// Out: checked again at claim and dispatch against what went out since, with no AI call.
+PressHub_Social_Queue::reset_memory_store();
+$pg_short = PressHub_Social_Queue::enqueue( [ 'post_id' => 980, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'c', 'status' => 'pending',
+    'metadata' => [ 'tiktok_short' => [ 'index' => 0, 'count' => 1, 'topic' => 'Fuel', 'story_key' => 'fuel-prices', 'whats_new' => '' ] ] ] );
+assert_equals( '', PressHub_Social_Post_Gate::check_job( PressHub_Social_Queue::get_job( $pg_short ) ), 'A job whose story did not go out since passes' );
+$pg_other = $rp_told_job( 981, 'tiktok', [ 'topic' => 'Fuel', 'story_key' => 'fuel-prices' ], 'pending', 60 );
+assert_equals( '', PressHub_Social_Post_Gate::check_job( PressHub_Social_Queue::get_job( $pg_short ) ), 'Only what went out counts at claim, not what waits beside it' );
+PressHub_Social_Queue::mark_published( $pg_other, 'x', 'https://example.com/981' );
+$pg_reason = PressHub_Social_Post_Gate::check_job( PressHub_Social_Queue::get_job( $pg_short ) );
+assert_true( str_contains( $pg_reason, 'fuel-prices' ), 'A job whose story went out in the meantime is stopped' );
+$pg_brief = PressHub_Social_Queue::enqueue( [ 'post_id' => 982, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'c', 'status' => 'pending',
+    'metadata' => [ 'tiktok_short' => [ 'index' => 0, 'count' => 1, 'brief' => true, 'topic' => 'Brief', 'stories' => [ [ 'topic' => 'Fuel', 'story_key' => 'fuel-prices' ], [ 'topic' => 'A', 'story_key' => 'a' ], [ 'topic' => 'B', 'story_key' => 'b' ] ] ] ] ] );
+assert_equals( '', PressHub_Social_Post_Gate::check_job( PressHub_Social_Queue::get_job( $pg_brief ) ), 'A brief with two fresh stories left still goes out' );
+$pg_bypass = PressHub_Social_Queue::repost_as_new_job( $pg_short );
+assert_equals( '', PressHub_Social_Post_Gate::check_job( PressHub_Social_Queue::get_job( (int) $pg_bypass ) ), 'A job reposted by hand skips the gate' );
+
+// The worker claim cancels a stopped job with its reason.
+update_option( 'presshub_social_worker_sessions', [ 'tiktok' => true ] );
+PressHub_Social_TikTok_Shorts::set_ai_caller( null );
+PressHub_Social_Queue::cancel_job( (int) $pg_bypass );
+PressHub_Social_Queue::cancel_job( $pg_brief );
+$pg_req = new WP_REST_Request( 'POST', '/presshub-social/v1/jobs/claim' );
+$pg_req->set_param( 'sessions', [ 'tiktok' => true ] );
+$pg_claim = PressHub_Social_REST_Controller::handle_claim( $pg_req );
+assert_false( in_array( $pg_short, array_map( fn( $j ) => (int) ( $j['id'] ?? 0 ), $pg_claim['jobs'] ?? [] ), true ), 'The worker never gets a job the gate stops' );
+$pg_job = PressHub_Social_Queue::get_job( $pg_short );
+assert_true( 'cancelled' === $pg_job['status'] && str_starts_with( (string) $pg_job['last_error'], 'Not posted: ' ), 'The claim cancels the stopped job with the reason' );
+
+// API dispatch: stopped before anything is sent.
+$pg_api = $pg_link_job( 983, 'twitter', [ 'story_key' => 'fuel-prices', 'topic' => 'Fuel', 'whats_new' => '' ], 'pending', 0 );
+$pg_link_job( 984, 'twitter', [ 'story_key' => 'fuel-prices', 'topic' => 'Fuel', 'whats_new' => '' ], 'published', 120 );
+$pg_res = PressHub_Social_Dispatcher::dispatch_job( $pg_api );
+assert_true( is_wp_error( $pg_res ) && PressHub_Social_Post_Gate::BLOCKED_CODE === $pg_res->get_error_code(), 'API dispatch stops a repeated post' );
+assert_equals( 'cancelled', PressHub_Social_Queue::get_job( $pg_api )['status'] ?? '', 'The stopped API job is cancelled' );
+
+// More checks plug in through a filter, for every platform.
+$pg_filter = fn( array $checks ) => $checks + [ 'no_weekend' => fn( array $c ) => 'threads' === $c['platform'] ? 'not on this platform today' : '' ];
+add_filter( 'presshub_social_post_gate_checks', $pg_filter );
+assert_equals( 'not on this platform today', PressHub_Social_Post_Gate::check( [ 'platform' => 'threads', 'post_id' => 1 ] ), 'A check added through the filter can stop a post' );
+assert_equals( '', PressHub_Social_Post_Gate::check( [ 'platform' => 'twitter', 'post_id' => 1 ] ), 'A check added through the filter lets others go' );
+remove_filter( 'presshub_social_post_gate_checks', $pg_filter );
+
+// Plan stage: a podcast whose edition's stories are all blocked is not planned at all.
+if ( ! class_exists( 'PressHub_AI_Memory_Store' ) ) {
+    class PressHub_AI_Memory_Store {
+        public static array $rows = [];
+        public static function get_entries_for_range( $from, $to, $scope, $status ): array {
+            return array_values( array_filter( self::$rows, fn( $r ) => $r['period_start'] >= $from && $r['period_start'] <= $to ) );
+        }
+        public static function decode_content( string $json ): array {
+            $d = json_decode( $json, true );
+            return is_array( $d ) ? $d : [];
+        }
+    }
+}
+PressHub_Social_Queue::reset_memory_store();
+PressHub_Social_Post_Gate::reset_cache();
+$pg_day = gmdate( 'Y-m-d' );
+PressHub_AI_Memory_Store::$rows = [ [ 'period_start' => $pg_day, 'edition' => 'noon', 'content_json' => json_encode( [ 'stories' => [
+    [ 'key' => 'fuel-prices', 'title' => 'Fuel', 'development' => 'Same', 'status' => 'resolved' ],
+    [ 'key' => 'aykut-release', 'title' => 'Aykut', 'development' => 'Same', 'status' => 'resolved' ],
+] ] ) ] ];
+$pg_pod = 985;
+$GLOBALS['mock_posts'][ $pg_pod ] = (object) [ 'ID' => $pg_pod, 'post_title' => 'Noon podcast', 'post_content' => 'Body', 'post_status' => 'publish', 'post_type' => 'post' ];
+update_post_meta( $pg_pod, '_presshub_briefing_type', 'podcast' );
+update_post_meta( $pg_pod, '_presshub_briefing_date', $pg_day );
+update_post_meta( $pg_pod, '_presshub_briefing_edition', 'noon' );
+update_post_meta( $pg_pod, '_presshub_podcast_script', '[SPEAKER_1]: Οι ειδήσεις.' );
+$rp_told_job( 986, 'tiktok', [ 'topic' => 'Fuel', 'story_key' => 'fuel-prices' ] );
+$rp_told_job( 986, 'tiktok', [ 'topic' => 'Aykut', 'story_key' => 'aykut-release' ] );
+$pg_plan_calls = 0;
+PressHub_Social_TikTok_Shorts::set_ai_caller( function () use ( &$pg_plan_calls ) {
+    $pg_plan_calls++;
+    return '{}';
+} );
+delete_post_meta( $pg_pod, PressHub_Social_TikTok_Shorts::PLAN_META );
+$pg_plan = PressHub_Social_TikTok_Shorts::get_plan( $pg_pod, 1, true, [ 'tiktok' ] );
+assert_true( is_wp_error( $pg_plan ) && PressHub_Social_Post_Gate::BLOCKED_CODE === $pg_plan->get_error_code(), 'An edition with nothing that may go out again is not planned' );
+assert_equals( 0, $pg_plan_calls, 'No plan AI call is made for it' );
+PressHub_AI_Memory_Store::$rows[0]['content_json'] = json_encode( [ 'stories' => [
+    [ 'key' => 'fuel-prices', 'title' => 'Fuel', 'development' => 'Same', 'status' => 'resolved' ],
+    [ 'key' => 'new-story', 'title' => 'New', 'development' => 'First time', 'status' => 'new' ],
+] ] );
+PressHub_Social_Post_Gate::reset_cache();
+assert_equals( '', PressHub_Social_Post_Gate::edition_blocked( $pg_pod, PressHub_Social_Story_Check::told( $pg_pod, [ 'tiktok' ] ), PressHub_Social_Story_Check::memory_stories( $pg_day ) ), 'An edition with one story that may go out is planned' );
+PressHub_AI_Memory_Store::$rows = [];
+PressHub_Social_Post_Gate::reset_cache();
+
+PressHub_Social_Post_Gate::set_ai_caller( null );
+PressHub_Social_AI_Copywriter::set_ai_caller( null );
+foreach ( [ 970, 971, 972, 973, 974, 975, 977 ] as $pg_id ) {
+    unset( $GLOBALS['POSTS_STORE'][ $pg_id ], $GLOBALS['test_posts'][ $pg_id ] );
+}
+delete_option( 'presshub_social_engine_twitter' );
+delete_option( 'presshub_social_engine_facebook' );
+
+PressHub_Social_TikTok_Shorts::set_ai_caller( null );
+PressHub_Social_TikTok_Shorts::set_synthesizer( null );
+PressHub_Social_TikTok_Shorts::set_image_generator( null );
+PressHub_Social_Queue::reset_memory_store();
+delete_option( 'presshub_social_tiktok_shorts_format' );
+delete_option( 'presshub_social_tiktok_shorts_count' );
+delete_option( 'presshub_social_tiktok_shorts_enabled' );
+delete_option( 'presshub_social_engine_tiktok' );
+delete_option( 'presshub_social_enabled_platforms' );
+delete_option( 'presshub_social_worker_sessions' );
 
 // Verify wait_for_instagram_container handles IN_PROGRESS -> FINISHED, ERROR, and timeout
 $poll_calls = 0;

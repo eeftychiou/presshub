@@ -1,6 +1,6 @@
 <?php
 /**
- * PromptVersionsTest (2.82.0) - prompt studio history.
+ * PromptVersionsTest (2.94.0) - prompt studio history.
  *
  * Covers:
  *   1. A saved prompt becomes a numbered version; an unchanged save adds none;
@@ -69,7 +69,7 @@ pv_check( 'curator prompt is tracked', PressHub_AI_Prompt_Versions::is_tracked( 
 pv_check( 'all 9 podcast prompts are tracked', 9 === count( array_filter( array_keys( PressHub_AI_Prompt_Versions::tracked() ), static function ( $k ) {
     return 0 === strpos( $k, 'presshub_ai_briefing_podcast_prompt_' );
 } ) ) );
-foreach ( [ 'presshub_social_prompt_tiktok_shorts', 'presshub_social_prompt_tiktok_article_short', 'presshub_social_prompt_system', 'presshub_social_prompt_twitter', 'presshub_ai_qa_article_prompt' ] as $k ) {
+foreach ( [ 'presshub_social_prompt_tiktok_shorts', 'presshub_social_prompt_tiktok_article_short', 'presshub_social_prompt_tiktok_brief', 'presshub_social_prompt_system', 'presshub_social_prompt_twitter', 'presshub_ai_qa_article_prompt' ] as $k ) {
     pv_check( "tracked: {$k}", PressHub_AI_Prompt_Versions::is_tracked( $k ) );
 }
 pv_check( 'untracked option is not', ! PressHub_AI_Prompt_Versions::is_tracked( 'presshub_ai_log_level' ) );
@@ -242,7 +242,7 @@ pv_check( 'podcast: record names the style and presenter prompt version used', $
 pv_check( 'podcast: label names style and presenters', 'Podcast script: BBC Broadcasting Standards, 2 presenters' === PressHub_AI_Prompt_Versions::label( $pod_key2 ) );
 
 $shorts_src = (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-social-tiktok-shorts.php' );
-pv_check( 'shorts: plan refs the script prompt and the system prompt', false !== strpos( $shorts_src, "PressHub_AI_Prompt_Versions::ref( \$article ? 'presshub_social_prompt_tiktok_article_short' : 'presshub_social_prompt_tiktok_shorts', \$prompt )" )
+pv_check( 'shorts: plan refs the script prompt (brief, article or podcast) and the system prompt', false !== strpos( $shorts_src, "PressHub_AI_Prompt_Versions::ref( \$brief ? 'presshub_social_prompt_tiktok_brief' : ( \$article ? 'presshub_social_prompt_tiktok_article_short' : 'presshub_social_prompt_tiktok_shorts' ), \$prompt )" )
     && false !== strpos( $shorts_src, "PressHub_AI_Prompt_Versions::ref( 'presshub_social_prompt_system', \$sys_prompt )" ) );
 pv_check( 'shorts: script record config carries them', false !== strpos( $shorts_src, "'prompt_versions' => self::\$prompt_versions" ) );
 $copy_src = (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-social-ai-copywriter.php' );

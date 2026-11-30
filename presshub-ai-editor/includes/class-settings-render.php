@@ -322,6 +322,46 @@ class PressHub_AI_Settings_Render {
         $this->group_start( PressHub_Model_Tasks::GROUP, $groups[ PressHub_Model_Tasks::GROUP ], __( 'Pick a provider and model for each task. A task on Default uses the default model. Open a row\'s settings for its temperature, max tokens and timeout.', 'presshub-ai-editor' ) );
         echo PressHub_Model_Tasks::render_table(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in render_table().
         $this->group_end();
+
+        $this->group_start( 'flex', $groups['flex'], __( 'Google answers Flex calls at half the price when it has spare capacity. An answer can take minutes, so use it for work that runs in the background. It applies only to tasks whose model is a Gemini text model. Usage & logs shows what Flex saved.', 'presshub-ai-editor' ) );
+        $this->render_gemini_flex_fields();
+        $this->group_end();
+    }
+
+    /** Settings → AI models → Lower-cost Gemini (Flex), 2.92.0. */
+    private function render_gemini_flex_fields() {
+        $tasks   = PressHub_Model_Tasks::flex_tasks();
+        $enabled = PressHub_AI_Settings_Storage::get_gemini_flex_tasks();
+        $wait    = PressHub_AI_Settings_Storage::get_gemini_flex_wait();
+        ?>
+                        <table class="form-table" role="presentation">
+                            <tbody>
+                                <tr>
+                                    <th scope="row"><?php echo esc_html__( 'Tasks on Gemini Flex', 'presshub-ai-editor' ); ?></th>
+                                    <td>
+                                        <input type="hidden" name="presshub_ai_gemini_flex_tasks[]" value="" />
+                                        <fieldset>
+                                            <legend class="screen-reader-text"><?php echo esc_html__( 'Tasks on Gemini Flex', 'presshub-ai-editor' ); ?></legend>
+                                            <?php foreach ( $tasks as $id => $label ) : ?>
+                                                <label>
+                                                    <input type="checkbox" name="presshub_ai_gemini_flex_tasks[]" id="<?php echo esc_attr( 'presshub_ai_gemini_flex_tasks_' . $id ); ?>" value="<?php echo esc_attr( $id ); ?>" <?php checked( in_array( $id, $enabled, true ) ); ?> />
+                                                    <?php echo esc_html( $label ); ?>
+                                                </label><br />
+                                            <?php endforeach; ?>
+                                        </fieldset>
+                                        <p class="description"><?php echo esc_html__( 'Gemini calls of these tasks ask for the Flex tier. When Google is busy, or no answer comes within the wait below, the call is sent again at the normal price. Co-author and Copilot answer you on screen, so they are better left off. Default: none.', 'presshub-ai-editor' ); ?></p>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row"><label for="presshub_ai_gemini_flex_wait"><?php echo esc_html__( 'Flex wait (s)', 'presshub-ai-editor' ); ?></label></th>
+                                    <td>
+                                        <input type="number" min="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GEMINI_FLEX_WAIT_MIN ); ?>" max="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GEMINI_FLEX_WAIT_MAX ); ?>" step="1" name="presshub_ai_gemini_flex_wait" id="presshub_ai_gemini_flex_wait" value="<?php echo esc_attr( (string) $wait ); ?>" class="small-text" />
+                                        <p class="description"><?php echo esc_html__( 'Seconds a Flex call waits for an answer before it is sent again at the normal price (30 to 1,800). A call given up on may still be billed by Google at the Flex price. Default: 960 (16 minutes).', 'presshub-ai-editor' ); ?></p>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+        <?php
     }
 
     /** The read-only "Model: …" line of a feature (#236). */
@@ -621,6 +661,7 @@ class PressHub_AI_Settings_Render {
                                     <?php $this->render_harvest_time_budget_field(); ?>
                                 </td>
                             </tr>
+                            <?php $this->render_dossier_rows(); ?>
                             <?php $this->render_social_sources_summary_row(); ?>
                             <?php $this->render_press_inbox_rows(); ?>
                         </tbody>
@@ -805,6 +846,12 @@ class PressHub_AI_Settings_Render {
                                 <th scope="row"><label for="presshub_ai_briefing_tts_request_max_chars"><?php echo esc_html__( 'Longest joined speech request (characters)', 'presshub-ai-editor' ); ?></label></th>
                                 <td>
                                     <?php $this->render_briefing_tts_request_max_chars_field(); ?>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_tts_pronunciations"><?php echo esc_html__( 'Pronunciation list', 'presshub-ai-editor' ); ?></label></th>
+                                <td>
+                                    <?php $this->render_tts_pronunciations_field(); ?>
                                 </td>
                             </tr>
                             <tr>
@@ -1634,6 +1681,11 @@ class PressHub_AI_Settings_Render {
             <p><?php echo __( 'Monitor live token usage, Text-to-Speech character volumes, news crawling metrics, API latencies, and success rates.', 'presshub-ai-editor' ); ?></p>
 
             <div class="presshub-token-kpis" id="presshub-token-kpis">
+                <div class="presshub-kpi-card presshub-kpi-cost">
+                    <span class="kpi-title"><?php echo esc_html__( 'Estimated Cost', 'presshub-ai-editor' ); ?></span>
+                    <span class="kpi-value" id="kpi-cost-total">-</span>
+                    <span class="kpi-subtitle" id="kpi-cost-per-day"><?php echo esc_html__( 'USD, list prices', 'presshub-ai-editor' ); ?></span>
+                </div>
                 <div class="presshub-kpi-card">
                     <span class="kpi-title"><?php echo __( 'Total Requests', 'presshub-ai-editor' ); ?></span>
                     <span class="kpi-value" id="kpi-total-requests">-</span>
@@ -1658,6 +1710,50 @@ class PressHub_AI_Settings_Render {
                     <span class="kpi-title"><?php echo __( 'Success Rate', 'presshub-ai-editor' ); ?></span>
                     <span class="kpi-value" id="kpi-success-rate">100%</span>
                     <span class="kpi-subtitle"><?php echo __( 'Error-free runs', 'presshub-ai-editor' ); ?></span>
+                </div>
+            </div>
+
+            <div class="presshub-cost-breakdown ph-margin-top-15px" id="presshub-cost-breakdown">
+                <h3><?php echo esc_html__( 'Where the money goes', 'presshub-ai-editor' ); ?></h3>
+                <p class="description">
+                    <?php
+                    echo esc_html( sprintf(
+                        /* translators: %s: date of the price list, e.g. 2026-06-02. */
+                        __( 'Estimated from the logged tokens, characters and images at Gemini API and Google Cloud TTS list prices (as of %s). Free-tier allowances and credits are not counted, so your Google billing page is the real bill. Covers the selected date range.', 'presshub-ai-editor' ),
+                        PressHub_AI_Cost_Estimator::PRICES_AS_OF
+                    ) );
+                    ?>
+                </p>
+                <p class="description" id="presshub-cost-notes"></p>
+                <div class="ph-display-flex ph-gap-12px ph-flex-wrap-wrap">
+                    <div class="ph-flex-1 ph-min-width-200px presshub-table-responsive">
+                        <table class="wp-list-table widefat striped presshub-cost-table">
+                            <thead>
+                                <tr>
+                                    <th><?php echo esc_html__( 'Action', 'presshub-ai-editor' ); ?></th>
+                                    <th><?php echo esc_html__( 'Calls', 'presshub-ai-editor' ); ?></th>
+                                    <th><?php echo esc_html__( 'Cost', 'presshub-ai-editor' ); ?></th>
+                                    <th><?php echo esc_html__( 'Per call', 'presshub-ai-editor' ); ?></th>
+                                    <th><?php echo esc_html__( 'Share', 'presshub-ai-editor' ); ?></th>
+                                </tr>
+                            </thead>
+                            <tbody id="presshub-cost-by-action"><tr><td colspan="5">-</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="ph-flex-1 ph-min-width-200px presshub-table-responsive">
+                        <table class="wp-list-table widefat striped presshub-cost-table">
+                            <thead>
+                                <tr>
+                                    <th><?php echo esc_html__( 'Model', 'presshub-ai-editor' ); ?></th>
+                                    <th><?php echo esc_html__( 'Calls', 'presshub-ai-editor' ); ?></th>
+                                    <th><?php echo esc_html__( 'Cost', 'presshub-ai-editor' ); ?></th>
+                                    <th><?php echo esc_html__( 'Per call', 'presshub-ai-editor' ); ?></th>
+                                    <th><?php echo esc_html__( 'Share', 'presshub-ai-editor' ); ?></th>
+                                </tr>
+                            </thead>
+                            <tbody id="presshub-cost-by-model"><tr><td colspan="5">-</td></tr></tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
 
@@ -1725,13 +1821,14 @@ class PressHub_AI_Settings_Render {
                             <th class="ph-width-110px"><?php echo __( 'Provider', 'presshub-ai-editor' ); ?></th>
                             <th class="ph-width-140px"><?php echo __( 'Model', 'presshub-ai-editor' ); ?></th>
                             <th><?php echo __( 'Tokens / Metrics', 'presshub-ai-editor' ); ?></th>
+                            <th class="ph-width-90px"><?php echo esc_html__( 'Est. cost', 'presshub-ai-editor' ); ?></th>
                             <th class="ph-width-90px"><?php echo __( 'Latency', 'presshub-ai-editor' ); ?></th>
                             <th class="ph-width-90px"><?php echo __( 'Status', 'presshub-ai-editor' ); ?></th>
                             <th class="ph-width-80px"><?php echo __( 'Details', 'presshub-ai-editor' ); ?></th>
                         </tr>
                     </thead>
                     <tbody id="presshub-token-logs-tbody">
-                        <tr><td colspan="8" class="ph-text-align-center ph-padding-20px"><?php echo __( 'Loading token usage logs...', 'presshub-ai-editor' ); ?></td></tr>
+                        <tr><td colspan="9" class="ph-text-align-center ph-padding-20px"><?php echo __( 'Loading token usage logs...', 'presshub-ai-editor' ); ?></td></tr>
                     </tbody>
                 </table>
             </div>
@@ -2613,6 +2710,41 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="10" max="900" step="15" name="<?php echo self::esc_attr_safe( $option ); ?>" id="<?php echo self::esc_attr_safe( $option ); ?>" value="<?php echo self::esc_attr_safe( (string) $value ); ?>" class="small-text" />
         <p class="description"><?php echo __( 'Maximum execution time in seconds allocated for crawling news sources and extracting articles during each briefing cycle (10 to 900 seconds / 15 minutes). Default: 60s.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /**
+     * 2.93.0: the daily dossier rows (Daily Briefing → Sources & harvesting).
+     */
+    public function render_dossier_rows() {
+        $on      = PressHub_AI_Settings_Storage::get_dossier_enabled();
+        $numbers = [
+            'presshub_ai_dossier_update_minutes'     => [ __( 'Dossier update interval (minutes)', 'presshub-ai-editor' ), PressHub_AI_Settings_Storage::get_dossier_update_minutes(), 0, 240, 5, __( 'At most one dossier update from new posts of the monitored accounts in this many minutes (0 to 240). 0 updates the dossier only at harvests and before each brief. Default: 30.', 'presshub-ai-editor' ) ],
+            'presshub_ai_dossier_max_items'          => [ __( 'Dossier items per update', 'presshub-ai-editor' ), PressHub_AI_Settings_Storage::get_dossier_max_items(), 10, 400, 10, __( 'How many new pool items (articles, press releases, posts) one dossier build or update reads (10 to 400). The rest go into the next update a minute later. Default: 150.', 'presshub-ai-editor' ) ],
+            'presshub_ai_dossier_max_chars_per_item' => [ __( 'Dossier characters per item', 'presshub-ai-editor' ), PressHub_AI_Settings_Storage::get_dossier_max_chars_per_item(), 500, 20000, 500, __( 'Characters of each pool item the dossier call reads (500 to 20000). A longer item is cut, and the cut is listed in its generation record. Default: 4000.', 'presshub-ai-editor' ) ],
+            'presshub_ai_dossier_prompt_chars'       => [ __( 'Dossier characters for podcast and shorts', 'presshub-ai-editor' ), PressHub_AI_Settings_Storage::get_dossier_prompt_chars(), 2000, 200000, 1000, __( 'Characters of the dossier added to the podcast script and shorts prompts, most important stories first (2000 to 200000). A cut is listed in the generation record. Default: 40000.', 'presshub-ai-editor' ) ],
+        ];
+        ?>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_dossier_enabled"><?php echo esc_html__( 'Daily dossier', 'presshub-ai-editor' ); ?></label></th>
+                                <td>
+                                    <label for="presshub_ai_dossier_enabled">
+                                        <input type="checkbox" name="presshub_ai_dossier_enabled" id="presshub_ai_dossier_enabled" value="1" <?php checked( true, $on ); ?> />
+                                        <?php echo esc_html__( 'Write the brief, podcast and shorts from an internal daily dossier', 'presshub-ai-editor' ); ?>
+                                    </label>
+                                    <p class="description"><?php echo esc_html__( 'After the morning harvest, one AI call (Briefing curator model) writes an internal dossier of the day\'s stories with their facts, verbatim quotes and sources, and updates it as later harvests and posts of monitored accounts arrive. The written brief, the podcast script and the shorts are then written from it. Never published; see it on the Briefing Hub. Default: off.', 'presshub-ai-editor' ); ?></p>
+                                    <?php echo $this->model_line( 'briefing_text' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?>
+                                </td>
+                            </tr>
+        <?php foreach ( $numbers as $option => $row ) : ?>
+                            <tr>
+                                <th scope="row"><label for="<?php echo self::esc_attr_safe( $option ); ?>"><?php echo self::esc_html_safe( $row[0] ); ?></label></th>
+                                <td>
+                                    <input type="number" min="<?php echo (int) $row[2]; ?>" max="<?php echo (int) $row[3]; ?>" step="<?php echo (int) $row[4]; ?>" name="<?php echo self::esc_attr_safe( $option ); ?>" id="<?php echo self::esc_attr_safe( $option ); ?>" value="<?php echo self::esc_attr_safe( (string) $row[1] ); ?>" class="small-text" />
+                                    <p class="description"><?php echo self::esc_html_safe( $row[5] ); ?></p>
+                                </td>
+                            </tr>
+        <?php endforeach; ?>
         <?php
     }
 
@@ -3964,6 +4096,19 @@ class PressHub_AI_Settings_Render {
                 PressHub_AI_Settings_Storage::TTS_REQUEST_MAX_CHARS_MAX,
                 PressHub_AI_Settings_Storage::TTS_REQUEST_MAX_CHARS_DEFAULT
             ) ); ?>
+        </p>
+        <?php
+    }
+
+    public function render_tts_pronunciations_field() {
+        $option = 'presshub_ai_tts_pronunciations';
+        $value  = class_exists( 'PressHub_AI_TTS_Pronunciations' ) ? PressHub_AI_TTS_Pronunciations::get() : '';
+        ?>
+        <textarea name="<?php echo self::esc_attr_safe( $option ); ?>" id="<?php echo self::esc_attr_safe( $option ); ?>" rows="6" class="large-text code" placeholder="<?php echo esc_attr( "Brexit = Μπρέξιτ\nCERN = Σερν\nen: Paphos = Pafos" ); ?>"><?php echo esc_textarea( $value ); ?></textarea>
+        <p class="description">
+            <?php echo esc_html__( 'Words the voice gets wrong, one per line as word = how to say it (for example Brexit = Μπρέξιτ, or the word with the stress where it should be). Start a line with a language code (el, en, tr) and a colon to use it only in that language; lines starting with # are notes.', 'presshub-ai-editor' ); ?>
+            <br />
+            <?php echo esc_html__( 'Used only for what the voice reads: podcasts, shorts and TikTok narration. Captions, slides and the saved script keep the real spelling. Whole words match, in any case. Try a line with the speech test below after saving.', 'presshub-ai-editor' ); ?>
         </p>
         <?php
     }

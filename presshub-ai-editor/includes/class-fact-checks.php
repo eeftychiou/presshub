@@ -312,7 +312,7 @@ class PressHub_AI_Fact_Checks {
 
     private static function header_for( string $action ): string {
         $base = "=== ΕΛΕΓΧΟΙ ΓΕΓΟΝΟΤΩΝ (από τη συντακτική μνήμη) ===\n"
-            . "Ισχυρισμοί, φωτογραφίες ή βίντεο που ελεγκτές γεγονότων ή αρμόδιοι έχουν ήδη κρίνει ψευδή, παραποιημένα ή παραπλανητικά, όπως αναφέρθηκαν σε προηγούμενες ενημερώσεις μας. Ισχύουν μόνο όταν το υλικό αναφέρεται στον ίδιο ισχυρισμό ή στο ίδιο υλικό· μια απλή κοινή λέξη δεν αρκεί. Τότε μην τον παρουσιάζεις ως αληθινό και ανέφερε τον έλεγχο με όνομα (π.χ. «το FactCheck Cyprus έχει διαπιστώσει ότι…»). Δεν είναι σημερινή είδηση αν δεν υπάρχει στο σημερινό υλικό.\n";
+            . "Ισχυρισμοί, φωτογραφίες ή βίντεο που ελεγκτές γεγονότων ή αρμόδιοι έχουν ήδη κρίνει ψευδή, παραποιημένα ή παραπλανητικά, όπως αναφέρθηκαν σε προηγούμενες ενημερώσεις μας. Ισχύουν μόνο όταν το υλικό αναφέρεται στον ίδιο ισχυρισμό ή στο ίδιο υλικό· μια απλή κοινή λέξη δεν αρκεί. Τότε μην τον παρουσιάζεις ως αληθινό και ανέφερε τον έλεγχο με όνομα (π.χ. «το FactCheck Cyprus έχει διαπιστώσει ότι…»). Ένας έλεγχος που ήδη αναφέραμε δεν είναι σημερινή είδηση: μην τον ξαναπείς ως θέμα της ημέρας, ούτε όταν το σημερινό υλικό είναι ένα νέο άρθρο για τον ίδιο ισχυρισμό, εκτός αν φέρνει νέο εύρημα (π.χ. νέο αποτέλεσμα ελέγχου ή επίσημη αντίδραση).\n";
         if ( 'coauthor_scorecard' === $action ) {
             return $base . "Αν το κείμενο αναπαράγει κάποιον από αυτούς ως αληθινό ή χωρίς να αναφέρει τον έλεγχο, μείωσε τη βαθμολογία και γράψε στο feedback ποιον αφορά.\n";
         }
@@ -368,7 +368,7 @@ class PressHub_AI_Fact_Checks {
             if ( $budget <= 0 || ! self::is_enabled() ) {
                 return $sys_prompt;
             }
-            $hits = self::find_in_text( $material );
+            $hits = self::find_in_text( self::without_memory( $material ) );
             if ( empty( $hits ) ) {
                 return $sys_prompt;
             }
@@ -388,6 +388,23 @@ class PressHub_AI_Fact_Checks {
         } catch ( \Throwable $e ) {
             return $sys_prompt;
         }
+    }
+
+    /**
+     * The material without the editorial memory blocks built in this
+     * request. A fact check is added only when today's material repeats the
+     * claim, not because our own memory of earlier editions mentions it.
+     */
+    public static function without_memory( string $material ): string {
+        if ( ! class_exists( 'PressHub_AI_Memory_Context_Builder' ) || ! method_exists( 'PressHub_AI_Memory_Context_Builder', 'rendered_texts' ) ) {
+            return $material;
+        }
+        foreach ( PressHub_AI_Memory_Context_Builder::rendered_texts() as $mem ) {
+            if ( '' !== trim( $mem ) ) {
+                $material = str_replace( [ $mem, trim( $mem ) ], '', $material );
+            }
+        }
+        return $material;
     }
 
     public static function last_applied(): ?array {

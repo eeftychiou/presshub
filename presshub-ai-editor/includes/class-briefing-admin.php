@@ -1402,6 +1402,10 @@ class PressHub_AI_Briefing_Admin {
                                     <span class="presshub-source-tag" title="<?php echo esc_attr__( 'Source material fed to the LLM', 'presshub-ai-editor' ); ?>">
                                         🔎 <?php echo esc_html( sprintf( __( 'Selected Articles Filter (%d)', 'presshub-ai-editor' ), max( 0, $tsc_count ) ) ); ?>
                                     </span>
+                                <?php elseif ( 'daily_dossier' === $tsc_type ) : ?>
+                                    <span class="presshub-source-tag" title="<?php echo esc_attr__( 'Source material fed to the LLM', 'presshub-ai-editor' ); ?>">
+                                        🗂️ <?php echo esc_html( sprintf( /* translators: %d: number of dossier stories */ __( 'Daily dossier (%d stories)', 'presshub-ai-editor' ), max( 0, $tsc_count ) ) ); ?>
+                                    </span>
                                 <?php elseif ( 'manual_notes' === $tsc_type ) : ?>
                                     <span class="presshub-source-tag" title="<?php echo esc_attr__( 'Source material fed to the LLM', 'presshub-ai-editor' ); ?>">
                                         📎 <?php echo esc_html__( 'Manual Notes / Uploads', 'presshub-ai-editor' ); ?>
@@ -1675,6 +1679,13 @@ class PressHub_AI_Briefing_Admin {
                 </div>
 
             </div>
+
+            <?php
+            // 2.93.0: the day's internal dossier (never published).
+            if ( class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
+                echo PressHub_AI_Daily_Dossier::render_hub_section( $date ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside.
+            }
+            ?>
 
             <!-- Full News Harvesting Article Inspector & Reading Workspace -->
             <section class="presshub-section-container presshub-harvest-inspector-section" id="presshub-harvest-inspector-section" style="<?php echo empty( $status['articles'] ) ? 'display:none;' : ''; ?>">

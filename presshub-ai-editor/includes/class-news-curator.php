@@ -153,7 +153,7 @@ class PressHub_AI_News_Curator {
     private static int $last_memory_tokens_estimate = 0;
 
     /**
-     * @internal 2.82.0 - prompt versions the most recent build_prompt() call used.
+     * @internal 2.94.0 - prompt versions the most recent build_prompt() call used.
      *
      * @var array<int,array>
      */
@@ -301,6 +301,11 @@ class PressHub_AI_News_Curator {
             $block .= "**Πηγή:** {$source}";
             if ( ! empty( $url ) ) {
                 $block .= " | **URL:** {$url}";
+            }
+            // The article's own date, so an old piece still on a homepage is not told as today's news.
+            $pub_ts = strtotime( (string) ( $article['published_at'] ?? '' ) );
+            if ( false !== $pub_ts && $pub_ts > 0 ) {
+                $block .= ' | **' . __( 'Δημοσίευση', 'presshub-ai-editor' ) . ':** ' . ( function_exists( 'wp_date' ) ? wp_date( 'j/n/Y', $pub_ts ) : gmdate( 'j/n/Y', $pub_ts ) );
             }
             if ( PressHub_AI_Settings_Storage::SOURCE_PRIORITY_DEFAULT !== $priorities[ $index ] ) {
                 $block .= ' | **' . __( 'Προτεραιότητα πηγής', 'presshub-ai-editor' ) . ':** ' . self::priority_label( $priorities[ $index ] ) . ' (' . $priorities[ $index ] . '/5)';
@@ -592,7 +597,7 @@ class PressHub_AI_News_Curator {
     }
 
     /**
-     * 2.82.0 - prompt versions (PressHub_AI_Prompt_Versions refs) the most
+     * 2.94.0 - prompt versions (PressHub_AI_Prompt_Versions refs) the most
      * recent build_prompt() call used; goes on the briefing_text record.
      */
     public function last_prompt_versions(): array {
@@ -856,7 +861,7 @@ class PressHub_AI_News_Curator {
         $base_prompt = class_exists( 'PressHub_AI_Settings_Storage' )
             ? PressHub_AI_Settings_Storage::get_curation_prompt()
             : $this->get_default_curation_prompt();
-        // 2.82.0: the prompt studio version this briefing is written with.
+        // 2.94.0: the prompt studio version this briefing is written with.
         self::$last_prompt_versions = [];
         if ( class_exists( 'PressHub_AI_Prompt_Versions' ) ) {
             $ref = PressHub_AI_Prompt_Versions::ref( 'presshub_ai_briefing_text_prompt', (string) $base_prompt );
@@ -1015,6 +1020,11 @@ class PressHub_AI_News_Curator {
                     $context
                 );
             }
+        }
+
+        // 2.93.0: the material is the daily dossier's stories.
+        if ( ! empty( $articles ) && ! empty( $articles[0]['is_dossier_story'] ) && class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
+            $user_prompt .= PressHub_AI_Daily_Dossier::briefing_rules();
         }
 
         // Claim check: attribute claims, give the blamed side, say who decides.
@@ -1452,7 +1462,7 @@ class PressHub_AI_News_Curator {
      * @param string $preset_slug   Optional resolved author preset slug.
      */
     public static function set_source_context( string $type, int $count, string $preset_slug = '' ): void {
-        $allowed = [ 'curated_briefing', 'harvested_articles', 'manual_notes' ];
+        $allowed = [ 'curated_briefing', 'harvested_articles', 'manual_notes', 'daily_dossier' ];
         if ( ! in_array( $type, $allowed, true ) ) {
             $type = 'curated_briefing';
         }
@@ -1494,7 +1504,7 @@ class PressHub_AI_News_Curator {
         $count  = (int) get_post_meta( $post_id, '_presshub_source_context_count', true );
         $preset = (string) get_post_meta( $post_id, '_presshub_source_context_preset', true );
 
-        $allowed = [ 'curated_briefing', 'harvested_articles', 'manual_notes' ];
+        $allowed = [ 'curated_briefing', 'harvested_articles', 'manual_notes', 'daily_dossier' ];
         if ( ! in_array( $type, $allowed, true ) ) {
             $type = 'curated_briefing';
         }
@@ -1533,6 +1543,26 @@ class PressHub_AI_News_Curator {
         }
 
         $articles = $snapshot['articles'];
+
+        // 2.93.0: the daily dossier, brought up to date with what arrived since,
+        // replaces the raw pool. An editor's own article selection, or no
+        // usable dossier, keeps the harvested pool.
+        $dossier = null;
+        if ( empty( $selected_article_ids ) && class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
+            $dossier = PressHub_AI_Daily_Dossier::for_generation( $date );
+            if ( null !== $dossier ) {
+                // Noon: mark the stories that moved since the morning brief was written.
+                $since = 0;
+                if ( 'noon' === $edition ) {
+                    $morning_file = trailingslashit( $harvester->get_snapshot_dir( $date ) ) . 'briefing-text.md';
+                    $since        = file_exists( $morning_file ) ? (int) filemtime( $morning_file ) : 0;
+                }
+                $articles = PressHub_AI_Daily_Dossier::as_articles( $dossier, $since );
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::info( sprintf( 'Briefing curation for %s (%s) reads the daily dossier: %d stories (revision %d).', $date, $edition, count( $articles ), (int) $dossier['revision'] ) );
+                }
+            }
+        }
 
         // 2. Build prompts (with selected_article_ids filter)
         $prompts = $this->build_prompt( $articles, $preset_id, $date, $selected_article_ids, $edition );
@@ -1657,6 +1687,8 @@ class PressHub_AI_News_Curator {
                         'edition'            => $edition,
                         'articles_placement' => $this->last_articles_placement(),
                         'prompt_versions'    => $this->last_prompt_versions(),
+                        'material'           => null !== $dossier ? 'daily_dossier' : 'harvested_pool',
+                        'dossier_revision'   => null !== $dossier ? (int) $dossier['revision'] : 0,
                     ]
                 ), $gen_injected[1] ),
                 'inputs'        => [
@@ -1724,6 +1756,8 @@ class PressHub_AI_News_Curator {
         $source_type = 'harvested_articles';
         if ( ! empty( $selected_article_ids ) ) {
             $source_type = 'curated_briefing'; // operator pre-selected subset
+        } elseif ( null !== $dossier ) {
+            $source_type = 'daily_dossier';
         }
         self::set_source_context( $source_type, (int) $used_articles_count, (string) $preset_id );
 

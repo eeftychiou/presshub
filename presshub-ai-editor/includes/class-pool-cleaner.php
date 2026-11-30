@@ -11,7 +11,15 @@
  *     estimates are not inflated by junk.
  *  2. Stale items: a title or URL that carries a date older than the
  *     briefing date (daily shows, yesterday's weather bulletin), or a
- *     published_at older than MAX_AGE_HOURS.
+ *     published_at older than MAX_AGE_HOURS. A page that states no date
+ *     is aged from the first harvest that saw its URL (option
+ *     FIRST_SEEN_OPTION), so an undated piece that stays on a homepage
+ *     for weeks is not new news every day.
+ *  2b. Already told ('told', filter presshub_ai_pool_drop_told): a URL that
+ *     a daily brief or podcast published in the last TOLD_DAYS linked to,
+ *     or a copy of it on the same site (WordPress gives a translation or
+ *     repost the same slug plus "-2"); and a fact-checker's article about a
+ *     fact check we already reported, named in its title (PressHub_AI_Fact_Checks register).
  *  3. Promos and filler: titles that match the promo patterns, and scraped
  *     results stubs (a score-only title with little text). A general
  *     minimum length can be set with presshub_ai_pool_min_scraped_words.
@@ -33,6 +41,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 class PressHub_AI_Pool_Cleaner {
 
     const STORED_MAX_CHARS   = 20000;
+    /** URL hash => first harvest time, for pages that state no date. */
+    const FIRST_SEEN_OPTION  = 'presshub_ai_pool_first_seen';
+    /** Briefs and podcasts of the last this many days count as told. */
+    const TOLD_DAYS = 7;
+    /** First-seen entries are kept this long past the age limit. */
+    const FIRST_SEEN_KEEP_HOURS = 72;
     const MAX_AGE_HOURS      = 48;
     /** Extra minimum for scraped pages; 0 = only the harvester's own 30-word rule applies. */
     const MIN_SCRAPED_WORDS  = 0;
@@ -66,9 +80,10 @@ class PressHub_AI_Pool_Cleaner {
      * @param array  $payload Harvest payload with 'articles'.
      * @param string $date    Briefing date (Y-m-d).
      * @param int    $now     Unix time (tests).
+     * @param string $edition Edition being harvested ('morning', 'noon'); its own brief and podcast never count as told.
      * @return array Summary (also stored in $payload['pool_cleanup']).
      */
-    public static function clean( array &$payload, string $date, int $now = 0 ): array {
+    public static function clean( array &$payload, string $date, int $now = 0, string $edition = '' ): array {
         $now      = $now > 0 ? $now : time();
         $articles = isset( $payload['articles'] ) && is_array( $payload['articles'] ) ? array_values( $payload['articles'] ) : [];
         $enabled  = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_pool_cleanup_enabled() : true;
@@ -82,7 +97,7 @@ class PressHub_AI_Pool_Cleaner {
             'chars_after'  => 0,
             'trimmed'      => 0,
             'dropped'      => [],
-            'counts'       => [ 'stale' => 0, 'promo' => 0, 'too_short' => 0, 'duplicate' => 0 ],
+            'counts'       => [ 'stale' => 0, 'told' => 0, 'promo' => 0, 'too_short' => 0, 'duplicate' => 0 ],
         ];
         if ( ! $enabled || empty( $articles ) ) {
             $payload['pool_cleanup'] = $summary;
@@ -111,6 +126,12 @@ class PressHub_AI_Pool_Cleaner {
         }
         unset( $art );
 
+        // Undated pages: age them from the first harvest that saw the URL.
+        self::apply_first_seen( $articles, $now );
+
+        // URLs the recent briefs and podcasts already linked to.
+        $told = self::told_url_keys( $now, $date, $edition );
+
         // 2–3. Per-item filters.
         $kept = [];
         foreach ( $articles as $art ) {
@@ -118,6 +139,9 @@ class PressHub_AI_Pool_Cleaner {
                 continue;
             }
             $reason = self::is_protected( $art ) ? '' : self::drop_reason( $art, $date, $now );
+            if ( '' === $reason && ! self::is_protected( $art ) && self::is_told( $art, $told ) ) {
+                $reason = 'told';
+            }
             if ( '' !== $reason ) {
                 self::record_drop( $summary, $art, $reason );
                 continue;
@@ -134,11 +158,12 @@ class PressHub_AI_Pool_Cleaner {
 
         if ( class_exists( 'PressHub_AI_Logger' ) && ( $summary['before'] !== $summary['after'] || $summary['trimmed'] > 0 ) ) {
             PressHub_AI_Logger::info( sprintf(
-                'Article pool cleaned for %s: %d -> %d articles (stale %d, promo %d, short %d, duplicate %d, trimmed %d)',
+                'Article pool cleaned for %s: %d -> %d articles (stale %d, already told %d, promo %d, short %d, duplicate %d, trimmed %d)',
                 $date,
                 $summary['before'],
                 $summary['after'],
                 $summary['counts']['stale'],
+                $summary['counts']['told'],
                 $summary['counts']['promo'],
                 $summary['counts']['too_short'],
                 $summary['counts']['duplicate'],
@@ -195,6 +220,187 @@ class PressHub_AI_Pool_Cleaner {
             || 'press_release' === (string) ( $art['source_type'] ?? '' );
     }
 
+    /**
+     * Give each undated, unprotected article its URL's first harvest time
+     * ('first_seen_at'), record new URLs, and drop entries older than the
+     * age limit plus FIRST_SEEN_KEEP_HOURS.
+     *
+     * @param array $articles Pool (changed in place).
+     * @param int   $now      Unix time.
+     */
+    public static function apply_first_seen( array &$articles, int $now ): void {
+        if ( ! function_exists( 'get_option' ) || ! function_exists( 'update_option' ) ) {
+            return;
+        }
+        $seen = get_option( self::FIRST_SEEN_OPTION, [] );
+        $seen = is_array( $seen ) ? $seen : [];
+        $changed = false;
+        foreach ( $articles as &$art ) {
+            if ( ! is_array( $art ) || self::is_protected( $art ) || self::has_date( $art ) ) {
+                continue;
+            }
+            $key = self::url_key( (string) ( $art['url'] ?? '' ) );
+            if ( '' === $key ) {
+                continue;
+            }
+            if ( ! isset( $seen[ $key ] ) || (int) $seen[ $key ] > $now ) {
+                $seen[ $key ] = $now;
+                $changed      = true;
+            }
+            $art['first_seen_at'] = gmdate( 'c', (int) $seen[ $key ] );
+        }
+        unset( $art );
+
+        $cutoff  = $now - ( max( 1, self::max_age_hours() ) + self::FIRST_SEEN_KEEP_HOURS ) * 3600;
+        foreach ( $seen as $k => $ts ) {
+            if ( (int) $ts < $cutoff ) {
+                unset( $seen[ $k ] );
+                $changed = true;
+            }
+        }
+        if ( $changed ) {
+            update_option( self::FIRST_SEEN_OPTION, $seen, false );
+        }
+    }
+
+    /** The age limit in hours: "Oldest article kept (h)", then the presshub_ai_pool_max_age_hours filter. */
+    public static function max_age_hours(): int {
+        $max_age = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_pool_max_age_hours() : self::MAX_AGE_HOURS;
+        return (int) ( function_exists( 'apply_filters' ) ? apply_filters( 'presshub_ai_pool_max_age_hours', $max_age ) : $max_age );
+    }
+
+    /** True when the article has a published_at that strtotime() can read. */
+    private static function has_date( array $art ): bool {
+        $p = trim( (string) ( $art['published_at'] ?? '' ) );
+        return '' !== $p && false !== strtotime( $p );
+    }
+
+    /**
+     * URL keys of every link in the daily briefs and podcasts published
+     * inside the age limit. Those articles were already told; an edition
+     * that tells them again repeats yesterday's news.
+     *
+     * The brief and podcast of the edition being harvested are skipped, so a
+     * re-harvest of an edition that is already out keeps its own sources.
+     *
+     * @param int    $now     Unix time.
+     * @param string $date    Briefing date being harvested.
+     * @param string $edition Edition being harvested.
+     * @return array<string,true>
+     */
+    public static function told_url_keys( int $now, string $date = '', string $edition = '' ): array {
+        $on = function_exists( 'apply_filters' ) ? (bool) apply_filters( 'presshub_ai_pool_drop_told', true ) : true;
+        if ( ! $on || ! function_exists( 'get_posts' ) ) {
+            return [];
+        }
+        $posts = get_posts( [
+            'post_type'      => 'post',
+            'post_status'    => 'publish',
+            'posts_per_page' => 80,
+            'orderby'        => 'date',
+            'order'          => 'DESC',
+            'date_query'     => [ [ 'after' => gmdate( 'Y-m-d H:i:s', $now - max( self::max_age_hours(), self::TOLD_DAYS * 24 ) * 3600 ), 'column' => 'post_date_gmt', 'inclusive' => true ] ],
+            'meta_query'     => [ [ 'key' => '_presshub_briefing_type', 'value' => [ 'text', 'podcast' ], 'compare' => 'IN' ] ],
+            'no_found_rows'          => true,
+            'update_post_term_cache' => false,
+        ] );
+        $keys = [];
+        $edition = 'noon' === $edition ? 'noon' : 'morning';
+        foreach ( (array) $posts as $post ) {
+            $pid = is_object( $post ) ? (int) ( $post->ID ?? 0 ) : (int) ( $post['ID'] ?? 0 );
+            if ( '' !== $date && $pid > 0 && function_exists( 'get_post_meta' )
+                && $date === (string) get_post_meta( $pid, '_presshub_briefing_date', true )
+                && $edition === ( 'noon' === get_post_meta( $pid, '_presshub_briefing_edition', true ) ? 'noon' : 'morning' ) ) {
+                continue;
+            }
+            $content = is_object( $post ) ? (string) ( $post->post_content ?? '' ) : (string) ( $post['post_content'] ?? '' );
+            if ( '' === $content || ! preg_match_all( '#href=["\'](https?://[^"\'\s>]+)["\']#i', $content, $m ) ) {
+                continue;
+            }
+            foreach ( $m[1] as $href ) {
+                $href = html_entity_decode( $href, ENT_QUOTES, 'UTF-8' );
+                $key = self::url_key( $href );
+                if ( '' !== $key ) {
+                    $keys[ $key ] = true;
+                }
+            }
+        }
+        return $keys;
+    }
+
+    /**
+     * Whether an article was already told: its URL, or the same slug without
+     * a WordPress "-2" suffix, is in $told; or it is a fact-checker's article
+     * that repeats a fact check we already reported.
+     */
+    public static function is_told( array $art, array $told ): bool {
+        $url = (string) ( $art['url'] ?? '' );
+        if ( '' !== $url && ( isset( $told[ self::url_key( $url ) ] ) || isset( $told[ self::url_key( self::slug_base( $url ) ) ] ) ) ) {
+            return true;
+        }
+        return self::repeats_reported_fact_check( $art );
+    }
+
+    /**
+     * The URL with WordPress's duplicate-slug suffix ("-2" … "-9") cut off
+     * its slug, else unchanged. Only a slug of 15+ characters whose rest does
+     * not itself end in a number or "part"/"meros" is cut, so "budget-2026-3"
+     * or "series-part-2" stay whole. Compared only against told URLs as they
+     * were linked, so "-2" and "-3" of one series never match each other.
+     */
+    public static function slug_base( string $url ): string {
+        $hash  = strpos( $url, '#' );
+        $url   = false === $hash ? $url : substr( $url, 0, $hash );
+        $parts = explode( '?', $url, 2 );
+        $path  = rtrim( $parts[0], '/' );
+        if ( preg_match( '#^(.*/)([^/]*[a-z][^/]*?)-([2-9])$#i', $path, $m ) && strlen( $m[2] ) >= 15
+            && ! preg_match( '/(\d|[-_](part|meros|μερος|μέρος))$/iu', $m[2] ) ) {
+            $path = $m[1] . $m[2];
+        }
+        return $path . ( isset( $parts[1] ) ? '?' . $parts[1] : '' );
+    }
+
+    /**
+     * A fact-checker's own article (host with "factcheck" or "fact-check" in
+     * its name, filter presshub_ai_fact_check_hosts for more) about a claim
+     * that our fact check register already holds: we reported that check.
+     */
+    public static function repeats_reported_fact_check( array $art ): bool {
+        if ( ! class_exists( 'PressHub_AI_Fact_Checks' ) || ! PressHub_AI_Fact_Checks::is_enabled() ) {
+            return false;
+        }
+        $host  = strtolower( (string) parse_url( (string) ( $art['url'] ?? '' ), PHP_URL_HOST ) );
+        $hosts = function_exists( 'apply_filters' ) ? (array) apply_filters( 'presshub_ai_fact_check_hosts', [] ) : [];
+        $hosts = array_map( static function ( $h ) { return preg_replace( '/^www\./', '', strtolower( trim( (string) $h ) ) ); }, $hosts );
+        $is_fc = '' !== $host && ( false !== strpos( $host, 'factcheck' ) || false !== strpos( $host, 'fact-check' ) || in_array( preg_replace( '/^www\./', '', $host ), $hosts, true ) );
+        if ( ! $is_fc ) {
+            return false;
+        }
+        // The title only: a new check that mentions an earlier debunk in its
+        // text is a new finding and is kept.
+        return [] !== PressHub_AI_Fact_Checks::find_in_text( (string) ( $art['title'] ?? '' ) );
+    }
+
+    /** Short stable key for a URL: scheme, "www.", a trailing slash, the fragment and tracking parameters ignored. */
+    public static function url_key( string $url ): string {
+        $url = strtolower( trim( $url ) );
+        if ( '' === $url ) {
+            return '';
+        }
+        $url   = preg_replace( '#^https?://(www\.)?#', '', preg_replace( '/#.*$/', '', $url ) );
+        $parts = explode( '?', $url, 2 );
+        $path  = rtrim( $parts[0], '/' );
+        $query = '';
+        if ( isset( $parts[1] ) ) {
+            $keep = array_filter( explode( '&', $parts[1] ), static function ( $kv ) {
+                return '' !== $kv && ! preg_match( '/^(utm_[a-z_]+|fbclid|gclid)(=|$)/', $kv );
+            } );
+            sort( $keep );
+            $query = $keep ? '?' . implode( '&', $keep ) : '';
+        }
+        return substr( md5( $path . $query ), 0, 16 );
+    }
+
     /** '' to keep, otherwise 'stale' | 'promo' | 'too_short'. */
     public static function drop_reason( array $art, string $date, int $now ): string {
         $title = (string) ( $art['title'] ?? '' );
@@ -210,11 +416,10 @@ class PressHub_AI_Pool_Cleaner {
             return 'stale';
         }
 
-        $published = (string) ( $art['published_at'] ?? '' );
+        $published = self::has_date( $art ) ? (string) $art['published_at'] : (string) ( $art['first_seen_at'] ?? '' );
         if ( '' !== $published ) {
             $ts      = strtotime( $published );
-            $max_age = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_pool_max_age_hours() : self::MAX_AGE_HOURS;
-            $max_age = (int) ( function_exists( 'apply_filters' ) ? apply_filters( 'presshub_ai_pool_max_age_hours', $max_age ) : $max_age );
+            $max_age = self::max_age_hours();
             if ( false !== $ts && $max_age > 0 && $ts < $now - $max_age * 3600 ) {
                 return 'stale';
             }
