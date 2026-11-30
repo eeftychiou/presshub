@@ -20,6 +20,9 @@ require_once __DIR__ . '/class-settings-sections.php';
 
 class PressHub_Model_Tasks {
 
+    /** Flex choice of the daily dossier calls (action daily_dossier on the Briefing curator model). */
+    const FLEX_DAILY_DOSSIER = 'daily_dossier';
+
     /** Each row's model option and the kind of model it needs (matches rows(); ModelsTableTest checks). */
     const MODEL_OPTIONS = [
         'presshub_ai_coauthor_model'                => 'text',
@@ -198,6 +201,9 @@ class PressHub_Model_Tasks {
     /**
      * Text tasks that may run on the Gemini Flex tier (2.92.0): id => label.
      * Text rows only; speech, image and music models have no Flex tier.
+     * The daily dossier (2.93.2) has its own choice next to the Briefing
+     * curator, whose model it uses: it runs in the background, the brief
+     * does not.
      *
      * @return array<string,string>
      */
@@ -206,6 +212,9 @@ class PressHub_Model_Tasks {
         foreach ( self::rows() as $id => $row ) {
             if ( PressHub_Model_Catalog::TEXT === $row['kind'] ) {
                 $out[ $id ] = (string) $row['label'];
+                if ( 'briefing_text' === $id ) {
+                    $out[ self::FLEX_DAILY_DOSSIER ] = __( 'Daily dossier (Briefing curator model)', 'presshub-ai-editor' );
+                }
             }
         }
         return $out;
@@ -219,6 +228,9 @@ class PressHub_Model_Tasks {
      */
     public static function task_of_call( ?string $module, string $action ): string {
         $module = (string) $module;
+        if ( self::FLEX_DAILY_DOSSIER === $action && 'briefing_text' === $module ) {
+            return self::FLEX_DAILY_DOSSIER;
+        }
         if ( '' !== $module ) {
             foreach ( self::rows() as $id => $row ) {
                 if ( PressHub_Model_Catalog::TEXT === $row['kind'] && $module === (string) $row['module'] ) {

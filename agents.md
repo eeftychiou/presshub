@@ -340,6 +340,7 @@ php dev-env/scripts/reset-db.php
    - `PressHub_AI_Daily_Dossier` (`includes/class-daily-dossier.php`) is internal material: never publish it, link it or show it outside the Briefing Hub. The brief, the podcast script and podcast shorts read it only through `as_articles()` / `prompt_block()`; a new output that should read the day's news uses the same helpers, never its own copy of the pool.
    - Without a usable dossier (switch off, not built, failed) every consumer reads exactly what it read before. Keep that fallback.
    - Quotes stay verbatim: `parse_response()` drops any quote not found in the item it names. Do not relax this check; a paraphrase belongs in `facts` with attribution.
+   - Gemini Flex (2.93.2): dossier calls map to their own Flex task `daily_dossier` (`PressHub_Model_Tasks::FLEX_DAILY_DOSSIER`, by action on the `briefing_text` module). The `generation` trigger sets the client's `allow_flex = false`, because the brief waits on it; keep `LOCK_TTL` above two Flex waits plus Standard retries.
    - Reading the social monitor for the dossier must never mark posts used (`peek_for_dossier()`); only `take_for_harvest()` does.
 
 ## 🔒 Security & Hardening Standards

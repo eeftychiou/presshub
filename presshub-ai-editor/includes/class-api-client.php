@@ -105,6 +105,9 @@ class PressHub_AI_API_Client {
      */
     public $suppress_provider_prompt_log = false;
 
+    /** False keeps this client's calls on Standard even when its task is ticked for Flex (a caller someone waits on). */
+    public $allow_flex = true;
+
     /**
      * Request-config line for the debug log: mirrors the constructor's
      * option resolution (provider, model, max_tokens) so truncation is
@@ -3230,7 +3233,7 @@ class PressHub_AI_API_Client {
      * the field in the last day. Speech models have no Flex tier.
      */
     private function wants_gemini_flex( bool $is_tts_model ): bool {
-        if ( $is_tts_model || 'gemini' !== $this->provider || ! class_exists( 'PressHub_AI_Settings_Storage' ) ) {
+        if ( $is_tts_model || ! $this->allow_flex || 'gemini' !== $this->provider || ! class_exists( 'PressHub_AI_Settings_Storage' ) ) {
             return false;
         }
         $tasks = PressHub_AI_Settings_Storage::get_gemini_flex_tasks();

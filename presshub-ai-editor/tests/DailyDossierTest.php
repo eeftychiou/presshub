@@ -349,6 +349,36 @@ update_option( 'presshub_ai_dossier_prompt_chars', 40000 );
 // A transcript that arrives after the caption is a new item.
 dd_check( 'item key: transcript variant is a new key', 'id:sm_x_9#transcript' === $D::item_key( [ 'id' => 'sm_x_9', 'dossier_variant' => 'transcript' ] ) && 'id:sm_x_9' === $D::item_key( [ 'id' => 'sm_x_9' ] ) );
 
+// Gemini Flex: background updates may use it; the update the brief waits on does not.
+$D::set_ai_caller( null );
+$fake = new class {
+    public $suppress_provider_prompt_log = false;
+    public $allow_flex = true;
+    public $seen = [];
+    public function set_action( $a ) {}
+    public function call_provider( $s, $u, $j = false, $a = [], $b = null, $c = [] ) {
+        $this->seen[] = $this->allow_flex;
+        return json_encode( [ 'stories' => [] ] );
+    }
+};
+update_option( 'presshub_ai_dossier_prompt_chars', 40000 );
+$ingest = PressHub_AI_Social_Monitor::ingest_posts( [
+    [ 'platform' => 'x', 'id' => '333', 'handle' => 'christodulides', 'author_name' => 'Νίκος Χριστοδουλίδης', 'text' => 'Νέα ανάρτηση για την Flex δοκιμή.', 'created_at' => gmdate( 'c', $now - 300 ) ],
+], $now );
+$dos = $D::load( $date ) ?? $D::empty_dossier( $date );
+if ( empty( $dos['stories'] ) ) {
+    $dos['stories']['x'] = [ 'key' => 'x', 'title' => 'Θέμα', 'importance' => 1, 'status' => 'new', 'summary' => 's', 'whats_new' => '', 'facts' => [], 'quotes' => [], 'sources' => [], 'updated_at' => '' ];
+    $D::save( $date, $dos );
+}
+$D::refresh( $date, 'scheduled', $fake );
+dd_check( 'flex: a scheduled update allows Flex', [ true ] === $fake->seen );
+$ingest = PressHub_AI_Social_Monitor::ingest_posts( [
+    [ 'platform' => 'x', 'id' => '444', 'handle' => 'christodulides', 'author_name' => 'Νίκος Χριστοδουλίδης', 'text' => 'Δεύτερη ανάρτηση για την Flex δοκιμή.', 'created_at' => gmdate( 'c', $now - 200 ) ],
+], $now );
+$fake->seen = [];
+$D::refresh( $date, 'generation', $fake );
+dd_check( 'flex: the update before the brief stays on Standard', [ false ] === $fake->seen );
+
 $D::set_ai_caller( null );
 $D::set_now( null );
 

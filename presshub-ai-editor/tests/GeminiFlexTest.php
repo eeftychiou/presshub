@@ -71,6 +71,8 @@ flex_check( ! isset( PressHub_Model_Tasks::flex_tasks()['speech'] ) && ! isset( 
 flex_check( 'briefing_podcast' === PressHub_Model_Tasks::task_of_call( 'briefing_podcast', 'podcast_script' ), 'module maps to its row' );
 flex_check( 'social_copy' === PressHub_Model_Tasks::task_of_call( null, 'social_copy_facebook' ), 'Social calls map to Social copy' );
 flex_check( '' === PressHub_Model_Tasks::task_of_call( null, 'url_extract' ) && '' === PressHub_Model_Tasks::task_of_call( 'tts', 'podcast_audio' ), 'other calls map to no row' );
+flex_check( 'daily_dossier' === PressHub_Model_Tasks::task_of_call( 'briefing_text', 'daily_dossier' ) && 'briefing_text' === PressHub_Model_Tasks::task_of_call( 'briefing_text', 'briefing_generate' ), 'daily dossier has its own Flex choice; the brief keeps Briefing curator' );
+flex_check( [ 'briefing_text', 'daily_dossier' ] === PressHub_AI_Settings_Storage::sanitize_gemini_flex_tasks( [ 'daily_dossier', 'briefing_text' ] ), 'daily dossier listed after Briefing curator' );
 echo '  [1] Setting and task mapping: OK' . PHP_EOL;
 
 // 2. Off: no tier field, normal timeout.
@@ -80,6 +82,18 @@ flex_check( 'ok' === flex_client()->call_provider( 'S', 'U', false, [] ), 'answe
 $b = flex_bodies();
 flex_check( 1 === count( $b ) && ! isset( $b[0][0]['serviceTier'] ) && 60 === $b[0][1], 'off: one Standard request with the task timeout' );
 echo '  [2] Off by default: OK' . PHP_EOL;
+
+// 2b. A client marked allow_flex = false stays on Standard even when ticked.
+flex_reset();
+update_option( 'presshub_ai_gemini_flex_tasks', [ 'social_copy' ] );
+$GLOBALS['CAPTURE_FILTER'] = function () { return flex_answer(); };
+$c             = flex_client();
+$c->allow_flex = false;
+flex_check( 'ok' === $c->call_provider( 'S', 'U', false, [] ), 'answer with Flex not allowed' );
+$b = flex_bodies();
+flex_check( 1 === count( $b ) && ! isset( $b[0][0]['serviceTier'] ), 'allow_flex false: Standard request only' );
+update_option( 'presshub_ai_gemini_flex_tasks', [] );
+echo '  [2b] Flex not allowed for the caller: OK' . PHP_EOL;
 
 // 3. On: asks for Flex with the Flex wait; logs the served tier; half price.
 flex_reset();
