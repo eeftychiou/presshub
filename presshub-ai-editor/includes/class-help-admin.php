@@ -197,6 +197,7 @@ class PressHub_AI_Help_Admin {
     public static function tasks(): array {
         return [
             'briefing_curation'     => __( 'Daily briefing text (morning and noon)', 'presshub-ai-editor' ),
+            'daily_dossier'         => __( 'Daily dossier (internal story list)', 'presshub-ai-editor' ),
             'podcast_script'        => __( 'Podcast script', 'presshub-ai-editor' ),
             'coauthor_draft'        => __( 'Co-author draft in the post editor', 'presshub-ai-editor' ),
             'copilot_chat'          => __( 'Co-pilot chat in the post editor', 'presshub-ai-editor' ),
