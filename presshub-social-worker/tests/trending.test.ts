@@ -390,6 +390,9 @@ describe('X search read from the page', () => {
     expect(labelCount('1.2K Reposts')).toBe(1200);
     expect(labelCount('3,4 χιλ. προβολές')).toBe(3400);
     expect(labelCount('Reply')).toBe(0);
+    expect(labelCount('45 κοινοποιήσεις')).toBe(45);
+    expect(labelCount('12 Μου αρέσει')).toBe(12);
+    expect(labelCount('7 Reposts')).toBe(7);
   });
 
   test('page rows become posts; rows without a status link or date are dropped', () => {

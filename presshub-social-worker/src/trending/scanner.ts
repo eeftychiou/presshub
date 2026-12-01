@@ -199,7 +199,8 @@ export function readXArticles(): ShownXPost[] {
 
 /** First number in an aria-label: "1,234 Likes" → 1234, "1.2K" → 1200, "3 M" → 3000000. */
 export function labelCount(label: string): number {
-  const m = /(\d[\d.,]*)\s*([KkMmΚκΧχ]|χιλ|εκ)?/.exec(label || '');
+  // The suffix must end the token, so "45 κοινοποιήσεις" is 45, not 45 thousand.
+  const m = /(\d[\d.,]*)\s*(χιλ|εκ|[KkMmΚκΧχ])?(?![A-Za-z\u0370-\u03FF\u1F00-\u1FFF])/.exec(label || '');
   if (!m) return 0;
   const raw = m[1];
   const suffix = (m[2] || '').toLowerCase();
