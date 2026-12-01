@@ -20,7 +20,7 @@ require_once __DIR__ . '/class-settings-sections.php';
 
 class PressHub_Model_Tasks {
 
-    /** Flex choice of the daily dossier calls (action daily_dossier on the Briefing curator model). */
+    /** The daily dossier row and Flex choice (its calls use module and action daily_dossier). */
     const FLEX_DAILY_DOSSIER = 'daily_dossier';
 
     /** Each row's model option and the kind of model it needs (matches rows(); ModelsTableTest checks). */
@@ -29,6 +29,7 @@ class PressHub_Model_Tasks {
         'presshub_ai_qa_model'                      => 'text',
         'presshub_ai_copilot_model'                 => 'text',
         'presshub_ai_briefing_text_model'           => 'text',
+        'presshub_ai_daily_dossier_model'           => 'text',
         'presshub_ai_briefing_podcast_model'        => 'text',
         'presshub_ai_briefing_memory_model'         => 'text',
         'presshub_ai_image_prompt_model'            => 'text',
@@ -104,7 +105,7 @@ class PressHub_Model_Tasks {
             ],
             'briefing_text'    => [
                 'label'     => __( 'Briefing curator', 'presshub-ai-editor' ),
-                'used_for'  => __( 'Daily Briefing text story and daily dossier', 'presshub-ai-editor' ),
+                'used_for'  => __( 'Daily Briefing text story', 'presshub-ai-editor' ),
                 'kind'      => PressHub_Model_Catalog::TEXT,
                 'provider'  => 'presshub_ai_briefing_text_provider',
                 'providers' => 'text',
@@ -112,6 +113,19 @@ class PressHub_Model_Tasks {
                 'params'    => $temp( 'presshub_ai_briefing_text_temperature', __( 'provider', 'presshub-ai-editor' ) ) + $tokens( 'presshub_ai_briefing_text_max_tokens' ) + $timeout( 'presshub_ai_briefing_text_timeout', '10', '600', __( 'provider', 'presshub-ai-editor' ) ),
                 'module'    => 'briefing_text',
                 'feature'   => [ 'daily-briefing', 'briefing-text' ],
+            ],
+            'daily_dossier'    => [
+                'label'       => __( 'Daily dossier', 'presshub-ai-editor' ),
+                'used_for'    => __( 'Internal story list the brief, podcast and shorts are written from', 'presshub-ai-editor' ),
+                'kind'        => PressHub_Model_Catalog::TEXT,
+                'provider'    => 'presshub_ai_daily_dossier_provider',
+                'providers'   => 'text',
+                'model'       => 'presshub_ai_daily_dossier_model',
+                'params'      => [],
+                'params_note' => __( 'Uses the Briefing curator temperature, max tokens and timeout.', 'presshub-ai-editor' ),
+                'module'      => 'daily_dossier',
+                'same_as'     => 'briefing_text',
+                'feature'     => [ 'daily-briefing', 'briefing-sources' ],
             ],
             'briefing_podcast' => [
                 'label'     => __( 'Podcast script', 'presshub-ai-editor' ),
@@ -212,9 +226,6 @@ class PressHub_Model_Tasks {
         foreach ( self::rows() as $id => $row ) {
             if ( PressHub_Model_Catalog::TEXT === $row['kind'] ) {
                 $out[ $id ] = (string) $row['label'];
-                if ( 'briefing_text' === $id ) {
-                    $out[ self::FLEX_DAILY_DOSSIER ] = __( 'Daily dossier (Briefing curator model)', 'presshub-ai-editor' );
-                }
             }
         }
         return $out;
@@ -228,6 +239,7 @@ class PressHub_Model_Tasks {
      */
     public static function task_of_call( ?string $module, string $action ): string {
         $module = (string) $module;
+        // 2.93.2 ran the dossier on the briefing_text module; its action still maps to its own row.
         if ( self::FLEX_DAILY_DOSSIER === $action && 'briefing_text' === $module ) {
             return self::FLEX_DAILY_DOSSIER;
         }
@@ -336,8 +348,8 @@ class PressHub_Model_Tasks {
     }
 
     /**
-     * The provider record a row runs on: its own, else (Same as Co-author)
-     * the Co-author's, else the first enabled provider.
+     * The provider record a row runs on: its own, else (Same as …) its
+     * parent row's, else the first enabled provider.
      */
     private static function effective_record( array $row, string $provider, array $post ): ?array {
         if ( '' === $provider && ! empty( $row['same_as'] ) ) {
@@ -351,6 +363,13 @@ class PressHub_Model_Tasks {
         }
         $enabled = class_exists( 'PressHub_AI_Provider_Store' ) ? PressHub_AI_Provider_Store::get_all( true ) : [];
         return $enabled[0] ?? null;
+    }
+
+    /** "Same as <parent task>" for a row that follows another row's model. */
+    private static function same_as_label( array $row ): string {
+        $parent = self::rows()[ (string) ( $row['same_as'] ?? '' ) ]['label'] ?? '';
+        /* translators: %s: task name (e.g. "Co-author") */
+        return '' !== $parent ? sprintf( __( 'Same as %s', 'presshub-ai-editor' ), $parent ) : __( 'Default', 'presshub-ai-editor' );
     }
 
     /** The default model: the first enabled provider and its default model. */
@@ -569,7 +588,7 @@ class PressHub_Model_Tasks {
         if ( '' === $p_opt ) {
             $out .= '<span>' . esc_html__( 'Gemini', 'presshub-ai-editor' ) . '</span><span class="description">' . esc_html__( 'Uses the Gemini key in Connections.', 'presshub-ai-editor' ) . '</span>';
         } else {
-            $default_label = $same_as ? __( 'Same as Co-author', 'presshub-ai-editor' ) : __( 'Default', 'presshub-ai-editor' );
+            $default_label = $same_as ? self::same_as_label( $row ) : __( 'Default', 'presshub-ai-editor' );
             if ( 'speech' === $row['providers'] ) {
                 $default_label = __( 'Default Gemini provider', 'presshub-ai-editor' );
             } elseif ( 'image_generation' === $id ) {
@@ -696,7 +715,7 @@ class PressHub_Model_Tasks {
             }
         }
 
-        $empty_label = 'music' === $row['module'] ? '' : ( $same_as && '' === $p_cur ? __( 'Same as Co-author', 'presshub-ai-editor' ) : __( 'Provider default', 'presshub-ai-editor' ) );
+        $empty_label = 'music' === $row['module'] ? '' : ( $same_as && '' === $p_cur ? self::same_as_label( $row ) : __( 'Provider default', 'presshub-ai-editor' ) );
 
         /* translators: %s: task name */
         $sr    = sprintf( __( '%s model', 'presshub-ai-editor' ), $row['label'] );

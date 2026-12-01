@@ -266,6 +266,20 @@ $base_store();
 $models = presshub_test_section_pane( presshub_test_render_section( 'ai-models' ), 'ai-models' );
 $check( (bool) preg_match( '/<select name="presshub_ai_qa_provider"[^>]*>\s*<option value="" selected="selected">Same as Co-author<\/option>/', $models ), 'The QA row starts on "Same as Co-author".' );
 
+// 6b. Daily dossier (2.94.1): same as the Briefing curator until set.
+$base_store( [ 'presshub_ai_briefing_text_provider' => 'openai-main', 'presshub_ai_briefing_text_model' => 'gpt-4o-mini', 'presshub_ai_briefing_text_timeout' => 321 ] );
+$dd = PressHub_AI_API_Client::resolve_module_config( 'daily_dossier', true );
+$check( 'openai-main' === $dd['id'] && 'gpt-4o-mini' === $dd['model'] && 321 === $dd['timeout'], 'Dossier with nothing set runs the Briefing curator provider, model and parameters.' );
+update_option( 'presshub_ai_daily_dossier_provider', 'gemini-main' );
+update_option( 'presshub_ai_daily_dossier_model', 'gemini-3.1-pro' );
+$dd = PressHub_AI_API_Client::resolve_module_config( 'daily_dossier', true );
+$check( 'gemini-main' === $dd['id'] && 'gemini-3.1-pro' === $dd['model'] && 321 === $dd['timeout'], 'Dossier with its own provider and model, with the Briefing curator parameters.' );
+$check( 'daily_dossier' === PressHub_Model_Tasks::task_of_call( 'daily_dossier', 'daily_dossier' ), 'Dossier calls map to the dossier row (Flex choice).' );
+$check( false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-daily-dossier.php' ), "new PressHub_AI_API_Client( 'daily_dossier' )" ), 'The dossier resolves through its own task.' );
+$base_store();
+$models = presshub_test_section_pane( presshub_test_render_section( 'ai-models' ), 'ai-models' );
+$check( (bool) preg_match( '/<select name="presshub_ai_daily_dossier_provider"[^>]*>\s*<option value="" selected="selected">Same as Briefing curator<\/option>/', $models ), 'The dossier row starts on "Same as Briefing curator".' );
+
 // ---------------------------------------------------------------------
 // 7. Features show a read-only model line and no model fields.
 // ---------------------------------------------------------------------
