@@ -1209,7 +1209,7 @@ class PressHub_Social_Settings {
                 'min'     => 0,
                 'max'     => 180,
                 'unit'    => __( 'minutes', 'presshub-social-autopost' ),
-                'desc'    => __( 'On TikTok, Instagram and YouTube, a new post that would go out within this many minutes of another post on the same account goes out that many minutes after it instead. 0 turns it off. Default: 30.', 'presshub-social-autopost' ),
+                'desc'    => __( 'On TikTok, Instagram and YouTube, a new post that would go out within this many minutes of another post on the same account goes out that many minutes after it instead. Keep it below half the Time Between Shorts, or the daily brief video can slide after the full podcast on TikTok. 0 turns it off. Default: 30.', 'presshub-social-autopost' ),
             ]
         );
 
@@ -1225,7 +1225,7 @@ class PressHub_Social_Settings {
                 'min'     => 0,
                 'max'     => 23,
                 'unit'    => __( 'hour', 'presshub-social-autopost' ),
-                'desc'    => __( 'A podcast\'s last TikTok story post (and its YouTube Short) that would go out between 15:00 and this local hour goes out at this hour instead, for the evening audience. 15 or lower turns it off. Default: 20.', 'presshub-social-autopost' ),
+                'desc'    => __( 'A podcast\'s last TikTok story post (and its YouTube Short) that would go out between 15:00 and this local hour goes out at this hour instead, for the evening audience. An hour outside the Posting Hours leaves the post where it was. 15 or lower turns it off. Default: 20.', 'presshub-social-autopost' ),
             ]
         );
 

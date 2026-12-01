@@ -112,7 +112,13 @@ class PressHub_Social_Posting_Times {
         if ( $now_h < self::EVENING_FROM_HOUR || $now_h >= $hour ) {
             return $ts;
         }
-        return $local->setTime( $hour, 0, 0 )->getTimestamp();
+        $evening = $local->setTime( $hour, 0, 0 )->getTimestamp();
+        // An evening hour outside the posting hours would push the post to the next
+        // morning, which is worse than leaving it in the afternoon.
+        if ( self::into_hours( $evening ) !== $evening ) {
+            return $ts;
+        }
+        return $evening;
     }
 
     /**
