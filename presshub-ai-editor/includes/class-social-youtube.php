@@ -697,6 +697,9 @@ class PressHub_Social_YouTube {
     public static function platform_label( array $job ): string {
         $label = ucfirst( (string) ( $job['platform'] ?? '' ) );
         $lang  = 'youtube' === ( $job['platform'] ?? '' ) ? self::episode_language( $job ) : '';
+        if ( '' === $lang && class_exists( 'PressHub_Social_TikTok_Shorts' ) ) {
+            $lang = PressHub_Social_TikTok_Shorts::language_of( $job ); // A short in another language.
+        }
         return '' !== $lang ? sprintf( '%s (%s)', $label, strtoupper( $lang ) ) : $label;
     }
 
@@ -777,7 +780,8 @@ class PressHub_Social_YouTube {
         }
 
         $locale = function_exists( 'get_locale' ) ? (string) get_locale() : '';
-        $lang   = '' !== $ep_lang ? $ep_lang : ( '' !== $locale ? strtolower( substr( $locale, 0, 2 ) ) : '' );
+        $sh_lang = $is_shrt ? (string) ( $job['tiktok_short']['lang'] ?? '' ) : '';
+        $lang    = '' !== $ep_lang ? $ep_lang : ( '' !== $sh_lang ? $sh_lang : ( '' !== $locale ? strtolower( substr( $locale, 0, 2 ) ) : '' ) );
 
         $upload = [
             'kind'                     => $is_ep ? 'episode' : 'short',

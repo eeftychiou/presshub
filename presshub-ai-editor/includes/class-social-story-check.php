@@ -110,6 +110,9 @@ class PressHub_Social_Story_Check {
             if ( ! empty( $ts['test'] ) || '' === trim( (string) ( $ts['topic'] ?? '' ) ) ) {
                 continue; // A test render, or a short not prepared yet.
             }
+            if ( '' !== (string) ( $ts['lang'] ?? '' ) ) {
+                continue; // A short in another language: the Greek job stands for the story.
+            }
             $base['format'] = ! empty( $ts['brief'] ) ? 'brief' : ( PressHub_Social_TikTok_Shorts::FORMAT_SLIDES === ( $ts['format'] ?? '' ) ? 'slides' : 'short' );
             if ( ! empty( $ts['brief'] ) && is_array( $ts['stories'] ?? null ) ) {
                 foreach ( $ts['stories'] as $story ) {

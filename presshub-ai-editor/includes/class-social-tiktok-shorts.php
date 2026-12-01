@@ -105,6 +105,22 @@
  * go out again gets no plan call at all (edition_blocked()), and the planned stories are
  * checked with check_stories() before any script, voice or render.
  *
+ * Shorts in other languages (2.95.0, `presshub_social_shorts_languages`): every video short job
+ * (build_jobs(): the daily brief, story shorts, article shorts, test renders) gets a copy per
+ * language turned on, marked `metadata.tiktok_short.lang`, on the same platform and account,
+ * `presshub_social_shorts_language_delay_minutes` after the version before it. A language job
+ * shares the Greek job's plan and story images; at preparation translate_short() translates
+ * the Greek short (one JSON call with the shorts' model, action `social_short_translation`, no
+ * agenda or fiches: the translation says what the Greek says), line by line with the speaker
+ * markers kept, so a brief's story starts are found again in the translated script. It is
+ * voiced with the language's voices and delivery style (Daily Briefing, Other languages) and
+ * claimed only by a worker that announces LANGUAGES_CAPABILITY (1.14.0+), which takes the
+ * end card line and badge in that language from the claim. Translations are kept in post meta
+ * (TRANSLATIONS_META), keyed by language, plan and story, with the hash of the Greek they came
+ * from. A language job never falls back to the classic post (the Greek job already does), and
+ * the story ledger skips it (the Greek job stands for the story). Photo slides and TikTok story
+ * posts stay in Greek.
+ *
  * Zero-Silent-Fallback: an empty prompt, an invalid plan or a failed synthesis fails the
  * job; a short job is never posted as the full podcast or with its placeholder copy.
  *
@@ -118,6 +134,30 @@ if ( ! defined( 'ABSPATH' ) ) {
 require_once __DIR__ . '/class-social-ai-json.php';
 
 class PressHub_Social_TikTok_Shorts {
+
+    /** Worker capability of the shorts in other languages (worker 1.14.0+). */
+    public const LANGUAGES_CAPABILITY = 'short_languages';
+
+    /** Post meta: translations of a post's shorts, [ "<lang>:<plan>:<index>" => entry ]. */
+    public const TRANSLATIONS_META = '_presshub_short_translations';
+
+    /** API client action of the translation call (no agenda, people or policy fiches). */
+    public const TRANSLATION_ACTION = 'social_short_translation';
+
+    /**
+     * On-screen words of a short in another language: the story badge of a podcast short
+     * ("NEWS 2/3", in Greek ΕΙΔΗΣΗ 2/3) and the end card's first line.
+     */
+    public const LANGUAGE_TEXT = [
+        'en' => [ 'story' => 'NEWS', 'follow' => 'Follow for the next update' ],
+        'tr' => [ 'story' => 'HABER', 'follow' => 'Sonraki haberler için takip et' ],
+    ];
+
+    /** Hashtags a translated caption gets when the translation has none. */
+    public const LANGUAGE_HASHTAGS = [
+        'en' => '#cyprus #news',
+        'tr' => '#kıbrıs #cyprus #haberler',
+    ];
 
     /** Hashtags a short's caption gets when the AI wrote none (the prompt asks for these first). */
     const DEFAULT_HASHTAGS = '#κύπρος #cyprus #ειδήσεις';
@@ -194,6 +234,9 @@ class PressHub_Social_TikTok_Shorts {
 
     /** Generation record kind of the AI call that writes the shorts' scripts. */
     const RECORD_KIND_SCRIPT = 'tiktok_short_script';
+
+    /** Generation record kind of a short's translation. */
+    const RECORD_KIND_TRANSLATION = 'tiktok_short_translation';
 
     /** AI calls tried for one plan before its preparation run fails. */
     const PLAN_ATTEMPTS = 2;
@@ -476,7 +519,57 @@ class PressHub_Social_TikTok_Shorts {
                 'metadata'     => [ self::JOB_META_KEY => $meta ],
             ];
         }
-        return $jobs;
+        return array_merge( $jobs, self::language_jobs( $jobs, $test ) );
+    }
+
+    /**
+     * The copies of a post's short jobs in the other languages turned on (2.95.0): the same
+     * platform, story and plan, marked `lang`, each language the language delay after the one
+     * before it (a test render at once). Their post text is the translated caption.
+     *
+     * @param array<int, array> $jobs The Greek jobs, as build_jobs() made them.
+     * @return array<int, array>
+     */
+    public static function language_jobs( array $jobs, bool $test = false ): array {
+        $out   = [];
+        $delay = $test ? 0 : PressHub_Social_Settings_Storage::get_shorts_language_delay_minutes() * 60;
+        foreach ( PressHub_Social_Settings_Storage::get_shorts_languages() as $k => $lang ) {
+            foreach ( $jobs as $job ) {
+                $meta                          = $job['metadata'][ self::JOB_META_KEY ];
+                $meta['lang']                  = $lang;
+                $job['metadata']               = [ self::JOB_META_KEY => $meta ];
+                $job['post_copy']              = self::placeholder_copy( (int) $meta['index'], (int) $meta['count'] );
+                $job['scheduled_at']           = gmdate( 'Y-m-d H:i:s', (int) strtotime( $job['scheduled_at'] . ' UTC' ) + ( $k + 1 ) * $delay );
+                $out[]                         = $job;
+            }
+        }
+        return $out;
+    }
+
+    /** Language of a short job made in another language (en, tr), or '' for a Greek one. */
+    public static function language_of( array $job ): string {
+        if ( ! self::is_short_job( $job ) ) {
+            return '';
+        }
+        $lang = (string) ( self::decode_metadata( $job['metadata'] ?? null )[ self::JOB_META_KEY ]['lang'] ?? '' );
+        return in_array( $lang, PressHub_Social_Settings_Storage::short_language_codes(), true ) ? $lang : '';
+    }
+
+    /** English name of a short language (English, Turkish). */
+    public static function language_name( string $lang ): string {
+        return class_exists( 'PressHub_AI_Podcast_Translations' ) && PressHub_AI_Podcast_Translations::is_language( $lang )
+            ? PressHub_AI_Podcast_Translations::LANGUAGES[ $lang ]['name']
+            : strtoupper( $lang );
+    }
+
+    /** End card line of a short in another language: "Full stories and sources at presshub.cy". */
+    public static function language_end_card( string $lang ): string {
+        $host = function_exists( 'home_url' ) && function_exists( 'wp_parse_url' ) ? (string) wp_parse_url( home_url(), PHP_URL_HOST ) : '';
+        $host = '' !== $host ? (string) preg_replace( '/^www\./i', '', $host ) : 'presshub.cy';
+        $line = class_exists( 'PressHub_AI_Podcast_Translations' ) && PressHub_AI_Podcast_Translations::is_language( $lang )
+            ? (string) ( PressHub_AI_Podcast_Translations::LANGUAGES[ $lang ]['end_card'] ?? '' )
+            : '';
+        return '' !== $line ? sprintf( $line, $host ) : $host;
     }
 
     /**
@@ -553,7 +646,8 @@ class PressHub_Social_TikTok_Shorts {
     /** Whether a failed article short of this job may become the platform's classic post. */
     public static function has_classic_fallback( array $job ): bool {
         // Photo slides are an extra TikTok post: the classic post is the short's (or none).
-        return ! in_array( (string) ( $job['platform'] ?? '' ), self::EXTRA_PLATFORMS, true ) && ! self::is_slides_job( $job );
+        // A short in another language is an extra post too: the Greek job falls back.
+        return ! in_array( (string) ( $job['platform'] ?? '' ), self::EXTRA_PLATFORMS, true ) && ! self::is_slides_job( $job ) && '' === self::language_of( $job );
     }
 
     /** Whether a job is a TikTok photo slide post (#333) rather than a video short. */
@@ -973,6 +1067,21 @@ class PressHub_Social_TikTok_Shorts {
                 $job['tiktok_short']['images'] = $sequence;
             }
         }
+        // A short in another language: its badge and end card in that language.
+        $lang = self::language_of( $job );
+        if ( '' !== $lang ) {
+            $words = self::LANGUAGE_TEXT[ $lang ] ?? [ 'story' => strtoupper( $lang ), 'follow' => '' ];
+            $job['tiktok_short']['lang']            = $lang;
+            $job['tiktok_short']['end_card_line']   = self::language_end_card( $lang );
+            $job['tiktok_short']['end_card_follow'] = (string) $words['follow'];
+            $badge = trim( (string) ( $short['badge'] ?? '' ) );
+            if ( '' === $badge ) {
+                // A podcast story short: "NEWS 2/3" where the Greek one shows ΕΙΔΗΣΗ 2/3.
+                $count = (int) $job['tiktok_short']['count'];
+                $badge = $count > 0 ? sprintf( '%s %d/%d', $words['story'], $job['tiktok_short']['index'] + 1, $count ) : sprintf( '%s %d', $words['story'], $job['tiktok_short']['index'] + 1 );
+            }
+            $job['tiktok_short']['badge'] = $badge;
+        }
         if ( 'twitter' === ( $job['platform'] ?? '' ) ) {
             $job['tiktok_short']['max_seconds'] = self::twitter_max_seconds();
         }
@@ -1196,8 +1305,10 @@ class PressHub_Social_TikTok_Shorts {
             if ( $eidx < 0 ) {
                 continue;
             }
-            if ( ! empty( $em['audio']['audio_url'] ) && ! empty( $em['audio']['segments'] ) && ! isset( $audio_by_index[ $eidx ] ) ) {
-                $audio_by_index[ $eidx ] = $em['audio'];
+            // Audio is per language; story images are shared by every language.
+            $akey = self::language_of( $existing ) . ':' . $eidx;
+            if ( ! empty( $em['audio']['audio_url'] ) && ! empty( $em['audio']['segments'] ) && ! isset( $audio_by_index[ $akey ] ) ) {
+                $audio_by_index[ $akey ] = $em['audio'];
             }
             if ( is_array( $em['images'] ?? null ) && ! empty( $em['images_hash'] ) && ! isset( $images_by_index[ $eidx ] ) ) {
                 $images_by_index[ $eidx ] = [ 'hash' => (string) $em['images_hash'], 'images' => $em['images'] ];
@@ -1224,19 +1335,30 @@ class PressHub_Social_TikTok_Shorts {
                 continue;
             }
 
-            $slides_job          = self::FORMAT_SLIDES === ( $metadata[ self::JOB_META_KEY ]['format'] ?? '' );
-            $expected_audio_hash = self::audio_hash( $short['script'] );
+            $slides_job = self::FORMAT_SLIDES === ( $metadata[ self::JOB_META_KEY ]['format'] ?? '' );
+            $lang       = self::language_of( $job );
+            if ( '' !== $lang && ! $slides_job ) {
+                // The Greek story in this language: same plan, images and story key.
+                $badge = ! empty( $short['brief'] ) ? self::BRIEF_BADGE : ( self::SOURCE_ARTICLE === ( $metadata[ self::JOB_META_KEY ]['source'] ?? '' ) ? self::article_badge( $post_id ) : '' );
+                $short = self::translate_short( $post_id, $short, $lang, self::job_group( $job ) . ':' . $index, $badge );
+                if ( is_wp_error( $short ) ) {
+                    $failures[] = [ $job, $short ];
+                    continue;
+                }
+            }
+            $akey                = $lang . ':' . $index;
+            $expected_audio_hash = self::audio_hash( $short['script'], $lang );
             if ( $slides_job ) {
                 $audio = null; // Photo slides carry the script as text, not as speech.
-            } elseif ( isset( $audio_by_index[ $index ] ) && ( $audio_by_index[ $index ]['hash'] ?? '' ) === $expected_audio_hash ) {
-                $audio = $audio_by_index[ $index ];
+            } elseif ( isset( $audio_by_index[ $akey ] ) && ( $audio_by_index[ $akey ]['hash'] ?? '' ) === $expected_audio_hash ) {
+                $audio = $audio_by_index[ $akey ];
             } else {
                 $audio = self::get_audio( $job, $short, $date );
                 if ( is_wp_error( $audio ) ) {
                     $failures[] = [ $job, $audio ];
                     continue;
                 }
-                $audio_by_index[ $index ] = $audio;
+                $audio_by_index[ $akey ] = $audio;
             }
 
             $expected_images_hash = self::images_hash( $short );
@@ -1261,6 +1383,9 @@ class PressHub_Social_TikTok_Shorts {
             } else {
                 $prepared['audio'] = $audio;
             }
+            if ( '' !== $lang ) {
+                $prepared['badge'] = (string) ( $short['badge'] ?? '' );
+            }
             if ( ! empty( $short['brief'] ) ) {
                 $prepared['brief']   = true;
                 $prepared['stories'] = $short['stories'];
@@ -1270,8 +1395,9 @@ class PressHub_Social_TikTok_Shorts {
                 $prepared['story_key'] = (string) ( $short['story_key'] ?? '' );
                 $prepared['whats_new'] = (string) ( $short['whats_new'] ?? '' );
                 $prepared['dev_hash']  = (string) ( $short['dev_hash'] ?? '' );
-                // Trending roundup: the posts shown as cards while the voice talks about them.
-                if ( ! empty( $short['post_refs'] ) && ! empty( $short['post_cards'] ) ) {
+                // Trending roundup: the posts shown as cards while the voice talks about them
+                // (not in another language: the cards follow the Greek script's words).
+                if ( '' === $lang && ! empty( $short['post_refs'] ) && ! empty( $short['post_cards'] ) ) {
                     $prepared['post_cards']   = $short['post_cards'];
                     $prepared['post_refs']    = $short['post_refs'];
                     $prepared['script_words'] = (int) ( $short['script_words'] ?? 0 );
@@ -1281,7 +1407,7 @@ class PressHub_Social_TikTok_Shorts {
             PressHub_Social_Queue::update_job( $job_id, [
                 'metadata' => function_exists( 'wp_json_encode' ) ? wp_json_encode( $metadata ) : json_encode( $metadata ),
             ] );
-            PressHub_Social_Logger::info( sprintf( '%s %d/%d prepared for job #%d (post #%d): "%s"', ( $story_posts ? 'TikTok story post, ' : '' ) . ( $slides_job ? 'TikTok photo slides' : 'TikTok short' ), $index + 1, count( $plan['shorts'] ), $job_id, $post_id, $short['hook'] ) );
+            PressHub_Social_Logger::info( sprintf( '%s %d/%d prepared for job #%d (post #%d): "%s"', ( $story_posts ? 'TikTok story post, ' : '' ) . ( $slides_job ? 'TikTok photo slides' : 'TikTok short' ) . ( '' !== $lang ? ' in ' . self::language_name( $lang ) : '' ), $index + 1, count( $plan['shorts'] ), $job_id, $post_id, $short['hook'] ) );
         }
 
         return $failures;
@@ -2012,6 +2138,180 @@ class PressHub_Social_TikTok_Shorts {
         };
     }
 
+    // ------------------------------------------------------------------
+    // Shorts in other languages (2.95.0).
+    // ------------------------------------------------------------------
+
+    /** Spoken words of a script part, without the speaker labels (as parse_brief() counts them). */
+    private static function spoken_words( string $text ): int {
+        $text = (string) preg_replace( '/\[\s*SPEAKER_[12]\s*\]\s*:/iu', ' ', $text );
+        return count( preg_split( '/\s+/u', trim( $text ), -1, PREG_SPLIT_NO_EMPTY ) ?: [] );
+    }
+
+    /** The non-empty lines of a script. */
+    public static function script_lines( string $script ): array {
+        return array_values( array_filter( array_map( 'trim', preg_split( '/\R/u', $script ) ?: [] ), fn( $l ) => '' !== $l ) );
+    }
+
+    /** A line's speaker label ("SPEAKER_1"), or '' when it has none. */
+    private static function line_speaker( string $line ): string {
+        return preg_match( '/^\s*\[\s*(SPEAKER_[12])\s*\]\s*:/iu', $line, $m ) ? strtoupper( $m[1] ) : '';
+    }
+
+    /**
+     * Where a word of one script falls in another made of the same lines: word $from of the
+     * Greek lines, at the same line and the same share of that line in the translated lines.
+     *
+     * @param string[] $source Greek lines.
+     * @param string[] $target Translated lines (as many).
+     */
+    public static function map_word( int $from, array $source, array $target ): int {
+        $s_at = 0;
+        $t_at = 0;
+        foreach ( $source as $i => $line ) {
+            $s_n = self::spoken_words( $line );
+            $t_n = self::spoken_words( (string) ( $target[ $i ] ?? '' ) );
+            if ( $from < $s_at + $s_n ) {
+                return $t_at + (int) round( ( $from - $s_at ) / max( 1, $s_n ) * $t_n );
+            }
+            $s_at += $s_n;
+            $t_at += $t_n;
+        }
+        return $t_at;
+    }
+
+    /**
+     * Why a translated short cannot be used, or '': it must have every line of the Greek, in
+     * order, with the same speaker labels, and a hook and caption.
+     *
+     * @param string[] $source Greek lines.
+     */
+    public static function translation_error( array $source, array $answer ): string {
+        $lines = is_array( $answer['lines'] ?? null ) ? array_values( array_filter( array_map( fn( $l ) => trim( (string) ( is_scalar( $l ) ? $l : '' ) ), $answer['lines'] ), fn( $l ) => '' !== $l ) ) : [];
+        if ( count( $lines ) !== count( $source ) ) {
+            return sprintf( 'the Greek script has %d lines and the translation %d; translate every line, one for one.', count( $source ), count( $lines ) );
+        }
+        foreach ( $source as $i => $line ) {
+            if ( self::line_speaker( $line ) !== self::line_speaker( $lines[ $i ] ) ) {
+                return sprintf( 'line %d must start with %s as in the Greek.', $i + 1, '' !== self::line_speaker( $line ) ? '[' . self::line_speaker( $line ) . ']:' : 'no speaker label' );
+            }
+            if ( self::spoken_words( $lines[ $i ] ) < 1 ) {
+                return sprintf( 'line %d of the translation has no words.', $i + 1 );
+            }
+        }
+        foreach ( [ 'hook', 'caption' ] as $field ) {
+            if ( '' === trim( (string) ( is_scalar( $answer[ $field ] ?? null ) ? $answer[ $field ] : '' ) ) ) {
+                return sprintf( 'the translation has no %s.', $field );
+            }
+        }
+        return '';
+    }
+
+    /**
+     * A planned (Greek) short in another language: topic, hook, badge, caption and script
+     * translated, the story starts of a daily brief moved to where those stories start in the
+     * translated script; images, mood and story keys stay the Greek short's. Kept in post meta
+     * (TRANSLATIONS_META) under $key with the hash of the Greek, so a retry or another
+     * platform's job of the same story makes no new call.
+     *
+     * @param string $key   Plan and story of the short ("brief:0", "shorts:2").
+     * @param string $badge The Greek short's on-screen badge ('' when it has none).
+     * @return array|WP_Error The short in $lang.
+     */
+    public static function translate_short( int $post_id, array $short, string $lang, string $key, string $badge = '' ) {
+        $source = self::script_lines( (string) ( $short['script'] ?? '' ) );
+        if ( empty( $source ) ) {
+            return new WP_Error( 'short_translation_no_script', 'the Greek short has no script to translate.' );
+        }
+        $stories = array_values( array_filter( (array) ( $short['stories'] ?? [] ), 'is_array' ) );
+        $greek   = [
+            'topic'   => (string) ( $short['topic'] ?? '' ),
+            'hook'    => (string) ( $short['hook'] ?? '' ),
+            'badge'   => $badge,
+            'caption' => (string) ( $short['caption'] ?? '' ),
+            'stories' => array_map( fn( $st ) => (string) ( $st['topic'] ?? '' ), $stories ),
+            'lines'   => $source,
+        ];
+        $json      = function_exists( 'wp_json_encode' ) ? wp_json_encode( $greek, JSON_UNESCAPED_UNICODE ) : json_encode( $greek, JSON_UNESCAPED_UNICODE );
+        $hash      = md5( $lang . '|' . $json );
+        $entry_key = $lang . ':' . $key;
+        $all       = get_post_meta( $post_id, self::TRANSLATIONS_META, true );
+        $all       = is_array( $all ) ? $all : [];
+        $cached    = $all[ $entry_key ] ?? null;
+        if ( is_array( $cached ) && ( $cached['hash'] ?? '' ) === $hash && is_array( $cached['short'] ?? null ) ) {
+            return $cached['short'];
+        }
+
+        $name   = self::language_name( $lang );
+        $notes  = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_podcast_language_notes( $lang ) : '';
+        try {
+            $template = PressHub_Social_Prompt_Loader::load( 'social_short_translation.txt' );
+        } catch ( \Throwable $e ) {
+            return new WP_Error( 'short_translation_no_prompt', 'the short translation prompt is missing: ' . $e->getMessage() );
+        }
+        $system = strtr( $template, [
+            '{language}' => $name,
+            '{notes}'    => '' !== trim( $notes ) ? $notes : '-',
+        ] );
+        $user   = "Greek short:\n" . $json;
+        $answer = null;
+        $error  = '';
+        for ( $attempt = 1; $attempt <= 2; $attempt++ ) {
+            $prompt = '' === $error ? $user : $user . "\n\nYour previous translation was refused: " . $error . ' Translate the whole short again.';
+            $raw    = self::call_ai( $post_id, $system, $prompt, self::TRANSLATION_ACTION, self::RECORD_KIND_TRANSLATION );
+            if ( is_wp_error( $raw ) ) {
+                return $raw;
+            }
+            $fixes   = [];
+            $jerr    = null;
+            $decoded = PressHub_Social_AI_Json::decode( (string) $raw, $fixes, $jerr );
+            if ( ! is_array( $decoded ) ) {
+                $error = 'the answer was not one JSON object (' . (string) $jerr . ').';
+                continue;
+            }
+            $error = self::translation_error( $source, $decoded );
+            if ( '' === $error ) {
+                $answer = $decoded;
+                break;
+            }
+        }
+        if ( null === $answer ) {
+            return new WP_Error( 'short_translation_refused', sprintf( 'the %s translation of the short was refused twice: %s', $name, $error ) );
+        }
+
+        $str   = fn( $v ) => trim( (string) ( is_scalar( $v ) ? $v : '' ) );
+        $lines = array_values( array_filter( array_map( $str, (array) $answer['lines'] ), fn( $l ) => '' !== $l ) );
+        $out   = $short;
+        $out['script'] = implode( "\n", $lines );
+        $out['hook']   = self::digits( $str( $answer['hook'] ) );
+        $caption       = trim( (string) preg_replace( '/[ \t]*\b(?:https?:\/\/|www\.)\S+/iu', '', $str( $answer['caption'] ) ) );
+        $out['caption'] = PressHub_Social_AI_Copywriter::ensure_hashtags( self::digits( $caption ), self::LANGUAGE_HASHTAGS[ $lang ] ?? '#cyprus' );
+        $topic          = $str( $answer['topic'] ?? '' );
+        $out['topic']   = '' !== $topic ? $topic : $out['hook'];
+        $translated_badge = function_exists( 'mb_strtoupper' ) ? mb_strtoupper( $str( $answer['badge'] ?? '' ), 'UTF-8' ) : strtoupper( $str( $answer['badge'] ?? '' ) );
+        $out['badge']   = '' === $badge ? '' : ( '' !== $translated_badge ? mb_substr( $translated_badge, 0, 30 ) : strtoupper( $lang ) );
+        $out['lang']    = $lang;
+        if ( ! empty( $stories ) ) {
+            $topics = is_array( $answer['stories'] ?? null ) ? array_values( $answer['stories'] ) : [];
+            $mapped = [];
+            foreach ( $stories as $i => $story ) {
+                $story['topic'] = '' !== $str( $topics[ $i ] ?? '' ) ? $str( $topics[ $i ] ) : (string) ( $story['topic'] ?? '' );
+                $story['from']  = self::map_word( (int) ( $story['from'] ?? 0 ), $source, $lines );
+                $story['to']    = self::map_word( (int) ( $story['to'] ?? 0 ), $source, $lines );
+                $mapped[]       = $story;
+            }
+            $out['stories'] = $mapped;
+            $out['words']   = array_sum( array_map( [ __CLASS__, 'spoken_words' ], $lines ) );
+        }
+        // Trending roundup cards follow the Greek script's words: not in another language.
+        unset( $out['post_cards'], $out['post_refs'], $out['script_words'] );
+
+        $all[ $entry_key ] = [ 'hash' => $hash, 'short' => $out, 'translated_at' => gmdate( 'c' ), 'generation_record_id' => self::$last_record_id ];
+        update_post_meta( $post_id, self::TRANSLATIONS_META, $all );
+        PressHub_Social_Logger::info( sprintf( 'Short %s of post #%d translated into %s: "%s"', $key, $post_id, $name, $out['hook'] ) );
+        return $out;
+    }
+
     /**
      * Get the short's audio from the job's cache or synthesize it.
      *
@@ -2019,7 +2319,7 @@ class PressHub_Social_TikTok_Shorts {
      */
     private static function get_audio( array $job, array $short, string $date ) {
         $metadata = self::decode_metadata( $job['metadata'] ?? null );
-        $hash     = self::audio_hash( $short['script'] );
+        $hash     = self::audio_hash( $short['script'], self::language_of( $job ) );
         $cached   = $metadata[ self::JOB_META_KEY ]['audio'] ?? null;
         if ( is_array( $cached ) && ( $cached['hash'] ?? '' ) === $hash && ! empty( $cached['audio_url'] ) && ! empty( $cached['segments'] ) ) {
             return $cached;
@@ -2081,11 +2381,20 @@ class PressHub_Social_TikTok_Shorts {
             return new WP_Error( 'tiktok_short_no_turns', 'the short script has no speaker turns.' );
         }
 
-        $voices = self::voices( $synth );
+        $lang   = self::language_of( $job );
+        $voices = self::voices( $synth, $lang );
         $speed  = self::speed();
         $pitch  = PressHub_AI_Settings_Storage::get_voice_pitch();
-        $style  = self::style();
+        $style  = self::style_for( $lang );
         $engine = PressHub_AI_Settings_Storage::get_briefing_tts_engine();
+        if ( '' !== $lang && 'google_cloud' === $engine ) {
+            // Google Cloud voices speak one language: a Greek voice cannot read the translation.
+            foreach ( array_slice( $voices, 0, self::narrators() ) as $n => $voice ) {
+                if ( 0 !== stripos( (string) $voice, $lang . '-' ) ) {
+                    return new WP_Error( 'short_language_voice_missing', sprintf( 'Google Cloud TTS needs a %s voice for narrator %d of the shorts: choose the presenter voices under Settings, Daily Briefing, Other languages.', self::language_name( $lang ), (int) substr( (string) $n, -1 ) ) );
+                }
+            }
+        }
 
         $chunks = [];
         foreach ( $turns as $turn ) {
@@ -2110,8 +2419,9 @@ class PressHub_Social_TikTok_Shorts {
         $meta     = self::decode_metadata( $job['metadata'] ?? null );
         $index    = (int) ( $meta[ self::JOB_META_KEY ]['index'] ?? 0 );
         $post_id  = (int) ( $job['post_id'] ?? 0 );
-        $filename = sprintf( 'tiktok-short-post-%d-%d-%s.%s', $post_id, $index + 1, substr( $hash, 0, 8 ), $is_mp3 ? 'mp3' : 'wav' );
-        $upload   = $synth->sideload_audio_file( $filename, $stitched, $post_id, sprintf( 'TikTok short %d (post #%d)', $index + 1, $post_id ) );
+        $suffix   = '' !== $lang ? '-' . $lang : '';
+        $filename = sprintf( 'tiktok-short-post-%d-%d%s-%s.%s', $post_id, $index + 1, $suffix, substr( $hash, 0, 8 ), $is_mp3 ? 'mp3' : 'wav' );
+        $upload   = $synth->sideload_audio_file( $filename, $stitched, $post_id, sprintf( 'TikTok short %d%s (post #%d)', $index + 1, '' !== $lang ? ' (' . self::language_name( $lang ) . ')' : '', $post_id ) );
         if ( is_wp_error( $upload ) ) {
             return $upload;
         }
@@ -2303,8 +2613,13 @@ class PressHub_Social_TikTok_Shorts {
     /**
      * Cache key of a short's audio: every setting that changes how it sounds.
      */
-    private static function audio_hash( string $script ): string {
+    private static function audio_hash( string $script, string $lang = '' ): string {
         $parts = [ $script, self::style(), (string) self::narrators(), (string) self::speed() ];
+        if ( '' !== $lang ) {
+            // Only a short in another language adds these, so Greek shorts keep their audio.
+            $parts[] = 'lang:' . $lang;
+            $parts[] = self::style_for( $lang );
+        }
         if ( class_exists( 'PressHub_AI_Settings_Storage' ) ) {
             $parts[] = PressHub_AI_Settings_Storage::get_briefing_tts_engine();
             $parts[] = PressHub_AI_Settings_Storage::get_briefing_tts_model();
@@ -2317,7 +2632,7 @@ class PressHub_Social_TikTok_Shorts {
             $parts[] = 'pron:' . md5( PressHub_AI_TTS_Pronunciations::get() );
         }
         if ( class_exists( 'PressHub_AI_Audio_Synthesizer' ) ) {
-            $parts[] = implode( ',', self::voices( new PressHub_AI_Audio_Synthesizer() ) );
+            $parts[] = implode( ',', self::voices( new PressHub_AI_Audio_Synthesizer(), $lang ) );
         }
         return hash( 'sha256', implode( '|', $parts ) );
     }
@@ -2330,9 +2645,20 @@ class PressHub_Social_TikTok_Shorts {
      *
      * @return array{speaker_1:string,speaker_2:string}
      */
-    private static function voices( PressHub_AI_Audio_Synthesizer $synth ): array {
+    private static function voices( PressHub_AI_Audio_Synthesizer $synth, string $lang = '' ): array {
         $engine = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : 'gemini';
         $voices = [];
+        if ( '' !== $lang && class_exists( 'PressHub_AI_Settings_Storage' ) ) {
+            // A short in another language: that language's presenter voices (Daily Briefing,
+            // Other languages), else the Greek short's voices (Gemini voices speak every language).
+            $greek  = self::voices( $synth );
+            $chosen = PressHub_AI_Settings_Storage::get_briefing_podcast_language_voices( $lang );
+            foreach ( [ 1, 2 ] as $n ) {
+                $voice = (string) ( $chosen[ 'presenter_' . $n ] ?? '' );
+                $voices[ 'speaker_' . $n ] = ( '' !== $voice && self::voice_fits_engine( $voice, $engine ) ) ? $voice : $greek[ 'speaker_' . $n ];
+            }
+            return $voices;
+        }
         foreach ( [ 1, 2 ] as $n ) {
             $voice = PressHub_Social_Settings_Storage::get_tiktok_shorts_voice( $n );
             if ( '' !== $voice && ! self::voice_fits_engine( $voice, $engine ) ) {
@@ -2362,6 +2688,18 @@ class PressHub_Social_TikTok_Shorts {
         $key    = PressHub_AI_Settings_Storage::get_briefing_tts_style();
         $custom = PressHub_AI_Settings_Storage::get_briefing_tts_custom_style();
         return ( 'custom' === $key && '' !== trim( $custom ) ) ? $custom : $key;
+    }
+
+    /** Delivery instruction of a short in $lang: the shorts' style, told to speak that language. */
+    private static function style_for( string $lang ): string {
+        if ( '' === $lang ) {
+            return self::style();
+        }
+        $name = self::language_name( $lang );
+        if ( class_exists( 'PressHub_AI_Audio_Synthesizer' ) ) {
+            return ( new PressHub_AI_Audio_Synthesizer() )->style_for_language( self::style(), $name );
+        }
+        return rtrim( self::style(), " \t\n:." ) . '. Speak in ' . $name . ':';
     }
 
     private static function narrators(): int {
@@ -2411,7 +2749,7 @@ class PressHub_Social_TikTok_Shorts {
      *
      * @return string|WP_Error
      */
-    private static function call_ai( int $post_id, string $sys_prompt, string $user_prompt ) {
+    private static function call_ai( int $post_id, string $sys_prompt, string $user_prompt, string $action = 'social_tiktok_shorts', string $record_kind = self::RECORD_KIND_SCRIPT ) {
         self::$last_record_id = 0;
         self::$last_log_id    = 0;
         if ( null !== self::$ai_caller ) {
@@ -2429,7 +2767,7 @@ class PressHub_Social_TikTok_Shorts {
             try {
                 $client = new PressHub_AI_API_Client( $config );
                 if ( method_exists( $client, 'set_action' ) ) {
-                    $client->set_action( 'social_tiktok_shorts' );
+                    $client->set_action( $action );
                 }
                 $client->suppress_provider_prompt_log = true;
                 $result = $client->call_provider( $sys_prompt, $user_prompt, true, [], $config['temperature'], [ 'platform' => 'tiktok', 'purpose' => 'tiktok_shorts' ] );
@@ -2439,9 +2777,9 @@ class PressHub_Social_TikTok_Shorts {
             if ( null !== $client ) {
                 $client->suppress_provider_prompt_log = false;
                 self::$last_log_id    = PressHub_Social_AI_Json::last_log_id();
-                self::$last_record_id = PressHub_AI_API_Client::finish_generation_record( $t0, self::RECORD_KIND_SCRIPT, $client, $sys_prompt, $user_prompt, $result, [
+                self::$last_record_id = PressHub_AI_API_Client::finish_generation_record( $t0, $record_kind, $client, $sys_prompt, $user_prompt, $result, [
                     'post_id' => $post_id,
-                    'config'  => [ 'action' => 'social_tiktok_shorts', 'platform' => 'shorts' ],
+                    'config'  => [ 'action' => $action, 'platform' => 'shorts' ],
                 ] );
             }
         }
