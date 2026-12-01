@@ -14,6 +14,7 @@ import { parseTikTokItemList, parseXGraphql, PostMetrics, ScannedPost } from '..
 import { resolveReaderSession } from '../monitor/scanner';
 import { parseFacebookStories, splitFacebookPayload } from './facebook-parser';
 import { warmUp, warmUpUrl } from '../automation/warm-up';
+import type { Response } from 'playwright';
 
 export { warmUpUrl };
 
@@ -61,7 +62,8 @@ export interface TrendingScanResult {
 export type TrendingScanFn = (plan: TrendingPlan) => Promise<TrendingScanResult>;
 
 const RESPONSE_MATCH: Record<TrendingPlatform, RegExp> = {
-  x: /\/i\/api\/graphql\/[^/]+\/SearchTimeline/,
+  // SearchByRawQuery replaced SearchTimeline in late 2026; both are matched.
+  x: /\/i\/api\/graphql\/[^/]+\/(SearchTimeline|SearchByRawQuery)\b/,
   tiktok: /\/api\/(search\/(item|general)\/full|challenge\/item_list)\//,
   facebook: /facebook\.com\/api\/graphql\/?/
 };
@@ -132,6 +134,104 @@ export function trimTrending(posts: TrendingPost[], maxAgeHours: number, limit: 
   return out;
 }
 
+/** A response body that never finishes (a stream) must not hold the scan. */
+const BODY_TIMEOUT_MS = 10000;
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('timeout')), ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      }
+    );
+  });
+}
+
+/** A tweet as read from the rendered search page (fallback when no API response is readable). */
+export interface ShownXPost {
+  href: string;
+  name: string;
+  text: string;
+  datetime: string;
+  replies: string;
+  reposts: string;
+  likes: string;
+  views: string;
+  image: string;
+}
+
+/**
+ * Runs in the page: the tweets on screen. Counts come from the action buttons'
+ * aria-labels ("45 Likes. Like", "45 Μου αρέσει"), whose first number does not
+ * depend on the interface language.
+ */
+export function readXArticles(): ShownXPost[] {
+  const doc: any = (globalThis as any).document;
+  const label = (root: any, testid: string): string =>
+    (root.querySelector(`[data-testid="${testid}"]`)?.getAttribute('aria-label') || '').trim();
+  const out: ShownXPost[] = [];
+  doc.querySelectorAll('article[data-testid="tweet"]').forEach((a: any) => {
+    const time = a.querySelector('a[href*="/status/"] time');
+    const link = time ? time.closest('a') : null;
+    if (!time || !link) return;
+    if (a.querySelector('[data-testid="socialContext"]')) return; // reposts and pinned
+    const viewsLink = a.querySelector('a[href$="/analytics"]');
+    out.push({
+      href: link.getAttribute('href') || '',
+      name: (a.querySelector('[data-testid="User-Name"] span')?.textContent || '').trim(),
+      text: a.querySelector('[data-testid="tweetText"]')?.innerText || '',
+      datetime: time.getAttribute('datetime') || '',
+      replies: label(a, 'reply'),
+      reposts: label(a, 'retweet') || label(a, 'unretweet'),
+      likes: label(a, 'like') || label(a, 'unlike'),
+      views: viewsLink?.getAttribute('aria-label') || '',
+      image: a.querySelector('[data-testid="tweetPhoto"] img')?.src || ''
+    });
+  });
+  return out;
+}
+
+/** First number in an aria-label: "1,234 Likes" → 1234, "1.2K" → 1200, "3 M" → 3000000. */
+export function labelCount(label: string): number {
+  // The suffix must end the token, so "45 κοινοποιήσεις" is 45, not 45 thousand.
+  const m = /(\d[\d.,]*)\s*(χιλ|εκ|[KkMmΚκΧχ])?(?![A-Za-z\u0370-\u03FF\u1F00-\u1FFF])/.exec(label || '');
+  if (!m) return 0;
+  const raw = m[1];
+  const suffix = (m[2] || '').toLowerCase();
+  const mult = suffix === 'k' || suffix === 'κ' || suffix === 'χ' || suffix === 'χιλ' ? 1000 : suffix === 'm' || suffix === 'εκ' ? 1000000 : 1;
+  const n = mult > 1 ? Number(raw.replace(',', '.')) : Number(raw.replace(/[.,]/g, ''));
+  return Number.isFinite(n) && n > 0 ? Math.round(n * mult) : 0;
+}
+
+/** Page-read tweets → trending posts (bad or incomplete rows dropped). */
+export function fromShownX(rows: ShownXPost[]): TrendingPost[] {
+  const out: TrendingPost[] = [];
+  for (const r of rows || []) {
+    const m = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/.exec(r.href || '');
+    const created = Date.parse(r.datetime || '');
+    if (!m || isNaN(created)) continue;
+    out.push({
+      platform: 'x',
+      id: m[2],
+      handle: m[1].toLowerCase(),
+      author_name: r.name || m[1],
+      url: `https://x.com/${m[1]}/status/${m[2]}`,
+      text: (r.text || '').trim(),
+      created_at: new Date(created).toISOString(),
+      media: { type: r.image ? 'image' : 'none', duration_sec: 0 },
+      metrics: { likes: labelCount(r.likes), comments: labelCount(r.replies), shares: labelCount(r.reposts), views: labelCount(r.views) },
+      ...(/^https:\/\//.test(r.image || '') ? { thumbnail: r.image } : {})
+    });
+  }
+  return out;
+}
+
 async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget): Promise<TrendingPost[]> {
   const page = await conn.context.newPage();
   const found = new Map<string, TrendingPost>();
@@ -142,15 +242,20 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
       if (!prev || prev.metrics.likes < p.metrics.likes) found.set(p.id, p);
     }
   };
-  page.on('response', (res) => {
-    if (!RESPONSE_MATCH[target.platform].test(res.url())) return;
+  const handled = new Set<Response>();
+  const onResponse = (res: Response) => {
+    if (handled.has(res) || !RESPONSE_MATCH[target.platform].test(res.url())) return;
+    handled.add(res);
     pending.push(
-      res
-        .text()
+      withTimeout(res.text(), BODY_TIMEOUT_MS)
         .then((body) => add(parseTrendingBody(target.platform, body)))
         .catch(() => {})
     );
-  });
+  };
+  // X fetches its timelines through a service worker; Playwright reports those
+  // responses on the context, not the page, so listen on both.
+  page.on('response', onResponse);
+  conn.context.on('response', onResponse);
   try {
     await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
     const landed = page.url();
@@ -173,6 +278,14 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
       await Promise.all(pending.splice(0));
     }
     await Promise.all(pending.splice(0));
+    if (found.size === 0 && target.platform === 'x') {
+      // Last resort when no search response could be read: the tweets on screen.
+      const shown = await page.evaluate(readXArticles).catch(() => [] as ShownXPost[]);
+      add(fromShownX(shown));
+      if (found.size > 0) {
+        WorkerLogger.info('Trending', `${target.label || target.url}: no search response read; took ${found.size} post(s) from the page.`);
+      }
+    }
     if (found.size === 0) {
       const body = (await page.textContent('body').catch(() => '')) || '';
       if (/verify to continue|drag the slider|captcha/i.test(body)) {
@@ -180,6 +293,7 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
       }
     }
   } finally {
+    conn.context.off('response', onResponse);
     await page.close().catch(() => {});
   }
   return Array.from(found.values());
