@@ -4,7 +4,7 @@
  * never stores a value nobody picked.
  *
  *  - #256: a stored voice the current speech engine does not list stays
- *    selected, marked "(not available for this engine)".
+ *    selected, marked "(not available)".
  *  - #262: Active Co-Author Provider offers the "use the default provider"
  *    entry with value '' and does not fall back to the legacy option.
  */
@@ -27,7 +27,7 @@ class SettingsSelectDefaultsTest {
         if ( false === strpos( $html, 'value="Kore"' ) || false === strpos( $html, 'selected' ) ) {
             $failures[] = 'An unlisted stored voice must render as a selected option.';
         }
-        if ( false === strpos( $html, 'not available for this engine' ) ) {
+        if ( false === strpos( $html, '(not available)' ) ) {
             $failures[] = 'An unlisted stored voice must be marked as not available.';
         }
         if ( '' !== PressHub_AI_Settings_Render::unavailable_voice_option( 'el-GR-Wavenet-B', $female, $male ) ) {

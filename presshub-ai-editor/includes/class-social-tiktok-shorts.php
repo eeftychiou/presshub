@@ -730,7 +730,7 @@ class PressHub_Social_TikTok_Shorts {
                 'metadata'     => [ self::JOB_META_KEY => $meta ],
             ];
         }
-        // Evening Story Post (2.96.0): the last story post of a late podcast goes out in the
+        // Evening Story Post (2.97.0): the last story post of a late podcast goes out in the
         // evening peak instead of the late afternoon (its YouTube Short follows it).
         $last = count( $jobs ) - 1;
         if ( $last >= 0 && class_exists( 'PressHub_Social_Posting_Times' ) ) {
@@ -2095,7 +2095,6 @@ class PressHub_Social_TikTok_Shorts {
         $speed  = self::speed();
         $pitch  = PressHub_AI_Settings_Storage::get_voice_pitch();
         $style  = self::style();
-        $engine = PressHub_AI_Settings_Storage::get_briefing_tts_engine();
 
         $chunks = [];
         foreach ( $turns as $turn ) {
@@ -2108,8 +2107,7 @@ class PressHub_Social_TikTok_Shorts {
         }
 
         $pause    = PressHub_AI_Settings_Storage::get_briefing_tts_turn_pause_ms();
-        $is_mp3   = 'google_cloud' === $engine;
-        $stitched = $is_mp3 ? $synth->stitch_audio_chunks( $chunks, $pause ) : $synth->stitch_wav_chunks( $chunks, $pause, 24000 );
+        $stitched = $synth->stitch_wav_chunks( $chunks, $pause, 24000 );
         if ( is_wp_error( $stitched ) ) {
             return $stitched;
         }
@@ -2120,37 +2118,31 @@ class PressHub_Social_TikTok_Shorts {
         $meta     = self::decode_metadata( $job['metadata'] ?? null );
         $index    = (int) ( $meta[ self::JOB_META_KEY ]['index'] ?? 0 );
         $post_id  = (int) ( $job['post_id'] ?? 0 );
-        $filename = sprintf( 'tiktok-short-post-%d-%d-%s.%s', $post_id, $index + 1, substr( $hash, 0, 8 ), $is_mp3 ? 'mp3' : 'wav' );
+        $filename = sprintf( 'tiktok-short-post-%d-%d-%s.%s', $post_id, $index + 1, substr( $hash, 0, 8 ), 'wav' );
         $upload   = $synth->sideload_audio_file( $filename, $stitched, $post_id, sprintf( 'TikTok short %d (post #%d)', $index + 1, $post_id ) );
         if ( is_wp_error( $upload ) ) {
             return $upload;
         }
         $upload['voices']   = $voices;
-        $upload['segments'] = self::turn_timings( $turns, $chunks, $pause, $is_mp3 );
+        $upload['segments'] = self::turn_timings( $turns, $chunks, $pause );
         return $upload;
     }
 
     /**
      * Start and end of each spoken turn in the stitched audio, in seconds, for the
-     * worker's synced captions. WAV turns are measured exactly from their PCM length;
-     * MP3 turns are estimated from the text length (marked `estimated`), and the worker
-     * scales them to the real audio length.
+     * worker's synced captions, measured exactly from each turn's PCM length.
      *
      * @param array<int, array{speaker?:string,text?:string}> $turns  Parsed turns, in order.
      * @param array<int, string>                              $chunks Audio of each turn.
      * @return array<int, array{speaker:int,text:string,start:float,end:float}>
      */
-    public static function turn_timings( array $turns, array $chunks, int $pause_ms, bool $is_mp3 ): array {
+    public static function turn_timings( array $turns, array $chunks, int $pause_ms ): array {
         $segments = [];
         $t        = 0.0;
         $pause    = max( 0, $pause_ms ) / 1000;
         foreach ( array_values( $turns ) as $i => $turn ) {
             $text = trim( (string) ( $turn['text'] ?? '' ) );
-            if ( $is_mp3 ) {
-                $seconds = max( 0.5, mb_strlen( $text ) / 14 );
-            } else {
-                $seconds = self::pcm_seconds( (string) ( $chunks[ $i ] ?? '' ) );
-            }
+            $seconds = self::pcm_seconds( (string) ( $chunks[ $i ] ?? '' ) );
             if ( $i > 0 ) {
                 $t += $pause;
             }
@@ -2160,9 +2152,6 @@ class PressHub_Social_TikTok_Shorts {
                 'start'   => round( $t, 3 ),
                 'end'     => round( $t + $seconds, 3 ),
             ];
-            if ( $is_mp3 ) {
-                $segment['estimated'] = true;
-            }
             $segments[] = $segment;
             $t         += $seconds;
         }
@@ -2316,7 +2305,7 @@ class PressHub_Social_TikTok_Shorts {
     private static function audio_hash( string $script ): string {
         $parts = [ $script, self::style(), (string) self::narrators(), (string) self::speed() ];
         if ( class_exists( 'PressHub_AI_Settings_Storage' ) ) {
-            $parts[] = PressHub_AI_Settings_Storage::get_briefing_tts_engine();
+            $parts[] = 'gemini'; // The only speech engine since 2.95.0; kept so existing hashes stay valid.
             $parts[] = PressHub_AI_Settings_Storage::get_briefing_tts_model();
             $parts[] = (string) PressHub_AI_Settings_Storage::get_voice_pitch();
             $parts[] = (string) PressHub_AI_Settings_Storage::get_briefing_tts_turn_pause_ms();
@@ -2334,19 +2323,18 @@ class PressHub_Social_TikTok_Shorts {
 
     /**
      * Voices of the shorts' narrators: the TikTok Shorts voice settings, or the Daily
-     * Briefing presenter voices where those are empty. A voice made for the other TTS
-     * engine (a Gemini name under Google Cloud, or the reverse) cannot be spoken, so the
-     * presenter voice is used and a warning is logged.
+     * Briefing presenter voices where those are empty. A voice that is not a Gemini voice
+     * (a Google Cloud name such as el-GR-Wavenet-A, from before 2.95.0) cannot be spoken,
+     * so the presenter voice is used and a warning is logged.
      *
      * @return array{speaker_1:string,speaker_2:string}
      */
     private static function voices( PressHub_AI_Audio_Synthesizer $synth ): array {
-        $engine = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : 'gemini';
         $voices = [];
         foreach ( [ 1, 2 ] as $n ) {
             $voice = PressHub_Social_Settings_Storage::get_tiktok_shorts_voice( $n );
-            if ( '' !== $voice && ! self::voice_fits_engine( $voice, $engine ) ) {
-                PressHub_Social_Logger::warning( sprintf( 'TikTok Shorts voice %d "%s" is not a %s voice; the Daily Briefing presenter %d voice is used instead.', $n, $voice, 'google_cloud' === $engine ? 'Google Cloud' : 'Gemini', $n ) );
+            if ( '' !== $voice && ! self::is_gemini_voice( $voice ) ) {
+                PressHub_Social_Logger::warning( sprintf( 'TikTok Shorts voice %d "%s" is not a Gemini voice; the Daily Briefing presenter %d voice is used instead.', $n, $voice, $n ) );
                 $voice = '';
             }
             $voices[ 'speaker_' . $n ] = '' !== $voice ? $voice : $synth->get_voice_for_speaker( 'presenter_' . $n );
@@ -2354,10 +2342,9 @@ class PressHub_Social_TikTok_Shorts {
         return $voices;
     }
 
-    /** Google Cloud voices are named like el-GR-Wavenet-A; Gemini voices are one word. */
-    public static function voice_fits_engine( string $voice, string $engine ): bool {
-        $is_cloud = false !== strpos( $voice, '-' );
-        return 'google_cloud' === $engine ? $is_cloud : ! $is_cloud;
+    /** Gemini voices are one word; Google Cloud voices were named like el-GR-Wavenet-A. */
+    public static function is_gemini_voice( string $voice ): bool {
+        return false === strpos( $voice, '-' );
     }
 
     /** Delivery instruction: the TikTok Shorts narration style, else the Daily Briefing style. */
@@ -2531,7 +2518,7 @@ class PressHub_Social_TikTok_Shorts {
         $has_settings = class_exists( 'PressHub_AI_Settings_Storage' );
         PressHub_AI_Generation_Recorder::update_record( $record_id, [
             'tts' => [
-                'engine'         => $has_settings ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : '',
+                'engine'         => 'gemini', // The only speech engine since 2.95.0.
                 'model'          => $has_settings ? PressHub_AI_Settings_Storage::get_briefing_tts_model() : '',
                 'models_used'    => ! empty( $used ) ? PressHub_AI_TTS_Call_Recorder::stored_summary( $used ) : [],
                 'voices'         => (array) ( $result['voices'] ?? [] ),

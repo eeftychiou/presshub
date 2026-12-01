@@ -469,19 +469,7 @@ class PressHub_AI_Ajax_Handlers {
             }
         }
 
-        // Gate paid media generation (Imagen / Cloud TTS) to admins only.
-        // Authors can still use chat + research. This prevents a low-priv
-        // user from racking up Google Cloud costs without an admin's
-        // explicit configuration of the project + keys.
-        $pre_intent = isset( $_POST['intent'] ) ? sanitize_text_field( wp_unslash( $_POST['intent'] ) ) : '';
-        if ( in_array( $pre_intent, [ 'image', 'report' ], true ) && ! current_user_can( PressHub_Capabilities::manage() ) ) {
-            wp_send_json_error( __( 'Permission denied.', 'presshub-ai-editor' ) );
-        }
-
         // Per-user rate limit for the AI-costly chat + research paths.
-        // Image / report are admin-only above, so the rate limiter is
-        // intentionally not consulted for those branches — the admin
-        // gate is already the first line of defence.
         $this->enforce_rate_limit();
 
         // Issue #44: pass the explicit module name so the API client
@@ -489,14 +477,6 @@ class PressHub_AI_Ajax_Handlers {
         // the chat routing / intent classification flow.
         $api = new PressHub_AI_API_Client( 'copilot' );
         $intent = $api->classify_intent( $prompt );
-
-        // Defence in depth: even if the LLM classifier resolves to an
-        // image/report intent, an author must not be able to trigger the
-        // paid call. (Belt-and-suspenders in case the client somehow
-        // bypasses the pre_intent hint above.)
-        if ( in_array( $intent, [ 'image', 'report' ], true ) && ! current_user_can( PressHub_Capabilities::manage() ) ) {
-            wp_send_json_error( __( 'Permission denied.', 'presshub-ai-editor' ) );
-        }
 
         if ( 'chat' === $intent ) {
             // Per-author presets apply to chat too (design §3.3). C-3
@@ -627,18 +607,6 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
             $this->record_rate_limit();
             wp_send_json_success( [ 'type' => 'research', 'status' => 'pending', 'research_id' => $research_id, 'scheduled_at' => time() ] );
-        } elseif ( 'image' === $intent ) {
-            $img = $api->generate_image_via_imagen( $prompt );
-            if ( is_wp_error( $img ) ) {
-                wp_send_json_error( $img->get_error_message() );
-            }
-            wp_send_json_success( [ 'type' => 'image', 'url' => $img['url'], 'id' => $img['id'] ] );
-        } elseif ( 'report' === $intent ) {
-            $audio = $api->generate_audio_report( $prompt, $post_id );
-            if ( is_wp_error( $audio ) ) {
-                wp_send_json_error( $audio->get_error_message() );
-            }
-            wp_send_json_success( [ 'type' => 'report', 'url' => $audio['url'], 'id' => $audio['id'] ] );
         }
     }
 
@@ -1395,7 +1363,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
     }
 
     /**
-     * AJAX: presshub_ai_briefing_generate_audio — synthesizes podcast audio using Google Cloud TTS.
+     * AJAX: presshub_ai_briefing_generate_audio — synthesizes podcast audio using Gemini TTS.
      */
     public function briefing_generate_audio() {
         check_ajax_referer( 'presshub_ai_nonce', 'nonce' );
@@ -1891,7 +1859,6 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             $processed   = $result['saved_keys'];
             $saved_count = $result['count'];
 
-            $saved_gcloud       = (string) get_option( 'presshub_ai_google_cloud_api_key', '' );
             $saved_github       = (string) get_option( 'presshub_ai_github_token', '' );
 
             if ( class_exists( 'PressHub_AI_Logger' ) ) {
@@ -1923,7 +1890,6 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             'message' => sprintf( __( 'Settings saved successfully (%d options updated).', 'presshub-ai-editor' ), $saved_count ),
             'sources' => PressHub_AI_Settings_Storage::get_briefing_sources(),
             'masks'   => [
-                'google_cloud_key' => PressHub_AI_Settings::mask_key( $saved_gcloud ),
                 'github_token'     => PressHub_AI_Settings::mask_key( $saved_github ),
             ],
         ] );
@@ -1979,7 +1945,6 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             $saved_count          = $saved['count'];
             $model_warnings       = $saved['model_warnings'];
             $model_warning_fields = $saved['model_warning_fields'];
-            $saved_gcloud         = (string) get_option( 'presshub_ai_google_cloud_api_key', '' );
             $saved_github         = (string) get_option( 'presshub_ai_github_token', '' );
         } catch ( Throwable $t ) {
             if ( $t instanceof RuntimeException && 0 === strpos( $t->getMessage(), 'wp_send_json' ) ) {
@@ -2005,7 +1970,6 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             'model_warning_fields' => (object) $model_warning_fields,
             'sources'        => PressHub_AI_Settings_Storage::get_briefing_sources(),
             'masks'      => [
-                'google_cloud_key' => PressHub_AI_Settings::mask_key( $saved_gcloud ),
                 'github_token'     => PressHub_AI_Settings::mask_key( $saved_github ),
             ],
         ] );

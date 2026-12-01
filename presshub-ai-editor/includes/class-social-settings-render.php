@@ -280,21 +280,14 @@ class PressHub_Social_Settings_Render {
     }
 
     /**
-     * Voice of a short's narrator. With the Gemini engine, a dropdown of every Gemini
-     * TTS voice (a text list with suggestions only shows the names matching what is
-     * already typed); with Google Cloud, a text field for a Cloud voice name.
+     * Voice of a short's narrator: a dropdown of every Gemini TTS voice (a text list
+     * with suggestions only shows the names matching what is already typed).
      */
     public function render_tiktok_shorts_voice_field( array $args ): void {
         $option   = $args['option'];
         $narrator = (int) ( $args['narrator'] ?? 1 );
         $val      = PressHub_Social_Settings_Storage::get_tiktok_shorts_voice( $narrator );
         $desc     = $args['desc'] ?? '';
-        $engine   = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : 'gemini';
-
-        if ( 'google_cloud' === $engine ) {
-            $this->render_text_field( $args );
-            return;
-        }
 
         $voices = PressHub_Social_Settings_Storage::gemini_tts_voices();
         ksort( $voices );
@@ -517,8 +510,7 @@ class PressHub_Social_Settings_Render {
 
     /** Narration intro: the speech engine, shown read-only with its one home. */
     public function render_shorts_narration_intro(): void {
-        $engine = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : 'gemini';
-        $label  = ( '' === $engine || 'gemini' === $engine || 0 === strpos( $engine, 'gemini' ) ) ? 'Gemini TTS' : 'Google Cloud TTS';
+        $label  = 'Gemini TTS';
         $url    = PressHub_Settings_Sections::url( 'ai-models', 'model-speech' );
         ?>
         <p>

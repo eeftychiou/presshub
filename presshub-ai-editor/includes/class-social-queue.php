@@ -120,7 +120,7 @@ class PressHub_Social_Queue {
 
         $metadata_raw = $job_data['metadata'] ?? null;
 
-        // Posting times (2.96.0): posting hours, and the gap between posts on one account.
+        // Posting times (2.97.0): posting hours, and the gap between posts on one account.
         if ( 'pending' === $status && empty( $job_data['skip_posting_times'] ) && class_exists( 'PressHub_Social_Posting_Times' ) ) {
             $meta_array = is_array( $metadata_raw ) ? $metadata_raw : ( is_string( $metadata_raw ) ? json_decode( $metadata_raw, true ) : null );
             $scheduled_at = PressHub_Social_Posting_Times::adjust( $platform, $scheduled_at, is_array( $meta_array ) ? $meta_array : null );

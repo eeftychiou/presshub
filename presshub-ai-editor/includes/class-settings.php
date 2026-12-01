@@ -193,11 +193,6 @@ class PressHub_AI_Settings {
         $renderer->render_github_token_field();
     }
 
-    public function render_google_cloud_api_key_field(): void {
-        $renderer = new PressHub_AI_Settings_Render();
-        $renderer->render_google_cloud_api_key_field();
-    }
-
     public function render_providers_grid(): void {
         $renderer = new PressHub_AI_Settings_Render();
         $renderer->render_providers_grid();
@@ -287,10 +282,6 @@ class PressHub_AI_Settings {
 
     public static function default_briefing_host_male(): string {
         return PressHub_AI_Settings_Migration::default_briefing_host_male();
-    }
-
-    public static function default_briefing_tts_engine(): string {
-        return PressHub_AI_Settings_Migration::default_briefing_tts_engine();
     }
 
     public static function default_briefing_tts_model(): string {

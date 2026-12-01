@@ -1,6 +1,6 @@
 <?php
 /**
- * Posting times for social jobs (2.96.0).
+ * Posting times for social jobs (2.97.0).
  *
  * Every job that enters the queue goes through adjust() first:
  *

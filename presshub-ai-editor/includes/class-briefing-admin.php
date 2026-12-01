@@ -406,7 +406,7 @@ class PressHub_AI_Briefing_Admin {
                     'success'            => __( 'Η λειτουργία ολοκληρώθηκε επιτυχώς!', 'presshub-ai-editor' ),
                     'error'              => __( 'Παρουσιάστηκε σφάλμα κατά την επεξεργασία.', 'presshub-ai-editor' ),
                     'confirm_harvest'    => __( 'Εκτέλεση ανάκτησης ειδήσεων τώρα; Θα σαρωθούν οι διαμορφωμένες πηγές.', 'presshub-ai-editor' ),
-                    'confirm_synthesis'  => __( 'Εκτέλεση σύνθεσης ήχου podcast τώρα μέσω Google Cloud TTS;', 'presshub-ai-editor' ),
+                    'confirm_synthesis'  => __( 'Εκτέλεση σύνθεσης ήχου podcast τώρα μέσω Gemini TTS;', 'presshub-ai-editor' ),
                     // Issue #65 — Bug B: localized "WP Status: %s" label used
                     // by updateUIFromStatus() to refresh the subtitle after a
                     // curation completes without a page reload.
@@ -1528,7 +1528,7 @@ class PressHub_AI_Briefing_Admin {
                             <audio controls src="<?php echo esc_url( $status['audio_url'] ); ?>" class="presshub-audio-player" id="briefing-audio-player"></audio>
                             <p class="card-subtext"><?php echo esc_html( $status['podcast_post_title'] ); ?></p>
                         <?php else : ?>
-                            <p class="card-empty-desc"><?php echo esc_html__( 'Stitches dual-voice Google Cloud TTS Greek audio and creates podcast post with native audio player.', 'presshub-ai-editor' ); ?></p>
+                            <p class="card-empty-desc"><?php echo esc_html__( 'Stitches dual-voice Gemini TTS Greek audio and creates podcast post with native audio player.', 'presshub-ai-editor' ); ?></p>
                         <?php endif; ?>
 
                         <?php
