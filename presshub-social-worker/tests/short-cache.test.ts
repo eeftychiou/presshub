@@ -33,6 +33,12 @@ describe('shortRenderKey', () => {
     expect(shortRenderKey({ ...base, musicUrl: 'https://x/m.mp3' })).not.toBe(key);
     expect(shortRenderKey({ ...base, imageUrls: ['https://x/2.jpg'] })).not.toBe(key);
     expect(shortRenderKey({ ...base, endCardLine: 'x' })).not.toBe(key);
+    expect(shortRenderKey({ ...base, endCardFollow: 'Follow for the next update' })).not.toBe(key);
+  });
+
+  test('a Greek short keeps the key it had before end card follow lines existed', () => {
+    expect(shortRenderKey({ ...base, endCardFollow: '' })).toBe(shortRenderKey(base));
+    expect(shortRenderKey(base)).toBe(shortRenderKey({ ...base, endCardFollow: undefined }));
   });
 });
 
