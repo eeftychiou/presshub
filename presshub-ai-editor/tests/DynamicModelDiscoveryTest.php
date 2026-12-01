@@ -135,6 +135,22 @@ class DynamicModelDiscoveryTest {
             }
         }
 
+        // 3b. Gemini pages its list (2.94.1): every page is read.
+        self::reset_world();
+        $GLOBALS['GET_RESPONSE_FILTER'] = function( $url, $args ) {
+            if ( false === strpos( $url, 'generativelanguage.googleapis.com' ) ) {
+                return null;
+            }
+            if ( false === strpos( $url, 'pageToken=' ) ) {
+                return [ 'response' => [ 'code' => 200 ], 'body' => json_encode( [ 'models' => [ [ 'name' => 'models/gemini-2.5-flash' ] ], 'nextPageToken' => 'p2' ] ) ];
+            }
+            return [ 'response' => [ 'code' => 200 ], 'body' => json_encode( [ 'models' => [ [ 'name' => 'models/gemini-3.5-flash' ] ] ] ) ];
+        };
+        $models = ( new PressHub_AI_API_Client() )->fetch_remote_models( [ 'type' => 'gemini', 'api_key' => 'AIzaSyFakeGeminiKey' ] );
+        if ( is_wp_error( $models ) || ! in_array( 'gemini-2.5-flash', $models, true ) || ! in_array( 'gemini-3.5-flash', $models, true ) ) {
+            $failures[] = 'Gemini model discovery did not read the second page: ' . json_encode( is_wp_error( $models ) ? $models->get_error_message() : $models );
+        }
+
         // ==================================================================
         // 4. Ollama Model Discovery (Fallback to /api/tags)
         // ==================================================================

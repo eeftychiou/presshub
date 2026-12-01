@@ -105,6 +105,12 @@ class PressHub_AI_API_Client {
      */
     public $suppress_provider_prompt_log = false;
 
+    /** Modules whose empty provider and model mean "same as" another module, whose parameters they always use. */
+    const MODULE_SAME_AS = [
+        'qa'            => 'coauthor',
+        'daily_dossier' => 'briefing_text',
+    ];
+
     /** False keeps this client's calls on Standard even when its task is ticked for Flex (a caller someone waits on). */
     public $allow_flex = true;
 
@@ -163,16 +169,18 @@ class PressHub_AI_API_Client {
         $module = sanitize_key( $module );
 
         // #236: Editorial QA runs on the Co-author settings unless its own
-        // provider or model is set. It always uses the Co-author parameters.
+        // provider or model is set, and the daily dossier (2.94.1) on the
+        // Briefing curator's. Both always use their parent's parameters.
         $prov_module  = $module;
         $model_module = $module;
         $param_module = $module;
-        if ( 'qa' === $module ) {
-            $qa_has_provider = '' !== trim( (string) get_option( 'presshub_ai_qa_provider', '' ) );
-            $qa_has_model    = '' !== trim( (string) get_option( 'presshub_ai_qa_model', '' ) );
-            $prov_module     = $qa_has_provider ? 'qa' : 'coauthor';
-            $model_module    = $qa_has_model ? 'qa' : ( $qa_has_provider ? '' : 'coauthor' );
-            $param_module    = 'coauthor';
+        if ( isset( self::MODULE_SAME_AS[ $module ] ) ) {
+            $parent       = self::MODULE_SAME_AS[ $module ];
+            $has_provider = '' !== trim( (string) get_option( "presshub_ai_{$module}_provider", '' ) );
+            $has_model    = '' !== trim( (string) get_option( "presshub_ai_{$module}_model", '' ) );
+            $prov_module  = $has_provider ? $module : $parent;
+            $model_module = $has_model ? $module : ( $has_provider ? '' : $parent );
+            $param_module = $parent;
         }
 
         // 1. Get module-configured provider ID or engine
@@ -422,7 +430,7 @@ class PressHub_AI_API_Client {
             return;
         }
 
-        if ( is_string( $module_or_provider ) && in_array( $module_or_provider, [ 'coauthor', 'briefing_text', 'briefing_podcast', 'briefing_memory', 'copilot', 'tts', 'podcast_tts', 'image_prompt', 'image_generation', 'qa' ], true ) ) {
+        if ( is_string( $module_or_provider ) && in_array( $module_or_provider, [ 'coauthor', 'briefing_text', 'daily_dossier', 'briefing_podcast', 'briefing_memory', 'copilot', 'tts', 'podcast_tts', 'image_prompt', 'image_generation', 'qa' ], true ) ) {
             $this->set_module( $module_or_provider );
             return;
         }
@@ -578,6 +586,8 @@ class PressHub_AI_API_Client {
             $this->current_action = 'briefing_memory';
         } elseif ( 'briefing_text' === $module ) {
             $this->current_action = 'briefing_curation';
+        } elseif ( 'daily_dossier' === $module ) {
+            $this->current_action = 'daily_dossier';
         } elseif ( 'coauthor' === $module || 'qa' === $module ) {
             $this->current_action = 'coauthor_draft';
         } elseif ( 'copilot' === $module ) {
@@ -3922,32 +3932,41 @@ class PressHub_AI_API_Client {
                 $headers = array_merge( $headers, $this->headers );
             }
 
-            $response = wp_remote_get( $endpoint, [
-                'headers' => $headers,
-                'timeout' => 30,
-            ] );
+            // 2.94.1: Google pages the list (50 by default); read every page.
+            $page_token = '';
+            for ( $page = 0; $page < 10; $page++ ) {
+                $url      = $endpoint . '&pageSize=1000' . ( '' !== $page_token ? '&pageToken=' . urlencode( $page_token ) : '' );
+                $response = wp_remote_get( $url, [
+                    'headers' => $headers,
+                    'timeout' => 30,
+                ] );
 
-            if ( is_wp_error( $response ) ) {
-                return $response;
-            }
+                if ( is_wp_error( $response ) ) {
+                    return $response;
+                }
 
-            $code     = wp_remote_retrieve_response_code( $response );
-            $res_body = json_decode( wp_remote_retrieve_body( $response ), true );
+                $code     = wp_remote_retrieve_response_code( $response );
+                $res_body = json_decode( wp_remote_retrieve_body( $response ), true );
 
-            if ( $code < 200 || $code >= 300 || ! is_array( $res_body ) ) {
-                $msg = $res_body['error']['message'] ?? sprintf( __( 'Google Gemini API returned HTTP %d', 'presshub-ai-editor' ), $code );
-                return new WP_Error( 'api_error', $msg );
-            }
+                if ( $code < 200 || $code >= 300 || ! is_array( $res_body ) ) {
+                    $msg = $res_body['error']['message'] ?? sprintf( __( 'Google Gemini API returned HTTP %d', 'presshub-ai-editor' ), $code );
+                    return new WP_Error( 'api_error', $msg );
+                }
 
-            if ( isset( $res_body['models'] ) && is_array( $res_body['models'] ) ) {
-                foreach ( $res_body['models'] as $item ) {
-                    $raw_name = $item['name'] ?? ( $item['id'] ?? '' );
-                    if ( is_string( $raw_name ) && '' !== trim( $raw_name ) ) {
-                        $m = preg_replace( '#^models/#', '', trim( $raw_name ) );
-                        if ( '' !== $m ) {
-                            $models[] = $m;
+                if ( isset( $res_body['models'] ) && is_array( $res_body['models'] ) ) {
+                    foreach ( $res_body['models'] as $item ) {
+                        $raw_name = $item['name'] ?? ( $item['id'] ?? '' );
+                        if ( is_string( $raw_name ) && '' !== trim( $raw_name ) ) {
+                            $m = preg_replace( '#^models/#', '', trim( $raw_name ) );
+                            if ( '' !== $m ) {
+                                $models[] = $m;
+                            }
                         }
                     }
+                }
+                $page_token = (string) ( $res_body['nextPageToken'] ?? '' );
+                if ( '' === $page_token ) {
+                    break;
                 }
             }
         } elseif ( 'ollama_local' === $type ) {
