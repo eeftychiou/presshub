@@ -3077,6 +3077,7 @@ class PressHub_AI_Settings_Render {
             'copilot_chat'          => __( 'Copilot chat', 'presshub-ai-editor' ),
             'coauthor_scorecard'    => __( 'QA scorecard', 'presshub-ai-editor' ),
             'social_tiktok_shorts'  => __( 'Shorts script (TikTok/YouTube)', 'presshub-ai-editor' ),
+            'social_short_translation' => __( 'Shorts translation (other languages)', 'presshub-ai-editor' ),
             'generate_image_prompt' => __( 'Image prompt', 'presshub-ai-editor' ),
             'social_copy_'          => __( 'Social copy', 'presshub-ai-editor' ),
             'social_trending_summary' => __( 'Trending summary', 'presshub-ai-editor' ),

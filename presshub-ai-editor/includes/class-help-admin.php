@@ -206,6 +206,7 @@ class PressHub_AI_Help_Admin {
             'generate_post_seo'     => __( 'SEO tags, meta description and focus keyphrase', 'presshub-ai-editor' ),
             'social_copy_facebook'  => __( 'Social post copy (X, Facebook, Instagram, TikTok)', 'presshub-ai-editor' ),
             'social_tiktok_shorts'  => __( 'TikTok short and Reel plan', 'presshub-ai-editor' ),
+            'social_short_translation' => __( 'Shorts translation (other languages)', 'presshub-ai-editor' ),
             'social_trending_summary' => __( 'Trending in Cyprus summary', 'presshub-ai-editor' ),
             'generate_image_prompt' => __( 'Featured image prompt', 'presshub-ai-editor' ),
         ];
