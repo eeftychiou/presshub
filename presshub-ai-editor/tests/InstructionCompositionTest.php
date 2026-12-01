@@ -27,8 +27,7 @@ require_once __DIR__ . '/../includes/class-api-client.php';
 class InstructionCompositionTest
 {
     private const BUILTIN_DRAFT    = 'You are a professional AI journalist.';
-    private const BUILTIN_CLASSIFY = "You are an orchestrator routing user prompts to specialized tools. Classify the user prompt into exactly one of these lowercase strings: 'chat', 'research', 'image', or 'report'.\n- 'chat': Normal Q&A, general questions, writing suggestions, conversations.\n- 'research': Comprehensive synthesis, deep analysis, research on a topic, or requests for a deep investigation.\n- 'image': Requests to generate, create, draw, paint, or design an image/illustration.\n- 'report': Requests to voice over, summarize, or translate an audio or video file/link into a narrated report.\nOutput ONLY the lowercase classification string (e.g. 'chat' or 'research') and absolutely nothing else.";
-    private const BUILTIN_AUDIO    = "You are a professional news radio narrator. Convert the user's prompt or media notes into a short 4-5 sentence radio report script. Output ONLY the speech script and nothing else.";
+    private const BUILTIN_CLASSIFY = "You are an orchestrator routing user prompts to specialized tools. Classify the user prompt into exactly one of these lowercase strings: 'chat' or 'research'.\n- 'chat': Normal Q&A, general questions, writing suggestions, conversations.\n- 'research': Comprehensive synthesis, deep analysis, research on a topic, or requests for a deep investigation.\nOutput ONLY the lowercase classification string (e.g. 'chat' or 'research') and absolutely nothing else.";
 
     public static function run(): void {
         $failures = [];
@@ -192,25 +191,7 @@ class InstructionCompositionTest
             $failures[] = "Case 8: classify-intent prompt must be untouched by presets. Got: " . var_export( $sys, true );
         }
 
-        // --- Case 9: audio report untouched ---
-        self::reset();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'] = presshub_test_provider_keys( 'test-key' );
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_provider'] = 'openai';
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'gc-key';
-        $GLOBALS['CURRENT_USER_ID'] = 7;
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_default_presets'] = [
-            [ 'slug' => 'wire-style', 'name' => 'Wire', 'instruction_text' => 'PLUGIN_TEXT', 'enabled' => true ],
-        ];
-        $GLOBALS['USER_META_STORE'][7]['presshub_ai_author_presets'] = [
-            [ 'slug' => 'my-style', 'name' => 'Mine', 'instruction_text' => 'AUTHOR_TEXT', 'enabled' => true ],
-        ];
-        $GLOBALS['USER_META_STORE'][7]['presshub_ai_default_preset_id'] = 'my-style';
-        $api = new PressHub_AI_API_Client();
-        $api->generate_audio_report( 'summarize this video', 0 );
-        $sys = self::first_gemini_system();
-        if ( $sys !== self::BUILTIN_AUDIO ) {
-            $failures[] = "Case 9: audio script prompt must be untouched by presets. Got: " . var_export( $sys, true );
-        }
+        // Case 9 (the audio report script prompt) was removed in 2.95.0 with the route.
 
         // --- Case 10: oversized preset text truncated to 4,000 by sanitizer ---
         self::reset();
@@ -350,21 +331,6 @@ class InstructionCompositionTest
             if ( str_contains( $url, 'api.openai.com' ) ) {
                 $body = json_decode( $args['body'], true );
                 return isset( $body['messages'][0]['content'] ) ? $body['messages'][0]['content'] : null;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * System prompt from the first Gemini generateContent request
-     * (generate_audio_report's script synthesis call).
-     */
-    private static function first_gemini_system(): ?string {
-        $requests = $GLOBALS['CAPTURED_REQUESTS'] ?? [];
-        foreach ( $requests as [ $url, $args ] ) {
-            if ( str_contains( $url, 'generativelanguage.googleapis.com' ) ) {
-                $body = json_decode( $args['body'], true );
-                return $body['systemInstruction']['parts'][0]['text'] ?? null;
             }
         }
         return null;

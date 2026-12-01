@@ -390,12 +390,11 @@ class CurationTimeoutSafetyTest {
         // the get_option() call further down in synthesize_podcast().
         $_POST['script']              = '[Μαρία]: Hello world';
 
-        // synthesize_podcast() reads the TTS engine option via
-        // get_option( self::OPTION_ENGINE, 'gemini' ) where OPTION_ENGINE =
-        // 'presshub_ai_briefing_tts_engine' (class-audio-synthesizer.php:26).
-        // The test get_option() stub fires pre_option_<key> filters; we hook in
-        // here to throw so the handler's try/catch exercises the audio path.
-        add_filter( 'pre_option_presshub_ai_briefing_tts_engine', function() {
+        // synthesize_podcast() reads the split-by-topic option
+        // (presshub_ai_briefing_audio_split_by_topic). The test get_option() stub
+        // fires pre_option_<key> filters; we hook in here to throw so the
+        // handler's try/catch exercises the audio path.
+        add_filter( 'pre_option_presshub_ai_briefing_audio_split_by_topic', function() {
             throw new \RuntimeException( 'Simulated TTS fault' );
         } );
 
@@ -415,7 +414,7 @@ class CurationTimeoutSafetyTest {
             isset( $response['data']['exception'] ) && false !== strpos( $response['data']['exception'], 'Simulated TTS fault' )
         );
 
-        remove_all_filters( 'pre_option_presshub_ai_briefing_tts_engine' );
+        remove_all_filters( 'pre_option_presshub_ai_briefing_audio_split_by_topic' );
 
         // =========================================================================
         // Case 10: AJAX handlers call set_time_limit / wp_raise_memory_limit at entry

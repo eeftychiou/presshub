@@ -90,10 +90,6 @@ class PressHub_AI_Settings_Storage {
         // "Remove stored key" checkboxes: posting 1 deletes the secret so
         // a compromised key can be revoked through the UI (the masked
         // round-trip alone can never clear a key).
-        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_remove_google_cloud_api_key', [
-            'sanitize_callback' => [ __CLASS__, 'sanitize_remove_google_cloud_api_key' ],
-            'type'              => 'boolean',
-        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_remove_github_token', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_remove_github_token' ],
             'type'              => 'boolean',
@@ -104,20 +100,6 @@ class PressHub_AI_Settings_Storage {
         // settings clean-up.
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_github_token', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_github_token' ],
-            'type'              => 'string',
-        ] );
-
-        // --- Media (Google Cloud) ---
-        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_google_cloud_api_key', [
-            'sanitize_callback' => [ __CLASS__, 'sanitize_google_cloud_api_key' ],
-            'type'              => 'string',
-        ] );
-        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_gcloud_project_id', [
-            'sanitize_callback' => [ __CLASS__, 'sanitize_gcloud_project_id' ],
-            'type'              => 'string',
-        ] );
-        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_imagen_region', [
-            'sanitize_callback' => [ __CLASS__, 'sanitize_imagen_region' ],
             'type'              => 'string',
         ] );
 
@@ -144,10 +126,6 @@ class PressHub_AI_Settings_Storage {
         ] );
 
         // --- Daily Briefing & AI Podcast ---
-        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_briefing_tts_engine', [
-            'sanitize_callback' => [ __CLASS__, 'sanitize_briefing_tts_engine' ],
-            'type'              => 'string',
-        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_briefing_tts_model', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_briefing_tts_model' ],
             'type'              => 'string',
@@ -848,18 +826,13 @@ class PressHub_AI_Settings_Storage {
         ] );
 
         // --- Settings API sections and fields ---
-        // Only these three sections are printed field by field (by
+        // Only these two sections are printed field by field (by
         // render_section_with_fields()); every other section renders its own
         // rows, so it registers no add_settings_field() calls (#237).
-        add_settings_section( 'presshub_ai_media', __( 'Media (Google Cloud)', 'presshub-ai-editor' ), [ $render, 'render_media_section' ], 'presshub-ai' );
         add_settings_section( 'presshub_ai_github', __( 'Plugin Updates & GitHub Integration', 'presshub-ai-editor' ), [ $render, 'render_github_section' ], 'presshub-ai' );
         add_settings_section( 'presshub_ai_social', __( 'Social & OpenGraph Metadata', 'presshub-ai-editor' ), [ $render, 'render_social_section' ], 'presshub-ai' );
 
         add_settings_field( 'presshub_ai_github_token', __( 'GitHub Token (optional)', 'presshub-ai-editor' ), [ $render, 'render_github_token_field' ], 'presshub-ai', 'presshub_ai_github' );
-
-        add_settings_field( 'presshub_ai_google_cloud_api_key', __( 'Google Cloud API Key (Imagen/TTS)', 'presshub-ai-editor' ), [ $render, 'render_google_cloud_api_key_field' ], 'presshub-ai', 'presshub_ai_media' );
-        add_settings_field( 'presshub_ai_gcloud_project_id', __( 'Google Cloud Project ID (Imagen)', 'presshub-ai-editor' ), [ $render, 'render_gcloud_project_id_field' ], 'presshub-ai', 'presshub_ai_media' );
-        add_settings_field( 'presshub_ai_imagen_region', __( 'Imagen Region', 'presshub-ai-editor' ), [ $render, 'render_imagen_region_field' ], 'presshub-ai', 'presshub_ai_media' );
 
         add_settings_field( 'presshub_ai_social_meta_enabled', __( 'Enable Social Metadata (OpenGraph & Twitter Cards)', 'presshub-ai-editor' ), [ $render, 'render_social_meta_enabled_field' ], 'presshub-ai', 'presshub_ai_social' );
         add_settings_field( 'presshub_ai_social_meta_all_posts', __( 'Enable for All Published Posts', 'presshub-ai-editor' ), [ $render, 'render_social_meta_all_posts_field' ], 'presshub-ai', 'presshub_ai_social' );
@@ -935,10 +908,6 @@ class PressHub_AI_Settings_Storage {
         return substr( trim( $value ), 0, 10000 );
     }
 
-    public static function sanitize_google_cloud_api_key( $value ) {
-        return self::sanitize_secret( $value, 'presshub_ai_google_cloud_api_key' );
-    }
-
     public static function sanitize_github_token( $value ) {
         return self::sanitize_secret( $value, 'presshub_ai_github_token' );
     }
@@ -949,10 +918,6 @@ class PressHub_AI_Settings_Storage {
      * empty/masked posts preserve the saved value). The flag option itself
      * is stored as 0 either way.
      */
-    public static function sanitize_remove_google_cloud_api_key( $value ) {
-        return self::sanitize_remove_key( $value, 'presshub_ai_google_cloud_api_key' );
-    }
-
     public static function sanitize_remove_github_token( $value ) {
         return self::sanitize_remove_key( $value, 'presshub_ai_github_token' );
     }
@@ -1156,16 +1121,6 @@ class PressHub_AI_Settings_Storage {
 
     public static function sanitize_boolean( $value ) {
         return in_array( $value, [ 1, '1', true, 'on', 'true', 'yes' ], true ) ? 1 : 0;
-    }
-
-    public static function sanitize_gcloud_project_id( $value ) {
-        $clean = self::sanitize_slug( $value );
-        return '' === $clean ? 'presshub-ai' : $clean;
-    }
-
-    public static function sanitize_imagen_region( $value ) {
-        $clean = self::sanitize_slug( $value );
-        return '' === $clean ? 'us-central1' : $clean;
     }
 
     public static function sanitize_log_level( $value ): string {
@@ -2060,25 +2015,6 @@ class PressHub_AI_Settings_Storage {
     }
 
     /**
-     * Helper to retrieve the configured TTS engine key.
-     *
-     * Issue #89 — Settings-First pattern (AGENTS.md): business logic
-     * must read option values via a static helper, not via direct
-     * get_option() calls. Returns the legacy raw value ('gemini' or
-     * 'google_cloud'); callers that need the new engine-key format
-     * ('gemini-2.5' / 'gemini-3.1') should pass the result through
-     * PressHub_AI_Audio_Synthesizer::get_available_voices() which has
-     * the canonical 'gemini' → 'gemini-2.5' shim.
-     *
-     * @return string Engine key. One of: 'gemini', 'google_cloud'.
-     */
-    public static function get_briefing_tts_engine(): string {
-        $engine = (string) get_option( 'presshub_ai_briefing_tts_engine', 'gemini' );
-        $valid  = [ 'gemini', 'google_cloud' ];
-        return in_array( $engine, $valid, true ) ? $engine : 'gemini';
-    }
-
-    /**
      * Helper to retrieve configured female voice persona.
      *
      * Issue #89 — Settings-First pattern (AGENTS.md): business logic must
@@ -2087,16 +2023,13 @@ class PressHub_AI_Settings_Storage {
      * manifest at `assets/data/tts-voice-catalog.json` so the helper
      * stays in sync with shipped voices without hardcoded duplication.
      *
-     * Default is engine-aware: Gemini 2.5 / 3.1 default to 'Kore';
-     * Google Cloud TTS defaults to 'el-GR-Wavenet-A'. Operators who
-     * upgrade from a pre-#89 plugin keep their stored value as long as
-     * it is present in the manifest.
+     * Defaults to the Gemini voice 'Kore'. A stored value is kept as long
+     * as it is present in the manifest.
      *
      * @return string Female voice persona identifier.
      */
     public static function get_voice_female(): string {
-        $engine = self::get_briefing_tts_engine();
-        $default = ( 'google_cloud' === $engine ) ? 'el-GR-Wavenet-A' : 'Kore';
+        $default = 'Kore';
         $voice = (string) get_option( 'presshub_ai_briefing_voice_female', $default );
         $allowed = self::voice_catalog_allow_list();
         return in_array( $voice, $allowed, true ) ? $voice : $default;
@@ -2111,16 +2044,15 @@ class PressHub_AI_Settings_Storage {
      * @return string Male voice persona identifier.
      */
     public static function get_voice_male(): string {
-        $engine = self::get_briefing_tts_engine();
-        $default = ( 'google_cloud' === $engine ) ? 'el-GR-Chirp3-HD-Achird' : 'Fenrir';
+        $default = 'Fenrir';
         $voice = (string) get_option( 'presshub_ai_briefing_voice_male', $default );
         $allowed = self::voice_catalog_allow_list();
         return in_array( $voice, $allowed, true ) ? $voice : $default;
     }
 
-    /** Default third presenter voice for the current speech engine (registry default, #309 E9). */
+    /** Default third presenter voice (registry default, #309 E9). */
     public static function default_voice_tertiary(): string {
-        return ( 'google_cloud' === self::get_briefing_tts_engine() ) ? 'el-GR-Wavenet-C' : 'Puck';
+        return 'Puck';
     }
 
     /** Default log level when none is chosen: as PressHub_AI_Logger, DEBUG with WP_DEBUG, else INFO (#309 E9). */
@@ -2346,7 +2278,7 @@ class PressHub_AI_Settings_Storage {
             foreach ( [ 'presenter_1', 'presenter_2', 'presenter_3' ] as $p ) {
                 $voice = array_key_exists( $p, $row ) ? $row[ $p ] : ( $old[ $p ] ?? '' );
                 $voice = is_string( $voice ) ? trim( $voice ) : '';
-                // Gemini names (Kore) and Google Cloud names (en-US-Chirp3-HD-Achird).
+                // Gemini voice names (Kore).
                 $out[ $lang ][ $p ] = preg_match( '/^[A-Za-z0-9][A-Za-z0-9_\-]{1,63}$/', $voice ) ? $voice : '';
             }
         }
@@ -3648,11 +3580,6 @@ class PressHub_AI_Settings_Storage {
         return in_array( $clean, $valid, true ) ? $clean : 'silence';
     }
 
-    public static function sanitize_briefing_tts_engine( $value ): string {
-        $clean = is_string( $value ) ? sanitize_text_field( trim( $value ) ) : '';
-        return in_array( $clean, [ 'gemini', 'google_cloud' ], true ) ? $clean : self::default_briefing_tts_engine();
-    }
-
     public static function sanitize_briefing_tts_model( $value ): string {
         $clean = self::sanitize_text( $value );
         return '' !== $clean ? substr( $clean, 0, 100 ) : '';
@@ -3670,27 +3597,15 @@ class PressHub_AI_Settings_Storage {
     }
 
     public static function sanitize_voice_female( $value ): string {
-        // Issue #89 — allow-list is now derived from the bundled
-        // voice-catalog manifest. We keep the historical Neural2-A →
-        // Wavenet-A alias below because legacy operators may have that
-        // value stored from a pre-2.x plugin version.
+        // Issue #89 — allow-list is derived from the bundled voice-catalog manifest.
         $value  = trim( (string) wp_unslash( $value ) );
-        if ( 'el-GR-Neural2-A' === $value ) {
-            return 'el-GR-Wavenet-A';
-        }
         $allowed = self::voice_catalog_allow_list();
         return in_array( $value, $allowed, true ) ? $value : self::default_briefing_voice_female();
     }
 
     public static function sanitize_voice_male( $value ): string {
-        // Issue #89 — allow-list is now derived from the bundled
-        // voice-catalog manifest. We keep the historical alias mappings
-        // below because legacy operators may have those values stored
-        // from a pre-2.x plugin version.
+        // Issue #89 — allow-list is derived from the bundled voice-catalog manifest.
         $value = trim( (string) wp_unslash( $value ) );
-        if ( in_array( $value, [ 'el-GR-Neural2-B', 'el-GR-Wavenet-B', 'el-GR-Standard-B' ], true ) ) {
-            return 'el-GR-Chirp3-HD-Achird';
-        }
         $allowed = self::voice_catalog_allow_list();
         return in_array( $value, $allowed, true ) ? $value : self::default_briefing_voice_male();
     }
@@ -4453,10 +4368,6 @@ class PressHub_AI_Settings_Storage {
 
     public static function default_briefing_host_male(): string {
         return 'Νίκος';
-    }
-
-    public static function default_briefing_tts_engine(): string {
-        return 'gemini';
     }
 
     public static function default_briefing_tts_model(): string {

@@ -421,21 +421,6 @@ const AICoPilotSidebar = () => {
                     };
                     setMessages(prev => [...prev, researchMsg]);
                     startPollingResearch(data.research_id);
-                } else if (data.type === 'image') {
-                    setMessages(prev => [...prev, {
-                        role: 'ai',
-                        type: 'image',
-                        url: data.url,
-                        id: data.id,
-                        caption: data.caption || ''
-                    }]);
-                } else if (data.type === 'report') {
-                    setMessages(prev => [...prev, {
-                        role: 'ai',
-                        type: 'report',
-                        url: data.url,
-                        id: data.id
-                    }]);
                 }
             } else {
                 setMessages(prev => [...prev, {
@@ -492,10 +477,6 @@ const AICoPilotSidebar = () => {
             template = topic
                 ? sprintf(__('Draft an article section about: %s', 'presshub-ai-editor'), topic)
                 : __('Draft an article section about: [your topic]', 'presshub-ai-editor');
-        } else if (kind === 'image') {
-            template = topic
-                ? sprintf(__('Generate an image of: %s', 'presshub-ai-editor'), topic)
-                : __('Generate an image of: [your subject]', 'presshub-ai-editor');
         }
         setInputValue(template);
         // Focus the composer so Enter sends straight away.
@@ -883,40 +864,6 @@ const AICoPilotSidebar = () => {
                 }, __('Insert Research Into Article', 'presshub-ai-editor')),
                 (msg.status === 'pending' || msg.status === 'processing') && el(Spinner)
             );
-        } else if (msg.type === 'image') {
-            return el('div', { key: index, className: bubbleClass + ' image-card' },
-                el('div', { className: 'card-header' }, __('🎨 Generated Image', 'presshub-ai-editor')),
-                el('img', {
-                    src: msg.url,
-                    alt: msg.caption || __('AI-generated image', 'presshub-ai-editor'),
-                    style: { width: '100%', borderRadius: '4px', marginBottom: '8px' }
-                }),
-                el(Button, {
-                    isPrimary: true,
-                    onClick: () => {
-                        insertBlock('core/image', {
-                            url: msg.url,
-                            id: msg.id,
-                            alt: __('AI Generated Illustration', 'presshub-ai-editor')
-                        });
-                    }
-                }, __('Insert Image Block', 'presshub-ai-editor'))
-            );
-        } else if (msg.type === 'report') {
-            return el('div', { key: index, className: bubbleClass + ' report-card' },
-                el('div', { className: 'card-header' }, __('🎙️ AI Radio Audio Report', 'presshub-ai-editor')),
-                el('audio', { controls: true, src: msg.url, style: { width: '100%', marginBottom: '8px' } }),
-                el(Button, {
-                    isPrimary: true,
-                    onClick: () => {
-                        insertBlock('core/audio', {
-                            src: msg.url,
-                            id: msg.id,
-                            caption: __('AI Generated Audio Report', 'presshub-ai-editor')
-                        });
-                    }
-                }, __('Insert Audio Block', 'presshub-ai-editor'))
-            );
         }
     };
 
@@ -946,8 +893,7 @@ const AICoPilotSidebar = () => {
         }),
         el('div', { className: 'presshub-quick-actions', style: { display: 'flex', gap: '4px', marginBottom: '8px', flexWrap: 'wrap' } },
             el(Button, { isSecondary: true, isSmall: true, onClick: () => applyQuickAction('research') }, __('🔍 Research', 'presshub-ai-editor')),
-            el(Button, { isSecondary: true, isSmall: true, onClick: () => applyQuickAction('draft') }, __('✍️ Draft', 'presshub-ai-editor')),
-            el(Button, { isSecondary: true, isSmall: true, onClick: () => applyQuickAction('image') }, __('🎨 Image', 'presshub-ai-editor'))
+            el(Button, { isSecondary: true, isSmall: true, onClick: () => applyQuickAction('draft') }, __('✍️ Draft', 'presshub-ai-editor'))
         ),
         el('div', { className: 'presshub-chat-messages', role: 'log', 'aria-live': 'polite' },
             messages.map((msg, index) => renderMessage(msg, index)),

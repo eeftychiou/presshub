@@ -226,18 +226,13 @@ update_post_meta( 701, PressHub_AI_Podcast_Translations::META_KEY, $all_was );
 $no_tr = PressHub_AI_Podcast_Translations::voice( 701, 'tr', $synth );
 pt_check( 'voice: a language without a translation is not voiced', is_wp_error( $no_tr ) );
 update_post_meta( 701, PressHub_AI_Podcast_Translations::META_KEY, array_merge( PressHub_AI_Podcast_Translations::get_all( 701 ), [ 'tr' => [ 'status' => 'translated', 'script' => $english, 'title' => 't' ] ] ) );
-update_option( 'presshub_ai_briefing_tts_engine', 'google_cloud' );
-$gc = PressHub_AI_Podcast_Translations::voice( 701, 'tr', $synth );
-pt_check( 'voice: Google Cloud TTS needs voices of the language', is_wp_error( $gc ) && 'translation_voice_missing' === $gc->get_error_code() );
+// 2.95.0 removed Google Cloud TTS: a Cloud voice saved before then is not sent to
+// Gemini, the presenter falls back to the Greek podcast's voice and the language voices.
 update_option( 'presshub_ai_briefing_podcast_language_voices', [ 'tr' => [ 'presenter_1' => 'tr-TR-Wavenet-A', 'presenter_2' => '' ] ] );
-$gc2 = PressHub_AI_Podcast_Translations::voice( 701, 'tr', $synth );
-pt_check( 'voice: with Google Cloud every presenter needs a voice of the language, never a Greek one', is_wp_error( $gc2 ) && str_contains( $gc2->get_error_message(), 'presenter 2' ) );
-$gc_el = ( new PressHub_AI_Audio_Synthesizer() )->get_available_voices( 'google_cloud' );
-$gc_tr = ( new PressHub_AI_Audio_Synthesizer() )->get_available_voices( 'google_cloud', 'tr' );
-pt_check( 'voices: the Greek Google Cloud lists show only el-GR voices', ! empty( $gc_el['female'] ) && [] === array_filter( array_keys( $gc_el['female'] + $gc_el['male'] ), static fn( $n ) => ! str_starts_with( (string) $n, 'el-GR' ) ) );
-pt_check( 'voices: the Turkish Google Cloud lists show tr-TR voices of both genders', isset( $gc_tr['female']['tr-TR-Wavenet-A'], $gc_tr['male']['tr-TR-Wavenet-B'] ) && [] === array_filter( array_keys( $gc_tr['female'] + $gc_tr['male'] ), static fn( $n ) => ! str_starts_with( (string) $n, 'tr-TR' ) ) );
+$gc = PressHub_AI_Podcast_Translations::voice( 701, 'tr', $synth );
+pt_check( 'voice: a stored Google Cloud voice falls back instead of failing', ! is_wp_error( $gc ) );
+pt_check( 'voices: Google Cloud is no longer a voice engine', [] === array_filter( array_keys( ( new PressHub_AI_Audio_Synthesizer() )->get_available_voices( 'gemini-2.5' )['female'] ?? [] ), static fn( $n ) => str_contains( (string) $n, '-' ) ) );
 update_option( 'presshub_ai_briefing_podcast_language_voices', [ 'en' => [ 'presenter_2' => 'Puck' ] ] );
-update_option( 'presshub_ai_briefing_tts_engine', 'gemini' );
 
 // ---------------------------------------------------------------------------
 // 7. Cron steps.

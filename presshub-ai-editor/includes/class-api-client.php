@@ -78,7 +78,6 @@ if ( ! function_exists( 'presshub_ai_log_prompts' ) ) {
 
 class PressHub_AI_API_Client {
     private $api_key;
-    private $google_cloud_api_key;
     private $gemini_api_key;
     private $briefing_tts_api_key;
     private $provider;
@@ -183,14 +182,9 @@ class PressHub_AI_API_Client {
             if ( '' !== $provider_id ) {
                 $provider_source = 'module_option:presshub_ai_briefing_podcast_tts_provider';
             } else {
-                $provider_id = (string) get_option( 'presshub_ai_briefing_tts_engine', '' );
+                $provider_id = (string) get_option( 'presshub_ai_briefing_tts_provider', '' );
                 if ( '' !== $provider_id ) {
-                    $provider_source = 'module_option:presshub_ai_briefing_tts_engine';
-                } else {
-                    $provider_id = (string) get_option( 'presshub_ai_briefing_tts_provider', '' );
-                    if ( '' !== $provider_id ) {
-                        $provider_source = 'module_option:presshub_ai_briefing_tts_provider';
-                    }
+                    $provider_source = 'module_option:presshub_ai_briefing_tts_provider';
                 }
             }
         } else {
@@ -227,7 +221,7 @@ class PressHub_AI_API_Client {
             if ( ! empty( $enabled_providers ) ) {
                 if ( 'tts' === $module ) {
                     foreach ( $enabled_providers as $ep ) {
-                        if ( in_array( $ep['type'] ?? '', [ 'google_cloud_tts', 'gemini' ], true ) ) {
+                        if ( 'gemini' === ( $ep['type'] ?? '' ) ) {
                             $provider_record = $ep;
                             break;
                         }
@@ -266,11 +260,7 @@ class PressHub_AI_API_Client {
 
         // API key fallback (#237: only Connections; the legacy key options are not read).
         if ( empty( $api_key ) ) {
-            if ( 'google_cloud_tts' === $type ) {
-                $api_key = (string) get_option( 'presshub_ai_google_cloud_api_key', '' );
-            } else {
-                $api_key = self::lookup_provider_key_by_type( (string) $type );
-            }
+            $api_key = self::lookup_provider_key_by_type( (string) $type );
         }
 
         // 5. Model resolution:
@@ -457,26 +447,6 @@ class PressHub_AI_API_Client {
                 }
                 $this->set_provider_config( $first_prov );
 
-                // Issue #43 defence-in-depth: `set_provider_config()`
-                // only sets $this->google_cloud_api_key when the
-                // provider type is 'google_cloud_tts'. When the first
-                // enabled Provider Store record is Gemini (e.g. one
-                // seeded from the deprecated gcloud key), the gcloud
-                // key is parked in $this->api_key and
-                // $this->gemini_api_key — but synthesize_speech_with_options()
-                // reads $this->google_cloud_api_key. Mirror the
-                // cross-cutting hydration that `set_module()` performs
-                // so legacy TTS handlers keep working when the
-                // constructor's no-arg branch is taken.
-                if ( empty( $this->google_cloud_api_key ) ) {
-                    $gemini_key = self::lookup_provider_key_by_type( 'gemini' );
-                    if ( '' !== $gemini_key ) {
-                        $this->google_cloud_api_key = $gemini_key;
-                    }
-                }
-                if ( empty( $this->google_cloud_api_key ) ) {
-                    $this->google_cloud_api_key = (string) get_option( 'presshub_ai_google_cloud_api_key', '' );
-                }
                 if ( empty( $this->briefing_tts_api_key ) ) {
                     $this->briefing_tts_api_key = $this->gemini_api_key;
                 }
@@ -495,7 +465,6 @@ class PressHub_AI_API_Client {
 
         // #237: keys come from Connections only (the provider of this type).
         $this->api_key              = self::lookup_provider_key_by_type( (string) $this->provider );
-        $this->google_cloud_api_key = get_option( 'presshub_ai_google_cloud_api_key' );
         $this->gemini_api_key       = self::lookup_provider_key_by_type( 'gemini' );
         $this->briefing_tts_api_key = $this->gemini_api_key;
 
@@ -584,30 +553,6 @@ class PressHub_AI_API_Client {
             $this->current_action = 'copilot_chat';
         }
 
-        // Issue #43 + Issue #44 defence-in-depth: the same API client
-        // instance is reused across intents in handlers like
-        // handle_chat_routing(). After classify_intent() resolves to
-        // 'image' or 'report' the next call hits Imagen / Cloud TTS, which
-        // read $this->google_cloud_api_key. The module-specific provider
-        // config above does NOT populate that key when the module is
-        // 'copilot' (it only does so for 'google_cloud_tts'), so without
-        // this hydration step the dispatch returns "Google Cloud API key
-        // is missing." even when the operator has configured one globally.
-        //
-        // Issue #43 also wants Provider Store to be the primary source
-        // for these cross-cutting keys (so a Gemini record seeded from
-        // the deprecated gcloud key still drives TTS). The Provider
-        // Store lookup runs first; legacy options remain as a final
-        // fallback chain (Issue #44 contract).
-        if ( empty( $this->google_cloud_api_key ) ) {
-            $gemini_key = self::lookup_provider_key_by_type( 'gemini' );
-            if ( '' !== $gemini_key ) {
-                $this->google_cloud_api_key = $gemini_key;
-            }
-        }
-        if ( empty( $this->google_cloud_api_key ) ) {
-            $this->google_cloud_api_key = (string) get_option( 'presshub_ai_google_cloud_api_key', '' );
-        }
         if ( empty( $this->gemini_api_key ) ) {
             $this->gemini_api_key = self::lookup_provider_key_by_type( 'gemini' );
         }
@@ -666,9 +611,6 @@ class PressHub_AI_API_Client {
 
         if ( 'gemini' === $this->provider ) {
             $this->gemini_api_key = $this->api_key;
-        }
-        if ( 'google_cloud_tts' === $this->provider ) {
-            $this->google_cloud_api_key = $this->api_key;
         }
         return $this;
     }
@@ -901,7 +843,7 @@ class PressHub_AI_API_Client {
             return new WP_Error( 'no_api_key', __( 'API key is missing.', 'presshub-ai-editor' ) );
         }
 
-        $is_tts = ( false !== stripos( (string) $this->model, 'tts' ) || false !== stripos( (string) $this->model, 'audio' ) || 'google_cloud_tts' === $this->provider );
+        $is_tts = ( false !== stripos( (string) $this->model, 'tts' ) || false !== stripos( (string) $this->model, 'audio' ) );
         if ( $is_tts ) {
             $speech_res = $this->synthesize_speech_via_gemini( 'Hello', 'Kore', true, 'natural' );
             if ( is_wp_error( $speech_res ) ) {
@@ -1083,7 +1025,7 @@ class PressHub_AI_API_Client {
 
     public function classify_intent( $prompt ) {
         $this->current_action = 'classify_intent';
-        $sys_prompt = __( "You are an orchestrator routing user prompts to specialized tools. Classify the user prompt into exactly one of these lowercase strings: 'chat', 'research', 'image', or 'report'.\n- 'chat': Normal Q&A, general questions, writing suggestions, conversations.\n- 'research': Comprehensive synthesis, deep analysis, research on a topic, or requests for a deep investigation.\n- 'image': Requests to generate, create, draw, paint, or design an image/illustration.\n- 'report': Requests to voice over, summarize, or translate an audio or video file/link into a narrated report.\nOutput ONLY the lowercase classification string (e.g. 'chat' or 'research') and absolutely nothing else.", 'presshub-ai-editor' );
+        $sys_prompt = __( "You are an orchestrator routing user prompts to specialized tools. Classify the user prompt into exactly one of these lowercase strings: 'chat' or 'research'.\n- 'chat': Normal Q&A, general questions, writing suggestions, conversations.\n- 'research': Comprehensive synthesis, deep analysis, research on a topic, or requests for a deep investigation.\nOutput ONLY the lowercase classification string (e.g. 'chat' or 'research') and absolutely nothing else.", 'presshub-ai-editor' );
         $sys_prompt = apply_filters( 'presshub_ai_classify_intent_prompt', $sys_prompt );
 
         // Route through the user's configured provider so classifier cost
@@ -1097,24 +1039,10 @@ class PressHub_AI_API_Client {
 
         $classified = preg_replace( '/[\`"\'\.]/', '', trim( strtolower( $result ) ) );
         // Basic validation
-        if ( in_array( $classified, [ 'chat', 'research', 'image', 'report' ] ) ) {
+        if ( in_array( $classified, [ 'chat', 'research' ], true ) ) {
             return $classified;
         }
         return 'chat';
-    }
-
-    /**
-     * Build the Google Cloud Vertex AI Imagen endpoint URL using the
-     * configured project ID, defaulting to 'presshub-ai' so existing
-     * deployments keep working without configuration.
-     *
-     * The API key is deliberately NOT part of the URL (Low-20); it is
-     * sent in the x-goog-api-key header by generate_image_via_imagen().
-     */
-    public function build_imagen_url() {
-        $project_id = get_option( 'presshub_ai_gcloud_project_id', 'presshub-ai' );
-        $region     = get_option( 'presshub_ai_imagen_region', 'us-central1' );
-        return 'https://' . $region . '-aiplatform.googleapis.com/v1/projects/' . $project_id . '/locations/' . $region . '/publishers/google/models/imagen-3.0-generate-002:predict';
     }
 
     /**
@@ -1591,315 +1519,6 @@ class PressHub_AI_API_Client {
         }
         $context['error'] = $message;
         PressHub_AI_Logger::error( sprintf( '[%s] API error: %s', $provider, $message ), $context );
-    }
-
-    public function generate_image_via_imagen( $prompt ) {
-        $t0     = self::begin_generation_record();
-        $trace  = [ 'type' => 'google_cloud', 'model' => 'imagen-3.0-generate-002', 'aspect_ratio' => '1:1' ];
-        $result = $this->run_imagen_generation( $prompt, $trace );
-        $this->record_image_generation( $t0, 'generate_image_via_imagen', (string) $prompt, $result, 0, $trace );
-        return $result;
-    }
-
-    /**
-     * Imagen body for generate_image_via_imagen(). Sets $trace['placeholder_reason']
-     * when the placeholder image replaced a failed Imagen call, so the record shows an
-     * error instead of a success.
-     */
-    private function run_imagen_generation( $prompt, array &$trace ) {
-        if ( empty( $this->google_cloud_api_key ) ) {
-            return new WP_Error( 'no_gc_key', __( 'Google Cloud API key is missing.', 'presshub-ai-editor' ) );
-        }
-
-        $url            = $this->build_imagen_url();
-        $imagen_started = microtime( true );
-
-        $body = [
-            'instances' => [
-                [ 'prompt' => $prompt ]
-            ],
-            'parameters' => [
-                'sampleCount' => 1,
-                'aspectRatio' => '1:1',
-                'outputMimeType' => 'image/jpeg'
-            ]
-        ];
-
-        $referer = function_exists( 'home_url' ) ? trailingslashit( home_url() ) : 'https://presshub.cy/';
-        $response = wp_remote_post( $url, [
-            'headers' => [
-                'Content-Type'   => 'application/json',
-                'x-goog-api-key' => $this->google_cloud_api_key,
-                'Referer'        => $referer,
-            ],
-            'body' => wp_json_encode( $body ),
-            'timeout' => 60
-        ] );
-
-        if ( is_wp_error( $response ) ) {
-            $this->log_provider_error( 'imagen', 'imagen-3.0-generate-002', $response->get_error_message(), $response );
-            $trace['placeholder_reason'] = 'Imagen request failed, placeholder image used: ' . $response->get_error_message();
-            return $this->mock_image_generation( $prompt );
-        }
-
-        $res_body = json_decode( wp_remote_retrieve_body( $response ), true );
-
-        // 2.90.1: one token-log row per Imagen call, so its images are in the cost totals.
-        if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
-            $imagen_ok = isset( $res_body['predictions'][0]['bytesBase64Encoded'] );
-            PressHub_AI_Token_Logger::log_llm_request(
-                'generate_featured_image',
-                'google_cloud',
-                'imagen-3.0-generate-002',
-                0,
-                0,
-                (int) round( ( microtime( true ) - $imagen_started ) * 1000 ),
-                $imagen_ok ? 'success' : 'error',
-                $imagen_ok ? null : (string) ( $res_body['error']['message'] ?? 'Imagen returned no prediction.' )
-            );
-        }
-
-        if ( isset( $res_body['error']['message'] ) ) {
-            // D-3: log the provider's error before falling back to mock.
-            $this->log_provider_error( 'imagen', 'imagen-3.0-generate-002', $res_body['error']['message'], $response );
-        }
-
-        if ( isset( $res_body['predictions'][0]['bytesBase64Encoded'] ) ) {
-            $image_data = base64_decode( $res_body['predictions'][0]['bytesBase64Encoded'] );
-            $ret = $this->sideload_media(
-                'ai-image-' . time() . '-' . uniqid() . '.jpg',
-                $image_data,
-                0,
-                $prompt
-            );
-            if ( function_exists( 'presshub_ai_log_prompts' ) ) {
-                $resp_desc = is_array( $ret ) && isset( $ret['id'] )
-                    ? sprintf( 'Image generated successfully via Imagen (ID: %d, URL: %s)', (int) $ret['id'], (string) ( $ret['url'] ?? '' ) )
-                    : ( is_wp_error( $ret ) ? 'ERROR: ' . $ret->get_error_message() : 'Prediction received' );
-                presshub_ai_log_prompts( 'generate_image', 'Vertex AI Imagen 3.0 image generation', $prompt, $resp_desc, 'provider=google_cloud model=imagen-3.0' );
-            }
-            return $ret;
-        }
-
-        // Mock / fallback if endpoint is not accessible or setup failed:
-        // Generate a default geometric placeholder image so the feature doesn't completely block
-        $mock_res = $this->mock_image_generation($prompt);
-        $trace['placeholder_reason'] = isset( $res_body['error']['message'] )
-            ? 'Imagen error, placeholder image used: ' . $res_body['error']['message']
-            : 'Imagen returned no prediction, placeholder image used';
-        if ( function_exists( 'presshub_ai_log_prompts' ) ) {
-            presshub_ai_log_prompts( 'generate_image', 'Vertex AI Imagen 3.0 image generation', $prompt, 'Fallback placeholder image generated', 'provider=google_cloud model=imagen-3.0' );
-        }
-        return $mock_res;
-    }
-
-    private function mock_image_generation($prompt) {
-        // Standard mock image URL for demonstration / playground fallback
-        $mock_url = 'https://picsum.photos/seed/' . md5($prompt) . '/600/600';
-        $response = wp_remote_get( $mock_url );
-        if ( is_wp_error( $response ) ) return $response;
-
-        return $this->sideload_media(
-            'ai-image-mock-' . time() . '-' . uniqid() . '.jpg',
-            wp_remote_retrieve_body( $response ),
-            0,
-            $prompt
-        );
-    }
-
-    public function generate_audio_report( $prompt, $post_id ) {
-        if ( empty( $this->google_cloud_api_key ) ) {
-            return new WP_Error( 'no_gc_key', __( 'Google Cloud API key is missing.', 'presshub-ai-editor' ) );
-        }
-
-        // 1. Synthesize media link/details into script using Gemini.
-        // Temperature locked to 0.0 so the narration script is deterministic.
-        $sys_prompt = __( "You are a professional news radio narrator. Convert the user's prompt or media notes into a short 4-5 sentence radio report script. Output ONLY the speech script and nothing else.", 'presshub-ai-editor' );
-        $sys_prompt = apply_filters( 'presshub_ai_audio_script_prompt', $sys_prompt );
-        $script = $this->call_gemini( $sys_prompt, $prompt, false, [], 0.0 );
-        if ( is_wp_error( $script ) ) return $script;
-
-        // 2. Call Google Cloud TTS. The key travels in the x-goog-api-key
-        // header (Low-20), never in the URL query string.
-        $url = 'https://texttospeech.googleapis.com/v1/text:synthesize';
-        $body = [
-            'input' => [ 'text' => $script ],
-            'voice' => [
-                'languageCode' => 'en-US',
-                'name' => 'en-US-Journey-F'
-            ],
-            'audioConfig' => [
-                'audioEncoding' => 'MP3'
-            ]
-        ];
-
-        $referer = function_exists( 'home_url' ) ? trailingslashit( home_url() ) : 'https://presshub.cy/';
-        $response = wp_remote_post( $url, [
-            'headers' => [
-                'Content-Type'   => 'application/json',
-                'x-goog-api-key' => $this->google_cloud_api_key,
-                'Referer'        => $referer,
-            ],
-            'body' => wp_json_encode( $body ),
-            'timeout' => 60
-        ] );
-
-        if ( is_wp_error( $response ) ) {
-            $this->log_provider_error( 'google_cloud_tts', 'en-US-Journey-F', $response->get_error_message(), $response );
-            return $this->mock_audio_generation($script, $post_id);
-        }
-
-        $res_body = json_decode( wp_remote_retrieve_body( $response ), true );
-        if ( isset( $res_body['error']['message'] ) ) {
-            // D-3: log the provider's error before falling back to mock.
-            $this->log_provider_error( 'google_cloud_tts', 'en-US-Journey-F', $res_body['error']['message'], $response );
-        }
-        if ( isset( $res_body['audioContent'] ) ) {
-            $audio_data = base64_decode( $res_body['audioContent'] );
-
-            return $this->sideload_media(
-                'ai-report-' . time() . '-' . uniqid() . '.mp3',
-                $audio_data,
-                $post_id,
-                'AI Audio Report'
-            );
-        }
-
-        return $this->mock_audio_generation($script, $post_id);
-    }
-
-    private function mock_audio_generation($script, $post_id) {
-        // Sideload a tiny silent/placeholder MP3 file as fallback for testing
-        // Generate a simple raw file or download a standard silence MP3
-        $mock_url = 'https://github.com/anars/blank-audio/raw/master/250-milliseconds-of-silence.mp3'; // simple sample file
-        $response = wp_remote_get( $mock_url );
-        if ( is_wp_error( $response ) ) return $response;
-
-        return $this->sideload_media(
-            'ai-audio-mock-' . time() . '-' . uniqid() . '.mp3',
-            wp_remote_retrieve_body( $response ),
-            $post_id,
-            'Mock Audio Report: ' . substr( $script, 0, 50 )
-        );
-    }
-
-    /**
-     * Synthesize speech using Google Cloud Text-to-Speech API with explicit voice model, rate, and pitch.
-     *
-     * @param string $text        Text to synthesize.
-     * @param string $voice_model Google Cloud TTS voice name (e.g. 'el-GR-Neural2-A', 'el-GR-Neural2-B').
-     * @param float  $speed       Speaking rate / speed (default 1.0, range 0.25 to 4.0).
-     * @param float  $pitch       Voice pitch adjustment in semitones (default 0.0, range -20.0 to 20.0).
-     * @return string|WP_Error   Raw binary MP3 data string or WP_Error on failure.
-     */
-    public function synthesize_speech_with_options( $text, $voice_model = 'el-GR-Wavenet-A', $speed = 1.0, $pitch = 0.0 ) {
-        if ( empty( $this->google_cloud_api_key ) ) {
-            return new WP_Error( 'no_gc_key', __( 'Google Cloud API key is missing.', 'presshub-ai-editor' ) );
-        }
-
-        $requested_voice = (string) $voice_model;
-        if ( empty( $voice_model ) || false !== strpos( $voice_model, 'Neural2' ) ) {
-            $voice_model = 'el-GR-Wavenet-A';
-        }
-
-        $lang_code = 'el-GR';
-        if ( preg_match( '/^([a-z]{2,3}-[A-Z]{2})/i', $voice_model, $m ) ) {
-            $lang_code = $m[1];
-        }
-
-        $url = 'https://texttospeech.googleapis.com/v1/text:synthesize';
-        $is_chirp = ( false !== stripos( $voice_model, 'Chirp' ) );
-        $audio_config = [
-            'audioEncoding' => 'MP3',
-        ];
-        if ( ! $is_chirp ) {
-            $audio_config['speakingRate'] = (float) $speed;
-            $audio_config['pitch']        = (float) $pitch;
-        }
-
-        $body = [
-            'input'       => [ 'text' => $text ],
-            'voice'       => [
-                'languageCode' => $lang_code,
-                'name'         => $voice_model,
-            ],
-            'audioConfig' => $audio_config,
-        ];
-
-        $referer = function_exists( 'home_url' ) ? trailingslashit( home_url() ) : 'https://presshub.cy/';
-        $tts_started_at = microtime( true );
-        $response = wp_remote_post( $url, [
-            'headers' => [
-                'Content-Type'   => 'application/json',
-                'x-goog-api-key' => $this->google_cloud_api_key,
-                'Referer'        => $referer,
-            ],
-            'body'    => wp_json_encode( $body ),
-            'timeout' => 60,
-        ] );
-
-        // Issue #140 - per-call TTS entry on the parent generation record. A voice swapped
-        // by the Neural2 guard above is reported as the fallback model.
-        $record_tts_call = function ( int $http_status, string $error, int $audio_bytes ) use ( $text, $voice_model, $requested_voice, $body, $url, $speed, $pitch, $tts_started_at ) {
-            if ( ! class_exists( 'PressHub_AI_TTS_Call_Recorder' ) ) {
-                return;
-            }
-            PressHub_AI_TTS_Call_Recorder::log_call( [
-                'phase'          => 'request',
-                'engine'         => 'google_cloud',
-                'model'          => '' !== $requested_voice ? $requested_voice : $voice_model,
-                'fallback_model' => ( '' !== $requested_voice && $requested_voice !== $voice_model ) ? $voice_model : '',
-                'voice'          => $voice_model,
-                'text'           => (string) $text,
-                'request'        => $body,
-                'endpoint'       => $url,
-                'settings'       => [ 'speed' => (float) $speed, 'pitch' => (float) $pitch ],
-                'http_status'    => $http_status,
-                'error'          => $error,
-                'duration_ms'    => (int) round( ( microtime( true ) - $tts_started_at ) * 1000 ),
-                'audio_bytes'    => $audio_bytes,
-            ] );
-        };
-
-        if ( is_wp_error( $response ) ) {
-            $this->log_provider_error( 'google_cloud_tts', $voice_model, $response->get_error_message(), $response );
-            $record_tts_call( 0, $response->get_error_message(), 0 );
-            if ( function_exists( 'presshub_ai_log_prompts' ) ) {
-                $meta_line = sprintf( 'engine=google_cloud voice=%s speed=%.2f pitch=%.1f chars=%d', $voice_model, $speed, $pitch, mb_strlen( $text ) );
-                presshub_ai_log_prompts( 'podcast_tts', 'Google Cloud Text-to-Speech API', $text, 'ERROR: ' . $response->get_error_message(), $meta_line );
-            }
-            return $response;
-        }
-
-        $res_body = json_decode( wp_remote_retrieve_body( $response ), true );
-        if ( isset( $res_body['error']['message'] ) ) {
-            $this->log_provider_error( 'google_cloud_tts', $voice_model, $res_body['error']['message'], $response );
-            $record_tts_call( (int) wp_remote_retrieve_response_code( $response ), (string) $res_body['error']['message'], 0 );
-            if ( function_exists( 'presshub_ai_log_prompts' ) ) {
-                $meta_line = sprintf( 'engine=google_cloud voice=%s speed=%.2f pitch=%.1f chars=%d', $voice_model, $speed, $pitch, mb_strlen( $text ) );
-                presshub_ai_log_prompts( 'podcast_tts', 'Google Cloud Text-to-Speech API', $text, 'ERROR: ' . $res_body['error']['message'], $meta_line );
-            }
-            return new WP_Error( 'tts_api_error', $res_body['error']['message'] );
-        }
-
-        if ( isset( $res_body['audioContent'] ) ) {
-            $mp3_bytes = base64_decode( $res_body['audioContent'] );
-            $record_tts_call( (int) wp_remote_retrieve_response_code( $response ), '', strlen( (string) $mp3_bytes ) );
-            if ( function_exists( 'presshub_ai_log_prompts' ) ) {
-                $meta_line = sprintf( 'engine=google_cloud voice=%s speed=%.2f pitch=%.1f chars=%d', $voice_model, $speed, $pitch, mb_strlen( $text ) );
-                $resp_desc = sprintf( 'Audio MP3 generated (%d bytes)', strlen( (string) $mp3_bytes ) );
-                presshub_ai_log_prompts( 'podcast_tts', 'Google Cloud Text-to-Speech API', $text, $resp_desc, $meta_line );
-            }
-            return $mp3_bytes;
-        }
-
-        $empty_err = new WP_Error( 'tts_empty_response', __( 'Empty or invalid audio content returned from Google Cloud TTS.', 'presshub-ai-editor' ) );
-        $record_tts_call( (int) wp_remote_retrieve_response_code( $response ), $empty_err->get_error_message(), 0 );
-        if ( function_exists( 'presshub_ai_log_prompts' ) ) {
-            $meta_line = sprintf( 'engine=google_cloud voice=%s speed=%.2f pitch=%.1f chars=%d', $voice_model, $speed, $pitch, mb_strlen( $text ) );
-            presshub_ai_log_prompts( 'podcast_tts', 'Google Cloud Text-to-Speech API', $text, 'ERROR: ' . $empty_err->get_error_message(), $meta_line );
-        }
-        return $empty_err;
     }
 
     /**
@@ -3649,8 +3268,8 @@ class PressHub_AI_API_Client {
     }
 
     private function call_gemini( $sys_prompt, $user_prompt, $json_mode, $files, $temperature = null, array $metadata = [] ) {
-        // S-1: the API key travels in the x-goog-api-key header (matching
-        // Imagen/TTS), NEVER in the URL query string — URLs end up in
+        // S-1: the API key travels in the x-goog-api-key header (as in the
+        // speech calls), NEVER in the URL query string — URLs end up in
         // server access logs, proxies, CDNs and referer headers.
         $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . $this->model . ':generateContent';
         

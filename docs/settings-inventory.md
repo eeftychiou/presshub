@@ -10,28 +10,24 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
-| Connections (`connections`) | 27 | 3 | 9 |
-| AI models (`ai-models`) | 39 | 0 | 0 |
+| Connections (`connections`) | 23 | 2 | 8 |
+| AI models (`ai-models`) | 38 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 28 | 0 | 0 |
 | Daily Briefing (`daily-briefing`) | 87 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 17 | 0 | 0 |
 | Social publishing (`social-publishing`) | 83 | 0 | 0 |
 | Social listening (`social-listening`) | 35 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **331** | | |
+| **Total** | **326** | | |
 
-**Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 34 option(s); both lists are at the end.
+**Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 39 option(s); both lists are at the end.
 
-## Connections (`connections`, 27)
+## Connections (`connections`, 23)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
-| `presshub_ai_remove_google_cloud_api_key` | Remove google cloud api key | boolean |  | ai / advanced | not shown on screen, removes `presshub_ai_google_cloud_api_key` |
 | `presshub_ai_remove_github_token` | Remove github token | boolean |  | ai / advanced | not shown on screen, removes `presshub_ai_github_token` |
 | `presshub_ai_github_token` | GitHub Token (optional) | string |  | ai / advanced | secret, masked |
-| `presshub_ai_google_cloud_api_key` | Google Cloud API Key (Imagen/TTS) | string |  | ai / advanced | secret, masked |
-| `presshub_ai_gcloud_project_id` | Google Cloud Project ID (Imagen) | string |  | ai / advanced |  |
-| `presshub_ai_imagen_region` | Imagen Region | string |  | ai / advanced |  |
 | `presshub_ai_press_inbox_host` | Mail server (IMAP host) | string |  | ai / briefing | needs `presshub_ai_press_inbox_enabled` on, was: Incoming Mail Server (IMAP) |
 | `presshub_ai_press_inbox_port` | Mail server port | integer | port | ai / briefing | needs `presshub_ai_press_inbox_enabled` on, was: Port |
 | `presshub_ai_press_inbox_encryption` | Mail server encryption | string |  | ai / briefing | needs `presshub_ai_press_inbox_enabled` on, was: Incoming Mail Server (IMAP) |
@@ -54,11 +50,10 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_youtube_client_id` | YouTube OAuth Client ID | string |  | social / credentials |  |
 | `presshub_social_youtube_client_secret` | YouTube OAuth Client Secret | string |  | social / credentials | secret, masked |
 
-## AI models (`ai-models`, 39)
+## AI models (`ai-models`, 38)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
-| `presshub_ai_briefing_tts_engine` | Speech engine | string |  | ai / briefing | was: Voice Synthesis Engine |
 | `presshub_ai_briefing_tts_model` | Voice Generation AI Model | string |  | ai / briefing |  |
 | `presshub_ai_briefing_tts_timeout` | Speech AI timeout (s) | integer | s | ai / briefing | was: Speech AI Timeout (seconds) |
 | `presshub_ai_image_prompt_provider` | Article Analysis AI Provider | string |  | ai / images |  |
@@ -399,7 +394,6 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 
 | Filter | Related setting |
 |---|---|
-| `presshub_ai_audio_script_prompt` | code only |
 | `presshub_ai_briefing_cap` | code only |
 | `presshub_ai_briefing_claim_check` | `presshub_ai_claim_check_enabled` |
 | `presshub_ai_briefing_split_steps` | code only |
@@ -477,7 +471,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 
 None.
 
-## Removed in 2.45.0 and 2.46.0 and 2.71.0 (#237)
+## Removed in 2.45.0 and 2.46.0 and 2.71.0 and 2.95.0 (#237)
 
 Deleted on the first admin request after the upgrade, after a copy of all settings (no secrets) was saved; the report is on PressHub → Usage & logs. Reading one fires `_doing_it_wrong()` for one release.
 
@@ -517,3 +511,8 @@ Deleted on the first admin request after the upgrade, after a copy of all settin
 | `presshub_social_enabled_instagram` | 2.71.0 | Never shown; kept in step with `presshub_social_enabled_platforms`, which they could override. On upgrade they are folded into the list (on adds the platform, off removes it). |
 | `presshub_social_enabled_tiktok` | 2.71.0 | Never shown; kept in step with `presshub_social_enabled_platforms`, which they could override. On upgrade they are folded into the list (on adds the platform, off removes it). |
 | `presshub_social_enabled_youtube` | 2.71.0 | Never shown; kept in step with `presshub_social_enabled_platforms`, which they could override. On upgrade they are folded into the list (on adds the platform, off removes it). |
+| `presshub_ai_google_cloud_api_key` | 2.95.0 |  |
+| `presshub_ai_remove_google_cloud_api_key` | 2.95.0 | The "Remove stored key" flag of the key above. |
+| `presshub_ai_gcloud_project_id` | 2.95.0 |  |
+| `presshub_ai_imagen_region` | 2.95.0 |  |
+| `presshub_ai_briefing_tts_engine` | 2.95.0 |  |

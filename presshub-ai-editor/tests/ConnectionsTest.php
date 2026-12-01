@@ -154,9 +154,11 @@ $ai_models = presshub_test_render_section( 'ai-models' );
 $check( false === strpos( $ai_models, 'id="presshub-providers-grid"' ), 'AI models should no longer hold the provider cards.' );
 $check( false !== strpos( $ai_models, 'section=connections#ai-providers' ), 'AI models should link to the provider keys in Connections.' );
 $check( false !== strpos( $html, 'id="presshub-setup-check"' ) && false !== strpos( $html, '<h2 class="presshub-setup-check-title">' ), 'Connections should open with the setup check under a heading.' );
-foreach ( [ 'ai-providers', 'google-cloud', 'press-inbox', 'social-accounts', 'automation-worker', 'plugin-updates' ] as $g ) {
+foreach ( [ 'ai-providers', 'press-inbox', 'social-accounts', 'automation-worker', 'plugin-updates' ] as $g ) {
     $check( false !== strpos( $html, 'id="' . $g . '"' ), "Connections should have the {$g} group." );
 }
+// 2.95.0: the Google Cloud group (Imagen / Cloud TTS key, project, region) is gone.
+$check( false === strpos( $html, 'id="google-cloud"' ) && false === strpos( $html, 'presshub_ai_google_cloud_api_key' ) && false === strpos( $html, 'presshub_ai_imagen_region' ), 'Connections should no longer show the Google Cloud group.' );
 $briefing = presshub_test_render_section( 'daily-briefing' );
 $check( false !== strpos( $briefing, 'name="presshub_ai_press_inbox_folder"' ) && false === strpos( $briefing, 'name="presshub_ai_press_inbox_host"' ), 'Daily Briefing should keep the press inbox folders, not its login.' );
 $check( false !== strpos( $briefing, 'section=connections#press-inbox' ) && false !== strpos( $html, 'section=daily-briefing#briefing-sources' ), 'The press inbox should link both ways.' );
@@ -176,13 +178,13 @@ foreach ( [ 'GOCSPX-youtube-secret-777', '1//youtube-refresh-888' ] as $raw ) {
 foreach ( [ 'EAAB-secret-meta-token-12345', 'bearer-secret-67890', 'tiktok-secret-abcde', 'worker-secret-fghij-0000', 'ghp_secretgithubtoken999', 'AIza-secret-google-cloud', 'AIza-secret-speech-key', 'SuperSecretMailbox1', 'AIza-secret-provider-key' ] as $raw ) {
     $check( false === strpos( $html, $raw ), "Connections should never print a saved secret ({$raw})." );
 }
-foreach ( [ 'presshub_social_meta_access_token', 'presshub_social_twitter_bearer_token', 'presshub_social_tiktok_access_token', 'presshub_social_worker_secret', 'presshub_ai_github_token', 'presshub_ai_google_cloud_api_key', 'presshub_ai_press_inbox_password' ] as $name ) {
+foreach ( [ 'presshub_social_meta_access_token', 'presshub_social_twitter_bearer_token', 'presshub_social_tiktok_access_token', 'presshub_social_worker_secret', 'presshub_ai_github_token', 'presshub_ai_press_inbox_password' ] as $name ) {
     $check( false !== strpos( $html, 'data-secret-for="' . $name . '"' ), "{$name} should use the Replace key field." );
     $check( false !== strpos( $html, 'name="' . $name . '" id="' . $name . '" value=""' ), "{$name} should post empty unless a new value is typed." );
 }
 $outside_modal = (string) preg_replace( '/<div[^>]+id="presshub-provider-modal".*/s', '', $html );
 $check( preg_match_all( '/<input type="password"/', $outside_modal ) === preg_match_all( '/<div class="presshub-secret" /', $outside_modal ), 'Every password input outside the provider modal should belong to a Replace key field.' );
-foreach ( [ 'presshub_ai_remove_github_token', 'presshub_ai_remove_google_cloud_api_key', 'presshub_ai_remove_press_inbox_password', 'presshub_social_meta_access_token_remove' ] as $remove ) {
+foreach ( [ 'presshub_ai_remove_github_token', 'presshub_ai_remove_press_inbox_password', 'presshub_social_meta_access_token_remove' ] as $remove ) {
     $check( false !== strpos( $html, 'name="' . $remove . '"' ), "The remove box {$remove} should still be there." );
 }
 
@@ -191,14 +193,15 @@ $save = static function ( array $payload ) use ( $ajax ) {
 };
 $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token']         = 'ghp_keep';
 $GLOBALS['OPTIONS_STORE']['presshub_ai_press_inbox_password'] = 'keep-pass';
-$GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'keep-tts';
 $GLOBALS['OPTIONS_STORE']['presshub_social_meta_access_token'] = 'keep-meta';
-$save( [ 'presshub_ai_github_token' => '', 'presshub_ai_press_inbox_password' => '', 'presshub_ai_google_cloud_api_key' => '', 'presshub_social_meta_access_token' => '' ] );
-$check( 'ghp_keep' === get_option( 'presshub_ai_github_token' ) && 'keep-pass' === get_option( 'presshub_ai_press_inbox_password' ) && 'keep-tts' === get_option( 'presshub_ai_google_cloud_api_key' ) && 'keep-meta' === get_option( 'presshub_social_meta_access_token' ), 'An empty Replace key field should keep every saved secret.' );
+$save( [ 'presshub_ai_github_token' => '', 'presshub_ai_press_inbox_password' => '', 'presshub_social_meta_access_token' => '' ] );
+$check( 'ghp_keep' === get_option( 'presshub_ai_github_token' ) && 'keep-pass' === get_option( 'presshub_ai_press_inbox_password' ) && 'keep-meta' === get_option( 'presshub_social_meta_access_token' ), 'An empty Replace key field should keep every saved secret.' );
+unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] );
 $save( [ 'presshub_ai_github_token' => 'ghp_new', 'presshub_ai_press_inbox_password' => 'new-pass', 'presshub_ai_google_cloud_api_key' => 'new-tts', 'presshub_social_meta_access_token' => 'new-meta' ] );
-$check( 'ghp_new' === get_option( 'presshub_ai_github_token' ) && 'new-pass' === get_option( 'presshub_ai_press_inbox_password' ) && 'new-tts' === get_option( 'presshub_ai_google_cloud_api_key' ) && 'new-meta' === get_option( 'presshub_social_meta_access_token' ), 'A typed value should replace each secret.' );
-$save( [ 'presshub_ai_google_cloud_api_key' => '', 'presshub_ai_remove_google_cloud_api_key' => '1', 'presshub_ai_press_inbox_password' => '', 'presshub_ai_remove_press_inbox_password' => '1' ] );
-$check( '' === (string) get_option( 'presshub_ai_google_cloud_api_key', '' ) && '' === (string) get_option( 'presshub_ai_press_inbox_password', '' ), 'Remove should still clear the Google Cloud key and the mailbox password.' );
+$check( ! array_key_exists( 'presshub_ai_google_cloud_api_key', $GLOBALS['OPTIONS_STORE'] ), 'The removed Google Cloud key should not be saved from a posted value.' );
+$check( 'ghp_new' === get_option( 'presshub_ai_github_token' ) && 'new-pass' === get_option( 'presshub_ai_press_inbox_password' ) && 'new-meta' === get_option( 'presshub_social_meta_access_token' ), 'A typed value should replace each secret.' );
+$save( [ 'presshub_ai_github_token' => '', 'presshub_ai_remove_github_token' => '1', 'presshub_ai_press_inbox_password' => '', 'presshub_ai_remove_press_inbox_password' => '1' ] );
+$check( '' === (string) get_option( 'presshub_ai_github_token', '' ) && '' === (string) get_option( 'presshub_ai_press_inbox_password', '' ), 'Remove should still clear the GitHub token and the mailbox password.' );
 
 // ---------------------------------------------------------------------
 // 3. The status cache.

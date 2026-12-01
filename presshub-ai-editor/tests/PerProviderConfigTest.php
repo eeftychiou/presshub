@@ -7,11 +7,10 @@
  *     the ACTIVE provider in Connections (the first enabled one; #309 E1
  *     removed the flat presshub_ai_model_<type> etc. options); timeouts flow
  *     into wp_remote_post args.
- *   - classify_intent() and the audio-script generation lock temperature
- *     to 0.0 regardless of the configured per-provider temperature.
+ *   - classify_intent() locks temperature to 0.0 regardless of the
+ *     configured per-provider temperature.
  *   - P6: OpenAI-Organization and anthropic-version headers from the
- *     provider's headers ('2023-06-01' default), Imagen region option used
- *     by build_imagen_url().
+ *     provider's headers ('2023-06-01' default).
  *   - P4: test_connection( $provider ) tests the given provider (URL + its
  *     own model) even when a different provider is active.
  */
@@ -158,43 +157,7 @@ class PerProviderConfigTest
             $failures[] = 'classify_intent must force temperature 0.0 in Gemini generationConfig; got: ' . var_export( $body['generationConfig'] ?? null, true );
         }
 
-        // --- Case 8: audio-script generation forces temperature 0.0 (Gemini) ---
-        self::reset_world();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'] = presshub_test_providers( 'k', 'gemini', [ 'temperature' => 0.9 ] );
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'gc';
-        $GLOBALS['CAPTURE_FILTER'] = self::multi_provider_filter();
-        $client = new PressHub_AI_API_Client();
-        $client->generate_audio_report( 'Write a radio script about X', 1 );
-        $first = $GLOBALS['CAPTURED_REQUESTS'][0] ?? null;
-        if ( ! $first || false === strpos( $first[0], 'generativelanguage.googleapis.com' ) ) {
-            $failures[] = 'generate_audio_report should first call Gemini for the script; got: ' . var_export( $first[0] ?? null, true );
-        } else {
-            if ( str_contains( $first[0], 'key=' ) ) {
-                $failures[] = 'Audio-script Gemini URL must not embed the API key (S-1); got: ' . $first[0];
-            }
-            if ( ( $first[1]['headers']['x-goog-api-key'] ?? null ) !== 'k' ) {
-                $failures[] = 'Audio-script Gemini call should send x-goog-api-key header (S-1); got: ' . var_export( $first[1]['headers'] ?? null, true );
-            }
-            $body = json_decode( $first[1]['body'], true );
-            if ( (float) ( $body['generationConfig']['temperature'] ?? null ) !== 0.0 ) {
-                $failures[] = 'Audio-script generation must force temperature 0.0; got: ' . var_export( $body['generationConfig'] ?? null, true );
-            }
-        }
-        // The TTS call must carry the Google Cloud key in the
-        // x-goog-api-key header, never in the URL query string.
-        $tts = $GLOBALS['CAPTURED_REQUESTS'][1] ?? null;
-        if ( ! $tts || false === strpos( $tts[0], 'texttospeech.googleapis.com' ) ) {
-            $failures[] = 'generate_audio_report should second-call TTS; got: ' . var_export( $tts[0] ?? null, true );
-        } else {
-            if ( str_contains( $tts[0], '?key=' ) ) {
-                $failures[] = 'TTS URL must not embed the API key in the query string; got: ' . $tts[0];
-            }
-            // #309 (E1): the client comes from Connections, so speech uses the
-            // Gemini provider's key before the Google Cloud key (#43).
-            if ( ( $tts[1]['headers']['x-goog-api-key'] ?? null ) !== 'k' ) {
-                $failures[] = 'TTS request should send x-goog-api-key header; got: ' . var_export( $tts[1]['headers'] ?? null, true );
-            }
-        }
+        // Case 8 (the audio-report script and its Cloud TTS call) was removed in 2.95.0.
 
         // --- Case 9: OpenAI-Organization header present when the provider sets it, absent otherwise ---
         self::reset_world();
@@ -215,15 +178,7 @@ class PerProviderConfigTest
             $failures[] = 'OpenAI-Organization header must be absent when the provider sets none.';
         }
 
-        // --- Case 10: Imagen region comes from presshub_ai_imagen_region ---
-        self::reset_world();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'gc';
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_imagen_region']        = 'europe-west4';
-        $client = new PressHub_AI_API_Client();
-        $url = $client->build_imagen_url();
-        if ( false === strpos( $url, 'https://europe-west4-aiplatform.googleapis.com/v1/projects/presshub-ai/locations/europe-west4/' ) ) {
-            $failures[] = 'build_imagen_url should use the configured region; got: ' . $url;
-        }
+        // Case 10 (the Imagen region) was removed in 2.95.0.
 
         // --- Case 11: test_connection( $provider ) tests the GIVEN provider ---
         self::reset_world();

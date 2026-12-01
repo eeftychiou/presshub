@@ -29,7 +29,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class PressHub_Settings_Cleanup {
 
     /** Bump to run a new clean-up; each REMOVED entry names the version that removes it. */
-    const VERSION = 3;
+    const VERSION = 4;
 
     const VERSION_OPTION  = 'presshub_settings_cleanup_version';
     const REPORT_OPTION   = 'presshub_settings_cleanup_report';
@@ -49,6 +49,7 @@ class PressHub_Settings_Cleanup {
         1 => '2.45.0',
         2 => '2.46.0',
         3 => '2.71.0',
+        4 => '2.95.0',
     ];
 
     /** Release that removed the first options (kept for callers of 2.45.0). */
@@ -96,6 +97,12 @@ class PressHub_Settings_Cleanup {
         'presshub_social_enabled_instagram'       => [ 'group' => 'social_switches', 'secret' => false, 'since' => 3 ],
         'presshub_social_enabled_tiktok'          => [ 'group' => 'social_switches', 'secret' => false, 'since' => 3 ],
         'presshub_social_enabled_youtube'         => [ 'group' => 'social_switches', 'secret' => false, 'since' => 3 ],
+        // 2.95.0: Google Cloud media (Imagen images, Cloud Text-to-Speech) removed.
+        'presshub_ai_google_cloud_api_key'        => [ 'group' => 'google_cloud', 'secret' => true, 'since' => 4 ],
+        'presshub_ai_remove_google_cloud_api_key' => [ 'group' => 'google_cloud', 'secret' => false, 'since' => 4 ],
+        'presshub_ai_gcloud_project_id'           => [ 'group' => 'google_cloud', 'secret' => false, 'since' => 4 ],
+        'presshub_ai_imagen_region'               => [ 'group' => 'google_cloud', 'secret' => false, 'since' => 4 ],
+        'presshub_ai_briefing_tts_engine'         => [ 'group' => 'speech_engine', 'secret' => false, 'since' => 4 ],
     ];
 
     /** Where the social switches went (#309 E1), in the plugin's platform order. */
@@ -176,6 +183,14 @@ class PressHub_Settings_Cleanup {
             'social_switches'   => [
                 'label'  => __( 'Per-platform social switches (5)', 'presshub-ai-editor' ),
                 'reason' => __( 'The enabled platforms list is the only switch.', 'presshub-ai-editor' ),
+            ],
+            'google_cloud'      => [
+                'label'  => __( 'Google Cloud API key, project ID and Imagen region', 'presshub-ai-editor' ),
+                'reason' => __( 'Imagen images and Google Cloud Text-to-Speech were removed. Featured images and speech use the providers in Connections.', 'presshub-ai-editor' ),
+            ],
+            'speech_engine'     => [
+                'label'  => __( 'Speech engine choice', 'presshub-ai-editor' ),
+                'reason' => __( 'Gemini speech is the only speech engine; its model is chosen in AI models → Speech.', 'presshub-ai-editor' ),
             ],
         ];
     }

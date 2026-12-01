@@ -45,27 +45,27 @@ class SettingsSanitizeTest
 
         // --- Case 2: API key HTML is stripped ---
         self::reset_options();
-        if ( self::sanitize( $cbs, 'presshub_ai_google_cloud_api_key', '<script>alert(1)</script>' ) !== 'alert(1)' ) {
+        if ( self::sanitize( $cbs, 'presshub_ai_github_token', '<script>alert(1)</script>' ) !== 'alert(1)' ) {
             $failures[] = "api key '<script>alert(1)</script>' should have HTML stripped.";
         }
 
         // --- Case 3: empty key post preserves the saved key ---
         self::reset_options();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'sk-existing';
-        if ( self::sanitize( $cbs, 'presshub_ai_google_cloud_api_key', '' ) !== 'sk-existing' ) {
+        $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token'] = 'sk-existing';
+        if ( self::sanitize( $cbs, 'presshub_ai_github_token', '' ) !== 'sk-existing' ) {
             $failures[] = "empty api key post should preserve the saved key.";
         }
 
         // --- Case 4: empty key post with no saved value stays empty ---
         self::reset_options();
-        if ( self::sanitize( $cbs, 'presshub_ai_google_cloud_api_key', '' ) !== '' ) {
+        if ( self::sanitize( $cbs, 'presshub_ai_github_token', '' ) !== '' ) {
             $failures[] = "empty api key post with no saved value should stay empty.";
         }
 
         // --- Case 5: masked value is never stored as a real key ---
         self::reset_options();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'sk-1234567890';
-        if ( self::sanitize( $cbs, 'presshub_ai_google_cloud_api_key', '••••7890' ) !== 'sk-1234567890' ) {
+        $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token'] = 'sk-1234567890';
+        if ( self::sanitize( $cbs, 'presshub_ai_github_token', '••••7890' ) !== 'sk-1234567890' ) {
             $failures[] = "a masked key post should preserve the saved key, not store the mask.";
         }
 
@@ -129,33 +129,7 @@ class SettingsSanitizeTest
             $failures[] = "enabled 'on' should sanitize to 1.";
         }
 
-        // --- Case 12: gcloud project id slug sanitization ---
-        self::reset_options();
-        if ( self::sanitize( $cbs, 'presshub_ai_gcloud_project_id', 'My_Project!' ) !== 'my_project' ) {
-            $failures[] = "project id 'My_Project!' should become 'my_project'.";
-        }
-        if ( self::sanitize( $cbs, 'presshub_ai_gcloud_project_id', 'foo bar' ) !== 'foobar' ) {
-            $failures[] = "project id 'foo bar' should become 'foobar'.";
-        }
-        if ( self::sanitize( $cbs, 'presshub_ai_gcloud_project_id', '' ) !== 'presshub-ai' ) {
-            $failures[] = "empty project id should fall back to 'presshub-ai'.";
-        }
-
-        // --- Case 13: imagen region slug sanitization ---
-        self::reset_options();
-        if ( self::sanitize( $cbs, 'presshub_ai_imagen_region', 'EUROPE-WEST4' ) !== 'europe-west4' ) {
-            $failures[] = "region 'EUROPE-WEST4' should become 'europe-west4'.";
-        }
-        if ( self::sanitize( $cbs, 'presshub_ai_imagen_region', '' ) !== 'us-central1' ) {
-            $failures[] = "empty region should fall back to 'us-central1'.";
-        }
-
-        // --- Case 15: google cloud key + github token sanitization ---
-        self::reset_options();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'gc-key';
-        if ( self::sanitize( $cbs, 'presshub_ai_google_cloud_api_key', '' ) !== 'gc-key' ) {
-            $failures[] = 'empty google cloud key post should preserve the saved key.';
-        }
+        // --- Case 15: github token sanitization ---
         self::reset_options();
         if ( self::sanitize( $cbs, 'presshub_ai_github_token', '<script>x</script>' ) !== 'x' ) {
             $failures[] = 'github token should have HTML stripped.';
@@ -163,24 +137,24 @@ class SettingsSanitizeTest
 
         // --- Case 17: "Remove stored key" checkbox deletes the saved secret ---
         self::reset_options();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'sk-to-remove';
-        if ( self::sanitize( $cbs, 'presshub_ai_remove_google_cloud_api_key', '1' ) !== 0 ) {
+        $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token'] = 'sk-to-remove';
+        if ( self::sanitize( $cbs, 'presshub_ai_remove_github_token', '1' ) !== 0 ) {
             $failures[] = 'remove_api_key sanitize should store 0 for the flag option.';
         }
-        if ( array_key_exists( 'presshub_ai_google_cloud_api_key', $GLOBALS['OPTIONS_STORE'] ) ) {
-            $failures[] = 'checking "Remove stored key" must delete presshub_ai_google_cloud_api_key.';
+        if ( array_key_exists( 'presshub_ai_github_token', $GLOBALS['OPTIONS_STORE'] ) ) {
+            $failures[] = 'checking "Remove stored key" must delete presshub_ai_github_token.';
         }
         self::reset_options();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'sk-keep';
-        self::sanitize( $cbs, 'presshub_ai_remove_google_cloud_api_key', '' );
-        if ( ( $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] ?? null ) !== 'sk-keep' ) {
+        $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token'] = 'sk-keep';
+        self::sanitize( $cbs, 'presshub_ai_remove_github_token', '' );
+        if ( ( $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token'] ?? null ) !== 'sk-keep' ) {
             $failures[] = 'an unchecked remove flag must keep the saved key.';
         }
         self::reset_options();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'gc-remove';
-        self::sanitize( $cbs, 'presshub_ai_remove_google_cloud_api_key', 'on' );
-        if ( array_key_exists( 'presshub_ai_google_cloud_api_key', $GLOBALS['OPTIONS_STORE'] ) ) {
-            $failures[] = 'checking the google cloud remove flag must delete the saved key.';
+        $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token'] = 'gc-remove';
+        self::sanitize( $cbs, 'presshub_ai_remove_github_token', 'yes' );
+        if ( array_key_exists( 'presshub_ai_github_token', $GLOBALS['OPTIONS_STORE'] ) ) {
+            $failures[] = 'checking the github remove flag must delete the saved key.';
         }
         self::reset_options();
         $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token'] = 'ghp-remove';
@@ -210,27 +184,27 @@ class SettingsSanitizeTest
         // --- Case 19: secrets persist with autoload disabled ---
         self::reset_options();
         $GLOBALS['UPDATE_OPTION_AUTOLOAD'] = [];
-        self::sanitize( $cbs, 'presshub_ai_google_cloud_api_key', 'sk-new-value' );
-        if ( ( $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] ?? null ) !== 'sk-new-value' ) {
+        self::sanitize( $cbs, 'presshub_ai_github_token', 'sk-new-value' );
+        if ( ( $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token'] ?? null ) !== 'sk-new-value' ) {
             $failures[] = 'a new api key should be persisted by the sanitize path.';
         }
-        if ( array_key_exists( 'presshub_ai_google_cloud_api_key', $GLOBALS['UPDATE_OPTION_AUTOLOAD'] ) && false !== $GLOBALS['UPDATE_OPTION_AUTOLOAD']['presshub_ai_google_cloud_api_key'] ) {
-            $failures[] = 'api key must be saved with autoload=false; got: ' . var_export( $GLOBALS['UPDATE_OPTION_AUTOLOAD']['presshub_ai_google_cloud_api_key'] ?? null, true );
+        if ( array_key_exists( 'presshub_ai_github_token', $GLOBALS['UPDATE_OPTION_AUTOLOAD'] ) && false !== $GLOBALS['UPDATE_OPTION_AUTOLOAD']['presshub_ai_github_token'] ) {
+            $failures[] = 'api key must be saved with autoload=false; got: ' . var_export( $GLOBALS['UPDATE_OPTION_AUTOLOAD']['presshub_ai_github_token'] ?? null, true );
         }
         // The masked round-trip also re-persists with autoload=false.
         self::reset_options();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'gc-existing';
+        $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token'] = 'gc-existing';
         $GLOBALS['UPDATE_OPTION_AUTOLOAD'] = [];
-        self::sanitize( $cbs, 'presshub_ai_google_cloud_api_key', '••••sting' );
-        if ( ( $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] ?? null ) !== 'gc-existing' ) {
-            $failures[] = 'masked google cloud key post should preserve the saved key.';
+        self::sanitize( $cbs, 'presshub_ai_github_token', '••••sting' );
+        if ( ( $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token'] ?? null ) !== 'gc-existing' ) {
+            $failures[] = 'masked github token post should preserve the saved key.';
         }
         // --- Case 20: recursion guard prevents infinite loop if update_option triggers sanitize ---
         self::reset_options();
         $GLOBALS['RECURSIVE_SANITIZE_TEST'] = true;
         try {
-            $saved_val = self::sanitize( $cbs, 'presshub_ai_google_cloud_api_key', 'AIzaSyTestGoogleCloudKey' );
-            if ( $saved_val !== 'AIzaSyTestGoogleCloudKey' ) {
+            $saved_val = self::sanitize( $cbs, 'presshub_ai_github_token', 'ghp_TestGithubToken' );
+            if ( $saved_val !== 'ghp_TestGithubToken' ) {
                 $failures[] = 're-entrant sanitize_secret should return sanitized secret value.';
             }
         } catch ( Throwable $e ) {

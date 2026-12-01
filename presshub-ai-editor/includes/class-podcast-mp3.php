@@ -85,7 +85,7 @@ class PressHub_AI_Podcast_Mp3 {
 
     /**
      * Queue an episode's WAV for conversion. Does nothing when the switch is
-     * off or the audio is not WAV (Google Cloud TTS already gives MP3).
+     * off or the audio is not WAV.
      *
      * @return bool True when queued.
      */

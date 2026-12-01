@@ -76,13 +76,11 @@ class PressHub_Settings_Sections {
     /** WordPress settings sections (registry 'section') that moved on their own. */
     const WP_SECTION_SECTIONS = [
         'presshub_ai_github' => 'connections',
-        'presshub_ai_media'  => 'connections',
     ];
 
     /** Single options whose home is not their old tab's section. */
     const KEY_SECTIONS = [
         'presshub_ai_remove_github_token'          => 'connections',
-        'presshub_ai_remove_google_cloud_api_key'  => 'connections',
         // #247: every secret is in Connections.
         // #247: the press inbox login is in Connections; folders and filters stay in Daily Briefing.
         'presshub_ai_press_inbox_host'             => 'connections',
@@ -122,7 +120,6 @@ class PressHub_Settings_Sections {
         'presshub_social_ai_max_tokens'              => 'ai-models',
         'presshub_social_ai_timeout'                 => 'ai-models',
         'presshub_ai_briefing_podcast_tts_provider'  => 'ai-models',
-        'presshub_ai_briefing_tts_engine'            => 'ai-models',
         'presshub_ai_briefing_tts_model'             => 'ai-models',
         'presshub_ai_briefing_tts_timeout'           => 'ai-models',
         'presshub_social_tiktok_shorts_music_model'  => 'ai-models',
@@ -149,7 +146,7 @@ class PressHub_Settings_Sections {
             'knowledge'        => [ 'editorial-knowledge', '' ],
             'advanced'         => [ 'site-system', '' ],
             'general'          => [ 'writing-qa', '' ],
-            'media'            => [ 'connections', 'google-cloud' ],
+            'media'            => [ 'connections', '' ],
             'rate_limits'      => [ 'site-system', 'rate-limits' ],
             'logging'          => [ 'site-system', 'logging-retention' ],
             'diagnostics'      => [ 'site-system', 'diagnostics' ],
@@ -191,7 +188,6 @@ class PressHub_Settings_Sections {
                 'intro'         => __( 'Every key, password and account PressHub signs in with, whether each one works, and what to fix first.', 'presshub-ai-editor' ),
                 'groups'        => [
                     'ai-providers'      => __( 'AI providers', 'presshub-ai-editor' ),
-                    'google-cloud'      => __( 'Google Cloud', 'presshub-ai-editor' ),
                     'press-inbox'       => __( 'Press inbox', 'presshub-ai-editor' ),
                     'social-accounts'   => __( 'Social platform accounts', 'presshub-ai-editor' ),
                     'automation-worker' => __( 'Automation worker', 'presshub-ai-editor' ),

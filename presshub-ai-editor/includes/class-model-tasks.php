@@ -177,7 +177,6 @@ class PressHub_Model_Tasks {
                 'kind'      => PressHub_Model_Catalog::SPEECH,
                 'provider'  => 'presshub_ai_briefing_podcast_tts_provider',
                 'providers' => 'speech',
-                'engine'    => 'presshub_ai_briefing_tts_engine',
                 'model'     => 'presshub_ai_briefing_tts_model',
                 'params'    => $timeout( 'presshub_ai_briefing_tts_timeout', '60', '900', '300' ),
                 'module'    => 'tts',
@@ -255,7 +254,7 @@ class PressHub_Model_Tasks {
         $rows = null === $row ? self::rows() : [ $row ];
         $out  = [];
         foreach ( $rows as $r ) {
-            foreach ( [ 'provider', 'engine', 'model' ] as $k ) {
+            foreach ( [ 'provider', 'model' ] as $k ) {
                 if ( ! empty( $r[ $k ] ) ) {
                     $out[] = $r[ $k ];
                 }
@@ -596,15 +595,6 @@ class PressHub_Model_Tasks {
 
         // Model.
         $out .= '<td class="presshub-model-model">';
-        if ( ! empty( $row['engine'] ) ) {
-            $engine = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : (string) get_option( $row['engine'], 'gemini' );
-            $out   .= '<label for="' . esc_attr( $row['engine'] ) . '">' . esc_html__( 'Engine', 'presshub-ai-editor' ) . '</label> '
-                . '<select name="' . esc_attr( $row['engine'] ) . '" id="' . esc_attr( $row['engine'] ) . '" aria-describedby="' . esc_attr( $row['engine'] ) . '-desc">'
-                . '<option value="gemini"' . ( 'gemini' === $engine ? ' selected="selected"' : '' ) . '>' . esc_html__( 'Gemini speech (Google AI Studio)', 'presshub-ai-editor' ) . '</option>'
-                . '<option value="google_cloud"' . ( 'google_cloud' === $engine ? ' selected="selected"' : '' ) . '>' . esc_html__( 'Google Cloud Text-to-Speech', 'presshub-ai-editor' ) . '</option>'
-                . '</select>'
-                . '<span class="description" id="' . esc_attr( $row['engine'] ) . '-desc">' . esc_html__( 'It also decides which voices the podcast and the Shorts narrator can use (Daily Briefing → Voices & audio).', 'presshub-ai-editor' ) . '</span>';
-        }
         if ( '' === $m_opt ) {
             $out .= '<span class="code">' . esc_html( '' !== $resolved['model'] ? $resolved['model'] : __( 'not set', 'presshub-ai-editor' ) ) . '</span>'
                 . '<span class="description">' . esc_html__( 'The chosen provider\'s default model. Set it on the provider in Connections.', 'presshub-ai-editor' ) . '</span>';
