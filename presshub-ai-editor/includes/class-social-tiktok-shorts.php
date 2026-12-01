@@ -2386,6 +2386,10 @@ class PressHub_Social_TikTok_Shorts {
         $speed  = self::speed();
         $pitch  = PressHub_AI_Settings_Storage::get_voice_pitch();
         $style  = self::style_for( $lang );
+        if ( '' !== $lang ) {
+            // The pronunciation list's rules for this language, not the Greek ones.
+            $synth->set_text_language( self::language_name( $lang ) );
+        }
 
         $chunks = [];
         foreach ( $turns as $turn ) {
