@@ -3932,32 +3932,41 @@ class PressHub_AI_API_Client {
                 $headers = array_merge( $headers, $this->headers );
             }
 
-            $response = wp_remote_get( $endpoint, [
-                'headers' => $headers,
-                'timeout' => 30,
-            ] );
+            // 2.94.1: Google pages the list (50 by default); read every page.
+            $page_token = '';
+            for ( $page = 0; $page < 10; $page++ ) {
+                $url      = $endpoint . '&pageSize=1000' . ( '' !== $page_token ? '&pageToken=' . urlencode( $page_token ) : '' );
+                $response = wp_remote_get( $url, [
+                    'headers' => $headers,
+                    'timeout' => 30,
+                ] );
 
-            if ( is_wp_error( $response ) ) {
-                return $response;
-            }
+                if ( is_wp_error( $response ) ) {
+                    return $response;
+                }
 
-            $code     = wp_remote_retrieve_response_code( $response );
-            $res_body = json_decode( wp_remote_retrieve_body( $response ), true );
+                $code     = wp_remote_retrieve_response_code( $response );
+                $res_body = json_decode( wp_remote_retrieve_body( $response ), true );
 
-            if ( $code < 200 || $code >= 300 || ! is_array( $res_body ) ) {
-                $msg = $res_body['error']['message'] ?? sprintf( __( 'Google Gemini API returned HTTP %d', 'presshub-ai-editor' ), $code );
-                return new WP_Error( 'api_error', $msg );
-            }
+                if ( $code < 200 || $code >= 300 || ! is_array( $res_body ) ) {
+                    $msg = $res_body['error']['message'] ?? sprintf( __( 'Google Gemini API returned HTTP %d', 'presshub-ai-editor' ), $code );
+                    return new WP_Error( 'api_error', $msg );
+                }
 
-            if ( isset( $res_body['models'] ) && is_array( $res_body['models'] ) ) {
-                foreach ( $res_body['models'] as $item ) {
-                    $raw_name = $item['name'] ?? ( $item['id'] ?? '' );
-                    if ( is_string( $raw_name ) && '' !== trim( $raw_name ) ) {
-                        $m = preg_replace( '#^models/#', '', trim( $raw_name ) );
-                        if ( '' !== $m ) {
-                            $models[] = $m;
+                if ( isset( $res_body['models'] ) && is_array( $res_body['models'] ) ) {
+                    foreach ( $res_body['models'] as $item ) {
+                        $raw_name = $item['name'] ?? ( $item['id'] ?? '' );
+                        if ( is_string( $raw_name ) && '' !== trim( $raw_name ) ) {
+                            $m = preg_replace( '#^models/#', '', trim( $raw_name ) );
+                            if ( '' !== $m ) {
+                                $models[] = $m;
+                            }
                         }
                     }
+                }
+                $page_token = (string) ( $res_body['nextPageToken'] ?? '' );
+                if ( '' === $page_token ) {
+                    break;
                 }
             }
         } elseif ( 'ollama_local' === $type ) {

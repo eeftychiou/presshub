@@ -557,6 +557,7 @@ class PressHub_Model_Tasks {
             $out .= esc_html__( 'No AI provider is enabled yet, so no task can run.', 'presshub-ai-editor' ) . ' ';
         }
         $out .= '<a href="' . esc_url( PressHub_Settings_Sections::url( 'connections', 'ai-providers' ) ) . '">' . esc_html__( 'Change it in Connections → AI providers', 'presshub-ai-editor' ) . '</a></p>';
+        $out .= PressHub_Model_Catalog::refresh_line();
 
         $out .= '<table class="widefat striped presshub-models-table">';
         $out .= '<caption class="screen-reader-text">' . esc_html__( 'AI models by task', 'presshub-ai-editor' ) . '</caption>';
@@ -702,6 +703,16 @@ class PressHub_Model_Tasks {
             foreach ( PressHub_Model_Catalog::MODELS['gemini'] as $m => $k ) {
                 if ( $k === $kind ) {
                     $models[] = $m;
+                }
+            }
+            // Music models a Gemini provider lists through its API (2.94.1).
+            foreach ( PressHub_AI_Provider_Store::get_all( true ) as $p ) {
+                if ( 'gemini' === ( $p['type'] ?? '' ) ) {
+                    foreach ( PressHub_Model_Catalog::discovered( $p ) as $m ) {
+                        if ( $kind === PressHub_Model_Catalog::kind_of( $m ) && ! in_array( $m, $models, true ) ) {
+                            $models[] = $m;
+                        }
+                    }
                 }
             }
             $groups[] = [ 'id' => '', 'label' => __( 'Gemini', 'presshub-ai-editor' ), 'models' => $models ];

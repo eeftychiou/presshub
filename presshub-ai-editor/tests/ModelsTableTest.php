@@ -368,6 +368,40 @@ $check( false !== strpos( $page_js, "data-stored-invalid') === '1'" ), 'A clean 
 $search_js = (string) file_get_contents( dirname( __DIR__ ) . '/assets/js/settings-search.js' );
 $check( false !== strpos( $search_js, 'window.PressHubModelControl(hash)' ), 'A search link to a model option focuses the visible list.' );
 
+// ---------------------------------------------------------------------
+// Model lists read from the providers (2.94.1).
+// ---------------------------------------------------------------------
+$base_store();
+$gid = (string) ( $providers[0]['id'] ?? 'gemini-main' );
+$calls = 0;
+PressHub_Model_Catalog::set_fetcher( static function ( $p ) use ( &$calls ) {
+    $calls++;
+    if ( 'gemini' === ( $p['type'] ?? '' ) ) {
+        return [ 'gemini-2.5-flash', 'models/gemini-3.5-flash', 'gemini-3.5-flash-preview-tts', 'gemini-embedding-001', 'lyria-4', 'veo-4.0' ];
+    }
+    return new WP_Error( 'api_error', 'HTTP 401' );
+} );
+$res = PressHub_Model_Catalog::refresh_discovered();
+$check( 6 === ( $res[ $gid ] ?? null ) && 'HTTP 401' === ( $res['openai-main'] ?? '' ), 'Refresh stores each provider\'s listed models and notes a failure: ' . json_encode( $res ) );
+$found = PressHub_Model_Catalog::discovered( $providers[0] );
+$check( 'gemini-3.5-flash' === ( $found[1] ?? $found[0] ?? '' ) || in_array( 'gemini-3.5-flash', $found, true ), 'Listed models are stored without the models/ prefix.' );
+$text = PressHub_Model_Catalog::models_for( $providers[0], 'text' );
+$check( in_array( 'gemini-3.5-flash', $text, true ) && ! in_array( 'gemini-embedding-001', $text, true ) && ! in_array( 'veo-4.0', $text, true ) && ! in_array( 'gemini-3.5-flash-preview-tts', $text, true ), 'A new Gemini text model is offered on text rows; embedding, video and speech models are not.' );
+$check( in_array( 'gemini-3.5-flash-preview-tts', PressHub_Model_Catalog::models_for( $providers[0], 'speech' ), true ), 'A new speech model is offered on the speech row.' );
+$check( 'ok' === PressHub_Model_Catalog::check( 'text', 'gemini-3.5-flash', $providers[0] )['status'], 'A listed model is known (no warning).' );
+$check( PressHub_Model_Catalog::refreshed_at() > 0, 'The refresh time is kept.' );
+// A failing refresh keeps the previous list.
+PressHub_Model_Catalog::set_fetcher( static function () { return new WP_Error( 'api_error', 'HTTP 503' ); } );
+PressHub_Model_Catalog::refresh_discovered();
+$check( in_array( 'gemini-3.5-flash', PressHub_Model_Catalog::discovered( $providers[0] ), true ), 'A failed refresh keeps the last list.' );
+$all = PressHub_Model_Catalog::discovered_all();
+$check( 'HTTP 503' === ( $all[ $gid ]['error'] ?? '' ), 'A failed refresh notes its error.' );
+$line = PressHub_Model_Catalog::refresh_line();
+$check( false !== strpos( $line, 'Refresh model lists now' ) && false !== strpos( $line, 'HTTP 503' ), 'The AI models table says when lists were read, links a refresh and shows errors.' );
+$check( false !== strpos( PressHub_Model_Tasks::render_table(), 'presshub-model-refresh' ), 'The refresh line is on the AI models table.' );
+PressHub_Model_Catalog::set_fetcher( null );
+$base_store();
+
 if ( $failures ) {
     echo "FAIL\n";
     foreach ( $failures as $f ) {
