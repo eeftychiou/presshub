@@ -91,7 +91,7 @@ class SettingsCleanupTest {
         }
         // No settings field is registered on a section that is never printed field by field.
         foreach ( (array) ( $GLOBALS['FIELDS']['presshub-ai'] ?? [] ) as $section => $fields ) {
-            if ( ! in_array( $section, [ 'presshub_ai_media', 'presshub_ai_github', 'presshub_ai_social' ], true ) ) {
+            if ( ! in_array( $section, [ 'presshub_ai_github', 'presshub_ai_social' ], true ) ) {
                 $failures[] = "{$section} registers " . count( $fields ) . ' settings fields that are never rendered.';
             }
         }
