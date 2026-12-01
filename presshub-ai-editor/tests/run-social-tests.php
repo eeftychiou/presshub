@@ -501,6 +501,7 @@ if ( file_exists( $base_dir . '/includes/class-number-digits.php' ) ) {
 }
 require_once $base_dir . '/includes/class-social-activator.php';
 require_once $base_dir . '/includes/class-social-queue.php';
+require_once $base_dir . '/includes/class-social-posting-times.php';
 require_once $base_dir . '/includes/class-social-tiktok-narrator.php';
 require_once $base_dir . '/includes/class-social-image-library.php';
 require_once $base_dir . '/includes/class-social-post-images.php';
@@ -522,6 +523,11 @@ require_once $base_dir . '/includes/class-social-rest-controller.php';
 
 // TikTok Photo Slides are on by default (#333); the suites before theirs count only the shorts.
 update_option( 'presshub_social_tiktok_slides_enabled', false );
+// Posting times (2.97.0) are on by default; the suites before theirs check the raw schedule.
+update_option( 'presshub_social_posting_hours_from', 0 );
+update_option( 'presshub_social_posting_hours_until', 0 );
+update_option( 'presshub_social_posting_gap_minutes', 0 );
+update_option( 'presshub_social_evening_story_hour', 0 );
 
 // Force queue into in-memory mode for clean unit testing
 PressHub_Social_Queue::$force_memory = true;
@@ -5721,6 +5727,92 @@ foreach ( array_keys( $contract_removed ) as $k ) {
     delete_option( $k );
 }
 delete_option( PressHub_Settings_Cleanup::VERSION_OPTION );
+
+// ---------------------------------------------------------------------------
+// Posting times (2.97.0): posting hours, gap between posts, evening story post.
+// ---------------------------------------------------------------------------
+echo "\n--- Posting times ---\n";
+$pt_saved_offset = get_option( 'gmt_offset', 0 );
+update_option( 'gmt_offset', 2 ); // Cyprus winter time, as the stubs have no wp_timezone().
+delete_option( 'presshub_social_posting_hours_from' );
+delete_option( 'presshub_social_posting_hours_until' );
+delete_option( 'presshub_social_posting_gap_minutes' );
+delete_option( 'presshub_social_evening_story_hour' );
+assert_equals( 7, PressHub_Social_Settings_Storage::get_posting_hours_from(), 'Posting hours open at 07:00 by default' );
+assert_equals( 23, PressHub_Social_Settings_Storage::get_posting_hours_until(), 'Posting hours close at 23:00 by default' );
+assert_equals( 30, PressHub_Social_Settings_Storage::get_posting_gap_minutes(), 'Gap between posts is 30 minutes by default' );
+assert_equals( 20, PressHub_Social_Settings_Storage::get_evening_story_hour(), 'Evening story post is at 20:00 by default' );
+assert_equals( 23, PressHub_Social_Settings_Storage::sanitize_posting_hour( 40 ), 'A posting hour clamps to 23' );
+assert_equals( 180, PressHub_Social_Settings_Storage::sanitize_posting_gap_minutes( 999 ), 'The gap clamps to 180 minutes' );
+
+PressHub_Social_Queue::reset_memory_store();
+// 01:30 Cyprus (23:30 UTC the day before) waits for 07:00 Cyprus (05:00 UTC).
+assert_equals( '2026-12-02 05:00:00', PressHub_Social_Posting_Times::adjust( 'twitter', '2026-12-01 23:30:00' ), 'An overnight X post waits until the posting hours open' );
+// 23:10 Cyprus (21:10 UTC) is after Until: next morning.
+assert_equals( '2026-12-02 05:00:00', PressHub_Social_Posting_Times::adjust( 'facebook', '2026-12-01 21:10:00' ), 'A post after the closing hour waits for the next morning' );
+assert_equals( '2026-12-01 10:00:00', PressHub_Social_Posting_Times::adjust( 'twitter', '2026-12-01 10:00:00' ), 'A post inside the posting hours keeps its time' );
+assert_equals( '2026-12-01 01:00:00', PressHub_Social_Posting_Times::adjust( 'tiktok', '2026-12-01 01:00:00', [ 'tiktok_short' => [ 'test' => true ] ] ), 'A test render is never moved' );
+
+// Gap: a TikTok job 10 minutes after another TikTok post slides to 30 minutes after it.
+PressHub_Social_Queue::enqueue( [ 'post_id' => 9101, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'first', 'scheduled_at' => '2026-12-01 11:00:00' ] );
+$pt_id  = PressHub_Social_Queue::enqueue( [ 'post_id' => 9102, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'second', 'scheduled_at' => '2026-12-01 11:10:00' ] );
+$pt_job = PressHub_Social_Queue::get_job( (int) $pt_id );
+assert_equals( '2026-12-01 11:30:00', $pt_job['scheduled_at'] ?? null, 'A TikTok post too close to another slides to the gap after it' );
+// A third one at 11:20 clears both: 30 minutes after the second.
+$pt_id3  = PressHub_Social_Queue::enqueue( [ 'post_id' => 9103, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'third', 'scheduled_at' => '2026-12-01 11:20:00' ] );
+assert_equals( '2026-12-01 12:00:00', PressHub_Social_Queue::get_job( (int) $pt_id3 )['scheduled_at'] ?? null, 'A post slides past every post closer than the gap' );
+// X has no gap: its link post and video sit next to each other by design.
+$pt_x = PressHub_Social_Queue::enqueue( [ 'post_id' => 9104, 'platform' => 'twitter', 'engine' => 'automation', 'post_copy' => 'x one', 'scheduled_at' => '2026-12-01 11:00:00' ] );
+$pt_x2 = PressHub_Social_Queue::enqueue( [ 'post_id' => 9104, 'platform' => 'twitter', 'engine' => 'automation', 'post_copy' => 'x two', 'scheduled_at' => '2026-12-01 11:05:00' ] );
+assert_equals( '2026-12-01 11:05:00', PressHub_Social_Queue::get_job( (int) $pt_x2 )['scheduled_at'] ?? null, 'X posts get no gap' );
+// A gap that pushes past closing time waits for the morning.
+PressHub_Social_Queue::enqueue( [ 'post_id' => 9105, 'platform' => 'youtube', 'engine' => 'automation', 'post_copy' => 'late', 'scheduled_at' => '2026-12-01 20:50:00' ] );
+$pt_late = PressHub_Social_Queue::enqueue( [ 'post_id' => 9106, 'platform' => 'youtube', 'engine' => 'automation', 'post_copy' => 'later', 'scheduled_at' => '2026-12-01 20:55:00' ] );
+assert_equals( '2026-12-02 05:00:00', PressHub_Social_Queue::get_job( (int) $pt_late )['scheduled_at'] ?? null, 'A gap that runs past closing time waits for the morning' );
+// Cancelled and failed posts hold no place.
+PressHub_Social_Queue::reset_memory_store();
+$pt_c = PressHub_Social_Queue::enqueue( [ 'post_id' => 9107, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'gone', 'scheduled_at' => '2026-12-01 09:00:00', 'status' => 'cancelled' ] );
+$pt_n = PressHub_Social_Queue::enqueue( [ 'post_id' => 9108, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'new', 'scheduled_at' => '2026-12-01 09:05:00' ] );
+assert_equals( '2026-12-01 09:05:00', PressHub_Social_Queue::get_job( (int) $pt_n )['scheduled_at'] ?? null, 'A cancelled post holds no place on the account' );
+$pt_rp = PressHub_Social_Queue::repost_as_new_job( (int) $pt_n );
+$pt_rp_job = is_wp_error( $pt_rp ) ? [] : PressHub_Social_Queue::get_job( (int) $pt_rp );
+assert_true( ! is_wp_error( $pt_rp ) && strtotime( ( $pt_rp_job['scheduled_at'] ?? '' ) . ' UTC' ) <= time() + 5, 'A repost by hand goes out now, without posting hours or gap' );
+update_option( 'presshub_social_posting_gap_minutes', 0 );
+$pt_n2 = PressHub_Social_Queue::enqueue( [ 'post_id' => 9109, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'no gap', 'scheduled_at' => '2026-12-01 09:06:00' ] );
+assert_equals( '2026-12-01 09:06:00', PressHub_Social_Queue::get_job( (int) $pt_n2 )['scheduled_at'] ?? null, 'Gap 0 turns the gap off' );
+delete_option( 'presshub_social_posting_gap_minutes' );
+
+// Evening story post: 18:05 Cyprus (16:05 UTC) moves to 20:00 Cyprus (18:00 UTC).
+$pt_ts = strtotime( '2026-12-01 16:05:00 UTC' );
+assert_equals( strtotime( '2026-12-01 18:00:00 UTC' ), PressHub_Social_Posting_Times::evening_time( $pt_ts ), 'A late-afternoon story post moves to the evening hour' );
+assert_equals( strtotime( '2026-12-01 10:00:00 UTC' ), PressHub_Social_Posting_Times::evening_time( strtotime( '2026-12-01 10:00:00 UTC' ) ), 'A noon story post (12:00 Cyprus) keeps its time' );
+assert_equals( strtotime( '2026-12-01 18:30:00 UTC' ), PressHub_Social_Posting_Times::evening_time( strtotime( '2026-12-01 18:30:00 UTC' ) ), 'A story post already in the evening keeps its time' );
+update_option( 'presshub_social_posting_hours_until', 20 );
+assert_equals( $pt_ts, PressHub_Social_Posting_Times::evening_time( $pt_ts ), 'An evening hour outside the posting hours leaves the story post where it was' );
+delete_option( 'presshub_social_posting_hours_until' );
+update_option( 'presshub_social_evening_story_hour', 0 );
+assert_equals( $pt_ts, PressHub_Social_Posting_Times::evening_time( $pt_ts ), 'Evening Story Post 0 turns it off' );
+delete_option( 'presshub_social_evening_story_hour' );
+
+// The noon podcast's story posts: only the last one moves (brief at 13:35 Cyprus = 11:35 UTC).
+update_option( 'presshub_social_tiktok_story_posts', 3 );
+update_option( 'presshub_social_tiktok_shorts_spacing_minutes', 90 );
+$pt_jobs = PressHub_Social_TikTok_Shorts::build_story_post_jobs( 9110, strtotime( '2026-12-01 11:35:00 UTC' ) );
+assert_equals( [ '2026-12-01 13:05:00', '2026-12-01 14:35:00', '2026-12-01 18:00:00' ], array_column( $pt_jobs, 'scheduled_at' ), 'The noon podcast\'s last story post moves to 20:00 Cyprus, the others keep their slots' );
+$pt_yt = PressHub_Social_TikTok_Shorts::youtube_story_post_jobs( $pt_jobs, 'automation', 300 );
+assert_equals( '2026-12-01 18:05:00', $pt_yt[2]['scheduled_at'], 'Its YouTube Short follows it into the evening' );
+// The morning podcast (brief at 07:30 Cyprus = 05:30 UTC) keeps all three.
+$pt_am = PressHub_Social_TikTok_Shorts::build_story_post_jobs( 9111, strtotime( '2026-12-01 05:30:00 UTC' ) );
+assert_equals( [ '2026-12-01 07:00:00', '2026-12-01 08:30:00', '2026-12-01 10:00:00' ], array_column( $pt_am, 'scheduled_at' ), 'The morning podcast\'s story posts keep their slots' );
+delete_option( 'presshub_social_tiktok_story_posts' );
+delete_option( 'presshub_social_tiktok_shorts_spacing_minutes' );
+
+update_option( 'gmt_offset', $pt_saved_offset );
+update_option( 'presshub_social_posting_hours_from', 0 );
+update_option( 'presshub_social_posting_hours_until', 0 );
+update_option( 'presshub_social_posting_gap_minutes', 0 );
+update_option( 'presshub_social_evening_story_hour', 0 );
+PressHub_Social_Queue::reset_memory_store();
 
 // ----------------------------------------------------------------------
 // Test Summary

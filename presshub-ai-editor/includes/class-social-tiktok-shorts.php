@@ -824,6 +824,16 @@ class PressHub_Social_TikTok_Shorts {
                 'metadata'     => [ self::JOB_META_KEY => $meta ],
             ];
         }
+        // Evening Story Post (2.97.0): the last story post of a late podcast goes out in the
+        // evening peak instead of the late afternoon (its YouTube Short follows it).
+        $last = count( $jobs ) - 1;
+        if ( $last >= 0 && class_exists( 'PressHub_Social_Posting_Times' ) ) {
+            $due     = (int) strtotime( $jobs[ $last ]['scheduled_at'] . ' UTC' );
+            $evening = PressHub_Social_Posting_Times::evening_time( $due );
+            if ( $evening !== $due ) {
+                $jobs[ $last ]['scheduled_at'] = gmdate( 'Y-m-d H:i:s', $evening );
+            }
+        }
         return $jobs;
     }
 

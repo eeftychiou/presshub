@@ -15,10 +15,10 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Writing & QA (`writing-qa`) | 28 | 0 | 0 |
 | Daily Briefing (`daily-briefing`) | 87 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 17 | 0 | 0 |
-| Social publishing (`social-publishing`) | 85 | 0 | 0 |
+| Social publishing (`social-publishing`) | 89 | 0 | 0 |
 | Social listening (`social-listening`) | 35 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **330** | | |
+| **Total** | **334** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 39 option(s); both lists are at the end.
 
@@ -242,7 +242,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_editorial_agenda_budgets` | Editorial agenda context per AI task (characters) | array | characters | ai / knowledge |  |
 | `presshub_ai_fact_checks_budgets` | Fact check context per AI task (characters) | array | characters | ai / knowledge |  |
 
-## Social publishing (`social-publishing`, 85)
+## Social publishing (`social-publishing`, 89)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -259,6 +259,10 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_dispatch_interval` | Dispatch interval (s) | integer | s | social / queue | was: Dispatch Interval |
 | `presshub_social_batch_size` | Batch Size | integer | posts | social / queue |  |
 | `presshub_social_retry_base_delay` | Retry base delay (s) | integer | s | social / queue | was: Retry Base Delay |
+| `presshub_social_posting_hours_from` | Posting Hours: From | integer | hour | social / queue |  |
+| `presshub_social_posting_hours_until` | Posting Hours: Until | integer | hour | social / queue |  |
+| `presshub_social_posting_gap_minutes` | Gap Between Posts | integer | minutes | social / queue |  |
+| `presshub_social_evening_story_hour` | Evening Story Post | integer | hour | social / queue |  |
 | `presshub_social_twitter_max_chars` | X/Twitter Max Characters | integer | characters | social / general |  |
 | `presshub_social_instagram_card_width` | Instagram card width (px) | integer | px | social / ai | was: Instagram Card Width |
 | `presshub_social_instagram_card_height` | Instagram card height (px) | integer | px | social / ai | was: Instagram Card Height |
