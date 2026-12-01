@@ -1784,9 +1784,9 @@ class PressHub_Social_Settings_Storage {
     }
 
     /**
-     * Voice of a short's narrator (1 or 2), as typed: a Gemini voice name such as Puck,
-     * or a Google Cloud voice such as el-GR-Chirp3-HD-Achird. Empty means the Daily
-     * Briefing presenter voice of the same number.
+     * Voice of a short's narrator (1 or 2): a Gemini voice name such as Puck. Empty
+     * means the Daily Briefing presenter voice of the same number. A Google Cloud name
+     * saved before 2.95.0 is replaced by that presenter voice when the short is voiced.
      */
     public static function get_tiktok_shorts_voice( int $narrator ): string {
         $option = 2 === $narrator ? 'presshub_social_tiktok_shorts_voice_2' : 'presshub_social_tiktok_shorts_voice_1';

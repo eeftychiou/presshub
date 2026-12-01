@@ -358,9 +358,6 @@ class PressHub_Social_AI_Copywriter {
      * (the module model override, else the record's default model) is a text model.
      */
     public static function is_text_provider( array $record, string $model_override = '' ): bool {
-        if ( 'google_cloud_tts' === ( $record['type'] ?? '' ) ) {
-            return false;
-        }
         $model = '' !== $model_override ? $model_override : (string) ( $record['default_model'] ?? '' );
         return self::is_text_model( $model );
     }

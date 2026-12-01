@@ -53,28 +53,28 @@ $labels = [ 'Μαρία', 'Νίκος' ];
 $tv     = [ 'Aoede', 'Charon' ];
 
 // 1. Planner -------------------------------------------------------------
-$p = $S::plan_speech_requests( $turns, 'per_turn', 1500, $voice_of, 2, 'gemini', $labels, $tv );
+$p = $S::plan_speech_requests( $turns, 'per_turn', 1500, $voice_of, 2, $labels, $tv );
 sr_check( 'per_turn: one request per turn', 4 === count( $p ) );
 sr_check( 'per_turn: text unchanged', "Σήμερα\nέχουμε τρία θέματα." === $p[1]['text'] && 'Aoede' === $p[1]['voice'] && null === $p[1]['speakers'] );
 
-$p = $S::plan_speech_requests( $turns, 'same_voice', 1500, $voice_of, 2, 'gemini', $labels, $tv );
+$p = $S::plan_speech_requests( $turns, 'same_voice', 1500, $voice_of, 2, $labels, $tv );
 sr_check( 'same_voice: back-to-back lines by one voice share a request', 3 === count( $p ) && [ 0, 1 ] === $p[0]['turns'] );
 sr_check( 'same_voice: joined text, no labels, whitespace flattened', "Καλημέρα σας.\n\nΣήμερα έχουμε τρία θέματα." === $p[0]['text'] && null === $p[0]['speakers'] );
 
 // 2.76.1: Gemini rejects the labelled two-voice request, so by default two_voices plans like
 // same_voice (single-voice requests only, never a multi-speaker body).
-$p = $S::plan_speech_requests( $turns, 'two_voices', 1500, $voice_of, 2, 'gemini', $labels, $tv );
+$p = $S::plan_speech_requests( $turns, 'two_voices', 1500, $voice_of, 2, $labels, $tv );
 sr_check( 'two_voices (default, 2.76.1): plans like same_voice', 3 === count( $p ) && [ 0, 1 ] === $p[0]['turns'] );
 sr_check( 'two_voices (default, 2.76.1): no multi-speaker request', 0 === count( array_filter( $p, static function ( $r ) { return null !== $r['speakers']; } ) ) );
 
 // The joined two-voice path stays covered for when Gemini accepts a labelled request again.
 $S::$two_voice_requests_accepted = true;
-$p = $S::plan_speech_requests( $turns, 'two_voices', 1500, $voice_of, 2, 'gemini', $labels, $tv );
+$p = $S::plan_speech_requests( $turns, 'two_voices', 1500, $voice_of, 2, $labels, $tv );
 sr_check( 'two_voices: the whole list in one request', 1 === count( $p ) && [ 0, 1, 2, 3 ] === $p[0]['turns'] );
 sr_check( 'two_voices: labelled lines', "Μαρία: Καλημέρα σας.\nΜαρία: Σήμερα έχουμε τρία θέματα.\nΝίκος: Ας ξεκινήσουμε.\nΜαρία: Πρώτο θέμα." === $p[0]['text'] );
 sr_check( 'two_voices: speakers map labels to voices', [ [ 'speaker' => 'Μαρία', 'voice' => 'Aoede' ], [ 'speaker' => 'Νίκος', 'voice' => 'Charon' ] ] === $p[0]['speakers'] );
 
-$p = $S::plan_speech_requests( $turns, 'two_voices', 40, $voice_of, 2, 'gemini', $labels, $tv );
+$p = $S::plan_speech_requests( $turns, 'two_voices', 40, $voice_of, 2, $labels, $tv );
 $max = 0;
 foreach ( $p as $r ) {
     $max = max( $max, mb_strlen( $r['text'] ) );
@@ -83,19 +83,17 @@ sr_check( 'cap: more requests with a small cap', count( $p ) >= 2 );
 sr_check( 'cap: every turn planned once, in order', [ 0, 1, 2, 3 ] === array_merge( ...array_map( static function ( $r ) { return $r['turns']; }, $p ) ) );
 
 $long = [ [ 'speaker' => 'female', 'text' => str_repeat( 'α', 500 ) ], [ 'speaker' => 'female', 'text' => 'β' ] ];
-$p    = $S::plan_speech_requests( $long, 'same_voice', 300, $voice_of, 2, 'gemini', $labels, $tv );
+$p    = $S::plan_speech_requests( $long, 'same_voice', 300, $voice_of, 2, $labels, $tv );
 sr_check( 'cap: a turn longer than the cap is a request of its own', 2 === count( $p ) );
 
-$p = $S::plan_speech_requests( $turns, 'two_voices', 1500, $voice_of, 3, 'gemini', $labels, $tv );
+$p = $S::plan_speech_requests( $turns, 'two_voices', 1500, $voice_of, 3, $labels, $tv );
 sr_check( 'two_voices with 3 hosts: plans like same_voice', 3 === count( $p ) && null === $p[0]['speakers'] );
-$p = $S::plan_speech_requests( $turns, 'two_voices', 1500, $voice_of, 2, 'gemini', $labels, [ 'Aoede', 'Aoede' ] );
+$p = $S::plan_speech_requests( $turns, 'two_voices', 1500, $voice_of, 2, $labels, [ 'Aoede', 'Aoede' ] );
 sr_check( 'two_voices with one voice twice: plans like same_voice', 3 === count( $p ) );
-$p = $S::plan_speech_requests( $turns, 'two_voices', 1500, $voice_of, 2, 'google_cloud', $labels, $tv );
-sr_check( 'Google Cloud TTS: always per turn', 4 === count( $p ) );
-$p = $S::plan_speech_requests( $turns, 'nonsense', 1500, $voice_of, 2, 'gemini', $labels, $tv );
+$p = $S::plan_speech_requests( $turns, 'nonsense', 1500, $voice_of, 2, $labels, $tv );
 sr_check( 'unknown mode: per turn', 4 === count( $p ) );
 $solo = static function ( string $s ): string { return 'Aoede'; };
-$p = $S::plan_speech_requests( $turns, 'same_voice', 1500, $solo, 1, 'gemini', $labels, $tv );
+$p = $S::plan_speech_requests( $turns, 'same_voice', 1500, $solo, 1, $labels, $tv );
 sr_check( 'one host, same_voice: one request', 1 === count( $p ) && null === $p[0]['speakers'] );
 
 // 2. Labels and timing -----------------------------------------------------

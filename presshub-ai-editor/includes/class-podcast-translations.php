@@ -552,18 +552,11 @@ class PressHub_AI_Podcast_Translations {
             return new WP_Error( 'no_translation', __( 'This language has no translated script to voice yet.', 'presshub-ai-editor' ) );
         }
         $voices = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_podcast_language_voices( $lang ) : [];
-        $engine = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : 'gemini';
-        if ( 'google_cloud' === $engine ) {
-            // Google Cloud voices speak one language: every presenter needs a voice of this
-            // language, or its turns would be read by a Greek voice.
-            $hosts = class_exists( 'PressHub_AI_Settings_Storage' ) ? max( 1, min( 3, PressHub_AI_Settings_Storage::get_briefing_host_count() ) ) : 2;
-            for ( $p = 1; $p <= $hosts; $p++ ) {
-                $voice = (string) ( $voices[ 'presenter_' . $p ] ?? '' );
-                if ( '' === $voice || 0 !== stripos( $voice, $lang . '-' ) ) {
-                    return self::fail( $post_id, $lang, 'voice', new WP_Error( 'translation_voice_missing', sprintf( __( 'Google Cloud TTS needs a %1$s voice for presenter %2$d: choose it under Daily Briefing, Other languages.', 'presshub-ai-editor' ), self::LANGUAGES[ $lang ]['name'], $p ) ) );
-                }
-            }
-        }
+        // A Google Cloud voice name (en-US-Chirp3-HD-…, saved before 2.95.0) cannot be
+        // spoken by Gemini: that presenter falls back to the Greek podcast's voice.
+        $voices = array_filter( (array) $voices, static function ( $voice ) {
+            return is_string( $voice ) && '' !== $voice && false === strpos( $voice, '-' );
+        } );
         [ $date, $edition ] = self::post_edition( $post_id );
 
         $synth = $synth ?? new PressHub_AI_Audio_Synthesizer();

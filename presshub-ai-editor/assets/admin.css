@@ -333,7 +333,7 @@ body.presshub-modal-open {
     margin-top: 8px;
 }
 
-.research-card, .image-card, .report-card, .revision-card {
+.research-card, .revision-card {
     background: #fff;
     border: 1px solid #dcdcdc;
     padding: 12px;

@@ -3,7 +3,7 @@
  * Storage and management for configured AI providers.
  *
  * Backs the dynamic AI Provider Registry ('presshub_ai_configured_providers')
- * supporting standard providers (OpenAI, Anthropic, Gemini, Google Cloud TTS,
+ * supporting standard providers (OpenAI, Anthropic, Gemini,
  * Groq, Mistral, DeepSeek, Ollama/Local) and Custom OpenAI-compatible endpoints.
  *
  * Also provides automated migration from legacy single-provider options so
@@ -271,7 +271,7 @@ class PressHub_AI_Provider_Store {
      * Migrate legacy flat options into the configured providers option.
      *
      * Reads legacy options like presshub_ai_api_key, presshub_ai_provider,
-     * presshub_ai_google_cloud_api_key, presshub_ai_model_*, etc., and
+     * presshub_ai_model_*, etc., and
      * seeds initial active providers if presshub_ai_configured_providers is empty.
      */
     public static function migrate_legacy_options(): void {
@@ -288,14 +288,12 @@ class PressHub_AI_Provider_Store {
         };
         $legacy_provider_raw = $read_old( 'presshub_ai_provider' );
         $legacy_api_key_raw  = $read_old( 'presshub_ai_api_key' );
-        $legacy_gcloud_key   = get_option( 'presshub_ai_google_cloud_api_key', null );
         $legacy_tts_key      = $read_old( 'presshub_ai_briefing_tts_api_key' );
         $openai_org_raw      = $read_old( 'presshub_ai_openai_org' );
         $anthropic_ver_raw   = $read_old( 'presshub_ai_anthropic_version' );
 
         $has_legacy_config = ( null !== $legacy_provider_raw ) ||
                              ( null !== $legacy_api_key_raw ) ||
-                             ( null !== $legacy_gcloud_key ) ||
                              ( null !== $legacy_tts_key ) ||
                              ( null !== $openai_org_raw ) ||
                              ( null !== $anthropic_ver_raw );
@@ -333,8 +331,6 @@ class PressHub_AI_Provider_Store {
         // continues to return OpenAI, which is what
         // `PressHub_AI_API_Client::__construct()` and
         // `resolve_module_config()` rely on as their first-enabled fallback.
-        // (See Issue #43: gcloud-key migration still seeds Gemini, just
-        // into slot 1 or 2 instead of slot 0.)
 
         // 1. OpenAI
         $openai_key          = ( 'openai' === $legacy_provider ) ? $legacy_api_key : '';
@@ -364,13 +360,6 @@ class PressHub_AI_Provider_Store {
         // 2. Google Gemini
         $gemini_key          = ( 'gemini' === $legacy_provider ) ? $legacy_api_key : '';
         $gemini_custom_model = $read_old( 'presshub_ai_model_gemini' );
-        $legacy_gcloud_trim  = trim( (string) ( $legacy_gcloud_key ?? '' ) );
-        // Issue #43: also accept the legacy Google Cloud API key as the
-        // Gemini credential when the operator never set the modern
-        // presshub_ai_provider=gemini key but did set the gcloud key.
-        if ( '' === $gemini_key && '' !== $legacy_gcloud_trim ) {
-            $gemini_key = $legacy_gcloud_trim;
-        }
         if ( '' !== $gemini_key || ( null !== $gemini_custom_model && '' !== trim( (string) $gemini_custom_model ) ) ) {
             $providers[] = [
                 'id'               => 'gemini-main',
@@ -425,17 +414,6 @@ class PressHub_AI_Provider_Store {
 
         update_option( self::OPTION_CONFIGURED_PROVIDERS, $clean_providers, false );
         update_option( self::OPTION_MIGRATED, 1, false );
-
-        // Issue #43: remove the deprecated legacy Google Cloud Media &
-        // Vision credential now that it has been folded into a Gemini
-        // provider record (or determined to be absent). Log a masked
-        // notice so operators can verify the migration in debug logs.
-        if ( null !== $legacy_gcloud_key && '' !== trim( (string) $legacy_gcloud_key ) ) {
-            delete_option( 'presshub_ai_google_cloud_api_key' );
-            if ( class_exists( 'PressHub_AI_Logger' ) ) {
-                PressHub_AI_Logger::info( '[PressHub AI] Migrated deprecated presshub_ai_google_cloud_api_key (masked: ' . self::mask_key( $legacy_gcloud_key ) . ') into the configured Gemini provider.' );
-            }
-        }
     }
 
     /**

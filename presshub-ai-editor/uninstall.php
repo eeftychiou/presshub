@@ -55,6 +55,8 @@ $presshub_ai_options = [
     'presshub_ai_anthropic_version',
     'presshub_ai_imagen_region',
     'presshub_ai_gcloud_project_id',
+    // Removed in 2.95.0 (clean-up 4) with Google Cloud TTS.
+    'presshub_ai_briefing_tts_engine',
     // Rate limits + research retention.
     'presshub_ai_rate_limit_enabled',
     'presshub_ai_rate_limit_per_hour',
@@ -159,6 +161,7 @@ $presshub_ai_options = [
     'presshub_settings_cleanup_export',
     'presshub_settings_cleanup_export_2',
     'presshub_settings_cleanup_export_3',
+    'presshub_settings_cleanup_export_4',
     'presshub_settings_cleanup_notice',
     'presshub_settings_cleanup_lock',
 ];

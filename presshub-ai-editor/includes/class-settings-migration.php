@@ -148,10 +148,6 @@ class PressHub_AI_Settings_Migration {
         return PressHub_AI_Settings_Storage::default_briefing_host_male();
     }
 
-    public static function default_briefing_tts_engine(): string {
-        return PressHub_AI_Settings_Storage::default_briefing_tts_engine();
-    }
-
     public static function default_briefing_tts_model(): string {
         return PressHub_AI_Settings_Storage::default_briefing_tts_model();
     }
