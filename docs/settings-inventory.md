@@ -11,14 +11,14 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
 | Connections (`connections`) | 23 | 2 | 8 |
-| AI models (`ai-models`) | 38 | 0 | 0 |
+| AI models (`ai-models`) | 40 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 28 | 0 | 0 |
 | Daily Briefing (`daily-briefing`) | 87 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 17 | 0 | 0 |
 | Social publishing (`social-publishing`) | 83 | 0 | 0 |
 | Social listening (`social-listening`) | 35 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **326** | | |
+| **Total** | **328** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 39 option(s); both lists are at the end.
 
@@ -50,7 +50,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_youtube_client_id` | YouTube OAuth Client ID | string |  | social / credentials |  |
 | `presshub_social_youtube_client_secret` | YouTube OAuth Client Secret | string |  | social / credentials | secret, masked |
 
-## AI models (`ai-models`, 38)
+## AI models (`ai-models`, 40)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -66,6 +66,8 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_coauthor_timeout` | Co-Author timeout (s) | integer | s | ai / coauthor | was: Request Timeout (seconds) |
 | `presshub_ai_qa_provider` | Editorial QA provider | string |  | ai / coauthor |  |
 | `presshub_ai_qa_model` | Editorial QA model | string |  | ai / coauthor |  |
+| `presshub_ai_daily_dossier_provider` | Daily dossier provider | string |  | ai / briefing |  |
+| `presshub_ai_daily_dossier_model` | Daily dossier model | string |  | ai / briefing |  |
 | `presshub_ai_copilot_provider` | Active Copilot Provider | string |  | ai / copilot |  |
 | `presshub_ai_copilot_model` | Copilot model override | string |  | ai / copilot | was: Custom Model Override |
 | `presshub_ai_copilot_temperature` | Copilot temperature | number | ratio | ai / copilot | was: Sampling Temperature |

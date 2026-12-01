@@ -198,6 +198,7 @@ PressHub_Connection_Status::register_hooks();
 // #236: the AI models table; a model of the wrong type is never stored.
 require_once PRESSHUB_AI_DIR . 'includes/class-model-tasks.php';
 PressHub_Model_Tasks::register_hooks();
+PressHub_Model_Catalog::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-settings-migration.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-settings.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-image-prompt-templates.php';

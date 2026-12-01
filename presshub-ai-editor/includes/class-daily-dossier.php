@@ -732,7 +732,7 @@ class PressHub_AI_Daily_Dossier {
             return [ 'response' => $response, 'record_id' => 0 ];
         }
         if ( null === $api_client ) {
-            $api_client = new PressHub_AI_API_Client( 'briefing_text' );
+            $api_client = new PressHub_AI_API_Client( 'daily_dossier' );
         }
         if ( method_exists( $api_client, 'set_action' ) ) {
             $api_client->set_action( self::ACTION );

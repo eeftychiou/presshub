@@ -99,6 +99,8 @@ class PressHub_Settings_Sections {
         'presshub_ai_coauthor_timeout'               => 'ai-models',
         'presshub_ai_qa_provider'                    => 'ai-models',
         'presshub_ai_qa_model'                       => 'ai-models',
+        'presshub_ai_daily_dossier_provider'         => 'ai-models',
+        'presshub_ai_daily_dossier_model'            => 'ai-models',
         'presshub_ai_briefing_text_provider'         => 'ai-models',
         'presshub_ai_briefing_text_model'            => 'ai-models',
         'presshub_ai_briefing_text_temperature'      => 'ai-models',
