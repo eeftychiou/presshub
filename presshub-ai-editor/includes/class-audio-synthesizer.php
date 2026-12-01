@@ -91,6 +91,18 @@ class PressHub_AI_Audio_Synthesizer {
      */
     private $audio_only = null;
 
+    /** Language of the text spoken by synthesize_turn() calls (English name), for the pronunciation list; '' = Greek. */
+    private $text_language = '';
+
+    /**
+     * Sets the language of the text later turns speak (English name, e.g. "English"), so the
+     * pronunciation list applies that language's rules. A short in another language sets it;
+     * '' goes back to Greek.
+     */
+    public function set_text_language( string $language ): void {
+        $this->text_language = $language;
+    }
+
     /**
      * Voices a script in another language (an English or Turkish translation of the
      * Greek podcast) with the podcast's voice settings, and returns the stitched audio
@@ -1035,7 +1047,7 @@ class PressHub_AI_Audio_Synthesizer {
         if ( ! class_exists( 'PressHub_AI_TTS_Pronunciations' ) ) {
             require_once __DIR__ . '/class-tts-pronunciations.php';
         }
-        $language = is_array( $this->audio_only ) ? (string) ( $this->audio_only['language'] ?? '' ) : '';
+        $language = is_array( $this->audio_only ) ? (string) ( $this->audio_only['language'] ?? '' ) : $this->text_language;
         if ( ! is_array( $speakers ) ) {
             return PressHub_AI_TTS_Pronunciations::apply( $text, $language );
         }

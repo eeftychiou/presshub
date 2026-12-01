@@ -692,6 +692,26 @@ class PressHub_Social_Settings_Render {
         <?php
     }
 
+    public function render_shorts_languages_field(): void {
+        $option  = 'presshub_social_shorts_languages';
+        $enabled = PressHub_Social_Settings_Storage::get_shorts_languages();
+        $labels  = class_exists( 'PressHub_AI_Podcast_Translations' ) ? PressHub_AI_Podcast_Translations::LANGUAGES : [ 'en' => [ 'label' => 'English' ], 'tr' => [ 'label' => 'Türkçe (Turkish)' ] ];
+        ?>
+        <input type="hidden" name="<?php echo esc_attr( $option ); ?>_present" value="1" />
+        <input type="hidden" name="<?php echo esc_attr( $option ); ?>[]" value="" />
+        <fieldset>
+            <legend class="screen-reader-text"><?php echo esc_html__( 'Shorts in Other Languages', 'presshub-social-autopost' ); ?></legend>
+            <?php foreach ( $labels as $lang => $info ) : ?>
+                <label>
+                    <input type="checkbox" name="<?php echo esc_attr( $option ); ?>[]" id="<?php echo esc_attr( $option . '_' . $lang ); ?>" value="<?php echo esc_attr( $lang ); ?>" <?php checked( in_array( $lang, $enabled, true ) ); ?> />
+                    <?php echo esc_html( (string) ( $info['label'] ?? $lang ) ); ?>
+                </label><br />
+            <?php endforeach; ?>
+        </fieldset>
+        <p class="description"><?php echo esc_html__( 'Also post every video short (the daily brief, story shorts and article shorts) in these languages, on the same accounts: the Greek short is translated, voiced again with the voices under Daily Briefing, Other languages, and posted after it. Photo slides and TikTok story posts stay in Greek. Needs worker 1.14.0 or later. Default: none.', 'presshub-social-autopost' ); ?></p>
+        <?php
+    }
+
     public function render_tiktok_slides_enabled_field(): void {
         $enabled = PressHub_Social_Settings_Storage::get_tiktok_slides_enabled();
         ?>

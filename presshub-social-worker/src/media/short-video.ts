@@ -84,6 +84,8 @@ export interface GenerateShortOptions {
   musicVolume?: number;
   /** Last line of the end card; default END_CARD_TEXT.bio (TikTok's "link in bio"). */
   endCardLine?: string;
+  /** First line of the end card; default END_CARD_TEXT.follow (Greek). Set for a short in another language. */
+  endCardFollow?: string;
   /** Social media posts the voice talks about (trending roundup), drawn as post cards. */
   postCards?: PostCard[];
   /** When each post card is on screen, in seconds of the voice track. */
@@ -391,6 +393,8 @@ export interface AssOptions {
   hasLogo?: boolean;
   /** Last line of the end card; default END_CARD_TEXT.bio. */
   endCardLine?: string;
+  /** First line of the end card; default END_CARD_TEXT.follow. */
+  endCardFollow?: string;
 }
 
 /**
@@ -474,7 +478,7 @@ export function buildAssScript(opts: AssOptions): string {
   if (!opts.hasLogo) {
     dialogue(4, endCardStart, total, 'EndTitle', `{\\pos(${cx},820)\\fad(200,0)\\fscx85\\fscy85\\t(0,200,\\fscx100\\fscy100)}${assEscape(opts.siteName)}`);
   }
-  dialogue(4, endCardStart, total, 'EndLine', `{\\pos(${cx},970)\\fad(250,0)}${assEscape(END_CARD_TEXT.follow)}`);
+  dialogue(4, endCardStart, total, 'EndLine', `{\\pos(${cx},970)\\fad(250,0)}${assEscape(opts.endCardFollow && opts.endCardFollow.trim() !== '' ? opts.endCardFollow : END_CARD_TEXT.follow)}`);
   dialogue(4, endCardStart, total, 'EndBio', `{\\pos(${cx},1070)\\fad(300,0)}${assEscape(opts.endCardLine || END_CARD_TEXT.bio)}`);
 
   return [...header, ...lines, ''].join('\n');
@@ -829,6 +833,7 @@ export async function generateShortVideo(options: GenerateShortOptions): Promise
       totalDuration: total,
       hasLogo: Boolean(logo),
       endCardLine: options.endCardLine,
+      endCardFollow: options.endCardFollow,
     });
     fs.writeFileSync(path.join(work, 'captions.ass'), ass, 'utf8');
     const shade = await shadeOverlay(work, width, height);

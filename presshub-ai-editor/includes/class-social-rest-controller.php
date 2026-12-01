@@ -301,6 +301,9 @@ class PressHub_Social_REST_Controller {
         // X video posts go only to a worker that renders shorts for X (1.12.0+): an older
         // worker would post an X short as a plain tweet. They wait in the queue.
         $x_video_ok = is_array( $capabilities ) && class_exists( 'PressHub_Social_TikTok_Shorts' ) && in_array( PressHub_Social_TikTok_Shorts::TWITTER_VIDEO_CAPABILITY, $capabilities, true );
+        // Shorts in other languages go only to a worker that takes their end card line and
+        // badge from the claim (1.14.0+): an older worker would end them in Greek. They wait.
+        $languages_ok = is_array( $capabilities ) && class_exists( 'PressHub_Social_TikTok_Shorts' ) && in_array( PressHub_Social_TikTok_Shorts::LANGUAGES_CAPABILITY, $capabilities, true );
         if ( $reels_api && ! in_array( 'facebook', $active_platforms, true ) ) {
             $active_platforms[] = 'facebook';
             $fb_reels_only      = true;
@@ -339,6 +342,13 @@ class PressHub_Social_REST_Controller {
                 if ( ! $x_video_ok && 'twitter' === ( $candidate['platform'] ?? '' ) && class_exists( 'PressHub_Social_TikTok_Shorts' ) && PressHub_Social_TikTok_Shorts::is_short_job( $candidate ) ) {
                     if ( 'Waiting' !== substr( (string) ( $candidate['last_error'] ?? '' ), 0, 7 ) ) {
                         PressHub_Social_Queue::update_job( (int) $candidate['id'], [ 'last_error' => 'Waiting for a worker that can post videos to X (worker 1.12.0 or later).' ] );
+                    }
+                    $skipped[] = (int) $candidate['id'];
+                    continue;
+                }
+                if ( ! $languages_ok && class_exists( 'PressHub_Social_TikTok_Shorts' ) && '' !== PressHub_Social_TikTok_Shorts::language_of( $candidate ) ) {
+                    if ( 'Waiting' !== substr( (string) ( $candidate['last_error'] ?? '' ), 0, 7 ) ) {
+                        PressHub_Social_Queue::update_job( (int) $candidate['id'], [ 'last_error' => 'Waiting for a worker that can post shorts in other languages (worker 1.14.0 or later).' ] );
                     }
                     $skipped[] = (int) $candidate['id'];
                     continue;

@@ -38,6 +38,8 @@ export function shortRenderKey(opts: GenerateShortOptions): string {
     musicPath: opts.musicPath || '',
     musicVolume: opts.musicVolume ?? null,
     endCardLine: opts.endCardLine || '',
+    // Only a short in another language sets it, so Greek render keys stay as they were.
+    ...(opts.endCardFollow ? { endCardFollow: opts.endCardFollow } : {}),
     postCards: opts.postCards || [],
     cardSpans: opts.cardSpans || []
   };

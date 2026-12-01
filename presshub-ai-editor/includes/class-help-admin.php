@@ -613,6 +613,7 @@ class PressHub_AI_Help_Admin {
                 [ $e( __( 'YouTube Podcast Episodes', 'presshub-ai-editor' ) ), $on( $s::get_youtube_podcast_enabled() ) ],
                 [ $e( __( 'Article Shorts', 'presshub-ai-editor' ) ), $on( $s::get_tiktok_article_shorts_enabled() ) ],
                 [ $e( __( 'TikTok Photo Slides', 'presshub-ai-editor' ) ), $on( $s::get_tiktok_slides_enabled() ) ],
+                [ $e( __( 'Shorts in Other Languages', 'presshub-ai-editor' ) ), $s::get_shorts_languages() ? esc_html( strtoupper( implode( ', ', $s::get_shorts_languages() ) ) ) : esc_html__( 'None', 'presshub-ai-editor' ) ],
                 [ $e( __( 'TikTok Full Podcast', 'presshub-ai-editor' ) ), $on( $s::get_tiktok_full_podcast_enabled() ) ],
                 [ $e( __( 'TikTok Story Posts', 'presshub-ai-editor' ) ), esc_html( (string) $s::get_tiktok_story_posts() ) ],
                 [ $e( __( 'Podcast Shorts Format', 'presshub-ai-editor' ) ), $s::get_tiktok_brief_enabled() ? esc_html__( 'Daily brief video', 'presshub-ai-editor' ) : esc_html( sprintf( /* translators: %d: shorts per podcast */ __( 'One short per story (%d per podcast)', 'presshub-ai-editor' ), $s::get_tiktok_shorts_count() ) ) ],

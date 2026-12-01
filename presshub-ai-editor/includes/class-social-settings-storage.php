@@ -315,6 +315,18 @@ class PressHub_Social_Settings_Storage {
             'default'           => false,
         ] );
 
+        // Shorts in other languages (2.96.0): each video short also in English and Turkish.
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_shorts_languages', [
+            'type'              => 'array',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_shorts_languages' ],
+            'default'           => [],
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_shorts_language_delay_minutes', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_shorts_language_delay_minutes' ],
+            'default'           => self::DEFAULT_SHORTS_LANGUAGE_DELAY_MINUTES,
+        ] );
+
         // TikTok photo slides (#333): each short also as a TikTok photo post, its script as text.
         PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_tiktok_slides_enabled', [
             'type'              => 'boolean',
@@ -1490,6 +1502,44 @@ class PressHub_Social_Settings_Storage {
             return self::get_twitter_shorts_enabled();
         }
         return in_array( $value, [ true, 1, '1', 'on', 'yes', 'true' ], true );
+    }
+
+    /** Language codes a short can also be posted in (PressHub_AI_Podcast_Translations::LANGUAGES). */
+    public static function short_language_codes(): array {
+        return class_exists( 'PressHub_AI_Podcast_Translations' ) ? array_keys( PressHub_AI_Podcast_Translations::LANGUAGES ) : [ 'en', 'tr' ];
+    }
+
+    /**
+     * Languages each video short is also posted in, besides Greek (2.96.0): translated,
+     * voiced again and posted on the same accounts. Default: none.
+     *
+     * @return string[] Known codes (en, tr) in LANGUAGES order.
+     */
+    public static function get_shorts_languages(): array {
+        $value = get_option( 'presshub_social_shorts_languages', [] );
+        $value = is_array( $value ) ? array_map( 'strval', $value ) : [];
+        return array_values( array_intersect( self::short_language_codes(), $value ) );
+    }
+
+    /** Known language codes only, each once; not in this save (another form) keeps what is stored. */
+    public static function sanitize_shorts_languages( $value ): array {
+        if ( null === $value && empty( $_POST['presshub_social_shorts_languages_present'] ) && ! empty( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+            return self::get_shorts_languages();
+        }
+        $value = is_array( $value ) ? array_map( 'strval', $value ) : [];
+        return array_values( array_intersect( self::short_language_codes(), $value ) );
+    }
+
+    /** Default minutes between a short and its version in the next language. */
+    public const DEFAULT_SHORTS_LANGUAGE_DELAY_MINUTES = 30;
+
+    /** Minutes between a short and each of its language versions, one after the other (0-360, default 30). */
+    public static function get_shorts_language_delay_minutes(): int {
+        return self::sanitize_shorts_language_delay_minutes( get_option( 'presshub_social_shorts_language_delay_minutes', self::DEFAULT_SHORTS_LANGUAGE_DELAY_MINUTES ) );
+    }
+
+    public static function sanitize_shorts_language_delay_minutes( $value ): int {
+        return max( 0, min( 360, (int) $value ) );
     }
 
     /** Default words of the script on one photo slide. */

@@ -804,6 +804,30 @@ class PressHub_Social_Settings {
         );
 
         add_settings_field(
+            'presshub_social_shorts_languages',
+            __( 'Shorts in Other Languages', 'presshub-social-autopost' ),
+            [ $render, 'render_shorts_languages_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_where_sec'
+        );
+
+        add_settings_field(
+            'presshub_social_shorts_language_delay_minutes',
+            __( 'Time Before Each Language Version', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_where_sec',
+            [
+                'option'  => 'presshub_social_shorts_language_delay_minutes',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_SHORTS_LANGUAGE_DELAY_MINUTES,
+                'min'     => 0,
+                'max'     => 360,
+                'unit'    => __( 'minutes', 'presshub-social-autopost' ),
+                'desc'    => __( 'Minutes between a short and its version in the next language, so the same account does not post them all at once. With English and Turkish on, the English short goes out this long after the Greek one and the Turkish one this long after the English.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
             'presshub_social_tiktok_shorts_count',
             __( 'Shorts per Podcast', 'presshub-social-autopost' ),
             [ $render, 'render_number_field' ],

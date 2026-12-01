@@ -2340,6 +2340,7 @@ assert_true( str_starts_with( (string) PressHub_Social_Queue::get_job( $claimed_
 assert_equals( 0, count( PressHub_Social_REST_Controller::handle_claim( $req_short )['jobs'] ), 'A second overlapping claim gets none of the already-claimed jobs' );
 assert_false( PressHub_Social_Queue::claim_for_processing( (int) $claimed_by_index[0]['id'] ), 'claim_for_processing refuses a job that is no longer pending' );
 
+
 // A short prepared before turn timings and images existed is prepared again.
 $old_style = PressHub_Social_Queue::get_job( $claimed_by_index[2]['id'] );
 $old_meta  = json_decode( (string) $old_style['metadata'], true );
@@ -2362,6 +2363,115 @@ update_option( 'presshub_social_worker_mode', 'push' );
 $push_short = PressHub_Social_Dispatcher::dispatch_job( $repost_id );
 assert_true( is_wp_error( $push_short ) && 'tiktok_short_needs_pull' === $push_short->get_error_code(), 'Dispatching a short outside Pull Mode fails loudly' );
 update_option( 'presshub_social_worker_mode', 'pull' );
+
+// Shorts in other languages (2.96.0): each short also in English, translated and voiced again.
+assert_equals( [], PressHub_Social_Settings_Storage::get_shorts_languages(), 'Shorts in other languages are off by default' );
+assert_equals( [ 'en', 'tr' ], PressHub_Social_Settings_Storage::sanitize_shorts_languages( [ 'tr', 'xx', 'en', 'en' ] ), 'Only known languages are kept, in their order, once' );
+assert_equals( 30, PressHub_Social_Settings_Storage::get_shorts_language_delay_minutes(), 'Language versions follow 30 minutes apart by default' );
+assert_equals( 360, PressHub_Social_Settings_Storage::sanitize_shorts_language_delay_minutes( 9999 ), 'The language delay is clamped to 6 hours' );
+update_option( 'presshub_social_shorts_languages', [ 'en' ] );
+$lang_ai = [];
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$lang_ai, $short_json ) {
+    if ( ! str_contains( $sys, 'You translate a PressHub.cy news short' ) ) {
+        return $short_json( 3 );
+    }
+    $lang_ai[] = [ $sys, $user ];
+    $greek     = json_decode( explode( "\n\n", substr( $user, strpos( $user, '{' ) ) )[0], true );
+    $lines     = array_map( fn( $l ) => preg_replace( '/^(\[SPEAKER_\d\]:)\s*/', '$1 In English: ', $l ), $greek['lines'] );
+    if ( 1 === count( $lang_ai ) ) {
+        array_pop( $lines ); // The first answer loses a line and is refused.
+    }
+    return wp_json_encode( [ 'topic' => 'Topic EN', 'hook' => 'Hook EN', 'badge' => 'news', 'caption' => "Caption EN https://x.example/a\n#cyprus", 'stories' => [], 'lines' => array_values( $lines ) ] );
+} );
+PressHub_Social_Queue::reset_memory_store();
+delete_post_meta( 880, PressHub_Social_TikTok_Shorts::TRANSLATIONS_META );
+$lang_ids  = PressHub_Social_Dispatcher::enqueue_for_post( 880, [ 'tiktok' ] );
+$lang_jobs = array_map( fn( $id ) => PressHub_Social_Queue::get_job( $id ), $lang_ids );
+assert_equals( 6, count( $lang_ids ), 'With English on, every short job gets an English copy' );
+$en_jobs = array_values( array_filter( $lang_jobs, fn( $j ) => 'en' === PressHub_Social_TikTok_Shorts::language_of( $j ) ) );
+$el_jobs = array_values( array_filter( $lang_jobs, fn( $j ) => '' === PressHub_Social_TikTok_Shorts::language_of( $j ) ) );
+assert_equals( 3, count( $en_jobs ), 'Three English short jobs' );
+assert_equals( 30 * 60, strtotime( $en_jobs[1]['scheduled_at'] ) - strtotime( $el_jobs[1]['scheduled_at'] ), 'An English short goes out the language delay after its Greek one' );
+assert_false( PressHub_Social_TikTok_Shorts::has_classic_fallback( $en_jobs[0] ), 'A short in another language never falls back to the classic post' );
+assert_equals( 'Tiktok (EN)', PressHub_Social_YouTube::platform_label( $en_jobs[0] ), 'The Queue shows the language of the short' );
+foreach ( $lang_ids as $cid ) {
+    PressHub_Social_Queue::update_job( $cid, [ 'scheduled_at' => gmdate( 'Y-m-d H:i:s', time() - 60 ) ] );
+}
+$tts_before = count( $shorts_tts );
+$img_before = count( $shorts_images );
+PressHub_Social_TikTok_Shorts::prepare_post( 880 );
+assert_equals( 4, count( $lang_ai ), 'Each English story is translated once, the refused answer once more' );
+assert_true( str_contains( $lang_ai[0][0], 'into English' ) && ! str_contains( $lang_ai[0][0], '{notes}' ) && ! str_contains( $lang_ai[0][0], '{language}' ), 'The translation prompt names the language and fills its notes' );
+assert_true( str_contains( $lang_ai[1][1], 'was refused' ), 'A translation that lost a line is asked for again with the reason' );
+assert_equals( 6, count( $shorts_tts ) - $tts_before, 'Greek and English shorts are each voiced' );
+assert_equals( 3, count( array_filter( array_slice( $shorts_tts, $tts_before ), fn( $t ) => str_contains( (string) $t, 'In English:' ) ) ), 'The English shorts are voiced from the translated script' );
+$en_ready = PressHub_Social_Queue::get_job( (int) $en_jobs[1]['id'] );
+$el_ready = PressHub_Social_Queue::get_job( (int) $el_jobs[1]['id'] );
+assert_true( PressHub_Social_TikTok_Shorts::is_ready( $en_ready ), 'The English short is prepared' );
+$en_meta = json_decode( (string) $en_ready['metadata'], true )['tiktok_short'];
+$el_meta = json_decode( (string) $el_ready['metadata'], true )['tiktok_short'];
+assert_equals( $el_meta['images'], $en_meta['images'], 'The English short reuses the Greek story images' );
+assert_true( $el_meta['audio']['audio_url'] !== $en_meta['audio']['audio_url'], 'The English short has its own audio' );
+assert_equals( "Caption EN\n#cyprus", $en_meta['caption'], 'The translated caption has no link' );
+assert_equals( '', $en_meta['badge'] ?? 'x', 'A podcast story short has no translated badge (the claim numbers it)' );
+// The worker must announce it can take the end card lines.
+$req_lang = new WP_REST_Request( 'POST', '/worker/claim' );
+$req_lang->set_param( 'sessions', [ 'tiktok' => true ] );
+$req_lang->set_param( 'limit', 10 );
+$old_worker = PressHub_Social_REST_Controller::handle_claim( $req_lang );
+assert_equals( 3, count( $old_worker['jobs'] ), 'A worker without the capability gets only the Greek shorts' );
+assert_true( str_starts_with( (string) PressHub_Social_Queue::get_job( (int) $en_jobs[0]['id'] )['last_error'], 'Waiting for a worker that can post shorts in other languages' ), 'The English short waits with a note' );
+$req_lang->set_param( 'capabilities', [ PressHub_Social_TikTok_Shorts::LANGUAGES_CAPABILITY ] );
+$new_worker = PressHub_Social_REST_Controller::handle_claim( $req_lang );
+assert_equals( 3, count( $new_worker['jobs'] ), 'A 1.14.0 worker gets the English shorts' );
+$en_claim = null;
+foreach ( $new_worker['jobs'] as $cj ) {
+    if ( 1 === (int) $cj['tiktok_short']['index'] ) {
+        $en_claim = $cj;
+    }
+}
+assert_equals( 'en', $en_claim['tiktok_short']['lang'] ?? '', 'The claim carries the language' );
+assert_equals( 'NEWS 2/3', $en_claim['tiktok_short']['badge'] ?? '', 'An English story short is badged NEWS n/N' );
+assert_true( str_starts_with( (string) ( $en_claim['tiktok_short']['end_card_line'] ?? '' ), 'Full stories and sources at ' ), 'The end card line is in English' );
+assert_equals( 'Follow for the next update', $en_claim['tiktok_short']['end_card_follow'] ?? '', 'The end card follow line is in English' );
+assert_equals( 'Hook EN', $en_claim['video_title'] ?? '', 'The English short shows the translated hook' );
+assert_true( str_starts_with( (string) $en_claim['post_copy'], 'Caption EN' ), 'The English short is posted with the translated caption' );
+// The translations are kept: preparing again makes no new call.
+$calls_before = count( $lang_ai );
+$again = PressHub_Social_TikTok_Shorts::translate_short( 880, [ 'script' => "[SPEAKER_1]: Γεγονός 1, γιατί μας αφορά;\n[SPEAKER_2]: Γιατί αλλάζει το πορτοφόλι μας.\n[SPEAKER_1]: Ακολούθησε το PressHub.", 'topic' => 'Θέμα 1', 'hook' => 'Hook 1 σε λίγες λέξεις', 'caption' => "Λεζάντα 1\nΟλόκληρη η ενημέρωση: λινκ στο bio #κύπρος #cyprus #ειδήσεις" ], 'en', 'x:0' );
+assert_true( is_array( $again ) && count( $lang_ai ) === $calls_before + 1, 'Another story key is translated with its own call' );
+PressHub_Social_TikTok_Shorts::translate_short( 880, [ 'script' => "[SPEAKER_1]: Γεγονός 1, γιατί μας αφορά;\n[SPEAKER_2]: Γιατί αλλάζει το πορτοφόλι μας.\n[SPEAKER_1]: Ακολούθησε το PressHub.", 'topic' => 'Θέμα 1', 'hook' => 'Hook 1 σε λίγες λέξεις', 'caption' => "Λεζάντα 1\nΟλόκληρη η ενημέρωση: λινκ στο bio #κύπρος #cyprus #ειδήσεις" ], 'en', 'x:0' );
+assert_equals( $calls_before + 1, count( $lang_ai ), 'The same Greek short is not translated twice' );
+// A daily brief's story starts follow the translated script.
+$src = [ '[SPEAKER_1]: Ένα δύο τρία.', '[SPEAKER_2]: Τέσσερα πέντε.', '[SPEAKER_1]: Έξι.' ];
+$dst = [ '[SPEAKER_1]: One two three four five six.', '[SPEAKER_2]: Seven.', '[SPEAKER_1]: Eight nine.' ];
+assert_equals( 6, PressHub_Social_TikTok_Shorts::map_word( 3, $src, $dst ), 'A story that starts on line 2 starts on line 2 of the translation' );
+assert_equals( 2, PressHub_Social_TikTok_Shorts::map_word( 1, $src, $dst ), 'A word inside a line keeps its share of the line' );
+assert_equals( 9, PressHub_Social_TikTok_Shorts::map_word( 6, $src, $dst ), 'The end of the script maps to the end' );
+assert_true( '' !== PressHub_Social_TikTok_Shorts::translation_error( $src, [ 'hook' => 'h', 'caption' => 'c', 'lines' => [ '[SPEAKER_2]: x', '[SPEAKER_2]: y', '[SPEAKER_1]: z' ] ] ), 'A changed speaker label is refused' );
+assert_equals( '', PressHub_Social_TikTok_Shorts::translation_error( $src, [ 'hook' => 'h', 'caption' => 'c', 'lines' => $dst ] ), 'A full translation passes' );
+$brief_short = [
+    'brief'   => true, 'topic' => 'Ενημέρωση', 'hook' => 'Τα νέα της μέρας', 'caption' => 'Λεζάντα #κύπρος',
+    'script'  => "[SPEAKER_1]: Καλημέρα.\n[SPEAKER_1]: Πρώτη είδηση εδώ.\n[SPEAKER_1]: Δεύτερη είδηση.",
+    'stories' => [ [ 'topic' => 'Α', 'visual' => 'v1', 'from' => 1, 'to' => 4, 'story_key' => 'a' ], [ 'topic' => 'Β', 'visual' => 'v2', 'from' => 4, 'to' => 6, 'story_key' => 'b' ] ],
+    'words'   => 6, 'visuals' => [ 'v1', 'v2' ],
+];
+$brief_en = PressHub_Social_TikTok_Shorts::translate_short( 880, $brief_short, 'en', 'brief:0', PressHub_Social_TikTok_Shorts::BRIEF_BADGE );
+assert_equals( [ 3, 8 ], [ $brief_en['stories'][0]['from'] ?? -1, $brief_en['stories'][1]['from'] ?? -1 ], 'A brief\'s story starts move to the translated lines they start on' );
+assert_equals( 12, $brief_en['words'] ?? 0, 'A translated brief counts its own words' );
+assert_equals( 'NEWS', $brief_en['badge'] ?? '', 'A brief gets its badge translated' );
+assert_equals( [ 'v1', 'v2', 'a' ], [ $brief_en['stories'][0]['visual'], $brief_en['stories'][1]['visual'], $brief_en['stories'][0]['story_key'] ], 'Images and story keys stay the Greek brief\'s' );
+// A story the Greek job told is not counted twice by the story ledger.
+PressHub_Social_Queue::update_job( (int) $en_jobs[1]['id'], [ 'status' => 'published' ] );
+PressHub_Social_Queue::update_job( (int) $el_jobs[1]['id'], [ 'status' => 'published' ] );
+$told_now = PressHub_Social_Story_Check::told( 0, [ 'tiktok' ], 24, [ 'published' ] );
+assert_equals( 0, count( array_filter( $told_now, fn( $t ) => (int) $t['job_id'] === (int) $en_jobs[1]['id'] ) ), 'The story ledger skips the English copy of a story' );
+delete_option( 'presshub_social_shorts_languages' );
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$shorts_ai_calls, $short_json ) {
+    $shorts_ai_calls[] = $user;
+    return $short_json( 3 );
+} );
+PressHub_Social_Queue::reset_memory_store();
 
 // Test render: real preparation, claimed with test_render, saved by the worker, never posted.
 update_option( 'presshub_social_tiktok_shorts_enabled', false );
