@@ -1091,6 +1091,26 @@ class PressHub_Social_YouTube {
         if ( ! PressHub_Social_Settings_Storage::get_youtube_episode_enhanced() ) {
             return null;
         }
+        return self::build_episode_video( $post_id );
+    }
+
+    /**
+     * What the worker needs to render the TikTok job of a podcast episode (the whole
+     * audio) like the YouTube episode, 9:16: the same data as episode_video(), or null
+     * when the post is not a Daily Briefing podcast or has neither a caption timeline nor
+     * story images (the worker then renders the plain video on the podcast's image).
+     * Not tied to the YouTube setting "Episodes with Story Images and Captions", so it
+     * works without a YouTube channel.
+     */
+    public static function tiktok_episode_video( int $post_id ): ?array {
+        if ( ! class_exists( 'PressHub_Social_TikTok_Shorts' ) || ! PressHub_Social_TikTok_Shorts::is_podcast_post( $post_id ) ) {
+            return null;
+        }
+        return self::build_episode_video( $post_id );
+    }
+
+    /** episode_video() without the setting check. */
+    private static function build_episode_video( int $post_id ): ?array {
         $timeline = class_exists( 'PressHub_AI_Podcast_Timeline' ) ? PressHub_AI_Podcast_Timeline::get( $post_id ) : null;
         $groups   = self::short_image_groups( $post_id );
         if ( null === $timeline && empty( $groups ) ) {

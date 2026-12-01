@@ -519,6 +519,17 @@ class PressHub_Social_REST_Controller {
                 }
             }
 
+            // The TikTok job of a podcast episode (the whole audio) is rendered like the
+            // YouTube episode, 9:16: the shorts' story images, one scene per topic, with
+            // captions. Only for the podcast's own audio, whose timeline this is.
+            if ( ! $is_short && 'tiktok' === ( $job['platform'] ?? '' ) && ! empty( $job['audio_url'] ) && $post_id > 0 && class_exists( 'PressHub_Social_YouTube' ) ) {
+                $episode = PressHub_Social_YouTube::tiktok_episode_video( $post_id );
+                if ( null !== $episode ) {
+                    $job['tiktok_episode'] = $episode;
+                    PressHub_Social_Logger::info( sprintf( 'TikTok episode job #%d (post #%d) is rendered 9:16 with %d story image(s) and %d timed turns.', $job_id, $post_id, count( (array) ( $episode['images'] ?? [] ) ), count( (array) ( $episode['segments'] ?? [] ) ) ), [ 'job_id' => $job_id, 'post_id' => $post_id ] );
+                }
+            }
+
             // Text-only TikTok articles get a Gemini TTS voice-over (Zero-Silent-Fallback:
             // if narration is enabled and fails, the job fails instead of posting a silent video).
             if ( ! $is_slides && 'tiktok' === ( $job['platform'] ?? '' ) && class_exists( 'PressHub_Social_TikTok_Narrator' ) ) {

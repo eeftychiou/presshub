@@ -86,6 +86,11 @@ export interface ClaimedJob {
   /** Set on YouTube jobs by WordPress: what to upload and how (title, description, playlist...). */
   youtube?: YouTubeUploadMeta;
   /**
+   * Set by WordPress on the TikTok job of a podcast episode (the whole audio) when the
+   * episode has a caption timeline or story images: rendered 9:16 like the YouTube episode.
+   */
+  tiktok_episode?: NonNullable<YouTubeUploadMeta['episode_video']>;
+  /**
    * Set on Facebook Reel jobs by WordPress: `api` uploads the rendered short through the
    * Graph API (Page token from WordPress), `browser` posts it with the browser session.
    */
@@ -778,6 +783,29 @@ export class PressHubPoller {
               mediaPath = video?.filePath;
               WorkerLogger.info('Poller', `${jobTag} Episode rendered at: ${mediaPath}`);
             }
+          } else if (platform === 'tiktok' && audioUrl && job.tiktok_episode && ((job.tiktok_episode.images?.length || 0) > 0 || (job.tiktok_episode.segments?.length || 0) > 0)) {
+            // The whole podcast episode, rendered like the YouTube one but 9:16: the
+            // shorts' story images, one scene per topic, with captions like the shorts.
+            const ev = job.tiktok_episode;
+            WorkerLogger.info('Poller', `${jobTag} Rendering TikTok podcast episode (1080x1920, ${ev.scenes?.length || 0} topic(s), ${ev.images?.length || 0} story image(s), ${ev.segments?.length || 0} timed turns)...`);
+            const video = await this.generateEpisodeFn({
+              audioUrl,
+              title: typeof ev.title === 'string' && ev.title.trim() !== '' ? ev.title : title,
+              siteName: job.site_name || 'PressHub.Cy',
+              segments: Array.isArray(ev.segments) ? ev.segments : [],
+              scenes: Array.isArray(ev.scenes) ? ev.scenes : [],
+              images: Array.isArray(ev.images) ? ev.images : [],
+              fallbackImageUrl: imageUrl,
+              timelineDuration: typeof ev.duration === 'number' ? ev.duration : undefined,
+              endCardLine: typeof ev.end_card_line === 'string' && ev.end_card_line.trim() !== '' ? ev.end_card_line : siteEndCardLine(this.wpUrl),
+              orientation: 'portrait',
+              outputDir: this.outputDir
+            });
+            mediaPath = video?.filePath;
+            if (Array.isArray(video?.notes) && video.notes.length > 0) {
+              WorkerLogger.warn('Poller', `${jobTag} Episode rendered with ${video.notes.join('; ')}.`);
+            }
+            WorkerLogger.info('Poller', `${jobTag} Episode rendered at: ${mediaPath}`);
           } else if (platform === 'tiktok') {
             const hasAudio = Boolean(audioUrl);
             WorkerLogger.info(
@@ -943,8 +971,8 @@ export class PressHubPoller {
               mediaPath,
               ...(mediaPaths ? { mediaPaths } : {}),
               sessionsDir: this.sessionsDir,
-              // Shorts use an AI voice and AI images: TikTok requires the AI-generated label.
-              ...(platform === 'tiktok' && job.tiktok_short ? { aiGenerated: true } : {})
+              // Shorts and episodes use an AI voice and AI images: TikTok requires the AI-generated label.
+              ...(platform === 'tiktok' && (job.tiktok_short || job.tiktok_episode) ? { aiGenerated: true } : {})
             });
           } finally {
             for (const file of downloadedImages) {
@@ -952,7 +980,7 @@ export class PressHubPoller {
             }
             // A rendered short is made for this one post: remove it once posted (or failed),
             // as the YouTube upload does, so each platform's copy does not pile up in output/.
-            if (job.tiktok_short) {
+            if (job.tiktok_short || job.tiktok_episode) {
               dropMedia();
             }
           }
