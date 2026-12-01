@@ -1,5 +1,5 @@
 import { parseFacebookStories, splitFacebookPayload } from '../src/trending/facebook-parser';
-import { parseTrendingBody, trimTrending, TrendingPost, TrendingPlan, warmUpUrl } from '../src/trending/scanner';
+import { fromShownX, labelCount, parseTrendingBody, trimTrending, TrendingPost, TrendingPlan, warmUpUrl } from '../src/trending/scanner';
 import { TrendingClient } from '../src/trending/trending-client';
 import { parseTikTokItemList, parseXGraphql, toWirePost } from '../src/monitor/parsers';
 
@@ -324,5 +324,81 @@ describe('Trending warm-up', () => {
     expect(warmUpUrl('tiktok')).toBe('https://www.tiktok.com/');
     expect(warmUpUrl('x')).toBeUndefined();
     expect(warmUpUrl('facebook')).toBeUndefined();
+  });
+});
+
+describe('X search in the newer schema (SearchByRawQuery)', () => {
+  // Shape as captured from x.com on 2026-12-01: text and date in `details`,
+  // numbers in `counts`, a thin `legacy` with media only.
+  const tweet = (id: string, over: any = {}) => ({
+    __typename: 'Tweet',
+    rest_id: id,
+    core: { user_results: { result: { __typename: 'User', core: { name: 'Νατάσα', screen_name: 'NatCy89' } } } },
+    counts: { favorite_count: 797, retweet_count: 29, reply_count: 81, quote_count: 3, bookmark_count: 4 },
+    details: { full_text: 'Happy news of the day #Cyprus https://t.co/abc', created_at_ms: (nowSec - 3600) * 1000, display_text_range: [0, 30] },
+    legacy: { conversation_id_str: id, entities: { media: [{ type: 'photo', url: 'https://t.co/abc', expanded_url: 'https://x.com/NatCy89/status/1/photo/1', media_url_https: 'https://pbs.twimg.com/media/a.jpg' }] } },
+    ...over
+  });
+  const body = (tweets: any[]) =>
+    JSON.stringify({
+      data: {
+        search_by_raw_query: {
+          search_timeline: {
+            timeline: {
+              instructions: [
+                {
+                  __typename: 'TimelineAddEntries',
+                  entries: tweets.map((t) => ({
+                    entryId: 'tweet-' + t.rest_id,
+                    content: { __typename: 'TimelineTimelineItem', content: { __typename: 'TimelineTweet', tweet_results: { result: t } } }
+                  }))
+                }
+              ]
+            }
+          }
+        }
+      }
+    });
+
+  test('posts are read with author, text, date, numbers and image', () => {
+    const [p] = parseTrendingBody('x', body([tweet('2127563720515588249')]));
+    expect(p).toMatchObject({
+      platform: 'x',
+      id: '2127563720515588249',
+      handle: 'natcy89',
+      author_name: 'Νατάσα',
+      url: 'https://x.com/NatCy89/status/2127563720515588249',
+      text: 'Happy news of the day #Cyprus',
+      media: { type: 'image', duration_sec: 0 },
+      thumbnail: 'https://pbs.twimg.com/media/a.jpg'
+    });
+    expect(p.metrics).toEqual({ likes: 797, comments: 81, shares: 32, views: 0 });
+    expect(Date.parse(p.created_at)).toBe((nowSec - 3600) * 1000);
+  });
+
+  test('retweets and replies to others are still left out', () => {
+    const rt = tweet('2', { details: { full_text: 'RT @someone: hi', created_at_ms: nowSec * 1000 } });
+    const reply = tweet('3', { details: { full_text: '@other yes', created_at_ms: nowSec * 1000, in_reply_to_status_id_str: '9', in_reply_to_screen_name: 'other' } });
+    expect(parseTrendingBody('x', body([rt, reply, tweet('4')])).map((p) => p.id)).toEqual(['4']);
+  });
+});
+
+describe('X search read from the page', () => {
+  test('aria-label counts in any interface language', () => {
+    expect(labelCount('45 Likes. Like')).toBe(45);
+    expect(labelCount('1,234 Μου αρέσει')).toBe(1234);
+    expect(labelCount('1.2K Reposts')).toBe(1200);
+    expect(labelCount('3,4 χιλ. προβολές')).toBe(3400);
+    expect(labelCount('Reply')).toBe(0);
+  });
+
+  test('page rows become posts; rows without a status link or date are dropped', () => {
+    const posts = fromShownX([
+      { href: '/NatCy89/status/2127563720515588249', name: 'Νατάσα', text: ' Happy news ', datetime: new Date((nowSec - 60) * 1000).toISOString(), replies: '81 Replies. Reply', reposts: '29 reposts. Repost', likes: '797 Likes. Like', views: '7972 views. View post analytics', image: 'https://pbs.twimg.com/media/a.jpg' },
+      { href: '/NatCy89', name: 'x', text: '', datetime: '', replies: '', reposts: '', likes: '', views: '', image: '' }
+    ]);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ id: '2127563720515588249', handle: 'natcy89', text: 'Happy news', thumbnail: 'https://pbs.twimg.com/media/a.jpg' });
+    expect(posts[0].metrics).toEqual({ likes: 797, comments: 81, shares: 29, views: 7972 });
   });
 });
