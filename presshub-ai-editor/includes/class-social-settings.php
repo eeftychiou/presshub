@@ -1159,6 +1159,77 @@ class PressHub_Social_Settings {
         );
 
         add_settings_section(
+            'presshub_social_posting_times_sec',
+            __( 'Posting Times', 'presshub-social-autopost' ),
+            '__return_empty_string',
+            'presshub_social_queue'
+        );
+
+        add_settings_field(
+            'presshub_social_posting_hours_from',
+            __( 'Posting Hours: From', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_queue',
+            'presshub_social_posting_times_sec',
+            [
+                'option'  => 'presshub_social_posting_hours_from',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_POSTING_HOURS_FROM,
+                'min'     => 0,
+                'max'     => 23,
+                'unit'    => __( 'hour', 'presshub-social-autopost' ),
+                'desc'    => __( 'Local hour (site time zone) from which automatic social posts go out. A post due earlier waits until this hour, on every platform. Same as Until: no posting hours. Default: 7.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_posting_hours_until',
+            __( 'Posting Hours: Until', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_queue',
+            'presshub_social_posting_times_sec',
+            [
+                'option'  => 'presshub_social_posting_hours_until',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_POSTING_HOURS_UNTIL,
+                'min'     => 0,
+                'max'     => 23,
+                'unit'    => __( 'hour', 'presshub-social-autopost' ),
+                'desc'    => __( 'Local hour from which automatic social posts wait for the next morning (not included in the posting hours). Default: 23.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_posting_gap_minutes',
+            __( 'Gap Between Posts', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_queue',
+            'presshub_social_posting_times_sec',
+            [
+                'option'  => 'presshub_social_posting_gap_minutes',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_POSTING_GAP_MINUTES,
+                'min'     => 0,
+                'max'     => 180,
+                'unit'    => __( 'minutes', 'presshub-social-autopost' ),
+                'desc'    => __( 'On TikTok, Instagram and YouTube, a new post that would go out within this many minutes of another post on the same account goes out that many minutes after it instead. 0 turns it off. Default: 30.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_evening_story_hour',
+            __( 'Evening Story Post', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_queue',
+            'presshub_social_posting_times_sec',
+            [
+                'option'  => 'presshub_social_evening_story_hour',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_EVENING_STORY_HOUR,
+                'min'     => 0,
+                'max'     => 23,
+                'unit'    => __( 'hour', 'presshub-social-autopost' ),
+                'desc'    => __( 'A podcast\'s last TikTok story post (and its YouTube Short) that would go out between 15:00 and this local hour goes out at this hour instead, for the evening audience. 15 or lower turns it off. Default: 20.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_section(
             'presshub_social_alerts_sec',
             __( 'Failure Alerts', 'presshub-social-autopost' ),
             '__return_empty_string',

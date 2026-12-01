@@ -158,6 +158,32 @@ class PressHub_Social_Settings_Storage {
             'default'           => 5,
         ] );
 
+        // Posting times (2.96.0, PressHub_Social_Posting_Times): the hours jobs go out in,
+        // the gap between two posts on one video account, and the evening story post.
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_posting_hours_from', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_posting_hour' ],
+            'default'           => self::DEFAULT_POSTING_HOURS_FROM,
+        ] );
+
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_posting_hours_until', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_posting_hour' ],
+            'default'           => self::DEFAULT_POSTING_HOURS_UNTIL,
+        ] );
+
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_posting_gap_minutes', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_posting_gap_minutes' ],
+            'default'           => self::DEFAULT_POSTING_GAP_MINUTES,
+        ] );
+
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_evening_story_hour', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_posting_hour' ],
+            'default'           => self::DEFAULT_EVENING_STORY_HOUR,
+        ] );
+
         PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_retry_base_delay', [
             'type'              => 'integer',
             'sanitize_callback' => [ __CLASS__, 'sanitize_retry_base_delay' ],
@@ -1186,6 +1212,40 @@ class PressHub_Social_Settings_Storage {
     public static function sanitize_max_attempts( $value ): int {
         $val = (int) $value;
         return max( 1, min( 10, $val ) );
+    }
+
+    /** Posting Hours (2.96.0): local hours, From included, Until not; equal hours mean no limit. */
+    public const DEFAULT_POSTING_HOURS_FROM  = 7;
+    public const DEFAULT_POSTING_HOURS_UNTIL = 23;
+
+    /** Gap Between Posts on one video account, in minutes (0-180, 0 off). */
+    public const DEFAULT_POSTING_GAP_MINUTES = 30;
+
+    /** Evening Story Post: local hour of a podcast's last story post when it would fall from 15:00 on (0 off). */
+    public const DEFAULT_EVENING_STORY_HOUR = 20;
+
+    public static function sanitize_posting_hour( $value ): int {
+        return max( 0, min( 23, (int) $value ) );
+    }
+
+    public static function get_posting_hours_from(): int {
+        return self::sanitize_posting_hour( get_option( 'presshub_social_posting_hours_from', self::DEFAULT_POSTING_HOURS_FROM ) );
+    }
+
+    public static function get_posting_hours_until(): int {
+        return self::sanitize_posting_hour( get_option( 'presshub_social_posting_hours_until', self::DEFAULT_POSTING_HOURS_UNTIL ) );
+    }
+
+    public static function sanitize_posting_gap_minutes( $value ): int {
+        return max( 0, min( 180, (int) $value ) );
+    }
+
+    public static function get_posting_gap_minutes(): int {
+        return self::sanitize_posting_gap_minutes( get_option( 'presshub_social_posting_gap_minutes', self::DEFAULT_POSTING_GAP_MINUTES ) );
+    }
+
+    public static function get_evening_story_hour(): int {
+        return self::sanitize_posting_hour( get_option( 'presshub_social_evening_story_hour', self::DEFAULT_EVENING_STORY_HOUR ) );
     }
 
     public static function get_dispatch_interval(): int {
