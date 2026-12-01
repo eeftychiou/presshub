@@ -9,7 +9,7 @@
  *   - Gemini engines (gemini-2.5, gemini-3.1) get engine-aware manifests
  *     + dynamic discovery (live Gemini API call, 24h transient cache,
  *     manifest fallback on failure).
- *   - Other engines (google_cloud, openai-tts, elevenlabs) ship empty
+ *   - Other engines (openai-tts, elevenlabs) ship empty
  *     bundled voice lists for now and show a "best-effort manifest"
  *     notice — they remain on the legacy hardcoded path inside
  *     get_voice_for_speaker() until follow-up PRs extend the discovery
@@ -83,9 +83,8 @@ class AudioSynthesizerVoicesTest {
             return;
         }
         if ( ! isset( $catalog['engines']['gemini-2.5'] )
-            || ! isset( $catalog['engines']['gemini-3.1'] )
-            || ! isset( $catalog['engines']['google_cloud'] ) ) {
-            $failures[] = 'Bundled voice catalog must define gemini-2.5, gemini-3.1, and google_cloud engines.';
+            || ! isset( $catalog['engines']['gemini-3.1'] ) ) {
+            $failures[] = 'Bundled voice catalog must define gemini-2.5 and gemini-3.1 engines.';
             self::finish( $failures );
             return;
         }
@@ -141,27 +140,13 @@ class AudioSynthesizerVoicesTest {
             }
         }
 
-        // (a) google_cloud is in-scope but ships empty voice list for now.
-        $gc = $synthesizer->get_available_voices( 'google_cloud' );
-        if ( ! is_array( $gc ) ) {
-            $failures[] = 'get_available_voices("google_cloud") must return an array (even if empty).';
+        // (a) 2.95.0: Google Cloud TTS was removed, so its voices are gone from the
+        // catalog and a stored Google Cloud voice falls back to the Gemini default.
+        if ( isset( $catalog['engines']['google_cloud'] ) ) {
+            $failures[] = 'The voice catalog must no longer list Google Cloud voices (removed in 2.95.0).';
         }
-        // GC MUST keep backward-compat with the historical Chirp3/Wavenet names that
-        // are already stored in operator wp_options rows — without these in the
-        // manifest the sanitizer would start rejecting them and silently reset to
-        // defaults (data loss). Verify the historical names are present.
-        $gc_required = [ 'el-GR-Wavenet-A', 'el-GR-Chirp3-HD-Achird' ];
-        foreach ( $gc_required as $gc_voice ) {
-            $found = false;
-            foreach ( $gc as $bucket => $voices ) {
-                if ( isset( $voices[ $gc_voice ] ) ) {
-                    $found = true;
-                    break;
-                }
-            }
-            if ( ! $found ) {
-                $failures[] = "google_cloud manifest must contain legacy voice '$gc_voice' (backward-compat).";
-            }
+        if ( in_array( 'el-GR-Wavenet-A', PressHub_AI_Settings_Storage::voice_catalog_allow_list(), true ) ) {
+            $failures[] = 'el-GR-Wavenet-A must not be an allowed voice any more.';
         }
 
         // ==================================================================
@@ -280,7 +265,6 @@ class AudioSynthesizerVoicesTest {
         //    with engine defaults after the catalog refactor.
         // ==================================================================
         self::reset_world();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_tts_engine'] = 'gemini-2.5';
         $synth = new PressHub_AI_Audio_Synthesizer();
         if ( 'Kore' !== $synth->get_voice_for_speaker( 'female' ) ) {
             $failures[] = 'get_voice_for_speaker("female") must still default to Kore for gemini-2.5 engine.';

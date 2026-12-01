@@ -438,8 +438,6 @@ class SettingsPerTabAjaxSaveTest
             'presshub_ai_log_tts_payloads'          => '1',
             'presshub_ai_social_meta_enabled'       => '1',
             'presshub_ai_social_meta_all_posts'     => '1',
-            'presshub_ai_gcloud_project_id'         => 'presshub-test-proj',
-            'presshub_ai_imagen_region'             => 'europe-west1',
         ];
 
         try {
@@ -472,9 +470,6 @@ class SettingsPerTabAjaxSaveTest
         }
         if ( (int) get_option( 'presshub_ai_social_meta_all_posts' ) !== 1 ) {
             $failures[] = 'presshub_ai_social_meta_all_posts not saved correctly in advanced section.';
-        }
-        if ( get_option( 'presshub_ai_gcloud_project_id' ) !== 'presshub-test-proj' ) {
-            $failures[] = 'presshub_ai_gcloud_project_id not saved correctly.';
         }
 
         // -------------------------------------------------------------

@@ -91,7 +91,7 @@ class SettingsCleanupTest {
         }
         // No settings field is registered on a section that is never printed field by field.
         foreach ( (array) ( $GLOBALS['FIELDS']['presshub-ai'] ?? [] ) as $section => $fields ) {
-            if ( ! in_array( $section, [ 'presshub_ai_media', 'presshub_ai_github', 'presshub_ai_social' ], true ) ) {
+            if ( ! in_array( $section, [ 'presshub_ai_github', 'presshub_ai_social' ], true ) ) {
                 $failures[] = "{$section} registers " . count( $fields ) . ' settings fields that are never rendered.';
             }
         }
@@ -326,17 +326,17 @@ class SettingsCleanupTest {
         $GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers']          = [ $gem( 'AIzaSyMAINKEY00000000000000000000001' ) ];
         PressHub_Settings_Cleanup::maybe_run();
         $runs = PressHub_Settings_Cleanup::reports();
-        // It runs clean-ups 2 and 3 together, under the newest version.
-        if ( [ 3, 1 ] !== array_keys( $runs ) || array_key_exists( 'presshub_ai_api_key', $GLOBALS['OPTIONS_STORE'] ) || ! array_key_exists( 'presshub_social_twitter_api_key', $GLOBALS['OPTIONS_STORE'] ) ) {
+        // It runs clean-ups 2 to 4 together, under the newest version.
+        if ( [ 4, 1 ] !== array_keys( $runs ) || array_key_exists( 'presshub_ai_api_key', $GLOBALS['OPTIONS_STORE'] ) || ! array_key_exists( 'presshub_social_twitter_api_key', $GLOBALS['OPTIONS_STORE'] ) ) {
             $failures[] = 'A site at clean-up 1 removes only the later options and keeps the 2.45.0 report.';
         }
-        if ( array_keys( $runs[3]['removed'] ?? [] ) !== array_merge( PressHub_Settings_Cleanup::removed_keys( 2 ), PressHub_Settings_Cleanup::removed_keys( 3 ) ) ) {
+        if ( array_keys( $runs[4]['removed'] ?? [] ) !== array_merge( PressHub_Settings_Cleanup::removed_keys( 2 ), PressHub_Settings_Cleanup::removed_keys( 3 ), PressHub_Settings_Cleanup::removed_keys( 4 ) ) ) {
             $failures[] = 'The new report lists only the options removed after clean-up 1.';
         }
         ob_start();
         PressHub_Settings_Cleanup::render_report();
         $both = (string) ob_get_clean();
-        if ( false === strpos( $both, 'Clean-up report, 2.71.0' ) || false === strpos( $both, 'Clean-up report, 2.45.0' ) || strpos( $both, '2.71.0' ) > strpos( $both, '2.45.0' ) || false === strpos( $both, 'cleanup=1' ) || false === strpos( $both, 'cleanup=3' ) ) {
+        if ( false === strpos( $both, 'Clean-up report, 2.95.0' ) || false === strpos( $both, 'Clean-up report, 2.45.0' ) || strpos( $both, '2.95.0' ) > strpos( $both, '2.45.0' ) || false === strpos( $both, 'cleanup=1' ) || false === strpos( $both, 'cleanup=4' ) ) {
             $failures[] = 'Usage & logs shows both reports, newest first, each with its own copy.';
         }
 
@@ -397,7 +397,7 @@ class SettingsCleanupTest {
         if ( isset( $report['copied']['presshub_social_enabled_facebook'] ) || isset( $report['copied']['presshub_ai_model_openai'] ) ) {
             $failures[] = 'A switch that changed nothing, or a value that was not kept, is not reported as copied.';
         }
-        $export = json_decode( (string) ( $store[ PressHub_Settings_Cleanup::export_option( 3 ) ] ?? '' ), true );
+        $export = json_decode( (string) ( $store[ PressHub_Settings_Cleanup::export_option( PressHub_Settings_Cleanup::VERSION ) ] ?? '' ), true );
         if ( 'gpt-old' !== ( $export['options']['presshub_ai_model_openai'] ?? null ) || 'org-E1TEST' !== ( $export['options']['presshub_ai_openai_org'] ?? null ) ) {
             $failures[] = 'The copy saved first should hold the removed provider options.';
         }
@@ -451,9 +451,34 @@ class SettingsCleanupTest {
             $failures[] = 'Reading presshub_ai_provider after clean-up 3 should be flagged with 2.71.0.';
         }
 
+        // 2.95.0 (clean-up 4): the Google Cloud key, its Imagen settings and the
+        // speech engine choice are removed; the key is a secret, never copied out.
+        self::seed();
+        $GLOBALS['OPTIONS_STORE'][ PressHub_Settings_Cleanup::VERSION_OPTION ] = 3;
+        $GLOBALS['OPTIONS_STORE'] += [
+            'presshub_ai_google_cloud_api_key' => 'AIzaSyGCLOUDKEY0000000000000000000004',
+            'presshub_ai_gcloud_project_id'    => 'my-project',
+            'presshub_ai_imagen_region'        => 'europe-west4',
+            'presshub_ai_briefing_tts_engine'  => 'google_cloud',
+        ];
+        $report4 = PressHub_Settings_Cleanup::run();
+        $store4  = $GLOBALS['OPTIONS_STORE'];
+        foreach ( PressHub_Settings_Cleanup::removed_keys( 4 ) as $key ) {
+            if ( array_key_exists( $key, $store4 ) ) {
+                $failures[] = "{$key} should be removed by clean-up 4.";
+            }
+        }
+        if ( array_diff( [ 'presshub_ai_google_cloud_api_key', 'presshub_ai_gcloud_project_id', 'presshub_ai_imagen_region', 'presshub_ai_briefing_tts_engine' ], array_keys( (array) ( $report4['removed'] ?? [] ) ) ) ) {
+            $failures[] = 'The 2.95.0 report should list the removed Google Cloud options; got ' . json_encode( array_keys( (array) ( $report4['removed'] ?? [] ) ) );
+        }
+        $copy4 = (string) ( $store4[ PressHub_Settings_Cleanup::export_option( 4 ) ] ?? '' );
+        if ( false !== strpos( $copy4, 'AIzaSyGCLOUDKEY' ) ) {
+            $failures[] = 'The Google Cloud key must never be written into the saved copy.';
+        }
+
         // 13. Uninstall removes the clean-up rows, including the copy.
         $uninstall = (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' );
-        foreach ( [ PressHub_Settings_Cleanup::VERSION_OPTION, PressHub_Settings_Cleanup::REPORT_OPTION, PressHub_Settings_Cleanup::EXPORT_OPTION, PressHub_Settings_Cleanup::export_option( 2 ), PressHub_Settings_Cleanup::export_option( 3 ), PressHub_Settings_Cleanup::NOTICE_OPTION, PressHub_Settings_Cleanup::LOCK_OPTION ] as $opt ) {
+        foreach ( [ PressHub_Settings_Cleanup::VERSION_OPTION, PressHub_Settings_Cleanup::REPORT_OPTION, PressHub_Settings_Cleanup::EXPORT_OPTION, PressHub_Settings_Cleanup::export_option( 2 ), PressHub_Settings_Cleanup::export_option( 3 ), PressHub_Settings_Cleanup::export_option( 4 ), PressHub_Settings_Cleanup::NOTICE_OPTION, PressHub_Settings_Cleanup::LOCK_OPTION ] as $opt ) {
             if ( false === strpos( $uninstall, "'" . $opt . "'" ) ) {
                 $failures[] = "uninstall.php should delete {$opt}.";
             }

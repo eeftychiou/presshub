@@ -136,9 +136,8 @@ class AjaxIntegrationRateLimitTest
             label: 'research_over_limit'
         ) );
 
-        // ----- IMAGE/REPORT already admin-gated; rate limiter must NOT fire
-        //       for image/report even when over-limit and user lacks admin —
-        //       the existing admin gate must still be the first line.
+        // ----- An old "image" hint (the Imagen route was removed in 2.95.0)
+        //       is rate limited like any other chat request.
         $failures = array_merge( $failures, self::drive_chat(
             enabled: true,
             caps: [ 'edit_posts' ],
@@ -146,8 +145,7 @@ class AjaxIntegrationRateLimitTest
             classifier_intent: 'image',
             user_id: 4,
             expect_blocked: true,
-            expect_message_contains: 'Permission denied',
-            label: 'image_admin_gate_takes_priority'
+            label: 'image_hint_over_limit'
         ) );
 
         // ----- UPLOAD ORDER (Medium-9): the rate limit is enforced BEFORE
@@ -384,8 +382,7 @@ class AjaxIntegrationRateLimitTest
 
     /**
      * Drive handle_chat_routing() and assert whether the rate limiter
-     * blocks. For image/report intents with a non-admin user we expect
-     * the admin gate to fire first (Permission denied).
+     * blocks.
      */
     private static function drive_chat(
         bool $enabled,
@@ -403,7 +400,6 @@ class AjaxIntegrationRateLimitTest
         $GLOBALS['NONCE_VALID'] = true;
         $GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'] = presshub_test_provider_keys( 'k' );
         $GLOBALS['OPTIONS_STORE']['presshub_ai_provider'] = 'openai';
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'gc';
         if ( $enabled ) {
             $GLOBALS['OPTIONS_STORE']['presshub_ai_rate_limit_enabled'] = 1;
             $GLOBALS['OPTIONS_STORE']['presshub_ai_rate_limit_per_hour'] = 3;
@@ -426,28 +422,6 @@ class AjaxIntegrationRateLimitTest
                     'body'     => json_encode( [
                         'choices' => [ [ 'message' => [ 'content' => $classifier_intent ] ] ],
                     ] ),
-                ];
-            }
-            if ( str_contains( $url, 'aiplatform.googleapis.com' ) ) {
-                return [
-                    'response' => [ 'code' => 200 ],
-                    'body'     => json_encode( [
-                        'predictions' => [ [ 'bytesBase64Encoded' => base64_encode( 'IMG' ) ] ],
-                    ] ),
-                ];
-            }
-            if ( str_contains( $url, 'generativelanguage.googleapis.com' ) ) {
-                return [
-                    'response' => [ 'code' => 200 ],
-                    'body'     => json_encode( [
-                        'candidates' => [ [ 'content' => [ 'parts' => [ [ 'text' => 'A radio report script.' ] ] ] ] ],
-                    ] ),
-                ];
-            }
-            if ( str_contains( $url, 'texttospeech.googleapis.com' ) ) {
-                return [
-                    'response' => [ 'code' => 200 ],
-                    'body'     => json_encode( [ 'audioContent' => base64_encode( 'MP3' ) ] ),
                 ];
             }
             return [ 'response' => [ 'code' => 200 ], 'body' => '{}' ];

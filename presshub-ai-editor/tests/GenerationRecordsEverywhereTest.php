@@ -397,21 +397,6 @@ $e3 = ( PressHub_AI_Generation_Recorder::get( $parent2 )['tts_calls']['entries']
 $phases = array_count_values( array_map( static function ( $e ) { return $e['phase'] ?? ''; }, $e3 ) );
 gre_check( 'tts (topics): 4 API calls, 2 topic summaries and the stitched summary', 4 === ( $phases['request'] ?? 0 ) && 2 === ( $phases['topic'] ?? 0 ) && 1 === ( $phases['stitched'] ?? 0 ) );
 
-// Google Cloud: the Neural2 guard swaps the voice, reported as the fallback model
-gre_reset();
-$GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'GCPLAINKEY-1234567890';
-$GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_tts_engine']  = 'google_cloud';
-$gc_client = new PressHub_AI_API_Client( 'tts' );
-$rp = new ReflectionProperty( 'PressHub_AI_API_Client', 'google_cloud_api_key' );
-$rp->setAccessible( true );
-$rp->setValue( $gc_client, 'GCPLAINKEY-1234567890' );
-PressHub_AI_TTS_Call_Recorder::begin_session( 0, [ 'origin' => 'unit_test' ] );
-$gc_audio = $gc_client->synthesize_speech_with_options( 'Δοκιμαστικό κείμενο', 'el-GR-Neural2-A', 1.0, 0.0 );
-PressHub_AI_TTS_Call_Recorder::end_session();
-$gc = ( gre_records( 'tts_test' )[0]['tts_calls']['entries'][0] ?? [] );
-gre_check( 'tts (google cloud): voice swap recorded as fallback model', 'google_cloud' === ( $gc['engine'] ?? '' ) && 'el-GR-Neural2-A' === ( $gc['model'] ?? '' ) && 'el-GR-Wavenet-A' === ( $gc['fallback_model'] ?? '' ) && 200 === ( $gc['http_status'] ?? 0 ) && ( $gc['audio_bytes'] ?? 0 ) > 0 );
-gre_check( 'tts (google cloud): no key, no text, no audio stored', false === strpos( json_encode( $gc ), 'GCPLAINKEY' ) && false === strpos( json_encode( $gc ), 'Δοκιμαστικό' ) );
-
 // =========================================================================
 // 4. tts_test: a TTS call without a parent record (settings test button)
 // =========================================================================

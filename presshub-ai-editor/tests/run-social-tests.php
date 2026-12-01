@@ -2118,8 +2118,7 @@ update_option( 'presshub_social_tiktok_shorts_narrators', 2 );
 $timings = PressHub_Social_TikTok_Shorts::turn_timings(
     [ [ 'speaker' => 'female', 'text' => 'Πρώτη ατάκα.' ], [ 'speaker' => 'male', 'text' => 'Δεύτερη ατάκα.' ] ],
     [ $pcm_1s, $wav_1s5 ],
-    400,
-    false
+    400
 );
 assert_equals( [ 1, 0.0, 1.0 ], [ $timings[0]['speaker'], $timings[0]['start'], $timings[0]['end'] ], 'The first turn starts at 0 and lasts its audio length' );
 assert_equals( [ 2, 1.4, 2.9 ], [ $timings[1]['speaker'], $timings[1]['start'], $timings[1]['end'] ], 'The next turn starts after the stitched pause' );
@@ -2148,22 +2147,19 @@ assert_equals( [ 70, 150 ], [ PressHub_Social_Settings_Storage::sanitize_tiktok_
 assert_equals( 'el-GR-Chirp3-HD-Achird', PressHub_Social_Settings_Storage::sanitize_tiktok_shorts_voice( ' el-GR-Chirp3-HD-Achird; ' ), 'Voice names keep letters, digits and dashes only' );
 assert_true( strlen( PressHub_Social_Settings_Storage::get_tiktok_shorts_tts_style() ) > 15, 'The narration style seeds an energetic instruction long enough to be sent as is' );
 assert_true( isset( PressHub_Social_Settings_Storage::gemini_tts_voices()['Puck'] ), 'The Gemini voice list offers Puck' );
-assert_true( PressHub_Social_TikTok_Shorts::voice_fits_engine( 'Puck', 'gemini' ) && ! PressHub_Social_TikTok_Shorts::voice_fits_engine( 'Puck', 'google_cloud' ), 'A Gemini voice fits only the Gemini engine' );
-assert_true( PressHub_Social_TikTok_Shorts::voice_fits_engine( 'el-GR-Wavenet-A', 'google_cloud' ) && ! PressHub_Social_TikTok_Shorts::voice_fits_engine( 'el-GR-Wavenet-A', 'gemini' ), 'A Cloud voice fits only the Google Cloud engine' );
+assert_true( PressHub_Social_TikTok_Shorts::is_gemini_voice( 'Puck' ) && ! PressHub_Social_TikTok_Shorts::is_gemini_voice( 'el-GR-Wavenet-A' ), 'A Gemini voice is accepted; a Google Cloud voice saved before 2.95.0 is not' );
 $two_voice_turns = [ [ 'speaker' => 'female', 'text' => 'Ένα.' ], [ 'speaker' => 'male', 'text' => 'Δύο.' ], [ 'speaker' => 'male', 'text' => 'Τρία.' ], [ 'speaker' => 'female', 'text' => ' ' ] ];
 $merged_one = PressHub_Social_TikTok_Shorts::merge_turns( $two_voice_turns, 1 );
 assert_equals( [ 1, 'Ένα. Δύο. Τρία.' ], [ count( $merged_one ), $merged_one[0]['text'] ], 'A single narrator reads the whole script in one turn' );
 $merged_two = PressHub_Social_TikTok_Shorts::merge_turns( $two_voice_turns, 2 );
 assert_equals( [ 'Ένα.', 'Δύο. Τρία.' ], array_column( $merged_two, 'text' ), 'With two narrators only consecutive lines of the same voice are joined' );
-$single_timings = PressHub_Social_TikTok_Shorts::turn_timings( [ [ 'speaker' => 'male', 'text' => 'Δύο.' ] ], [ $pcm_1s ], 400, false );
+$single_timings = PressHub_Social_TikTok_Shorts::turn_timings( [ [ 'speaker' => 'male', 'text' => 'Δύο.' ] ], [ $pcm_1s ], 400 );
 assert_equals( 1, $single_timings[0]['speaker'], 'With one narrator every caption segment is narrator 1' );
 $one_prompt = PressHub_Social_TikTok_Shorts::build_prompt( 0, '{speakers}', '', 1, 100 );
 assert_true( false !== strpos( $one_prompt, '[SPEAKER_1] μόνο' ) && false === strpos( $one_prompt, '[SPEAKER_2]' ), 'The script prompt asks for a single narrator by default' );
 update_option( 'presshub_social_tiktok_shorts_narrators', 2 );
 assert_true( false !== strpos( PressHub_Social_TikTok_Shorts::build_prompt( 0, '{speakers}', '', 1, 100 ), '[SPEAKER_2]' ), 'With 2 narrators the script prompt asks for two alternating voices' );
 delete_option( 'presshub_social_tiktok_shorts_narrators' );
-$mp3_timings = PressHub_Social_TikTok_Shorts::turn_timings( [ [ 'speaker' => 'female', 'text' => str_repeat( 'α', 28 ) ] ], [ 'mp3' ], 400, true );
-assert_true( ! empty( $mp3_timings[0]['estimated'] ) && 2.0 === $mp3_timings[0]['end'], 'MP3 turn timings are estimates marked as such' );
 
 $short_json = function ( int $n ): string {
     $shorts = [];
@@ -2362,7 +2358,7 @@ $push_short = PressHub_Social_Dispatcher::dispatch_job( $repost_id );
 assert_true( is_wp_error( $push_short ) && 'tiktok_short_needs_pull' === $push_short->get_error_code(), 'Dispatching a short outside Pull Mode fails loudly' );
 update_option( 'presshub_social_worker_mode', 'pull' );
 
-// Shorts in other languages (2.95.0): each short also in English, translated and voiced again.
+// Shorts in other languages (2.96.0): each short also in English, translated and voiced again.
 assert_equals( [], PressHub_Social_Settings_Storage::get_shorts_languages(), 'Shorts in other languages are off by default' );
 assert_equals( [ 'en', 'tr' ], PressHub_Social_Settings_Storage::sanitize_shorts_languages( [ 'tr', 'xx', 'en', 'en' ] ), 'Only known languages are kept, in their order, once' );
 assert_equals( 30, PressHub_Social_Settings_Storage::get_shorts_language_delay_minutes(), 'Language versions follow 30 minutes apart by default' );
@@ -3271,8 +3267,7 @@ $wav = static function ( float $sec ): string {
     $pcm = str_repeat( "\x00", (int) round( $sec * 48000 ) );
     return 'RIFF' . pack( 'V', 36 + strlen( $pcm ) ) . 'WAVEfmt ' . pack( 'VvvVVvv', 16, 1, 1, 24000, 48000, 2, 16 ) . 'data' . pack( 'V', strlen( $pcm ) ) . $pcm;
 };
-assert_equals( 2.5, PressHub_AI_Podcast_Timeline::turn_seconds( $wav( 2.5 ), 'x', false ), 'A WAV turn is measured from its samples' );
-assert_equals( 2.0, PressHub_AI_Podcast_Timeline::turn_seconds( '', str_repeat( 'α', 28 ), true ), 'An MP3 turn is estimated from its text' );
+assert_equals( 2.5, PressHub_AI_Podcast_Timeline::turn_seconds( $wav( 2.5 ), 'x' ), 'A WAV turn is measured from its samples' );
 $tl = PressHub_AI_Podcast_Timeline::build( [
     [ 'title' => 'Η Βουλή ψηφίζει τον προϋπολογισμό', 'turns' => [ [ 'speaker' => 'female', 'text' => 'Καλημέρα.', 'seconds' => 10.0 ], [ 'speaker' => 'male', 'text' => 'Καλημέρα σας.', 'seconds' => 5.0 ] ] ],
     [ 'title' => 'Καιρός', 'turns' => [ [ 'speaker' => 'male', 'text' => 'Βροχές.', 'seconds' => 12.0 ] ] ],
@@ -3287,7 +3282,7 @@ assert_equals( 20.15, $tl['topics'][1]['start'], 'Topics are separated by 150 ms
 assert_equals( 1, $tl['segments'][2]['topic'], 'Each turn knows its topic' );
 assert_equals( 56.05, $tl['duration'], 'The timeline ends after the topic pause and the outro sound' );
 $tl_mp3 = PressHub_AI_Podcast_Timeline::build( [ [ 'title' => '', 'turns' => [ [ 'speaker' => 'male', 'text' => 'α', 'seconds' => 1 ] ] ] ], [ 'host_count' => 1, 'estimated' => true ] );
-assert_true( $tl_mp3['estimated'] && 1 === $tl_mp3['segments'][0]['speaker'], 'With one host every turn is speaker 1; an MP3 timeline is marked estimated' );
+assert_true( $tl_mp3['estimated'] && 1 === $tl_mp3['segments'][0]['speaker'], 'With one host every turn is speaker 1; a stored pre-2.95.0 MP3 timeline stays marked estimated' );
 assert_equals( "0:00 Η Βουλή ψηφίζει τον προϋπολογισμό\n0:20 Καιρός\n0:33 Ποδόσφαιρο: νίκη της Ομόνοιας", PressHub_AI_Podcast_Timeline::chapters( $tl ), 'Chapters start at 0:00 and follow the topics' );
 assert_equals( '', PressHub_AI_Podcast_Timeline::chapters( [ 'duration' => 60, 'topics' => array_slice( $tl['topics'], 0, 2 ) ] ), 'Fewer than three topics give no chapters' );
 assert_equals( '', PressHub_AI_Podcast_Timeline::chapters( [ 'duration' => 40, 'topics' => [ [ 'title' => 'A', 'start' => 0 ], [ 'title' => 'B', 'start' => 15 ], [ 'title' => 'C', 'start' => 20 ] ] ] ), 'When merging short chapters leaves fewer than three there are no chapters' );

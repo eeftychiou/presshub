@@ -289,7 +289,7 @@ class PressHub_Social_Settings_Storage {
             'default'           => false,
         ] );
 
-        // Shorts in other languages (2.95.0): each video short also in English and Turkish.
+        // Shorts in other languages (2.96.0): each video short also in English and Turkish.
         PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_shorts_languages', [
             'type'              => 'array',
             'sanitize_callback' => [ __CLASS__, 'sanitize_shorts_languages' ],
@@ -1450,7 +1450,7 @@ class PressHub_Social_Settings_Storage {
     }
 
     /**
-     * Languages each video short is also posted in, besides Greek (2.95.0): translated,
+     * Languages each video short is also posted in, besides Greek (2.96.0): translated,
      * voiced again and posted on the same accounts. Default: none.
      *
      * @return string[] Known codes (en, tr) in LANGUAGES order.
@@ -1834,9 +1834,9 @@ class PressHub_Social_Settings_Storage {
     }
 
     /**
-     * Voice of a short's narrator (1 or 2), as typed: a Gemini voice name such as Puck,
-     * or a Google Cloud voice such as el-GR-Chirp3-HD-Achird. Empty means the Daily
-     * Briefing presenter voice of the same number.
+     * Voice of a short's narrator (1 or 2): a Gemini voice name such as Puck. Empty
+     * means the Daily Briefing presenter voice of the same number. A Google Cloud name
+     * saved before 2.95.0 is replaced by that presenter voice when the short is voiced.
      */
     public static function get_tiktok_shorts_voice( int $narrator ): string {
         $option = 2 === $narrator ? 'presshub_social_tiktok_shorts_voice_2' : 'presshub_social_tiktok_shorts_voice_1';

@@ -153,7 +153,6 @@ $stored = [
     'presshub_social_ai_provider'               => 'gemini-main',
     'presshub_social_ai_model'                  => 'gemini-2.5-flash',
     'presshub_ai_briefing_podcast_tts_provider' => 'gemini-voice',
-    'presshub_ai_briefing_tts_engine'           => 'google_cloud',
     'presshub_ai_briefing_tts_model'            => 'gemini-2.5-flash-preview-tts',
     'presshub_social_tiktok_shorts_music_model' => 'lyria-3.5',
     'presshub_ai_coauthor_temperature'          => '0.4',

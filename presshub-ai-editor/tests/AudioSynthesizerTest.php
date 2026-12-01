@@ -5,9 +5,9 @@
  * Test cases:
  *   1. Available Greek voice models directory (Neural2, Wavenet, Standard for female and male).
  *   2. Voice model and parameter mapping for speakers (female/male/custom names, speed, pitch).
- *   3. Silent MPEG MP3 frame generation with configurable duration.
- *   4. Binary MP3 chunk stitching with ID3 striping and silent pause intervals.
- *   5. API client synthesize_speech_with_options() request formatting and response decoding.
+ *   3. (removed in 2.95.0 with Google Cloud TTS: MP3 silence frames)
+ *   4. PCM to WAV and WAV chunk stitching with silent pause intervals.
+ *   5. (removed in 2.95.0 with Google Cloud TTS: synthesize_speech_with_options())
  *   6. Media sideloading and WordPress Podcast post creation (Audio block, transcript, category, status, meta).
  *   7. Full end-to-end synthesize_podcast() workflow with mock TTS client and error handling.
  *   8. Issue #91 — strip_topic_markers() drops [TOPIC_START: ...] / [TOPIC_END] /
@@ -100,58 +100,24 @@ as_check( 'speaker_mapping: option overrides male voice to Puck', $synthesizer->
 as_check( 'speaker_mapping: host1 alias maps to configured female voice', $synthesizer->get_voice_for_speaker( 'host1' ) === 'Kore' );
 as_check( 'speaker_mapping: host2 alias maps to configured male voice', $synthesizer->get_voice_for_speaker( 'host2' ) === 'Puck' );
 
-// Test 2c: Google Cloud Engine Mode
+// Test 2c: a speech engine option left from before 2.95.0 changes nothing.
 $GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_tts_engine'] = 'google_cloud';
 unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_voice_female'] );
 unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_voice_male'] );
-as_check( 'speaker_mapping: gc engine default female is el-GR-Wavenet-A', $synthesizer->get_voice_for_speaker( 'female' ) === 'el-GR-Wavenet-A' );
-as_check( 'speaker_mapping: gc engine default male is el-GR-Chirp3-HD-Achird', $synthesizer->get_voice_for_speaker( 'male' ) === 'el-GR-Chirp3-HD-Achird' );
-
-// Reset engine to gemini default
-$GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_tts_engine'] = 'gemini';
-
-
-// =========================================================================
-// 3. Silent MPEG MP3 Frame Generation
-// =========================================================================
-
-$silence_0 = $synthesizer->generate_silent_mp3_frame( 0 );
-as_check( 'silence: 0ms duration returns empty string', '' === $silence_0 );
-
-$silence_400 = $synthesizer->generate_silent_mp3_frame( 400 );
-as_check( 'silence: 400ms duration returns non-empty binary string', is_string( $silence_400 ) && strlen( $silence_400 ) > 0 );
-as_check( 'silence: starts with MPEG sync byte 0xFF', ord( $silence_400[0] ) === 0xFF );
-as_check( 'silence: second byte has MPEG layer 3 sync bits 0xFB or 0xFA', ( ord( $silence_400[1] ) & 0xFE ) === 0xFA );
-as_check( 'silence: frame buffer size is divisible by single frame length (417 bytes)', ( strlen( $silence_400 ) % 417 ) === 0 );
+as_check( 'speaker_mapping: old google_cloud engine option ignored, female default Kore', $synthesizer->get_voice_for_speaker( 'female' ) === 'Kore' );
+as_check( 'speaker_mapping: old google_cloud engine option ignored, male default Fenrir', $synthesizer->get_voice_for_speaker( 'male' ) === 'Fenrir' );
+as_check( 'speaker_mapping: a stored Google Cloud voice falls back to the Gemini default', ( function () use ( $synthesizer ) {
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_voice_female'] = 'el-GR-Wavenet-A';
+    $v = $synthesizer->get_voice_for_speaker( 'female' );
+    unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_voice_female'] );
+    return 'Kore' === $v;
+} )() );
+unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_tts_engine'] );
 
 
 // =========================================================================
-// 4. Binary MP3 Chunk Stitching & Pause Insertion
+// 4. WAV stitching
 // =========================================================================
-
-// Dummy MP3 frames simulating chunks
-$frame_a = "\xFF\xFB\x90\xC4" . str_repeat( "\xAA", 413 );
-$frame_b = "\xFF\xFB\x90\xC4" . str_repeat( "\xBB", 413 );
-
-// Chunk 1 with ID3v2 header (10 bytes header + 10 bytes payload = 20 bytes total ID3)
-$id3_header = "ID3\x04\x00\x00\x00\x00\x00\x0A" . str_repeat( "\x00", 10 );
-$chunk_1 = $id3_header . $frame_a;
-
-// Chunk 2 with ID3v1 footer (128 bytes starting with TAG)
-$id3_footer = "TAG" . str_repeat( "\x00", 125 );
-$chunk_2 = $frame_b . $id3_footer;
-
-// Test 4a: Empty buffers
-as_check( 'stitch: empty array returns empty string', '' === $synthesizer->stitch_audio_chunks( [] ) );
-
-// Test 4b: Single buffer stripped of ID3 tags
-$single_stitched = $synthesizer->stitch_audio_chunks( [ $chunk_1 ] );
-as_check( 'stitch: single chunk preserves audio frame without ID3 header', $single_stitched === $frame_a );
-
-// Test 4c: Multiple chunks stitched with silent pause
-$stitched_two = $synthesizer->stitch_audio_chunks( [ $chunk_1, $chunk_2 ], 400 );
-$expected_pause = $synthesizer->generate_silent_mp3_frame( 400 );
-as_check( 'stitch: two chunks concatenated with pause in between and tags stripped', $stitched_two === ( $frame_a . $expected_pause . $frame_b ) );
 
 // Test 4d: PCM to WAV header generation
 $dummy_pcm = str_repeat( "\x11\x22", 12000 ); // 0.5s at 24kHz 16-bit mono
@@ -167,68 +133,6 @@ $stitched_wav = $synthesizer->stitch_wav_chunks( [ $wav_chunk_1, $wav_chunk_2 ],
 as_check( 'stitch_wav: returns valid RIFF container', 'RIFF' === substr( $stitched_wav, 0, 4 ) );
 // Expected size: 44 (header) + 960 (chunk 1) + 4800 (100ms silence at 48 bytes/ms) + 960 (chunk 2) = 6764
 as_check( 'stitch_wav: stitched size includes pause silence bytes', strlen( $stitched_wav ) === ( 44 + 960 + 4800 + 960 ) );
-
-
-// =========================================================================
-// 5. API Client synthesize_speech_with_options()
-// =========================================================================
-
-$GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'test-gcloud-key';
-$GLOBALS['CAPTURED_REQUESTS'] = [];
-
-$api_client = new PressHub_AI_API_Client();
-
-// Test 5a: Missing API key error
-// Issue #43: The deprecated `presshub_ai_google_cloud_api_key` option is now
-// migrated into a Gemini Provider Store record. To exercise the "no key →
-// WP_Error" path we must clear both the legacy option AND the Provider Store
-// record so that hydration has no source to draw from.
-$GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = '';
-$GLOBALS['OPTIONS_STORE'][ PressHub_AI_Provider_Store::OPTION_CONFIGURED_PROVIDERS ] = [];
-$no_key_client = new PressHub_AI_API_Client();
-$err_no_key = $no_key_client->synthesize_speech_with_options( 'Δοκιμή φωνής' );
-as_check( 'api_client: missing key returns WP_Error', is_wp_error( $err_no_key ) && 'no_gc_key' === $err_no_key->get_error_code() );
-
-// Re-populate the Provider Store with the test key for Test 5b (success path).
-// Issue #43: the Gemini Provider Store record is now the canonical source.
-$GLOBALS['OPTIONS_STORE'][ PressHub_AI_Provider_Store::OPTION_CONFIGURED_PROVIDERS ] = [
-    [
-        'id'      => 'gemini-main',
-        'type'    => 'gemini',
-        'name'    => 'Google Gemini',
-        'api_key' => 'test-gcloud-key',
-        'enabled' => true,
-    ],
-];
-$GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'test-gcloud-key';
-$GLOBALS['CAPTURE_FILTER'] = function( $default, $req ) {
-    list( $url, $args ) = $req;
-    $body = json_decode( $args['body'], true );
-    if ( isset( $body['input']['text'] ) ) {
-        // Return dummy base64 MP3 content
-        $fake_mp3 = "\xFF\xFB\x90\xC4" . str_repeat( "\x11", 413 );
-        return [
-            'response' => [ 'code' => 200 ],
-            'body'     => json_encode( [ 'audioContent' => base64_encode( $fake_mp3 ) ] ),
-        ];
-    }
-    return null;
-};
-
-$tts_result = $api_client->synthesize_speech_with_options( 'Καλημέρα σας!', 'el-GR-Wavenet-A', 1.05, 0.5 );
-as_check( 'api_client: returns decoded binary MP3 string on success', is_string( $tts_result ) && strlen( $tts_result ) === 417 );
-
-$last_req = end( $GLOBALS['CAPTURED_REQUESTS'] );
-$req_url  = $last_req[0];
-$req_body = json_decode( $last_req[1]['body'], true );
-
-as_check( 'api_client: target endpoint is texttospeech.googleapis.com', false !== strpos( $req_url, 'texttospeech.googleapis.com' ) );
-as_check( 'api_client: x-goog-api-key header passed', ( $last_req[1]['headers']['x-goog-api-key'] ?? '' ) === 'test-gcloud-key' );
-as_check( 'api_client: request body contains input text', ( $req_body['input']['text'] ?? '' ) === 'Καλημέρα σας!' );
-as_check( 'api_client: request body voice name is el-GR-Wavenet-A', ( $req_body['voice']['name'] ?? '' ) === 'el-GR-Wavenet-A' );
-as_check( 'api_client: request body voice languageCode is el-GR', ( $req_body['voice']['languageCode'] ?? '' ) === 'el-GR' );
-as_check( 'api_client: request body speakingRate is 1.05', ( $req_body['audioConfig']['speakingRate'] ?? 0 ) == 1.05 );
-as_check( 'api_client: request body pitch is 0.5', ( $req_body['audioConfig']['pitch'] ?? 0 ) == 0.5 );
 
 
 // =========================================================================
@@ -303,16 +207,6 @@ class Mock_Audio_API_Client extends PressHub_AI_API_Client {
         ];
         $fake_pcm = str_repeat( "\x12\x34", 1200 ); // 100ms at 24kHz
         return $as_wav ? self::pcm_to_wav( $fake_pcm, 24000 ) : $fake_pcm;
-    }
-    public function synthesize_speech_with_options( $text, $voice_model = 'el-GR-Wavenet-A', $speed = 1.0, $pitch = 0.0 ) {
-        $this->synthesized_calls[] = [
-            'engine'      => 'google_cloud',
-            'text'        => $text,
-            'voice_model' => $voice_model,
-            'speed'       => $speed,
-            'pitch'       => $pitch,
-        ];
-        return "\xFF\xFB\x90\xC4" . str_repeat( "\x22", 413 );
     }
 }
 

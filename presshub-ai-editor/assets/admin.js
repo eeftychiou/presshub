@@ -4334,9 +4334,6 @@ jQuery(document).ready(function($) {
                 }
 
                 if (res.data && res.data.masks) {
-                    if (res.data.masks.google_cloud_key) {
-                        $('#presshub_ai_google_cloud_api_key').attr('placeholder', res.data.masks.google_cloud_key);
-                    }
                     if (res.data.masks.github_token) {
                         $('#presshub_ai_github_token').attr('placeholder', res.data.masks.github_token);
                     }
@@ -4504,9 +4501,6 @@ jQuery(document).ready(function($) {
                 $('#presshub-ai-settings-tabs').before(noticeHtml);
 
                 if (res.data && res.data.masks) {
-                    if (res.data.masks.google_cloud_key) {
-                        $('#presshub_ai_google_cloud_api_key').attr('placeholder', res.data.masks.google_cloud_key);
-                    }
                     if (res.data.masks.github_token) {
                         $('#presshub_ai_github_token').attr('placeholder', res.data.masks.github_token);
                     }

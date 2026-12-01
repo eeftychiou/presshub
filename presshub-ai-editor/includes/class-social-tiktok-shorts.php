@@ -105,7 +105,7 @@
  * go out again gets no plan call at all (edition_blocked()), and the planned stories are
  * checked with check_stories() before any script, voice or render.
  *
- * Shorts in other languages (2.95.0, `presshub_social_shorts_languages`): every video short job
+ * Shorts in other languages (2.96.0, `presshub_social_shorts_languages`): every video short job
  * (build_jobs(): the daily brief, story shorts, article shorts, test renders) gets a copy per
  * language turned on, marked `metadata.tiktok_short.lang`, on the same platform and account,
  * `presshub_social_shorts_language_delay_minutes` after the version before it. A language job
@@ -523,7 +523,7 @@ class PressHub_Social_TikTok_Shorts {
     }
 
     /**
-     * The copies of a post's short jobs in the other languages turned on (2.95.0): the same
+     * The copies of a post's short jobs in the other languages turned on (2.96.0): the same
      * platform, story and plan, marked `lang`, each language the language delay after the one
      * before it (a test render at once). Their post text is the translated caption.
      *
@@ -2139,7 +2139,7 @@ class PressHub_Social_TikTok_Shorts {
     }
 
     // ------------------------------------------------------------------
-    // Shorts in other languages (2.95.0).
+    // Shorts in other languages (2.96.0).
     // ------------------------------------------------------------------
 
     /** Spoken words of a script part, without the speaker labels (as parse_brief() counts them). */
@@ -2386,15 +2386,6 @@ class PressHub_Social_TikTok_Shorts {
         $speed  = self::speed();
         $pitch  = PressHub_AI_Settings_Storage::get_voice_pitch();
         $style  = self::style_for( $lang );
-        $engine = PressHub_AI_Settings_Storage::get_briefing_tts_engine();
-        if ( '' !== $lang && 'google_cloud' === $engine ) {
-            // Google Cloud voices speak one language: a Greek voice cannot read the translation.
-            foreach ( array_slice( $voices, 0, self::narrators() ) as $n => $voice ) {
-                if ( 0 !== stripos( (string) $voice, $lang . '-' ) ) {
-                    return new WP_Error( 'short_language_voice_missing', sprintf( 'Google Cloud TTS needs a %s voice for narrator %d of the shorts: choose the presenter voices under Settings, Daily Briefing, Other languages.', self::language_name( $lang ), (int) substr( (string) $n, -1 ) ) );
-                }
-            }
-        }
 
         $chunks = [];
         foreach ( $turns as $turn ) {
@@ -2407,8 +2398,7 @@ class PressHub_Social_TikTok_Shorts {
         }
 
         $pause    = PressHub_AI_Settings_Storage::get_briefing_tts_turn_pause_ms();
-        $is_mp3   = 'google_cloud' === $engine;
-        $stitched = $is_mp3 ? $synth->stitch_audio_chunks( $chunks, $pause ) : $synth->stitch_wav_chunks( $chunks, $pause, 24000 );
+        $stitched = $synth->stitch_wav_chunks( $chunks, $pause, 24000 );
         if ( is_wp_error( $stitched ) ) {
             return $stitched;
         }
@@ -2420,37 +2410,31 @@ class PressHub_Social_TikTok_Shorts {
         $index    = (int) ( $meta[ self::JOB_META_KEY ]['index'] ?? 0 );
         $post_id  = (int) ( $job['post_id'] ?? 0 );
         $suffix   = '' !== $lang ? '-' . $lang : '';
-        $filename = sprintf( 'tiktok-short-post-%d-%d%s-%s.%s', $post_id, $index + 1, $suffix, substr( $hash, 0, 8 ), $is_mp3 ? 'mp3' : 'wav' );
+        $filename = sprintf( 'tiktok-short-post-%d-%d%s-%s.%s', $post_id, $index + 1, $suffix, substr( $hash, 0, 8 ), 'wav' );
         $upload   = $synth->sideload_audio_file( $filename, $stitched, $post_id, sprintf( 'TikTok short %d%s (post #%d)', $index + 1, '' !== $lang ? ' (' . self::language_name( $lang ) . ')' : '', $post_id ) );
         if ( is_wp_error( $upload ) ) {
             return $upload;
         }
         $upload['voices']   = $voices;
-        $upload['segments'] = self::turn_timings( $turns, $chunks, $pause, $is_mp3 );
+        $upload['segments'] = self::turn_timings( $turns, $chunks, $pause );
         return $upload;
     }
 
     /**
      * Start and end of each spoken turn in the stitched audio, in seconds, for the
-     * worker's synced captions. WAV turns are measured exactly from their PCM length;
-     * MP3 turns are estimated from the text length (marked `estimated`), and the worker
-     * scales them to the real audio length.
+     * worker's synced captions, measured exactly from each turn's PCM length.
      *
      * @param array<int, array{speaker?:string,text?:string}> $turns  Parsed turns, in order.
      * @param array<int, string>                              $chunks Audio of each turn.
      * @return array<int, array{speaker:int,text:string,start:float,end:float}>
      */
-    public static function turn_timings( array $turns, array $chunks, int $pause_ms, bool $is_mp3 ): array {
+    public static function turn_timings( array $turns, array $chunks, int $pause_ms ): array {
         $segments = [];
         $t        = 0.0;
         $pause    = max( 0, $pause_ms ) / 1000;
         foreach ( array_values( $turns ) as $i => $turn ) {
             $text = trim( (string) ( $turn['text'] ?? '' ) );
-            if ( $is_mp3 ) {
-                $seconds = max( 0.5, mb_strlen( $text ) / 14 );
-            } else {
-                $seconds = self::pcm_seconds( (string) ( $chunks[ $i ] ?? '' ) );
-            }
+            $seconds = self::pcm_seconds( (string) ( $chunks[ $i ] ?? '' ) );
             if ( $i > 0 ) {
                 $t += $pause;
             }
@@ -2460,9 +2444,6 @@ class PressHub_Social_TikTok_Shorts {
                 'start'   => round( $t, 3 ),
                 'end'     => round( $t + $seconds, 3 ),
             ];
-            if ( $is_mp3 ) {
-                $segment['estimated'] = true;
-            }
             $segments[] = $segment;
             $t         += $seconds;
         }
@@ -2621,7 +2602,7 @@ class PressHub_Social_TikTok_Shorts {
             $parts[] = self::style_for( $lang );
         }
         if ( class_exists( 'PressHub_AI_Settings_Storage' ) ) {
-            $parts[] = PressHub_AI_Settings_Storage::get_briefing_tts_engine();
+            $parts[] = 'gemini'; // The only speech engine since 2.95.0; kept so existing hashes stay valid.
             $parts[] = PressHub_AI_Settings_Storage::get_briefing_tts_model();
             $parts[] = (string) PressHub_AI_Settings_Storage::get_voice_pitch();
             $parts[] = (string) PressHub_AI_Settings_Storage::get_briefing_tts_turn_pause_ms();
@@ -2639,14 +2620,13 @@ class PressHub_Social_TikTok_Shorts {
 
     /**
      * Voices of the shorts' narrators: the TikTok Shorts voice settings, or the Daily
-     * Briefing presenter voices where those are empty. A voice made for the other TTS
-     * engine (a Gemini name under Google Cloud, or the reverse) cannot be spoken, so the
-     * presenter voice is used and a warning is logged.
+     * Briefing presenter voices where those are empty. A voice that is not a Gemini voice
+     * (a Google Cloud name such as el-GR-Wavenet-A, from before 2.95.0) cannot be spoken,
+     * so the presenter voice is used and a warning is logged.
      *
      * @return array{speaker_1:string,speaker_2:string}
      */
     private static function voices( PressHub_AI_Audio_Synthesizer $synth, string $lang = '' ): array {
-        $engine = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : 'gemini';
         $voices = [];
         if ( '' !== $lang && class_exists( 'PressHub_AI_Settings_Storage' ) ) {
             // A short in another language: that language's presenter voices (Daily Briefing,
@@ -2655,14 +2635,14 @@ class PressHub_Social_TikTok_Shorts {
             $chosen = PressHub_AI_Settings_Storage::get_briefing_podcast_language_voices( $lang );
             foreach ( [ 1, 2 ] as $n ) {
                 $voice = (string) ( $chosen[ 'presenter_' . $n ] ?? '' );
-                $voices[ 'speaker_' . $n ] = ( '' !== $voice && self::voice_fits_engine( $voice, $engine ) ) ? $voice : $greek[ 'speaker_' . $n ];
+                $voices[ 'speaker_' . $n ] = ( '' !== $voice && self::is_gemini_voice( $voice ) ) ? $voice : $greek[ 'speaker_' . $n ];
             }
             return $voices;
         }
         foreach ( [ 1, 2 ] as $n ) {
             $voice = PressHub_Social_Settings_Storage::get_tiktok_shorts_voice( $n );
-            if ( '' !== $voice && ! self::voice_fits_engine( $voice, $engine ) ) {
-                PressHub_Social_Logger::warning( sprintf( 'TikTok Shorts voice %d "%s" is not a %s voice; the Daily Briefing presenter %d voice is used instead.', $n, $voice, 'google_cloud' === $engine ? 'Google Cloud' : 'Gemini', $n ) );
+            if ( '' !== $voice && ! self::is_gemini_voice( $voice ) ) {
+                PressHub_Social_Logger::warning( sprintf( 'TikTok Shorts voice %d "%s" is not a Gemini voice; the Daily Briefing presenter %d voice is used instead.', $n, $voice, $n ) );
                 $voice = '';
             }
             $voices[ 'speaker_' . $n ] = '' !== $voice ? $voice : $synth->get_voice_for_speaker( 'presenter_' . $n );
@@ -2670,10 +2650,9 @@ class PressHub_Social_TikTok_Shorts {
         return $voices;
     }
 
-    /** Google Cloud voices are named like el-GR-Wavenet-A; Gemini voices are one word. */
-    public static function voice_fits_engine( string $voice, string $engine ): bool {
-        $is_cloud = false !== strpos( $voice, '-' );
-        return 'google_cloud' === $engine ? $is_cloud : ! $is_cloud;
+    /** Gemini voices are one word; Google Cloud voices were named like el-GR-Wavenet-A. */
+    public static function is_gemini_voice( string $voice ): bool {
+        return false === strpos( $voice, '-' );
     }
 
     /** Delivery instruction: the TikTok Shorts narration style, else the Daily Briefing style. */
@@ -2859,7 +2838,7 @@ class PressHub_Social_TikTok_Shorts {
         $has_settings = class_exists( 'PressHub_AI_Settings_Storage' );
         PressHub_AI_Generation_Recorder::update_record( $record_id, [
             'tts' => [
-                'engine'         => $has_settings ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : '',
+                'engine'         => 'gemini', // The only speech engine since 2.95.0.
                 'model'          => $has_settings ? PressHub_AI_Settings_Storage::get_briefing_tts_model() : '',
                 'models_used'    => ! empty( $used ) ? PressHub_AI_TTS_Call_Recorder::stored_summary( $used ) : [],
                 'voices'         => (array) ( $result['voices'] ?? [] ),

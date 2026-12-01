@@ -205,19 +205,8 @@ class InputLimitsTest
             $failures[] = "chat prompt should reach the classifier unslashed; got: {$user}";
         }
 
-        // --- Case 9: the intent read is unslashed before the admin gate ---
-        // A slashed intent ('ima\ge') must not bypass the admin-only image
-        // gate. After wp_unslash() it resolves to 'image' and a non-admin
-        // author is rejected with Permission denied.
-        self::reset();
-        $_POST = [ 'prompt' => 'make an image', 'intent' => "ima\\ge", 'post_id' => 0, 'nonce' => 'valid' ];
-        $msg = self::expect_json_error( function () {
-            $h = new PressHub_AI_Ajax_Handlers();
-            $h->handle_chat_routing();
-        } );
-        if ( false === strpos( $msg, 'Permission denied' ) ) {
-            $failures[] = "slashed intent should be unslashed before the admin gate; got: {$msg}";
-        }
+        // Case 9 (the slashed 'intent' hint before the image/report admin gate) was
+        // removed in 2.95.0 with the Imagen and audio-report routes.
 
         // --- Case 10: test_api_connection honours the POST 'provider' param ---
         // P6 regression: the per-provider Test Connection buttons send

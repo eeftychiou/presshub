@@ -72,7 +72,7 @@ class ClassifyIntentProviderTest
                     'response' => [ 'code' => 200 ],
                     'body'     => json_encode( [
                         'content' => [
-                            [ 'type' => 'text', 'text' => 'image' ],
+                            [ 'type' => 'text', 'text' => 'research' ],
                         ],
                     ] ),
                 ];
@@ -98,8 +98,8 @@ class ClassifyIntentProviderTest
         if ( $gemini_hit ) {
             $failures[] = "provider=anthropic: classify_intent() must NOT hit generativelanguage.googleapis.com; captured URLs: " . implode( ' | ', $urls );
         }
-        if ( 'image' !== $result ) {
-            $failures[] = "provider=anthropic: classify_intent() should return 'image' from the parsed Anthropic response, got: " . var_export( $result, true );
+        if ( 'research' !== $result ) {
+            $failures[] = "provider=anthropic: classify_intent() should return 'research' from the parsed Anthropic response, got: " . var_export( $result, true );
         }
 
         // --- Case 3: provider=gemini -> still works (regression guard)
@@ -124,8 +124,9 @@ class ClassifyIntentProviderTest
         };
         $client = new PressHub_AI_API_Client();
         $result = $client->classify_intent( 'Translate this audio' );
-        if ( 'report' !== $result ) {
-            $failures[] = "provider=gemini: classify_intent() should still return 'report' from a Gemini response, got: " . var_export( $result, true );
+        // 2.95.0: 'report' (and 'image') are no longer intents; they fall back to chat.
+        if ( 'chat' !== $result ) {
+            $failures[] = "provider=gemini: a 'report' answer from Gemini should fall back to 'chat', got: " . var_export( $result, true );
         }
 
         // --- Case 4: provider=openai with API error -> falls back to 'chat'
