@@ -2732,8 +2732,8 @@ class PressHub_AI_Settings_Render {
                                         <input type="checkbox" name="presshub_ai_dossier_enabled" id="presshub_ai_dossier_enabled" value="1" <?php checked( true, $on ); ?> />
                                         <?php echo esc_html__( 'Write the brief, podcast and shorts from an internal daily dossier', 'presshub-ai-editor' ); ?>
                                     </label>
-                                    <p class="description"><?php echo esc_html__( 'After the morning harvest, one AI call (Briefing curator model) writes an internal dossier of the day\'s stories with their facts, verbatim quotes and sources, and updates it as later harvests and posts of monitored accounts arrive. The written brief, the podcast script and the shorts are then written from it. Never published; see it on the Briefing Hub. Default: off.', 'presshub-ai-editor' ); ?></p>
-                                    <?php echo $this->model_line( 'briefing_text' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?>
+                                    <p class="description"><?php echo esc_html__( 'After the morning harvest, one AI call (the Daily dossier model in AI models; empty = same as the Briefing curator) writes an internal dossier of the day\'s stories with their facts, verbatim quotes and sources, and updates it as later harvests and posts of monitored accounts arrive. The written brief, the podcast script and the shorts are then written from it. Never published; see it on the Briefing Hub. Default: off.', 'presshub-ai-editor' ); ?></p>
+                                    <?php echo $this->model_line( 'daily_dossier' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?>
                                 </td>
                             </tr>
         <?php foreach ( $numbers as $option => $row ) : ?>

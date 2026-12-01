@@ -266,6 +266,20 @@ $base_store();
 $models = presshub_test_section_pane( presshub_test_render_section( 'ai-models' ), 'ai-models' );
 $check( (bool) preg_match( '/<select name="presshub_ai_qa_provider"[^>]*>\s*<option value="" selected="selected">Same as Co-author<\/option>/', $models ), 'The QA row starts on "Same as Co-author".' );
 
+// 6b. Daily dossier (2.94.1): same as the Briefing curator until set.
+$base_store( [ 'presshub_ai_briefing_text_provider' => 'openai-main', 'presshub_ai_briefing_text_model' => 'gpt-4o-mini', 'presshub_ai_briefing_text_timeout' => 321 ] );
+$dd = PressHub_AI_API_Client::resolve_module_config( 'daily_dossier', true );
+$check( 'openai-main' === $dd['id'] && 'gpt-4o-mini' === $dd['model'] && 321 === $dd['timeout'], 'Dossier with nothing set runs the Briefing curator provider, model and parameters.' );
+update_option( 'presshub_ai_daily_dossier_provider', 'gemini-main' );
+update_option( 'presshub_ai_daily_dossier_model', 'gemini-3.1-pro' );
+$dd = PressHub_AI_API_Client::resolve_module_config( 'daily_dossier', true );
+$check( 'gemini-main' === $dd['id'] && 'gemini-3.1-pro' === $dd['model'] && 321 === $dd['timeout'], 'Dossier with its own provider and model, with the Briefing curator parameters.' );
+$check( 'daily_dossier' === PressHub_Model_Tasks::task_of_call( 'daily_dossier', 'daily_dossier' ), 'Dossier calls map to the dossier row (Flex choice).' );
+$check( false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-daily-dossier.php' ), "new PressHub_AI_API_Client( 'daily_dossier' )" ), 'The dossier resolves through its own task.' );
+$base_store();
+$models = presshub_test_section_pane( presshub_test_render_section( 'ai-models' ), 'ai-models' );
+$check( (bool) preg_match( '/<select name="presshub_ai_daily_dossier_provider"[^>]*>\s*<option value="" selected="selected">Same as Briefing curator<\/option>/', $models ), 'The dossier row starts on "Same as Briefing curator".' );
+
 // ---------------------------------------------------------------------
 // 7. Features show a read-only model line and no model fields.
 // ---------------------------------------------------------------------
@@ -353,6 +367,40 @@ $check( false !== strpos( $admin_js, 'Saved, with a warning on a model. See its 
 $check( false !== strpos( $page_js, "data-stored-invalid') === '1'" ), 'A clean save keeps the error mark on a stored wrong model.' );
 $search_js = (string) file_get_contents( dirname( __DIR__ ) . '/assets/js/settings-search.js' );
 $check( false !== strpos( $search_js, 'window.PressHubModelControl(hash)' ), 'A search link to a model option focuses the visible list.' );
+
+// ---------------------------------------------------------------------
+// Model lists read from the providers (2.94.1).
+// ---------------------------------------------------------------------
+$base_store();
+$gid = (string) ( $providers[0]['id'] ?? 'gemini-main' );
+$calls = 0;
+PressHub_Model_Catalog::set_fetcher( static function ( $p ) use ( &$calls ) {
+    $calls++;
+    if ( 'gemini' === ( $p['type'] ?? '' ) ) {
+        return [ 'gemini-2.5-flash', 'models/gemini-3.5-flash', 'gemini-3.5-flash-preview-tts', 'gemini-embedding-001', 'lyria-4', 'veo-4.0' ];
+    }
+    return new WP_Error( 'api_error', 'HTTP 401' );
+} );
+$res = PressHub_Model_Catalog::refresh_discovered();
+$check( 6 === ( $res[ $gid ] ?? null ) && 'HTTP 401' === ( $res['openai-main'] ?? '' ), 'Refresh stores each provider\'s listed models and notes a failure: ' . json_encode( $res ) );
+$found = PressHub_Model_Catalog::discovered( $providers[0] );
+$check( 'gemini-3.5-flash' === ( $found[1] ?? $found[0] ?? '' ) || in_array( 'gemini-3.5-flash', $found, true ), 'Listed models are stored without the models/ prefix.' );
+$text = PressHub_Model_Catalog::models_for( $providers[0], 'text' );
+$check( in_array( 'gemini-3.5-flash', $text, true ) && ! in_array( 'gemini-embedding-001', $text, true ) && ! in_array( 'veo-4.0', $text, true ) && ! in_array( 'gemini-3.5-flash-preview-tts', $text, true ), 'A new Gemini text model is offered on text rows; embedding, video and speech models are not.' );
+$check( in_array( 'gemini-3.5-flash-preview-tts', PressHub_Model_Catalog::models_for( $providers[0], 'speech' ), true ), 'A new speech model is offered on the speech row.' );
+$check( 'ok' === PressHub_Model_Catalog::check( 'text', 'gemini-3.5-flash', $providers[0] )['status'], 'A listed model is known (no warning).' );
+$check( PressHub_Model_Catalog::refreshed_at() > 0, 'The refresh time is kept.' );
+// A failing refresh keeps the previous list.
+PressHub_Model_Catalog::set_fetcher( static function () { return new WP_Error( 'api_error', 'HTTP 503' ); } );
+PressHub_Model_Catalog::refresh_discovered();
+$check( in_array( 'gemini-3.5-flash', PressHub_Model_Catalog::discovered( $providers[0] ), true ), 'A failed refresh keeps the last list.' );
+$all = PressHub_Model_Catalog::discovered_all();
+$check( 'HTTP 503' === ( $all[ $gid ]['error'] ?? '' ), 'A failed refresh notes its error.' );
+$line = PressHub_Model_Catalog::refresh_line();
+$check( false !== strpos( $line, 'Refresh model lists now' ) && false !== strpos( $line, 'HTTP 503' ), 'The AI models table says when lists were read, links a refresh and shows errors.' );
+$check( false !== strpos( PressHub_Model_Tasks::render_table(), 'presshub-model-refresh' ), 'The refresh line is on the AI models table.' );
+PressHub_Model_Catalog::set_fetcher( null );
+$base_store();
 
 if ( $failures ) {
     echo "FAIL\n";

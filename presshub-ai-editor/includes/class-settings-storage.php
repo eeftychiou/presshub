@@ -677,6 +677,16 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'string',
         ] );
 
+        // 2.94.1: the daily dossier can run on its own model; empty = same as the Briefing curator.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_daily_dossier_provider', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_daily_dossier_model', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_model_string' ],
+            'type'              => 'string',
+        ] );
+
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_copilot_provider', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
             'type'              => 'string',
