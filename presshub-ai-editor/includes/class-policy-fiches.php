@@ -1825,6 +1825,7 @@ class PressHub_AI_Policy_Fiches {
             'coauthor_scorecard'   => __( 'QA gate', 'presshub-ai-editor' ),
             'social_copy_'         => __( 'social copy', 'presshub-ai-editor' ),
             'social_tiktok_shorts' => __( 'TikTok short plan', 'presshub-ai-editor' ),
+            'social_short_translation' => __( 'Shorts translation (other languages)', 'presshub-ai-editor' ),
         ];
         foreach ( $calls as $action => $label ) {
             $hit = [ $f['slug'] => [ 'count' => 1, 'fiche' => $f ] ];
