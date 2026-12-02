@@ -5807,6 +5807,10 @@ assert_equals( [ '2026-12-01 07:00:00', '2026-12-01 08:30:00', '2026-12-01 10:00
 delete_option( 'presshub_social_tiktok_story_posts' );
 delete_option( 'presshub_social_tiktok_shorts_spacing_minutes' );
 
+// 2.97.2: the queue shows its UTC times in the site time zone, with the zone named.
+assert_equals( '2026-12-01 07:19 UTC+02:00', PressHub_Social_Posting_Times::local_label( '2026-12-01 05:19:19' ), 'Queue times show in the site time zone' );
+assert_equals( '', PressHub_Social_Posting_Times::local_label( '' ), 'An empty queue time stays empty' );
+
 update_option( 'gmt_offset', $pt_saved_offset );
 update_option( 'presshub_social_posting_hours_from', 0 );
 update_option( 'presshub_social_posting_hours_until', 0 );
