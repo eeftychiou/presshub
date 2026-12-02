@@ -53,6 +53,11 @@ export interface ClaimedJob {
     badge?: string;
     /** X: longest video the account may post, in seconds (default TWITTER_VIDEO_MAX_SECONDS). */
     max_seconds?: number;
+    /** Language of a short made in another language (en, tr); absent for Greek. */
+    lang?: string;
+    /** End card lines in that language (absent: the Greek ones). */
+    end_card_line?: string;
+    end_card_follow?: string;
     /** Trending roundup: the social media posts the voice talks about, drawn as post cards. */
     cards?: PostCard[];
     /** When each card is on screen, in seconds of the voice track. */
@@ -443,7 +448,7 @@ export class PressHubPoller {
           sessions,
           // This worker can post Facebook Reels through the Graph API, without a browser session.
           // ...and TikTok photo slide posts (#333), and shorts as X videos (1.12.0).
-          capabilities: ['facebook_reels_api', 'tiktok_photo_slides', 'twitter_video'],
+          capabilities: ['facebook_reels_api', 'tiktok_photo_slides', 'twitter_video', 'short_languages'],
           limit: 5
         })
       });
@@ -651,7 +656,7 @@ export class PressHubPoller {
             const images = Array.isArray(short.images) ? short.images.filter((u) => typeof u === 'string' && u !== '') : [];
             WorkerLogger.info(
               'Poller',
-              `${jobTag} Rendering ${platformLabel(platform)} short ${short.index + 1}${Number(short.count) > 0 ? `/${short.count}` : ''} (${images.length} story image(s), ${Array.isArray(short.segments) ? short.segments.length : 0} timed turns, ${short.music_url ? `${short.mood || 'music'} music` : 'no music'})...`
+              `${jobTag} Rendering ${platformLabel(platform)} short ${short.index + 1}${Number(short.count) > 0 ? `/${short.count}` : ''}${short.lang ? ` in ${short.lang.toUpperCase()}` : ''} (${images.length} story image(s), ${Array.isArray(short.segments) ? short.segments.length : 0} timed turns, ${short.music_url ? `${short.mood || 'music'} music` : 'no music'})...`
             );
             const shortOptions: GenerateShortOptions = {
               audioUrl,
@@ -664,8 +669,10 @@ export class PressHubPoller {
               musicUrl: typeof short.music_url === 'string' && short.music_url !== '' ? short.music_url : undefined,
               musicVolume: typeof short.music_volume === 'number' ? short.music_volume : undefined,
               // One end line for every platform: the site's name, true everywhere,
-              // where "link in bio" was true only on TikTok and Instagram.
-              endCardLine: siteEndCardLine(this.wpUrl),
+              // where "link in bio" was true only on TikTok and Instagram. A short in
+              // another language brings its end card lines in that language.
+              endCardLine: typeof short.end_card_line === 'string' && short.end_card_line.trim() !== '' ? short.end_card_line : siteEndCardLine(this.wpUrl),
+              ...(typeof short.end_card_follow === 'string' && short.end_card_follow.trim() !== '' ? { endCardFollow: short.end_card_follow } : {}),
               outputDir: this.outputDir,
               ...postCardOptions(short)
             };

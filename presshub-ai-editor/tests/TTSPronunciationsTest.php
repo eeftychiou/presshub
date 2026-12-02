@@ -110,6 +110,17 @@ tp_check( 'synth: second dated turn is a cache hit', 1 === count( $client->texts
 update_option( $P::OPTION, 'Brexit = Μπρέξιτ τώρα' );
 $synth->synthesize_turn( 'Το Brexit.', 'Kore', 1.0, 0.0, $client, 'formal', '2026-11-24' );
 tp_check( 'synth: edited list synthesizes again', 2 === count( $client->texts ) && 'Το Μπρέξιτ τώρα.' === end( $client->texts ) );
+// A short in another language (2.96.0) uses that language's rules, not the Greek ones.
+update_option( $P::OPTION, "el: Brexit = Μπρέξιτ\nen: CERN = Sern" );
+$en_synth  = new PressHub_AI_Audio_Synthesizer();
+$en_client = new TP_Mock_TTS_Client();
+$en_synth->set_text_language( 'English' );
+$en_synth->synthesize_turn( 'Brexit and CERN.', 'Kore', 1.0, 0.0, $en_client, 'formal' );
+tp_check( 'synth: an English turn gets the en: rules only', 'Brexit and Sern.' === ( $en_client->texts[0] ?? '' ) );
+$en_synth->set_text_language( '' );
+$en_client->texts = [];
+$en_synth->synthesize_turn( 'Το Brexit και το CERN.', 'Kore', 1.0, 0.0, $en_client, 'formal' );
+tp_check( 'synth: back to Greek, the el: rules again', 'Το Μπρέξιτ και το CERN.' === ( $en_client->texts[0] ?? '' ) );
 update_option( $P::OPTION, '' );
 
 // 6. Prompts: digits in the script; unedited older defaults are upgraded.

@@ -119,6 +119,13 @@ class PressHub_Social_Queue {
         $media_type   = ! empty( $job_data['media_type'] ) ? sanitize_key( (string) $job_data['media_type'] ) : null;
 
         $metadata_raw = $job_data['metadata'] ?? null;
+
+        // Posting times (2.97.0): posting hours, and the gap between posts on one account.
+        if ( 'pending' === $status && empty( $job_data['skip_posting_times'] ) && class_exists( 'PressHub_Social_Posting_Times' ) ) {
+            $meta_array = is_array( $metadata_raw ) ? $metadata_raw : ( is_string( $metadata_raw ) ? json_decode( $metadata_raw, true ) : null );
+            $scheduled_at = PressHub_Social_Posting_Times::adjust( $platform, $scheduled_at, is_array( $meta_array ) ? $meta_array : null );
+        }
+
         if ( is_array( $metadata_raw ) ) {
             $metadata = function_exists( 'wp_json_encode' ) ? wp_json_encode( $metadata_raw ) : json_encode( $metadata_raw );
         } elseif ( is_string( $metadata_raw ) ) {
@@ -843,6 +850,8 @@ class PressHub_Social_Queue {
             'status'       => 'pending',
             'scheduled_at' => $now,
             'metadata'     => $repost_meta,
+            // A repost by hand goes out now, whatever the posting times say.
+            'skip_posting_times' => true,
         ];
 
         return self::enqueue( $new_job_data );

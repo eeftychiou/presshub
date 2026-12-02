@@ -250,7 +250,7 @@ class PressHub_Social_AI_Copywriter {
                 if ( method_exists( $client, 'set_action' ) ) {
                     $client->set_action( 'social_copy_' . $platform );
                 }
-                // 2.94.0: the generation record names the prompt versions used.
+                // 2.99.0: the generation record names the prompt versions used.
                 if ( class_exists( 'PressHub_AI_Prompt_Versions' ) && property_exists( $client, 'generation_record_config' ) ) {
                     $client->generation_record_config = [
                         'prompt_versions' => PressHub_AI_Prompt_Versions::clean_refs( [
@@ -367,9 +367,6 @@ class PressHub_Social_AI_Copywriter {
      * (the module model override, else the record's default model) is a text model.
      */
     public static function is_text_provider( array $record, string $model_override = '' ): bool {
-        if ( 'google_cloud_tts' === ( $record['type'] ?? '' ) ) {
-            return false;
-        }
         $model = '' !== $model_override ? $model_override : (string) ( $record['default_model'] ?? '' );
         return self::is_text_model( $model );
     }

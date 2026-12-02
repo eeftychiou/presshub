@@ -19,7 +19,6 @@ require_once __DIR__ . '/settings-sections-helper.php';
 class SettingsHiddenSurfacedTest {
 
     const SURFACED = [
-        'presshub_ai_briefing_tts_engine',
         'presshub_ai_briefing_text_temperature',
         'presshub_ai_briefing_text_timeout',
         'presshub_ai_briefing_podcast_temperature',
@@ -44,7 +43,6 @@ class SettingsHiddenSurfacedTest {
 
         // 1. Stored values (not defaults) show on first load, inside the Briefing pane.
         $GLOBALS['OPTIONS_STORE'] = [
-            'presshub_ai_briefing_tts_engine'          => 'google_cloud',
             'presshub_ai_briefing_text_temperature'    => 0.35,
             'presshub_ai_briefing_text_timeout'        => 240,
             'presshub_ai_briefing_podcast_temperature' => 1.1,
@@ -85,8 +83,9 @@ class SettingsHiddenSurfacedTest {
             $end = strpos( $models, '<tr id="model-', $start + 10 );
             return substr( $models, $start, false === $end ? null : $end - $start );
         };
-        if ( ! preg_match( '/<option value="google_cloud"\s+selected/', $row( 'speech' ) ) ) {
-            $failures[] = 'Speech engine should show the stored engine (google_cloud) selected in the Speech row.';
+        // 2.95.0: Gemini is the only speech engine, so the Speech row has no engine select.
+        if ( false !== strpos( $row( 'speech' ), 'name="presshub_ai_briefing_tts_engine"' ) ) {
+            $failures[] = 'The Speech row should no longer offer a speech engine choice.';
         }
         // Each parameter sits in its own task's row.
         foreach ( [ 'briefing-text' => 'presshub_ai_briefing_text_', 'briefing-podcast' => 'presshub_ai_briefing_podcast_' ] as $id => $prefix ) {
@@ -96,8 +95,8 @@ class SettingsHiddenSurfacedTest {
                 }
             }
         }
-        if ( false === strpos( $row( 'speech' ), 'name="presshub_ai_briefing_tts_engine"' ) || false === strpos( $row( 'speech' ), 'name="presshub_ai_briefing_podcast_tts_provider"' ) ) {
-            $failures[] = 'The speech engine and the speech provider should sit in the Speech row.';
+        if ( false === strpos( $row( 'speech' ), 'name="presshub_ai_briefing_podcast_tts_provider"' ) ) {
+            $failures[] = 'The speech provider should sit in the Speech row.';
         }
 
         // 2. Empty never-saved fields render empty (provider value applies), not a made-up default.
@@ -110,7 +109,6 @@ class SettingsHiddenSurfacedTest {
         // 3. Save round trip through the per-tab save.
         $GLOBALS['OPTIONS_STORE'] = [];
         PressHub_Settings_Registry::save_posted( 'ai', 'briefing', [
-            'presshub_ai_briefing_tts_engine'          => 'google_cloud',
             'presshub_ai_briefing_text_temperature'    => '0.4',
             'presshub_ai_briefing_text_timeout'        => '180',
             'presshub_ai_briefing_podcast_temperature' => '',
@@ -118,8 +116,8 @@ class SettingsHiddenSurfacedTest {
             'presshub_ai_briefing_podcast_preset'      => '',
         ] );
         $s = $GLOBALS['OPTIONS_STORE'];
-        if ( 'google_cloud' !== ( $s['presshub_ai_briefing_tts_engine'] ?? null ) ) {
-            $failures[] = 'Speech engine did not save.';
+        if ( array_key_exists( 'presshub_ai_briefing_tts_engine', $s ) ) {
+            $failures[] = 'The removed speech engine option must not be saved.';
         }
         if ( 0.4 !== ( $s['presshub_ai_briefing_text_temperature'] ?? null ) || 180 !== ( $s['presshub_ai_briefing_text_timeout'] ?? null ) ) {
             $failures[] = 'Curator temperature/timeout did not save as numbers: ' . var_export( [ $s['presshub_ai_briefing_text_temperature'] ?? null, $s['presshub_ai_briefing_text_timeout'] ?? null ], true );
@@ -135,7 +133,7 @@ class SettingsHiddenSurfacedTest {
         // 4. The registry's "rendered" flag matches the page for every AI option.
         $GLOBALS['OPTIONS_STORE'] = [
             // Make conditionally shown fields appear (remove-key boxes need a stored key).
-            'presshub_ai_google_cloud_api_key' => 'AIzaSyEXAMPLEKEY000000000000000003kQ',
+            'presshub_ai_github_token' => 'ghp_EXAMPLETOKEN000000000000000000003kQ',
         ];
         $html = self::render_page();
         $shown = 0;

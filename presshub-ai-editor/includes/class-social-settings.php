@@ -804,6 +804,30 @@ class PressHub_Social_Settings {
         );
 
         add_settings_field(
+            'presshub_social_shorts_languages',
+            __( 'Shorts in Other Languages', 'presshub-social-autopost' ),
+            [ $render, 'render_shorts_languages_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_where_sec'
+        );
+
+        add_settings_field(
+            'presshub_social_shorts_language_delay_minutes',
+            __( 'Time Before Each Language Version', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_where_sec',
+            [
+                'option'  => 'presshub_social_shorts_language_delay_minutes',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_SHORTS_LANGUAGE_DELAY_MINUTES,
+                'min'     => 0,
+                'max'     => 360,
+                'unit'    => __( 'minutes', 'presshub-social-autopost' ),
+                'desc'    => __( 'Minutes between a short and its version in the next language, so the same account does not post them all at once. With English and Turkish on, the English short goes out this long after the Greek one and the Turkish one this long after the English.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
             'presshub_social_tiktok_shorts_count',
             __( 'Shorts per Podcast', 'presshub-social-autopost' ),
             [ $render, 'render_number_field' ],
@@ -997,7 +1021,7 @@ class PressHub_Social_Settings {
                 'option'      => 'presshub_social_tiktok_shorts_voice_1',
                 'default'     => PressHub_Social_Settings_Storage::DEFAULT_TIKTOK_SHORTS_VOICE_1,
                 'placeholder' => __( 'Daily Briefing presenter 1 voice', 'presshub-social-autopost' ),
-                'desc'        => __( 'Gemini TTS voice of the (first) narrator; the list has all 30 Gemini voices with their character. Lively choices: Puck (upbeat, male), Laomedeia (upbeat, female), Fenrir (excitable), Sadachbia (lively), Zephyr (bright). With the Google Cloud engine this is a text field for a Cloud voice such as el-GR-Chirp3-HD-Achird. "Daily Briefing presenter voice" (or an empty field) uses the Daily Briefing presenter 1 voice.', 'presshub-social-autopost' ),
+                'desc'        => __( 'Gemini TTS voice of the (first) narrator; the list has all 30 Gemini voices with their character. Lively choices: Puck (upbeat, male), Laomedeia (upbeat, female), Fenrir (excitable), Sadachbia (lively), Zephyr (bright). "Daily Briefing presenter voice" (or an empty field) uses the Daily Briefing presenter 1 voice.', 'presshub-social-autopost' ),
             ]
         );
 
@@ -1155,6 +1179,77 @@ class PressHub_Social_Settings {
                 'max'    => 3600,
                 'unit'   => __( 'seconds', 'presshub-social-autopost' ),
                 'desc'   => __( 'Initial exponential backoff delay for retrying failed dispatches.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_section(
+            'presshub_social_posting_times_sec',
+            __( 'Posting Times', 'presshub-social-autopost' ),
+            '__return_empty_string',
+            'presshub_social_queue'
+        );
+
+        add_settings_field(
+            'presshub_social_posting_hours_from',
+            __( 'Posting Hours: From', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_queue',
+            'presshub_social_posting_times_sec',
+            [
+                'option'  => 'presshub_social_posting_hours_from',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_POSTING_HOURS_FROM,
+                'min'     => 0,
+                'max'     => 23,
+                'unit'    => __( 'hour', 'presshub-social-autopost' ),
+                'desc'    => __( 'Local hour (site time zone) from which automatic social posts go out. A post due earlier waits until this hour, on every platform. Same as Until: no posting hours. Default: 7.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_posting_hours_until',
+            __( 'Posting Hours: Until', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_queue',
+            'presshub_social_posting_times_sec',
+            [
+                'option'  => 'presshub_social_posting_hours_until',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_POSTING_HOURS_UNTIL,
+                'min'     => 0,
+                'max'     => 23,
+                'unit'    => __( 'hour', 'presshub-social-autopost' ),
+                'desc'    => __( 'Local hour from which automatic social posts wait for the next morning (not included in the posting hours). Default: 23.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_posting_gap_minutes',
+            __( 'Gap Between Posts', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_queue',
+            'presshub_social_posting_times_sec',
+            [
+                'option'  => 'presshub_social_posting_gap_minutes',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_POSTING_GAP_MINUTES,
+                'min'     => 0,
+                'max'     => 180,
+                'unit'    => __( 'minutes', 'presshub-social-autopost' ),
+                'desc'    => __( 'On TikTok, Instagram and YouTube, a new post that would go out within this many minutes of another post on the same account goes out that many minutes after it instead. Keep it below half the Time Between Shorts, or the daily brief video can slide after the full podcast on TikTok. 0 turns it off. Default: 30.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_evening_story_hour',
+            __( 'Evening Story Post', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_queue',
+            'presshub_social_posting_times_sec',
+            [
+                'option'  => 'presshub_social_evening_story_hour',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_EVENING_STORY_HOUR,
+                'min'     => 0,
+                'max'     => 23,
+                'unit'    => __( 'hour', 'presshub-social-autopost' ),
+                'desc'    => __( 'A podcast\'s last TikTok story post (and its YouTube Short) that would go out between 15:00 and this local hour goes out at this hour instead, for the evening audience. An hour outside the Posting Hours leaves the post where it was. 15 or lower turns it off. Default: 20.', 'presshub-social-autopost' ),
             ]
         );
 

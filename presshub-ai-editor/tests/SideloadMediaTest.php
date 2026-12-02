@@ -2,25 +2,11 @@
 /**
  * TDD test for the sideload_media() helper extracted from class-api-client.
  *
- * RED phase: this test should fail because generate_image_via_imagen(),
- * mock_image_generation(), generate_audio_report(), and mock_audio_generation()
- * each duplicate the same "write tmp file → require wp-admin includes →
- * media_handle_sideload → unlink → return [id,url]" pattern.
- *
- * GREEN phase expectation: a single private/protected sideload_media() method
- * exists on PressHub_AI_API_Client and is used by all four call sites. The
- * helper handles the common boilerplate and each call site only supplies
- * its own filename and the raw bytes to write.
- *
- * Strategy: we can't observe private method invocation directly from outside,
- * so the test exercises the public surface (generate_image_via_imagen,
- * generate_audio_report) and verifies that:
- *   (a) the unified helper exists and is invokable
- *   (b) the public methods produce identical output shape when refactored
- *   (c) the public methods leave NO tmp file behind on success
- *   (d) the wp_remote_post path inside generate_image_via_imagen can be
- *       short-circuited via the capture filter so we don't actually need
- *       network access
+ * sideload_media() is the one "write tmp file → require wp-admin includes →
+ * media_handle_sideload → unlink → return [id,url]" helper of the API client,
+ * used by the featured image flow (the Imagen and audio-report callers were
+ * removed in 2.95.0). The test checks it returns [id,url], cleans up its tmp
+ * file on success and on error, and passes WP_Error through.
  */
 
 require_once __DIR__ . '/wordpress-stubs.php';
@@ -113,37 +99,6 @@ class SideloadMediaTest
                 $failures[] = "sideload_media() should still clean up tmp file on WP_Error; leftover: {$expected_tmp}";
                 @unlink( $expected_tmp );
             }
-        }
-
-        // Case 4: end-to-end — generate_image_via_imagen() with the capture filter
-        // returning a successful predictions payload must sideload via the helper
-        // and return ['id','url'] without leaving tmp files.
-        self::reset_world();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'test-gc-key';
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'] = presshub_test_provider_keys( 'test-ai-key' );
-        self::stub_media_handle_sideload( 777 );
-        $GLOBALS['CAPTURE_FILTER'] = function ( $existing, $req ) {
-            // Provide a base64-encoded JPEG-like payload.
-            return [
-                'response' => [ 'code' => 200 ],
-                'body'     => json_encode( [
-                    'predictions' => [
-                        [ 'bytesBase64Encoded' => base64_encode( 'JPEG_BYTES_HERE' ) ],
-                    ],
-                ] ),
-            ];
-        };
-        $client = new PressHub_AI_API_Client();
-        $result = $client->generate_image_via_imagen( 'a red fox' );
-        if ( ! is_array( $result ) || ! isset( $result['id'], $result['url'] ) ) {
-            $failures[] = "generate_image_via_imagen() should return ['id','url'] on success; got: " . var_export( $result, true );
-        } elseif ( 777 !== ( $result['id'] ?? null ) ) {
-            $failures[] = "generate_image_via_imagen() should use sideload_media() which calls media_handle_sideload; got id={$result['id']}";
-        }
-        // No leftover ai-image-* tmp files.
-        foreach ( glob( sys_get_temp_dir() . '/ai-image-*.jpg' ) ?: [] as $leftover ) {
-            $failures[] = "generate_image_via_imagen() leaked a tmp file: {$leftover}";
-            @unlink( $leftover );
         }
 
         if ( $failures ) {

@@ -111,30 +111,40 @@ function expandXText(legacy: any, noteText?: string): string {
  */
 export function parseXTweet(node: any, maxVideoBytes: number): ScannedPost | null {
   const tweet = node?.__typename === 'TweetWithVisibilityResults' ? node.tweet : node;
-  const legacy = tweet?.legacy;
-  const id = String(legacy?.id_str || tweet?.rest_id || '');
-  if (!legacy || !/^\d+$/.test(id)) {
+  // X's newer schema (SearchByRawQuery, late 2026) moves the text and date to
+  // `details`, the numbers to `counts`, and leaves only a thin `legacy` (media,
+  // conversation id). Older responses keep everything in `legacy`.
+  const legacy = tweet?.legacy || {};
+  const details = tweet?.details || {};
+  const counts = tweet?.counts || {};
+  const id = String(legacy.id_str || tweet?.rest_id || '');
+  if (!tweet?.legacy && !tweet?.details) {
+    return null;
+  }
+  if (!/^\d+$/.test(id)) {
     return null;
   }
   const { handle, name } = xUser(tweet);
   if (!handle) {
     return null;
   }
-  if (legacy.retweeted_status_result || /^RT @/.test(String(legacy.full_text || ''))) {
+  const fullText = String(details.full_text ?? legacy.full_text ?? '');
+  if (legacy.retweeted_status_result || tweet?.retweeted_status_result || /^RT @/.test(fullText)) {
     return null;
   }
-  const replyTo = String(legacy.in_reply_to_screen_name || '');
-  if (legacy.in_reply_to_status_id_str && replyTo.toLowerCase() !== handle.toLowerCase()) {
+  const replyTo = String(legacy.in_reply_to_screen_name || details.in_reply_to_screen_name || '');
+  const replyId = legacy.in_reply_to_status_id_str || details.in_reply_to_status_id_str;
+  if (replyId && replyTo.toLowerCase() !== handle.toLowerCase()) {
     return null;
   }
 
-  const created = new Date(String(legacy.created_at || ''));
+  const created = details.created_at_ms ? new Date(Number(details.created_at_ms)) : new Date(String(legacy.created_at || ''));
   if (isNaN(created.getTime())) {
     return null;
   }
 
   const noteText = tweet?.note_tweet?.note_tweet_results?.result?.text;
-  const media: any[] = legacy?.extended_entities?.media || [];
+  const media: any[] = legacy?.extended_entities?.media || legacy?.entities?.media || details?.media_entities || [];
   const videoMedia = media.find((m) => m?.type === 'video' || m?.type === 'animated_gif');
   let mediaInfo: ScannedPost['media'] = { type: 'none', duration_sec: 0 };
   let video: VideoSource[] | undefined;
@@ -145,6 +155,7 @@ export function parseXTweet(node: any, maxVideoBytes: number): ScannedPost | nul
   } else if (media.some((m) => m?.type === 'photo')) {
     mediaInfo = { type: 'image', duration_sec: 0 };
   }
+  const num = (key: string) => counts[key] ?? legacy[key];
 
   return {
     platform: 'x',
@@ -152,16 +163,16 @@ export function parseXTweet(node: any, maxVideoBytes: number): ScannedPost | nul
     handle: handle.toLowerCase(),
     author_name: name,
     url: `https://x.com/${handle}/status/${id}`,
-    text: expandXText(legacy, noteText),
+    text: expandXText({ ...legacy, full_text: fullText }, noteText),
     created_at: created.toISOString(),
     media: mediaInfo,
     video,
     thumbnail: httpsUrl(media[0]?.media_url_https),
     metrics: {
-      likes: toCount(legacy.favorite_count),
-      comments: toCount(legacy.reply_count),
-      shares: toCount(legacy.retweet_count) + toCount(legacy.quote_count),
-      views: toCount(tweet?.views?.count)
+      likes: toCount(num('favorite_count')),
+      comments: toCount(num('reply_count')),
+      shares: toCount(num('retweet_count')) + toCount(num('quote_count')),
+      views: toCount(tweet?.views?.count ?? counts.view_count)
     }
   };
 }
@@ -191,7 +202,7 @@ export function parseXGraphql(json: any, maxVideoBytes: number): ScannedPost[] {
       /^pinned/i.test(String(node.entryId || '')) ||
       node.socialContext?.contextType === 'Pin';
     const typename = node.__typename;
-    if ((typename === 'Tweet' || typename === 'TweetWithVisibilityResults') && (node.legacy || node.tweet)) {
+    if ((typename === 'Tweet' || typename === 'TweetWithVisibilityResults') && (node.legacy || node.details || node.tweet)) {
       const post = parseXTweet(node, maxVideoBytes);
       if (post && !out.has(post.id)) {
         if (pinned) post.pinned = true;

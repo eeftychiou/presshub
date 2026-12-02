@@ -100,6 +100,15 @@ describe('TikTok short renderer', () => {
     expect(ass).toMatch(/Dialogue: 4,0:00:05\.50,0:00:08\.00,EndTitle,.*PressHub\.Cy/);
   });
 
+  test('a short in another language ends with its own end card lines', () => {
+    const ass = buildAssScript({ hook: 'Hook', siteName: 'PressHub.Cy', chunks: [], totalDuration: 8, hasLogo: true, endCardLine: 'Haberlerin tamamı ve kaynakları: presshub.cy', endCardFollow: 'Sonraki haberler için takip et' });
+    expect(ass).toMatch(/EndLine,.*Sonraki haberler için takip et/);
+    expect(ass).toMatch(/EndBio,.*Haberlerin tamamı ve kaynakları: presshub\.cy/);
+    expect(ass).not.toMatch(/Ακολούθησε/);
+    const greek = buildAssScript({ hook: 'Hook', siteName: 'PressHub.Cy', chunks: [], totalDuration: 8, hasLogo: true });
+    expect(greek).toMatch(/EndLine,.*Ακολούθησε για την επόμενη ενημέρωση/);
+  });
+
   test('with the logo the site name is not written as text', () => {
     const ass = buildAssScript({ hook: 'Hook', siteName: 'PressHub.Cy', chunks: [], totalDuration: 8, hasLogo: true });
     expect(ass).not.toMatch(/Dialogue: .*,(Brand|EndTitle),/);

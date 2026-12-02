@@ -197,6 +197,7 @@ class PressHub_AI_Help_Admin {
     public static function tasks(): array {
         return [
             'briefing_curation'     => __( 'Daily briefing text (morning and noon)', 'presshub-ai-editor' ),
+            'daily_dossier'         => __( 'Daily dossier (internal story list)', 'presshub-ai-editor' ),
             'podcast_script'        => __( 'Podcast script', 'presshub-ai-editor' ),
             'coauthor_draft'        => __( 'Co-author draft in the post editor', 'presshub-ai-editor' ),
             'copilot_chat'          => __( 'Co-pilot chat in the post editor', 'presshub-ai-editor' ),
@@ -205,6 +206,7 @@ class PressHub_AI_Help_Admin {
             'generate_post_seo'     => __( 'SEO tags, meta description and focus keyphrase', 'presshub-ai-editor' ),
             'social_copy_facebook'  => __( 'Social post copy (X, Facebook, Instagram, TikTok)', 'presshub-ai-editor' ),
             'social_tiktok_shorts'  => __( 'TikTok short and Reel plan', 'presshub-ai-editor' ),
+            'social_short_translation' => __( 'Shorts translation (other languages)', 'presshub-ai-editor' ),
             'social_trending_summary' => __( 'Trending in Cyprus summary', 'presshub-ai-editor' ),
             'generate_image_prompt' => __( 'Featured image prompt', 'presshub-ai-editor' ),
         ];
@@ -612,6 +614,7 @@ class PressHub_AI_Help_Admin {
                 [ $e( __( 'YouTube Podcast Episodes', 'presshub-ai-editor' ) ), $on( $s::get_youtube_podcast_enabled() ) ],
                 [ $e( __( 'Article Shorts', 'presshub-ai-editor' ) ), $on( $s::get_tiktok_article_shorts_enabled() ) ],
                 [ $e( __( 'TikTok Photo Slides', 'presshub-ai-editor' ) ), $on( $s::get_tiktok_slides_enabled() ) ],
+                [ $e( __( 'Shorts in Other Languages', 'presshub-ai-editor' ) ), $s::get_shorts_languages() ? esc_html( strtoupper( implode( ', ', $s::get_shorts_languages() ) ) ) : esc_html__( 'None', 'presshub-ai-editor' ) ],
                 [ $e( __( 'TikTok Full Podcast', 'presshub-ai-editor' ) ), $on( $s::get_tiktok_full_podcast_enabled() ) ],
                 [ $e( __( 'TikTok Story Posts', 'presshub-ai-editor' ) ), esc_html( (string) $s::get_tiktok_story_posts() ) ],
                 [ $e( __( 'Podcast Shorts Format', 'presshub-ai-editor' ) ), $s::get_tiktok_brief_enabled() ? esc_html__( 'Daily brief video', 'presshub-ai-editor' ) : esc_html( sprintf( /* translators: %d: shorts per podcast */ __( 'One short per story (%d per podcast)', 'presshub-ai-editor' ), $s::get_tiktok_shorts_count() ) ) ],

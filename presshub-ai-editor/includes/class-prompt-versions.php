@@ -20,7 +20,7 @@
  * colour alone.
  *
  * @package PressHub_AI_Editor
- * @since 2.94.0
+ * @since 2.99.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {

@@ -4,7 +4,10 @@
  *
  * One list, kept in the plugin and updated with releases. The AI models
  * table offers these per provider and task, plus "Other model ID…" for a
- * model that is not listed yet.
+ * model that is not listed yet. Since 2.94.1 the models each enabled
+ * provider lists through its API are also read once a day (and on "Refresh
+ * model lists" in AI models) and offered under the curated ones, so a new
+ * Gemini model shows up without a plugin release.
  *
  *  - A model known to be of the wrong kind for a task (a speech model on a
  *    text task, #169) is refused.
@@ -27,6 +30,20 @@ class PressHub_Model_Catalog {
     const MUSIC  = 'music';
     const VIDEO  = 'video';
     const EMBED  = 'embedding';
+
+    /** Models each provider listed through its API: [provider id => [models, at, error]]. Cache, not a setting. */
+    const DISCOVERED_OPTION = 'presshub_ai_discovered_models';
+    /** Daily refresh of the discovered models. */
+    const REFRESH_HOOK      = 'presshub_ai_refresh_model_lists';
+    /** admin-post action of "Refresh model lists". */
+    const REFRESH_ACTION    = 'presshub_ai_refresh_model_lists_now';
+    /** Provider types whose model list can be read (PressHub_AI_API_Client::fetch_remote_models()). */
+    const DISCOVERABLE      = [ 'gemini', 'openai', 'anthropic', 'groq', 'mistral', 'deepseek', 'custom_openai', 'ollama_local' ];
+    /** Most models kept per provider. */
+    const DISCOVERED_MAX    = 300;
+
+    /** @var callable|null Test seam: fn( array $provider ): string[]|WP_Error. */
+    private static $fetcher = null;
 
     /**
      * Curated models per provider type => kind. Text models first, the
@@ -174,7 +191,7 @@ class PressHub_Model_Catalog {
             }
         }
         if ( $provider ) {
-            $own = array_merge( [ (string) ( $provider['default_model'] ?? '' ) ], (array) ( $provider['available_models'] ?? [] ) );
+            $own = array_merge( [ (string) ( $provider['default_model'] ?? '' ) ], (array) ( $provider['available_models'] ?? [] ), self::discovered( $provider ) );
             foreach ( $own as $m ) {
                 if ( strtolower( self::normalize( (string) $m ) ) === $model ) {
                     return true;
@@ -199,7 +216,7 @@ class PressHub_Model_Catalog {
                 $out[] = $model;
             }
         }
-        $own = array_merge( [ (string) ( $provider['default_model'] ?? '' ) ], (array) ( $provider['available_models'] ?? [] ) );
+        $own = array_merge( [ (string) ( $provider['default_model'] ?? '' ) ], (array) ( $provider['available_models'] ?? [] ), self::discovered( $provider ) );
         foreach ( $own as $m ) {
             $m = self::normalize( (string) $m );
             if ( '' === $m || 'default' === $m || in_array( $m, $out, true ) ) {
@@ -239,5 +256,159 @@ class PressHub_Model_Catalog {
             ];
         }
         return [ 'status' => 'ok', 'message' => '' ];
+    }
+
+    // ------------------------------------------------------------------
+    // Models the providers list through their API (2.94.1).
+    // ------------------------------------------------------------------
+
+    public static function register_hooks(): void {
+        add_action( self::REFRESH_HOOK, [ __CLASS__, 'refresh_discovered' ] );
+        add_action( 'admin_post_' . self::REFRESH_ACTION, [ __CLASS__, 'handle_refresh_now' ] );
+        add_action( 'admin_init', [ __CLASS__, 'schedule' ] );
+    }
+
+    /** Queue the daily refresh once. */
+    public static function schedule(): void {
+        if ( function_exists( 'wp_next_scheduled' ) && function_exists( 'wp_schedule_event' ) && ! wp_next_scheduled( self::REFRESH_HOOK ) ) {
+            wp_schedule_event( time() + 300, 'daily', self::REFRESH_HOOK );
+        }
+    }
+
+    public static function set_fetcher( ?callable $fetcher ): void {
+        self::$fetcher = $fetcher;
+    }
+
+    /** The stored lists, by provider id. */
+    public static function discovered_all(): array {
+        $all = function_exists( 'get_option' ) ? get_option( self::DISCOVERED_OPTION, [] ) : [];
+        return is_array( $all ) ? $all : [];
+    }
+
+    /**
+     * Models a provider listed through its API at the last refresh (newest
+     * versions first), or none.
+     *
+     * @return string[]
+     */
+    public static function discovered( array $provider ): array {
+        $id  = (string) ( $provider['id'] ?? ( $provider['type'] ?? '' ) );
+        $all = self::discovered_all();
+        return '' !== $id && isset( $all[ $id ]['models'] ) && is_array( $all[ $id ]['models'] ) ? array_values( array_map( 'strval', $all[ $id ]['models'] ) ) : [];
+    }
+
+    /** When the lists were last read (0 = never). */
+    public static function refreshed_at(): int {
+        $at = 0;
+        foreach ( self::discovered_all() as $row ) {
+            $at = max( $at, (int) ( $row['at'] ?? 0 ) );
+        }
+        return $at;
+    }
+
+    /**
+     * Read the model list of every enabled provider whose API lists models.
+     * A provider that fails keeps its previous list and notes the error.
+     *
+     * @return array<string,int|string> provider id => model count, or the error message.
+     */
+    public static function refresh_discovered(): array {
+        if ( ! class_exists( 'PressHub_AI_Provider_Store' ) ) {
+            return [];
+        }
+        $all    = self::discovered_all();
+        $result = [];
+        $live   = [];
+        foreach ( PressHub_AI_Provider_Store::get_all( true ) as $provider ) {
+            $type = (string) ( $provider['type'] ?? '' );
+            $id   = (string) ( $provider['id'] ?? $type );
+            if ( '' === $id || ! in_array( $type, self::DISCOVERABLE, true ) ) {
+                continue;
+            }
+            $live[ $id ] = true;
+            try {
+                if ( null !== self::$fetcher ) {
+                    $models = call_user_func( self::$fetcher, $provider );
+                } else {
+                    $models = ( new PressHub_AI_API_Client( $provider ) )->fetch_remote_models( $provider );
+                }
+            } catch ( \Throwable $e ) {
+                $models = new WP_Error( 'model_list_failed', $e->getMessage() );
+            }
+            $previous = (array) ( $all[ $id ]['models'] ?? [] );
+            if ( is_wp_error( $models ) || ! is_array( $models ) || empty( $models ) ) {
+                $error         = is_wp_error( $models ) ? $models->get_error_message() : 'The provider listed no models.';
+                $all[ $id ]    = [ 'models' => $previous, 'at' => (int) ( $all[ $id ]['at'] ?? 0 ), 'error' => $error, 'tried' => time() ];
+                $result[ $id ] = $error;
+                continue;
+            }
+            $clean = [];
+            foreach ( $models as $m ) {
+                $m = self::normalize( (string) $m );
+                if ( '' !== $m && 'default' !== $m && ! in_array( $m, $clean, true ) ) {
+                    $clean[] = $m;
+                }
+            }
+            // Newest versions first (gemini-3.5-flash before gemini-2.5-flash).
+            usort( $clean, static function ( $a, $b ) {
+                return strnatcasecmp( $b, $a );
+            } );
+            $clean         = array_slice( $clean, 0, self::DISCOVERED_MAX );
+            $all[ $id ]    = [ 'models' => $clean, 'at' => time(), 'error' => '' ];
+            $result[ $id ] = count( $clean );
+        }
+        // Providers removed or turned off: drop their lists.
+        $all = array_intersect_key( $all, $live );
+        if ( function_exists( 'update_option' ) ) {
+            update_option( self::DISCOVERED_OPTION, $all, false );
+        }
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::info( 'Model lists refreshed from the providers.', $result );
+        }
+        return $result;
+    }
+
+    /** AI models → "Refresh model lists". */
+    public static function handle_refresh_now(): void {
+        check_admin_referer( self::REFRESH_ACTION );
+        if ( ! current_user_can( PressHub_Capabilities::manage() ) ) {
+            wp_die( esc_html__( 'You are not allowed to do this.', 'presshub-ai-editor' ), 403 );
+        }
+        $result = self::refresh_discovered();
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( 'model_lists_refreshed', 'settings', 0, [ 'providers' => $result ] );
+        }
+        $back = wp_get_referer();
+        if ( ! $back ) {
+            $back = admin_url( 'admin.php?page=presshub-ai-settings' );
+        }
+        wp_safe_redirect( add_query_arg( 'presshub_models_refreshed', count( $result ), $back ) );
+        exit;
+    }
+
+    /** The "Model lists from the providers" line of the AI models table. */
+    public static function refresh_line(): string {
+        $at   = self::refreshed_at();
+        $when = $at > 0
+            ? ( function_exists( 'wp_date' ) ? wp_date( 'j M Y H:i', $at ) : gmdate( 'j M Y H:i', $at ) )
+            : __( 'not yet', 'presshub-ai-editor' );
+        $errors = [];
+        foreach ( self::discovered_all() as $id => $row ) {
+            if ( '' !== (string) ( $row['error'] ?? '' ) ) {
+                $errors[] = $id . ': ' . $row['error'];
+            }
+        }
+        $url  = function_exists( 'wp_nonce_url' ) ? wp_nonce_url( admin_url( 'admin-post.php?action=' . self::REFRESH_ACTION ), self::REFRESH_ACTION ) : '';
+        $out  = '<p class="presshub-model-refresh">';
+        /* translators: %s: date and time */
+        $out .= esc_html( sprintf( __( 'Models listed by your providers are read once a day and offered under the built-in list. Last read: %s.', 'presshub-ai-editor' ), $when ) );
+        if ( '' !== $url ) {
+            $out .= ' <a href="' . esc_url( $url ) . '">' . esc_html__( 'Refresh model lists now', 'presshub-ai-editor' ) . '</a>';
+        }
+        if ( $errors ) {
+            /* translators: %s: provider ids and error messages */
+            $out .= '<br /><span class="description">' . esc_html( sprintf( __( 'Could not read: %s', 'presshub-ai-editor' ), implode( '; ', $errors ) ) ) . '</span>';
+        }
+        return $out . '</p>';
     }
 }

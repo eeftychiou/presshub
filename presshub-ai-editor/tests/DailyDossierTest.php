@@ -379,6 +379,15 @@ $fake->seen = [];
 $D::refresh( $date, 'generation', $fake );
 dd_check( 'flex: the update before the brief stays on Standard', [ false ] === $fake->seen );
 
+// 2.94.0: the dossier call gets people fiches, policy fiches (facts and
+// claims only) and fact checks, but not the editorial agenda.
+dd_check( 'knowledge: people fiches budget for the dossier', PressHub_AI_Stakeholders::budget_for( 'daily_dossier' ) > 0 );
+dd_check( 'knowledge: policy fiches budget for the dossier', PressHub_AI_Policy_Fiches::budget_for( 'daily_dossier' ) > 0 );
+dd_check( 'knowledge: policy fiches give the dossier facts and claims only', [ 'facts', 'claims' ] === PressHub_AI_Policy_Fiches::parts_for( 'daily_dossier' ) );
+dd_check( 'knowledge: fact checks budget for the dossier', PressHub_AI_Fact_Checks::budget_for( 'daily_dossier' ) > 0 );
+dd_check( 'knowledge: no editorial agenda in the dossier', 0 === PressHub_AI_Editorial_Agenda::budget_for( 'daily_dossier' ) );
+dd_check( 'knowledge: prompts tell the AI the fiches are not material', false !== strpos( PressHub_AI_Prompt_Loader::load( 'dossier/build.txt' ), 'Καρτέλες προσώπων' ) && false !== strpos( PressHub_AI_Prompt_Loader::load( 'dossier/update.txt' ), 'Καρτέλες προσώπων' ) );
+
 $D::set_ai_caller( null );
 $D::set_now( null );
 

@@ -158,6 +158,32 @@ class PressHub_Social_Settings_Storage {
             'default'           => 5,
         ] );
 
+        // Posting times (2.97.0, PressHub_Social_Posting_Times): the hours jobs go out in,
+        // the gap between two posts on one video account, and the evening story post.
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_posting_hours_from', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_posting_hour' ],
+            'default'           => self::DEFAULT_POSTING_HOURS_FROM,
+        ] );
+
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_posting_hours_until', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_posting_hour' ],
+            'default'           => self::DEFAULT_POSTING_HOURS_UNTIL,
+        ] );
+
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_posting_gap_minutes', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_posting_gap_minutes' ],
+            'default'           => self::DEFAULT_POSTING_GAP_MINUTES,
+        ] );
+
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_evening_story_hour', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_posting_hour' ],
+            'default'           => self::DEFAULT_EVENING_STORY_HOUR,
+        ] );
+
         PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_retry_base_delay', [
             'type'              => 'integer',
             'sanitize_callback' => [ __CLASS__, 'sanitize_retry_base_delay' ],
@@ -287,6 +313,18 @@ class PressHub_Social_Settings_Storage {
             'type'              => 'boolean',
             'sanitize_callback' => [ __CLASS__, 'sanitize_twitter_shorts_enabled' ],
             'default'           => false,
+        ] );
+
+        // Shorts in other languages (2.96.0): each video short also in English and Turkish.
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_shorts_languages', [
+            'type'              => 'array',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_shorts_languages' ],
+            'default'           => [],
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_shorts_language_delay_minutes', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_shorts_language_delay_minutes' ],
+            'default'           => self::DEFAULT_SHORTS_LANGUAGE_DELAY_MINUTES,
         ] );
 
         // TikTok photo slides (#333): each short also as a TikTok photo post, its script as text.
@@ -1188,6 +1226,40 @@ class PressHub_Social_Settings_Storage {
         return max( 1, min( 10, $val ) );
     }
 
+    /** Posting Hours (2.97.0): local hours, From included, Until not; equal hours mean no limit. */
+    public const DEFAULT_POSTING_HOURS_FROM  = 7;
+    public const DEFAULT_POSTING_HOURS_UNTIL = 23;
+
+    /** Gap Between Posts on one video account, in minutes (0-180, 0 off). */
+    public const DEFAULT_POSTING_GAP_MINUTES = 30;
+
+    /** Evening Story Post: local hour of a podcast's last story post when it would fall from 15:00 on (0 off). */
+    public const DEFAULT_EVENING_STORY_HOUR = 20;
+
+    public static function sanitize_posting_hour( $value ): int {
+        return max( 0, min( 23, (int) $value ) );
+    }
+
+    public static function get_posting_hours_from(): int {
+        return self::sanitize_posting_hour( get_option( 'presshub_social_posting_hours_from', self::DEFAULT_POSTING_HOURS_FROM ) );
+    }
+
+    public static function get_posting_hours_until(): int {
+        return self::sanitize_posting_hour( get_option( 'presshub_social_posting_hours_until', self::DEFAULT_POSTING_HOURS_UNTIL ) );
+    }
+
+    public static function sanitize_posting_gap_minutes( $value ): int {
+        return max( 0, min( 180, (int) $value ) );
+    }
+
+    public static function get_posting_gap_minutes(): int {
+        return self::sanitize_posting_gap_minutes( get_option( 'presshub_social_posting_gap_minutes', self::DEFAULT_POSTING_GAP_MINUTES ) );
+    }
+
+    public static function get_evening_story_hour(): int {
+        return self::sanitize_posting_hour( get_option( 'presshub_social_evening_story_hour', self::DEFAULT_EVENING_STORY_HOUR ) );
+    }
+
     public static function get_dispatch_interval(): int {
         $val = (int) get_option( 'presshub_social_dispatch_interval', 60 );
         return max( 10, min( 3600, $val ) );
@@ -1430,6 +1502,44 @@ class PressHub_Social_Settings_Storage {
             return self::get_twitter_shorts_enabled();
         }
         return in_array( $value, [ true, 1, '1', 'on', 'yes', 'true' ], true );
+    }
+
+    /** Language codes a short can also be posted in (PressHub_AI_Podcast_Translations::LANGUAGES). */
+    public static function short_language_codes(): array {
+        return class_exists( 'PressHub_AI_Podcast_Translations' ) ? array_keys( PressHub_AI_Podcast_Translations::LANGUAGES ) : [ 'en', 'tr' ];
+    }
+
+    /**
+     * Languages each video short is also posted in, besides Greek (2.96.0): translated,
+     * voiced again and posted on the same accounts. Default: none.
+     *
+     * @return string[] Known codes (en, tr) in LANGUAGES order.
+     */
+    public static function get_shorts_languages(): array {
+        $value = get_option( 'presshub_social_shorts_languages', [] );
+        $value = is_array( $value ) ? array_map( 'strval', $value ) : [];
+        return array_values( array_intersect( self::short_language_codes(), $value ) );
+    }
+
+    /** Known language codes only, each once; not in this save (another form) keeps what is stored. */
+    public static function sanitize_shorts_languages( $value ): array {
+        if ( null === $value && empty( $_POST['presshub_social_shorts_languages_present'] ) && ! empty( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+            return self::get_shorts_languages();
+        }
+        $value = is_array( $value ) ? array_map( 'strval', $value ) : [];
+        return array_values( array_intersect( self::short_language_codes(), $value ) );
+    }
+
+    /** Default minutes between a short and its version in the next language. */
+    public const DEFAULT_SHORTS_LANGUAGE_DELAY_MINUTES = 30;
+
+    /** Minutes between a short and each of its language versions, one after the other (0-360, default 30). */
+    public static function get_shorts_language_delay_minutes(): int {
+        return self::sanitize_shorts_language_delay_minutes( get_option( 'presshub_social_shorts_language_delay_minutes', self::DEFAULT_SHORTS_LANGUAGE_DELAY_MINUTES ) );
+    }
+
+    public static function sanitize_shorts_language_delay_minutes( $value ): int {
+        return max( 0, min( 360, (int) $value ) );
     }
 
     /** Default words of the script on one photo slide. */
@@ -1784,9 +1894,9 @@ class PressHub_Social_Settings_Storage {
     }
 
     /**
-     * Voice of a short's narrator (1 or 2), as typed: a Gemini voice name such as Puck,
-     * or a Google Cloud voice such as el-GR-Chirp3-HD-Achird. Empty means the Daily
-     * Briefing presenter voice of the same number.
+     * Voice of a short's narrator (1 or 2): a Gemini voice name such as Puck. Empty
+     * means the Daily Briefing presenter voice of the same number. A Google Cloud name
+     * saved before 2.95.0 is replaced by that presenter voice when the short is voiced.
      */
     public static function get_tiktok_shorts_voice( int $narrator ): string {
         $option = 2 === $narrator ? 'presshub_social_tiktok_shorts_voice_2' : 'presshub_social_tiktok_shorts_voice_1';

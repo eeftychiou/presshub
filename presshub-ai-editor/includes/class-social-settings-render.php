@@ -280,21 +280,14 @@ class PressHub_Social_Settings_Render {
     }
 
     /**
-     * Voice of a short's narrator. With the Gemini engine, a dropdown of every Gemini
-     * TTS voice (a text list with suggestions only shows the names matching what is
-     * already typed); with Google Cloud, a text field for a Cloud voice name.
+     * Voice of a short's narrator: a dropdown of every Gemini TTS voice (a text list
+     * with suggestions only shows the names matching what is already typed).
      */
     public function render_tiktok_shorts_voice_field( array $args ): void {
         $option   = $args['option'];
         $narrator = (int) ( $args['narrator'] ?? 1 );
         $val      = PressHub_Social_Settings_Storage::get_tiktok_shorts_voice( $narrator );
         $desc     = $args['desc'] ?? '';
-        $engine   = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : 'gemini';
-
-        if ( 'google_cloud' === $engine ) {
-            $this->render_text_field( $args );
-            return;
-        }
 
         $voices = PressHub_Social_Settings_Storage::gemini_tts_voices();
         ksort( $voices );
@@ -517,8 +510,7 @@ class PressHub_Social_Settings_Render {
 
     /** Narration intro: the speech engine, shown read-only with its one home. */
     public function render_shorts_narration_intro(): void {
-        $engine = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : 'gemini';
-        $label  = ( '' === $engine || 'gemini' === $engine || 0 === strpos( $engine, 'gemini' ) ) ? 'Gemini TTS' : 'Google Cloud TTS';
+        $label  = 'Gemini TTS';
         $url    = PressHub_Settings_Sections::url( 'ai-models', 'model-speech' );
         ?>
         <p>
@@ -697,6 +689,26 @@ class PressHub_Social_Settings_Render {
             <input type="checkbox" name="presshub_social_twitter_shorts_enabled" value="1" <?php checked( $enabled, true ); ?> />
             <?php echo esc_html__( 'Post videos to X. With Article Shorts on, an article\'s X post carries the article short instead of its image, with the same text and link; if the short cannot be made, the usual image post goes out. A podcast\'s daily brief (Podcast Shorts Format: daily brief) goes to X as one extra video post after the usual link post; a brief longer than X\'s 2 minutes 20 seconds is not posted there. Needs X on the automation engine, the worker in Pull Mode and worker 1.12.0 or later.', 'presshub-social-autopost' ); ?>
         </label>
+        <?php
+    }
+
+    public function render_shorts_languages_field(): void {
+        $option  = 'presshub_social_shorts_languages';
+        $enabled = PressHub_Social_Settings_Storage::get_shorts_languages();
+        $labels  = class_exists( 'PressHub_AI_Podcast_Translations' ) ? PressHub_AI_Podcast_Translations::LANGUAGES : [ 'en' => [ 'label' => 'English' ], 'tr' => [ 'label' => 'Türkçe (Turkish)' ] ];
+        ?>
+        <input type="hidden" name="<?php echo esc_attr( $option ); ?>_present" value="1" />
+        <input type="hidden" name="<?php echo esc_attr( $option ); ?>[]" value="" />
+        <fieldset>
+            <legend class="screen-reader-text"><?php echo esc_html__( 'Shorts in Other Languages', 'presshub-social-autopost' ); ?></legend>
+            <?php foreach ( $labels as $lang => $info ) : ?>
+                <label>
+                    <input type="checkbox" name="<?php echo esc_attr( $option ); ?>[]" id="<?php echo esc_attr( $option . '_' . $lang ); ?>" value="<?php echo esc_attr( $lang ); ?>" <?php checked( in_array( $lang, $enabled, true ) ); ?> />
+                    <?php echo esc_html( (string) ( $info['label'] ?? $lang ) ); ?>
+                </label><br />
+            <?php endforeach; ?>
+        </fieldset>
+        <p class="description"><?php echo esc_html__( 'Also post every video short (the daily brief, story shorts and article shorts) in these languages, on the same accounts: the Greek short is translated, voiced again with the voices under Daily Briefing, Other languages, and posted after it. Photo slides and TikTok story posts stay in Greek. Needs worker 1.14.0 or later. Default: none.', 'presshub-social-autopost' ); ?></p>
         <?php
     }
 

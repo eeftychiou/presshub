@@ -183,6 +183,7 @@ class PressHub_AI_Token_Logger {
             'coauthor_scorecard'      => function_exists( '__' ) ? __( 'Editorial scorecard', 'presshub-ai-editor' ) : 'Editorial scorecard',
             'copilot_chat'            => function_exists( '__' ) ? __( 'Copilot chat', 'presshub-ai-editor' ) : 'Copilot chat',
             'briefing_curation'       => function_exists( '__' ) ? __( 'Briefing curation', 'presshub-ai-editor' ) : 'Briefing curation',
+            'daily_dossier'           => function_exists( '__' ) ? __( 'Daily dossier', 'presshub-ai-editor' ) : 'Daily dossier',
             'podcast_script'          => function_exists( '__' ) ? __( 'Podcast script', 'presshub-ai-editor' ) : 'Podcast script',
             'podcast_audio'           => function_exists( '__' ) ? __( 'Podcast audio synthesis', 'presshub-ai-editor' ) : 'Podcast audio synthesis',
             'scrape_harvest'          => function_exists( '__' ) ? __( 'News harvester', 'presshub-ai-editor' ) : 'News harvester',

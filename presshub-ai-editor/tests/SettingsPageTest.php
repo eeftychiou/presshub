@@ -35,7 +35,7 @@ class SettingsPageTest
         $settings->register_settings();
         $sections    = $GLOBALS['SECTIONS']['presshub-ai'] ?? [];
         $section_ids = array_column( $sections, 'id' );
-        $expected    = [ 'presshub_ai_media', 'presshub_ai_github', 'presshub_ai_social' ];
+        $expected    = [ 'presshub_ai_github', 'presshub_ai_social' ];
         if ( $section_ids !== $expected ) {
             $failures[] = 'Sections should be registered in order ' . implode( ', ', $expected ) . '; got: ' . implode( ', ', $section_ids );
         }
@@ -43,17 +43,12 @@ class SettingsPageTest
         // --- Case 2: fields land in the right sections ---
         $fields = $GLOBALS['FIELDS']['presshub-ai'] ?? [];
         if ( array_diff( array_keys( $fields ), $expected ) ) {
-            $failures[] = 'No settings fields outside the three printed sections; got: ' . implode( ', ', array_keys( $fields ) );
+            $failures[] = 'No settings fields outside the two printed sections; got: ' . implode( ', ', array_keys( $fields ) );
         }
 
         $github = array_column( $fields['presshub_ai_github'] ?? [], 'id' );
         if ( [ 'presshub_ai_github_token' ] !== $github ) {
             $failures[] = 'presshub_ai_github_token should be registered in presshub_ai_github; got: ' . implode( ', ', $github );
-        }
-
-        $media = array_column( $fields['presshub_ai_media'] ?? [], 'id' );
-        if ( [ 'presshub_ai_google_cloud_api_key', 'presshub_ai_gcloud_project_id', 'presshub_ai_imagen_region' ] !== $media ) {
-            $failures[] = 'presshub_ai_media should hold the three Google Cloud fields; got: ' . implode( ', ', $media );
         }
 
         $social_fields = array_column( $fields['presshub_ai_social'] ?? [], 'id' );
@@ -65,9 +60,6 @@ class SettingsPageTest
         $registered = $GLOBALS['REGISTERED_SETTINGS'] ?? [];
         $expected_options = [
             'presshub_ai_github_token',
-            'presshub_ai_google_cloud_api_key',
-            'presshub_ai_gcloud_project_id',
-            'presshub_ai_imagen_region',
             'presshub_ai_fetch_urls',
             'presshub_ai_debug_prompts',
             'presshub_ai_rate_limit_enabled',
@@ -86,9 +78,7 @@ class SettingsPageTest
             'presshub_ai_backup_keep',
             'presshub_ai_social_meta_enabled',
             'presshub_ai_social_meta_all_posts',
-            'presshub_ai_remove_google_cloud_api_key',
             'presshub_ai_remove_github_token',
-            'presshub_ai_briefing_tts_engine',
             'presshub_ai_briefing_tts_model',
             'presshub_ai_briefing_tts_timeout',
             'presshub_ai_briefing_sources',
@@ -298,6 +288,8 @@ class SettingsPageTest
             // #236 — Editorial QA's own model (empty: same as Co-author)
             'presshub_ai_qa_provider',
             'presshub_ai_qa_model',
+            'presshub_ai_daily_dossier_provider',
+            'presshub_ai_daily_dossier_model',
             // #233 — switches that were filter-only (Editorial knowledge tab, Briefing)
             'presshub_ai_policy_fiches_enabled',
             'presshub_ai_stakeholders_enabled',
@@ -467,10 +459,10 @@ class SettingsPageTest
 
         // --- Case 7: masked API-key display (P4) ---
         self::reset_world();
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = 'sk-1234567890';
+        $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token'] = 'sk-1234567890';
         $settings = new PressHub_AI_Settings();
         ob_start();
-        $settings->render_google_cloud_api_key_field();
+        $settings->render_github_token_field();
         $html = ob_get_clean();
         if ( false === strpos( $html, '••••7890' ) ) {
             $failures[] = 'API key field should display the masked key (last 4 chars); got: ' . $html;
@@ -517,11 +509,9 @@ class SettingsPageTest
         // --- Case 9: "Remove stored key" checkboxes + retention field render ---
         self::reset_world();
         $GLOBALS['OPTIONS_STORE']['presshub_ai_github_token']      = '«redacted:ghp-…»';
-        $GLOBALS['OPTIONS_STORE']['presshub_ai_google_cloud_api_key'] = '«redacted:gc-…»';
         $settings = new PressHub_AI_Settings();
         foreach ( [
             'render_github_token_field'      => 'presshub_ai_remove_github_token',
-            'render_google_cloud_api_key_field' => 'presshub_ai_remove_google_cloud_api_key',
         ] as $renderer => $remove_flag ) {
             ob_start();
             $settings->{$renderer}();
@@ -534,10 +524,10 @@ class SettingsPageTest
         self::reset_world();
         $settings = new PressHub_AI_Settings();
         ob_start();
-        $settings->render_google_cloud_api_key_field();
+        $settings->render_github_token_field();
         $html = ob_get_clean();
         if ( false !== strpos( $html, '••••' ) ) {
-            $failures[] = 'render_google_cloud_api_key_field() must not show a masked key when no key is saved.';
+            $failures[] = 'render_github_token_field() must not show a masked key when no key is saved.';
         }
         // Retention field renders with the default value and its option id.
         self::reset_world();

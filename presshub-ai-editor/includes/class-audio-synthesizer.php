@@ -1,9 +1,8 @@
 <?php
 /**
- * PressHub_AI_Audio_Synthesizer — Multi-Voice Google Cloud TTS Podcast Synthesizer.
+ * PressHub_AI_Audio_Synthesizer — Multi-Voice Gemini speech Podcast Synthesizer.
  *
- * Handles voice model directory for Greek TTS (Neural2, Wavenet, Standard),
- * speaker turn synthesis, silent MPEG frame generation, binary MP3 stitching,
+ * Handles the voice directory, speaker turn synthesis, WAV stitching,
  * Media Library sideloading, and WordPress Podcast post creation with Audio blocks.
  *
  * @package PressHub_AI_Editor
@@ -29,8 +28,12 @@ class PressHub_AI_Audio_Synthesizer {
      */
     const GEMINI_UNLOGGED_ERRORS = [ 'no_gemini_key', 'missing_tts_voice', 'missing_tts_model', 'decode_failed' ];
 
-    /** Option key for audio synthesis engine ('gemini' or 'google_cloud'). */
-    const OPTION_ENGINE = 'presshub_ai_briefing_tts_engine';
+    /**
+     * The speech engine: Gemini speech. Google Cloud Text-to-Speech and its
+     * engine setting were removed in 2.95.0; the value is still written into
+     * records, post meta and cache keys.
+     */
+    const ENGINE = 'gemini';
 
     /** Option key for female voice model. */
     const OPTION_VOICE_FEMALE = 'presshub_ai_briefing_voice_female';
@@ -87,6 +90,18 @@ class PressHub_AI_Audio_Synthesizer {
      * @var array|null [ 'language' => English name of the language, 'voices' => overrides ]
      */
     private $audio_only = null;
+
+    /** Language of the text spoken by synthesize_turn() calls (English name), for the pronunciation list; '' = Greek. */
+    private $text_language = '';
+
+    /**
+     * Sets the language of the text later turns speak (English name, e.g. "English"), so the
+     * pronunciation list applies that language's rules. A short in another language sets it;
+     * '' goes back to Greek.
+     */
+    public function set_text_language( string $language ): void {
+        $this->text_language = $language;
+    }
 
     /**
      * Voices a script in another language (an English or Turkish translation of the
@@ -468,8 +483,8 @@ class PressHub_AI_Audio_Synthesizer {
      * assertions continue to hold.
      *
      * @param string $engine Optional engine key ('gemini-2.5', 'gemini-3.1',
-     *                       'google_cloud', 'openai-tts', 'elevenlabs').
-     *                       If empty, falls back to OPTION_ENGINE ('gemini').
+     *                       'openai-tts', 'elevenlabs').
+     *                       If empty, falls back to 'gemini'.
      *                       Legacy callers passing 'gemini' get the
      *                       gemini-2.5 slice.
      * @return array{ female: array<string, array>, male: array<string, array> }
@@ -479,12 +494,6 @@ class PressHub_AI_Audio_Synthesizer {
      */
     public function get_available_voices( string $engine = 'gemini', string $language = '' ): array {
         $engine = '' === trim( $engine ) ? 'gemini' : trim( $engine );
-        // Google Cloud voices speak one language each: the Greek podcast's lists show the
-        // el-GR ones, an English or Turkish podcast's its own (`language` "en", "tr").
-        if ( '' === $language && 'google_cloud' === $engine ) {
-            $language = 'el';
-        }
-
         // Backward-compat shim: legacy callers pass 'gemini' to mean
         // the canonical Gemini 2.5 catalog. Map that to the new
         // engine key.
@@ -729,7 +738,7 @@ class PressHub_AI_Audio_Synthesizer {
             // AudioSynthesizerTest.php asserts on that exact value. To
             // preserve that contract we keep 'Gemini-Neural' for Gemini
             // engines and only emit the engine-versioned form for
-            // non-Gemini engines (Google Cloud TTS, etc.).
+            // other engines.
             if ( ! isset( $entry['type'] ) ) {
                 $is_gemini_family = isset( $v['engine_version'] ) && in_array( (string) $v['engine_version'], [ '2.5', '3.1' ], true );
                 $entry['type'] = $is_gemini_family
@@ -764,17 +773,14 @@ class PressHub_AI_Audio_Synthesizer {
      * Get the configured voice model for a given speaker identifier.
      *
      * @param string $speaker Speaker identifier ('female', 'male', 'host1', 'host2', or speaker name).
-     * @return string Voice model name (e.g. 'Kore', 'Fenrir', 'Puck', 'el-GR-Wavenet-A').
+     * @return string Voice model name (e.g. 'Kore', 'Fenrir', 'Puck').
      */
     public function get_voice_for_speaker( string $speaker ): string {
         $clean = trim( $speaker );
 
-        $engine = class_exists( 'PressHub_AI_Settings_Storage' )
-            ? PressHub_AI_Settings_Storage::get_briefing_tts_engine()
-            : (string) get_option( self::OPTION_ENGINE, 'gemini' );
-        $default_p1 = ( 'google_cloud' === $engine ) ? 'el-GR-Wavenet-A' : 'Kore';
-        $default_p2 = ( 'google_cloud' === $engine ) ? 'el-GR-Chirp3-HD-Achird' : 'Fenrir';
-        $default_p3 = ( 'google_cloud' === $engine ) ? 'el-GR-Wavenet-C' : 'Puck';
+        $default_p1 = 'Kore';
+        $default_p2 = 'Fenrir';
+        $default_p3 = 'Puck';
 
         $p1_voice = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_voice_presenter_1() : (string) get_option( self::OPTION_VOICE_FEMALE, $default_p1 );
         $p2_voice = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_voice_presenter_2() : (string) get_option( self::OPTION_VOICE_MALE, $default_p2 );
@@ -833,100 +839,6 @@ class PressHub_AI_Audio_Synthesizer {
         }
 
         return trim( $p1_voice );
-    }
-
-    /**
-     * Generate valid MPEG-1 Layer 3 silent audio frames.
-     *
-     * Standard MPEG-1 Layer 3 frame at 128kbps / 44.1kHz is 417 bytes and represents ~26.1224 ms.
-     *
-     * @param int $duration_ms Silence duration in milliseconds (default 400).
-     * @return string Binary silent MP3 data buffer.
-     */
-    public function generate_silent_mp3_frame( int $duration_ms = 400 ): string {
-        if ( $duration_ms <= 0 ) {
-            return '';
-        }
-
-        // 417-byte canonical MPEG-1 Layer 3 silent frame (128kbps, 44.1kHz, Joint Stereo)
-        $single_frame = "\xFF\xFB\x90\xC4"
-            . "\x00\x03\xC0\x00\x01\xA4\x00\x00\x00\x20\x00\x00\x34\x80\x00\x00\x04"
-            . str_repeat( "\x55", 396 );
-
-        $num_frames = max( 1, (int) round( $duration_ms / 26.1224 ) );
-
-        return str_repeat( $single_frame, $num_frames );
-    }
-
-    /**
-     * Strip ID3v2 header and ID3v1 footer from raw MP3 buffer.
-     *
-     * @param string $mp3_buffer Raw MP3 binary buffer.
-     * @return string Cleaned MP3 audio data without ID3 tags.
-     */
-    public function strip_id3_tags( string $mp3_buffer ): string {
-        $len = strlen( $mp3_buffer );
-        if ( $len === 0 ) {
-            return '';
-        }
-
-        // 1. Strip ID3v2 header if present at start
-        if ( $len >= 10 && 'ID3' === substr( $mp3_buffer, 0, 3 ) ) {
-            $flags = ord( $mp3_buffer[5] );
-            $has_footer = ( $flags & 0x10 ) !== 0; // Bit 4
-            // Syncsafe integer: 4 bytes (7 bits each)
-            $tag_size = ( ( ord( $mp3_buffer[6] ) & 0x7F ) << 21 )
-                      | ( ( ord( $mp3_buffer[7] ) & 0x7F ) << 14 )
-                      | ( ( ord( $mp3_buffer[8] ) & 0x7F ) << 7 )
-                      | ( ord( $mp3_buffer[9] ) & 0x7F );
-            $header_total = 10 + $tag_size + ( $has_footer ? 10 : 0 );
-            if ( $header_total < $len ) {
-                $mp3_buffer = substr( $mp3_buffer, $header_total );
-                $len = strlen( $mp3_buffer );
-            }
-        }
-
-        // 2. Strip ID3v1 tag if present at end (128 bytes starting with "TAG")
-        if ( $len >= 128 && 'TAG' === substr( $mp3_buffer, -128, 3 ) ) {
-            $mp3_buffer = substr( $mp3_buffer, 0, $len - 128 );
-        }
-
-        return $mp3_buffer;
-    }
-
-    /**
-     * Stitch multiple binary MP3 chunks together with silent pause intervals.
-     *
-     * @param array $mp3_buffers List of binary MP3 buffers.
-     * @param int   $pause_ms    Silence pause duration in milliseconds between turns (default 400).
-     * @return string Concatenated binary MP3 data.
-     */
-    public function stitch_audio_chunks( array $mp3_buffers, int $pause_ms = 400 ): string {
-        if ( empty( $mp3_buffers ) ) {
-            return '';
-        }
-
-        $cleaned_buffers = [];
-        foreach ( $mp3_buffers as $buffer ) {
-            if ( ! is_string( $buffer ) || '' === $buffer ) {
-                continue;
-            }
-            $cleaned = $this->strip_id3_tags( $buffer );
-            if ( '' !== $cleaned ) {
-                $cleaned_buffers[] = $cleaned;
-            }
-        }
-
-        if ( empty( $cleaned_buffers ) ) {
-            return '';
-        }
-
-        if ( 1 === count( $cleaned_buffers ) ) {
-            return $cleaned_buffers[0];
-        }
-
-        $pause_frame = $this->generate_silent_mp3_frame( $pause_ms );
-        return implode( $pause_frame, $cleaned_buffers );
     }
 
     /**
@@ -1018,13 +930,11 @@ class PressHub_AI_Audio_Synthesizer {
             $style = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_style() : (string) get_option( self::OPTION_STYLE, 'formal' );
         }
 
-        $engine = class_exists( 'PressHub_AI_Settings_Storage' )
-            ? PressHub_AI_Settings_Storage::get_briefing_tts_engine()
-            : (string) get_option( self::OPTION_ENGINE, 'gemini' );
+        $engine   = self::ENGINE;
         $model_id = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_model() : '';
         $payload_mode = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_payload_mode() : 'structured';
 
-        $two_voices = 'google_cloud' !== $engine && is_array( $speakers ) && 2 === count( $speakers );
+        $two_voices = is_array( $speakers ) && 2 === count( $speakers );
         $voice_key  = trim( $voice_model );
         if ( $two_voices ) {
             $voice_key = 'two_voices:' . implode( ',', array_map( static function ( $sp ) {
@@ -1045,8 +955,7 @@ class PressHub_AI_Audio_Synthesizer {
             $uploads    = function_exists( 'wp_upload_dir' ) ? wp_upload_dir() : [ 'basedir' => sys_get_temp_dir() ];
             $safe_date  = function_exists( 'sanitize_file_name' ) ? sanitize_file_name( $date ) : preg_replace( '/[^a-zA-Z0-9_\-]/', '', $date );
             $cache_dir  = trailingslashit( $uploads['basedir'] ) . 'presshub-ai/tts-cache/' . $safe_date;
-            $ext        = ( 'google_cloud' === $engine ) ? 'mp3' : 'wav';
-            $cache_file = $cache_dir . '/turn_' . $cache_key . '.' . $ext;
+            $cache_file = $cache_dir . '/turn_' . $cache_key . '.wav';
 
             if ( file_exists( $cache_file ) && filesize( $cache_file ) > 0 ) {
                 $cached_audio = @file_get_contents( $cache_file );
@@ -1090,18 +999,14 @@ class PressHub_AI_Audio_Synthesizer {
 
         $start_time = microtime( true );
 
-        if ( 'google_cloud' === $engine ) {
-            $result = $api_client->synthesize_speech_with_options( $text, $voice_model, $speed, $pitch );
-        } else {
-            $speaker_configs = null;
-            if ( $two_voices ) {
-                $speaker_configs = [];
-                foreach ( $speakers as $sp ) {
-                    $speaker_configs[] = [ 'speaker' => (string) ( $sp['speaker'] ?? '' ), 'voice' => (string) ( $sp['voice'] ?? '' ), 'labelled' => true ];
-                }
+        $speaker_configs = null;
+        if ( $two_voices ) {
+            $speaker_configs = [];
+            foreach ( $speakers as $sp ) {
+                $speaker_configs[] = [ 'speaker' => (string) ( $sp['speaker'] ?? '' ), 'voice' => (string) ( $sp['voice'] ?? '' ), 'labelled' => true ];
             }
-            $result = $api_client->synthesize_speech_via_gemini( $text, $voice_model, true, $style, $speaker_configs, $speed, $pitch );
         }
+        $result = $api_client->synthesize_speech_via_gemini( $text, $voice_model, true, $style, $speaker_configs, $speed, $pitch );
 
         $duration_ms = (int) round( ( microtime( true ) - $start_time ) * 1000 );
         $char_count  = mb_strlen( $text );
@@ -1109,9 +1014,8 @@ class PressHub_AI_Audio_Synthesizer {
         // synthesize_speech_via_gemini() logs every request it sends (with the
         // model it used), so a Gemini turn is logged here only when it stopped
         // before that log line: a missing key, voice or model, or audio that
-        // could not be decoded. Google Cloud TTS does not log itself.
-        $logged_by_client = 'google_cloud' !== $engine
-            && ! ( is_wp_error( $result ) && in_array( $result->get_error_code(), self::GEMINI_UNLOGGED_ERRORS, true ) );
+        // could not be decoded.
+        $logged_by_client = ! ( is_wp_error( $result ) && in_array( $result->get_error_code(), self::GEMINI_UNLOGGED_ERRORS, true ) );
         if ( ! $logged_by_client && class_exists( 'PressHub_AI_Token_Logger' ) ) {
             if ( is_wp_error( $result ) ) {
                 PressHub_AI_Token_Logger::log_tts_request( 'podcast_audio', $engine, $voice_model, $char_count, $duration_ms, 'error', $result->get_error_message() );
@@ -1143,7 +1047,7 @@ class PressHub_AI_Audio_Synthesizer {
         if ( ! class_exists( 'PressHub_AI_TTS_Pronunciations' ) ) {
             require_once __DIR__ . '/class-tts-pronunciations.php';
         }
-        $language = is_array( $this->audio_only ) ? (string) ( $this->audio_only['language'] ?? '' ) : '';
+        $language = is_array( $this->audio_only ) ? (string) ( $this->audio_only['language'] ?? '' ) : $this->text_language;
         if ( ! is_array( $speakers ) ) {
             return PressHub_AI_TTS_Pronunciations::apply( $text, $language );
         }
@@ -1208,25 +1112,24 @@ class PressHub_AI_Audio_Synthesizer {
      * whatever the voice, the lines labelled with the host's name so Gemini picks the
      * voice of each line; only with two hosts and two different voices on Gemini,
      * otherwise it plans like same_voice. A request holds at most $max_chars characters
-     * of text; a longer turn is a request of its own. Google Cloud TTS is always per turn.
+     * of text; a longer turn is a request of its own.
      *
      * @param array    $turns      [ [ 'speaker' => string, 'text' => string ], ... ]
      * @param string   $mode       per_turn | same_voice | two_voices.
      * @param int      $max_chars  Most characters of text in a joined request.
      * @param callable $voice_of   fn( string $speaker ): string voice name.
      * @param int      $host_count 1, 2 or 3.
-     * @param string   $engine     gemini | google_cloud.
      * @param string[] $labels     Two-voice labels for presenter 1 and 2 (two_voice_labels()).
      * @param string[] $two_voices The voices of presenter 1 and 2.
      * @return array [ [ 'turns' => int[], 'text' => string, 'voice' => string, 'speakers' => array|null ], ... ]
      */
-    public static function plan_speech_requests( array $turns, string $mode, int $max_chars, callable $voice_of, int $host_count, string $engine, array $labels = [], array $two_voices = [] ): array {
+    public static function plan_speech_requests( array $turns, string $mode, int $max_chars, callable $voice_of, int $host_count, array $labels = [], array $two_voices = [] ): array {
         $turns  = array_values( $turns );
         $voices = [];
         foreach ( $turns as $i => $t ) {
             $voices[ $i ] = (string) $voice_of( (string) ( $t['speaker'] ?? '' ) );
         }
-        if ( 'google_cloud' === $engine || ! in_array( $mode, [ 'same_voice', 'two_voices' ], true ) ) {
+        if ( ! in_array( $mode, [ 'same_voice', 'two_voices' ], true ) ) {
             $mode = 'per_turn';
         }
         $v1 = trim( (string) ( $two_voices[0] ?? '' ) );
@@ -1344,24 +1247,23 @@ class PressHub_AI_Audio_Synthesizer {
      * back too short is voiced again turn by turn.
      *
      * @param array $turns Parsed turns.
-     * @param array $ctx   voice_of (callable), mode, max_chars, host_count, engine, labels,
+     * @param array $ctx   voice_of (callable), mode, max_chars, host_count, labels,
      *                     two_voices, speed, pitch, style, date, api_client, turn_pause_ms,
-     *                     request_delay_ms, is_test_env, timeline_mp3.
+     *                     request_delay_ms, is_test_env.
      * @return array|WP_Error [ 'chunks' => string[], 'turns' => timeline turns, 'requests' => int ]
      */
     private function synthesize_turn_list( array $turns, array $ctx ) {
         $turns    = array_values( $turns );
-        $plan     = self::plan_speech_requests( $turns, (string) $ctx['mode'], (int) $ctx['max_chars'], $ctx['voice_of'], (int) $ctx['host_count'], (string) $ctx['engine'], (array) $ctx['labels'], (array) $ctx['two_voices'] );
+        $plan     = self::plan_speech_requests( $turns, (string) $ctx['mode'], (int) $ctx['max_chars'], $ctx['voice_of'], (int) $ctx['host_count'], (array) $ctx['labels'], (array) $ctx['two_voices'] );
         $chunks   = [];
         $tl_turns = [];
-        $mp3      = ! empty( $ctx['timeline_mp3'] );
         $live     = 0;
         $delay    = function ( bool $more ) use ( $ctx ) {
             if ( ! $this->last_turn_was_cache_hit && (int) $ctx['request_delay_ms'] > 0 && empty( $ctx['is_test_env'] ) && $more ) {
                 usleep( (int) $ctx['request_delay_ms'] * 1000 );
             }
         };
-        $one_turn = function ( int $j, bool $more ) use ( $turns, $ctx, $mp3, &$chunks, &$tl_turns, &$live, $delay ) {
+        $one_turn = function ( int $j, bool $more ) use ( $turns, $ctx, &$chunks, &$tl_turns, &$live, $delay ) {
             $t     = $turns[ $j ];
             $voice = (string) ( $ctx['voice_of'] )( (string) ( $t['speaker'] ?? '' ) );
             $audio = $this->synthesize_turn( (string) ( $t['text'] ?? '' ), $voice, (float) $ctx['speed'], (float) $ctx['pitch'], $ctx['api_client'], (string) $ctx['style'], (string) $ctx['date'] );
@@ -1373,7 +1275,7 @@ class PressHub_AI_Audio_Synthesizer {
             $tl_turns[] = [
                 'speaker' => (string) ( $t['speaker'] ?? '' ),
                 'text'    => (string) ( $t['text'] ?? '' ),
-                'seconds' => PressHub_AI_Podcast_Timeline::turn_seconds( (string) $audio, (string) ( $t['text'] ?? '' ), $mp3 ),
+                'seconds' => PressHub_AI_Podcast_Timeline::turn_seconds( (string) $audio, (string) ( $t['text'] ?? '' ) ),
             ];
             self::touch_run_locks();
             $delay( $more );
@@ -1399,8 +1301,8 @@ class PressHub_AI_Audio_Synthesizer {
                 $why = $audio->get_error_message();
             } else {
                 $live    += $this->last_turn_was_cache_hit ? 0 : 1;
-                $seconds = PressHub_AI_Podcast_Timeline::turn_seconds( (string) $audio, (string) $request['text'], $mp3 );
-                if ( ! $mp3 && $seconds * self::JOINED_MAX_CHARS_PER_SECOND < mb_strlen( (string) $request['text'] ) ) {
+                $seconds = PressHub_AI_Podcast_Timeline::turn_seconds( (string) $audio, (string) $request['text'] );
+                if ( $seconds * self::JOINED_MAX_CHARS_PER_SECOND < mb_strlen( (string) $request['text'] ) ) {
                     $why = sprintf( 'audio too short (%.1f s for %d characters)', $seconds, mb_strlen( (string) $request['text'] ) );
                 }
             }
@@ -2518,7 +2420,7 @@ class PressHub_AI_Audio_Synthesizer {
             PressHub_AI_TTS_Call_Recorder::begin_session( $tts_parent_id, $tts_context );
         }
 
-        $engine         = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : (string) get_option( self::OPTION_ENGINE, 'gemini' );
+        $engine         = self::ENGINE;
         $split_by_topic = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_audio_split_by_topic() : (bool) (int) get_option( 'presshub_ai_briefing_audio_split_by_topic', 1 );
         $host_count     = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_host_count() : (int) get_option( 'presshub_ai_briefing_host_count', 2 );
 
@@ -2584,7 +2486,6 @@ class PressHub_AI_Audio_Synthesizer {
         // Turn lengths for the episode's caption timeline (PressHub_AI_Podcast_Timeline).
         $timeline_topics = [];
         $timeline_opts   = [];
-        $timeline_mp3    = ( 'google_cloud' === $engine );
 
         // 2.74.0 - how turns become speech requests (temporary quota saver).
         $speech_ctx = [
@@ -2592,7 +2493,6 @@ class PressHub_AI_Audio_Synthesizer {
             'mode'             => class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_request_mode() : 'per_turn',
             'max_chars'        => class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_request_max_chars() : 1500,
             'host_count'       => (int) $host_count,
-            'engine'           => (string) $engine,
             'labels'           => self::two_voice_labels( [ $female_host, $male_host ] ),
             'two_voices'       => [ (string) $presenter_1_voice, (string) $presenter_2_voice ],
             'speed'            => $speed,
@@ -2603,7 +2503,6 @@ class PressHub_AI_Audio_Synthesizer {
             'turn_pause_ms'    => $turn_pause_ms,
             'request_delay_ms' => $request_delay_ms,
             'is_test_env'      => $is_test_env,
-            'timeline_mp3'     => $timeline_mp3,
         ];
 
         if ( $split_by_topic ) {
@@ -2685,11 +2584,7 @@ class PressHub_AI_Audio_Synthesizer {
                     $chunk_wavs = $voiced['chunks'];
                     $tl_turns   = $voiced['turns'];
 
-                    if ( 'google_cloud' === $engine ) {
-                        $topic_audio = $this->stitch_audio_chunks( $chunk_wavs, $turn_pause_ms );
-                    } else {
-                        $topic_audio = $this->stitch_wav_chunks( $chunk_wavs, $turn_pause_ms, 24000 );
-                    }
+                    $topic_audio = $this->stitch_wav_chunks( $chunk_wavs, $turn_pause_ms, 24000 );
 
                     if ( is_wp_error( $topic_audio ) ) {
                         return $topic_audio;
@@ -2708,22 +2603,20 @@ class PressHub_AI_Audio_Synthesizer {
                     $trans_pcm = $this->get_sfx_pcm( $trans_sfx_setting );
                     $outro_pcm = $this->get_sfx_pcm( $outro_sfx_setting );
 
-                    // Gaps as stitched below: MP3 topics are joined by the pause alone.
+                    // Gaps as stitched below.
                     $timeline_opts = [
                         'turn_pause_ms'      => $turn_pause_ms,
                         'topic_pause_ms'     => $topic_pause_ms,
-                        'transition_seconds' => ( ! $timeline_mp3 && count( $topic_wavs ) > 1 && '' !== (string) $trans_pcm ) ? PressHub_AI_Podcast_Timeline::pcm_seconds( (string) $trans_pcm ) : 0.0,
+                        'transition_seconds' => ( count( $topic_wavs ) > 1 && '' !== (string) $trans_pcm ) ? PressHub_AI_Podcast_Timeline::pcm_seconds( (string) $trans_pcm ) : 0.0,
                         'intro_seconds'      => '' !== (string) $intro_pcm ? PressHub_AI_Podcast_Timeline::pcm_seconds( (string) $intro_pcm ) : 0.0,
                         'outro_seconds'      => '' !== (string) $outro_pcm ? PressHub_AI_Podcast_Timeline::pcm_seconds( (string) $outro_pcm ) : 0.0,
                         'host_count'         => (int) $host_count,
-                        'estimated'          => $timeline_mp3,
+                        'estimated'          => false,
                     ];
 
                     // 1. Stitch topics together with Topic Transition SFX between them
                     if ( count( $topic_wavs ) > 1 ) {
-                        $stitched_topics = ( 'google_cloud' === $engine )
-                            ? $this->stitch_audio_chunks( $topic_wavs, $topic_pause_ms )
-                            : $this->stitch_wav_chunks( $topic_wavs, $topic_pause_ms, 24000, $trans_pcm );
+                        $stitched_topics = $this->stitch_wav_chunks( $topic_wavs, $topic_pause_ms, 24000, $trans_pcm );
                     } else {
                         $stitched_topics = $topic_wavs[0];
                     }
@@ -2739,9 +2632,7 @@ class PressHub_AI_Audio_Synthesizer {
                     }
 
                     if ( count( $final_chunks ) > 1 ) {
-                        $stitched_audio = ( 'google_cloud' === $engine )
-                            ? $this->stitch_audio_chunks( $final_chunks, $topic_pause_ms )
-                            : $this->stitch_wav_chunks( $final_chunks, $topic_pause_ms, 24000, '' );
+                        $stitched_audio = $this->stitch_wav_chunks( $final_chunks, $topic_pause_ms, 24000, '' );
                     } else {
                         $stitched_audio = $final_chunks[0];
                     }
@@ -2815,13 +2706,9 @@ class PressHub_AI_Audio_Synthesizer {
                 'turn_pause_ms'  => $turn_pause_ms,
                 'topic_pause_ms' => $topic_pause_ms,
                 'host_count'     => (int) $host_count,
-                'estimated'      => $timeline_mp3,
+                'estimated'      => false,
             ];
-            if ( 'google_cloud' === $engine ) {
-                $stitched_audio = $this->stitch_audio_chunks( $turn_wavs, $turn_pause_ms );
-            } else {
-                $stitched_audio = $this->stitch_wav_chunks( $turn_wavs, $turn_pause_ms, 24000 );
-            }
+            $stitched_audio = $this->stitch_wav_chunks( $turn_wavs, $turn_pause_ms, 24000 );
 
             if ( empty( $stitched_audio ) ) {
                 return new WP_Error(

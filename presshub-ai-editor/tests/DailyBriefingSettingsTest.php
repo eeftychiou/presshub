@@ -51,7 +51,6 @@ class DailyBriefingSettingsTest
         $expected_fields = [
             'presshub_ai_briefing_sources',
             'presshub_ai_briefing_schedule_enabled',
-            'presshub_ai_briefing_tts_engine',
             'presshub_ai_briefing_tts_model',
             'presshub_ai_briefing_tts_timeout',
             'presshub_ai_briefing_harvest_time',
@@ -163,16 +162,11 @@ class DailyBriefingSettingsTest
             }
         }
 
-        // --- Case 3: Sanitization of harvest_time & generation_time & tts_engine ---
+        // --- Case 3: Sanitization of harvest_time & generation_time ---
+        // (2.95.0: the speech engine setting was removed with Google Cloud TTS.)
         self::reset_options();
-        if ( self::sanitize( $cbs, 'presshub_ai_briefing_tts_engine', 'gemini' ) !== 'gemini' ) {
-            $failures[] = 'tts_engine gemini should pass through.';
-        }
-        if ( self::sanitize( $cbs, 'presshub_ai_briefing_tts_engine', 'google_cloud' ) !== 'google_cloud' ) {
-            $failures[] = 'tts_engine google_cloud should pass through.';
-        }
-        if ( self::sanitize( $cbs, 'presshub_ai_briefing_tts_engine', 'invalid-engine' ) !== 'gemini' ) {
-            $failures[] = 'invalid tts_engine should fall back to gemini.';
+        if ( isset( $registered['presshub_ai_briefing_tts_engine'] ) ) {
+            $failures[] = 'presshub_ai_briefing_tts_engine should no longer be registered.';
         }
 
         if ( self::sanitize( $cbs, 'presshub_ai_briefing_harvest_time', '06:30' ) !== '06:30' ) {
@@ -219,13 +213,16 @@ class DailyBriefingSettingsTest
             $failures[] = 'invalid duration 60_min should fall back to 5_min.';
         }
 
-        // --- Case 6: Sanitization of Greek voice models (Gemini + Google Cloud) ---
+        // --- Case 6: Sanitization of voice models (Gemini; Google Cloud names fall back) ---
         self::reset_options();
         if ( self::sanitize( $cbs, 'presshub_ai_briefing_voice_female', 'Aoede' ) !== 'Aoede' ) {
             $failures[] = 'female voice Aoede should pass through.';
         }
-        if ( self::sanitize( $cbs, 'presshub_ai_briefing_voice_female', 'el-GR-Wavenet-A' ) !== 'el-GR-Wavenet-A' ) {
-            $failures[] = 'female voice el-GR-Wavenet-A should pass through.';
+        if ( self::sanitize( $cbs, 'presshub_ai_briefing_voice_female', 'el-GR-Wavenet-A' ) !== 'Kore' ) {
+            $failures[] = 'female Google Cloud voice el-GR-Wavenet-A should fall back to Kore.';
+        }
+        if ( self::sanitize( $cbs, 'presshub_ai_briefing_voice_female', 'el-GR-Neural2-A' ) !== 'Kore' ) {
+            $failures[] = 'the old el-GR-Neural2-A alias should fall back to Kore.';
         }
         if ( self::sanitize( $cbs, 'presshub_ai_briefing_voice_female', 'en-US-Neural2-A' ) !== 'Kore' ) {
             $failures[] = 'invalid female voice should fall back to Kore.';
@@ -233,8 +230,8 @@ class DailyBriefingSettingsTest
         if ( self::sanitize( $cbs, 'presshub_ai_briefing_voice_male', 'Fenrir' ) !== 'Fenrir' ) {
             $failures[] = 'male voice Fenrir should pass through.';
         }
-        if ( self::sanitize( $cbs, 'presshub_ai_briefing_voice_male', 'el-GR-Chirp3-HD-Achird' ) !== 'el-GR-Chirp3-HD-Achird' ) {
-            $failures[] = 'male voice el-GR-Chirp3-HD-Achird should pass through.';
+        if ( self::sanitize( $cbs, 'presshub_ai_briefing_voice_male', 'el-GR-Chirp3-HD-Achird' ) !== 'Fenrir' ) {
+            $failures[] = 'male Google Cloud voice el-GR-Chirp3-HD-Achird should fall back to Fenrir.';
         }
         if ( self::sanitize( $cbs, 'presshub_ai_briefing_voice_male', 'unknown' ) !== 'Fenrir' ) {
             $failures[] = 'invalid male voice should fall back to Fenrir.';

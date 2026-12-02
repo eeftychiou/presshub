@@ -70,7 +70,7 @@ class PressHub_AI_Settings {
                 wp_enqueue_script( 'presshub-settings-search', PRESSHUB_AI_URL . 'assets/js/settings-search.js', [ 'jquery' ], PRESSHUB_AI_VERSION, true );
                 wp_localize_script( 'presshub-settings-search', 'presshubSettingsIndex', PressHub_Settings_Registry::search_payload( PressHub_Settings_Sections::current() ) );
                 wp_enqueue_script( 'presshub-settings-page', PRESSHUB_AI_URL . 'assets/js/settings-page.js', [ 'jquery', 'presshub-ai-admin-js', 'presshub-settings-search' ], PRESSHUB_AI_VERSION, true );
-                // 2.94.0: history, changes and restore for the prompt studio's prompts.
+                // 2.99.0: history, changes and restore for the prompt studio's prompts.
                 if ( class_exists( 'PressHub_AI_Prompt_Versions' ) ) {
                     wp_enqueue_script( 'presshub-prompt-versions', PRESSHUB_AI_URL . 'assets/js/prompt-versions.js', [ 'jquery', 'presshub-ai-admin-js' ], PRESSHUB_AI_VERSION, true );
                     wp_localize_script( 'presshub-prompt-versions', 'presshubPromptVersions', PressHub_AI_Prompt_Versions::script_data() );
@@ -198,11 +198,6 @@ class PressHub_AI_Settings {
         $renderer->render_github_token_field();
     }
 
-    public function render_google_cloud_api_key_field(): void {
-        $renderer = new PressHub_AI_Settings_Render();
-        $renderer->render_google_cloud_api_key_field();
-    }
-
     public function render_providers_grid(): void {
         $renderer = new PressHub_AI_Settings_Render();
         $renderer->render_providers_grid();
@@ -292,10 +287,6 @@ class PressHub_AI_Settings {
 
     public static function default_briefing_host_male(): string {
         return PressHub_AI_Settings_Migration::default_briefing_host_male();
-    }
-
-    public static function default_briefing_tts_engine(): string {
-        return PressHub_AI_Settings_Migration::default_briefing_tts_engine();
     }
 
     public static function default_briefing_tts_model(): string {

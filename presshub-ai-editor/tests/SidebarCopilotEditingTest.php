@@ -161,30 +161,8 @@ class SidebarCopilotEditingTest {
             $failures[] = 'handle_chat_routing() must deny access when user lacks edit_post on specific post_id';
         }
 
-        // -------------------------------------------------------------
-        // 3. Paid Media Intent Gating (Admin only)
-        // -------------------------------------------------------------
-        // Restore author capability (not manage_options)
-        $GLOBALS['CURRENT_USER_CAPS'] = [ 'edit_posts', 'edit_post' ];
-        $_POST = [
-            'nonce'   => wp_create_nonce( 'presshub_ai_nonce' ),
-            'prompt'  => 'Generate an image of the Cypriot economy',
-            'post_id' => $existing_post_id,
-            'intent'  => 'image',
-        ];
-        $admin_gated = false;
-        try {
-            $ajax->handle_chat_routing();
-        } catch ( \RuntimeException $e ) {
-            $responses = $GLOBALS['JSON_RESPONSES'] ?? [];
-            $last = end( $responses );
-            if ( false === ( $last['success'] ?? true ) && false !== strpos( $last['data'] ?? '', 'Permission denied' ) ) {
-                $admin_gated = true;
-            }
-        }
-        if ( ! $admin_gated ) {
-            $failures[] = 'handle_chat_routing() must deny paid media intents (image/report) to non-admins';
-        }
+        // 3. (Removed in 2.95.0 with the Imagen and audio-report intents; the
+        //    chat routing for them is covered by ChatRoutingNoGoogleCloudTest.)
 
         // -------------------------------------------------------------
         // 4. Multiple Revision Protocol & Formatting

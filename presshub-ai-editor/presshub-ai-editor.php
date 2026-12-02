@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.94.0
+ * Version: 2.99.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.94.0' );
+define( 'PRESSHUB_AI_VERSION', '2.99.0' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -198,6 +198,7 @@ PressHub_Connection_Status::register_hooks();
 // #236: the AI models table; a model of the wrong type is never stored.
 require_once PRESSHUB_AI_DIR . 'includes/class-model-tasks.php';
 PressHub_Model_Tasks::register_hooks();
+PressHub_Model_Catalog::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-settings-migration.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-settings.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-image-prompt-templates.php';
@@ -241,7 +242,7 @@ require_once PRESSHUB_AI_DIR . 'includes/class-podcast-mp3.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-briefing-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-token-logger.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-generation-recorder.php';
-// 2.94.0: numbered versions of the prompt studio's prompts, linked to the generations that used them.
+// 2.99.0: numbered versions of the prompt studio's prompts, linked to the generations that used them.
 require_once PRESSHUB_AI_DIR . 'includes/class-prompt-versions.php';
 PressHub_AI_Prompt_Versions::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-tts-call-recorder.php';
@@ -274,6 +275,7 @@ require_once PRESSHUB_AI_DIR . 'includes/class-social-prompt-loader.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-settings-storage.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-activator.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-queue.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-social-posting-times.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-tiktok-narrator.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-image-library.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-ai-json.php';

@@ -45,6 +45,8 @@ class PressHub_AI_Generation_Recorder {
      * YouTube shorts of a post; a response the plan cannot use is marked error.
      * post_images_plan: the LLM call that describes the AI images of a social post
      * (X, Facebook, Instagram, TikTok); same error marking.
+     * tiktok_short_translation: the LLM call that translates a short into another
+     * language for the English and Turkish copies (2.96.0).
      * daily_dossier: a build or update of the day's internal news dossier (2.93.0).
      */
     const KINDS = [
@@ -64,6 +66,7 @@ class PressHub_AI_Generation_Recorder {
         'tiktok_narration',
         'tiktok_short',
         'tiktok_short_script',
+        'tiktok_short_translation',
         'post_images_plan',
         'seo',
         'daily_dossier',
@@ -236,7 +239,7 @@ class PressHub_AI_Generation_Recorder {
             }
 
             $record_id = (int) $wpdb->insert_id;
-            // 2.94.0: link the record to the prompt versions it used.
+            // 2.99.0: link the record to the prompt versions it used.
             if ( ! empty( $data['config']['prompt_versions'] ) && class_exists( 'PressHub_AI_Prompt_Versions' ) ) {
                 PressHub_AI_Prompt_Versions::record_uses( $record_id, (array) $data['config']['prompt_versions'] );
             }

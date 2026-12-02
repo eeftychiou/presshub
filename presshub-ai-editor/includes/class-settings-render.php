@@ -285,10 +285,6 @@ class PressHub_AI_Settings_Render {
         // #237: no separate speech key; speech uses the provider chosen in AI models.
         $this->group_end();
 
-        $this->group_start( 'google-cloud', $groups['google-cloud'] );
-        $this->render_section_with_fields( 'presshub_ai_media', '' );
-        $this->group_end();
-
         $this->group_start( 'press-inbox', $groups['press-inbox'], __( 'The mailbox press releases are read from. Folders, allowed senders and limits are in Daily Briefing.', 'presshub-ai-editor' ) );
         ?>
         <table class="form-table" role="presentation">
@@ -1410,7 +1406,7 @@ class PressHub_AI_Settings_Render {
         <div class="ph-display-flex ph-justify-content-space-between ph-align-items-center ph-margin-bottom-20px presshub-providers-header">
             <div>
                 <h2><?php echo __( 'Configured AI Providers', 'presshub-ai-editor' ); ?></h2>
-                <p><?php echo __( 'Manage standard AI engines (OpenAI, Anthropic, Gemini, Google Cloud TTS, Groq, Mistral, DeepSeek, Local Ollama) and custom OpenAI-compatible endpoints.', 'presshub-ai-editor' ); ?></p>
+                <p><?php echo __( 'Manage standard AI engines (OpenAI, Anthropic, Gemini, Groq, Mistral, DeepSeek, Local Ollama) and custom OpenAI-compatible endpoints.', 'presshub-ai-editor' ); ?></p>
             </div>
             <button type="button" class="ph-display-inline-flex ph-align-items-center ph-gap-6px button button-primary presshub-add-provider-btn" id="presshub-add-provider-btn">
                 <span class="ph-font-size-16px ph-width-16px ph-height-16px dashicons dashicons-plus-alt2"></span>
@@ -2003,7 +1999,7 @@ class PressHub_AI_Settings_Render {
         $args = [
             'id'      => 'presshub-ai-help',
             'title'   => __( 'PressHub AI Help', 'presshub-ai-editor' ),
-            'content' => '<p>' . __( 'PressHub AI settings: choose a provider under General, then configure the per-provider model and tuning under Providers. Keys are shown masked — only the last 4 characters are displayed; leave a key field empty to keep the saved key. Media (Google Cloud) configures Imagen/TTS. Rate Limits caps per-user AI costs.', 'presshub-ai-editor' ) . '</p>',
+            'content' => '<p>' . __( 'PressHub AI settings: choose a provider under General, then configure the per-provider model and tuning under Providers. Keys are shown masked — only the last 4 characters are displayed; leave a key field empty to keep the saved key. Rate Limits caps per-user AI costs.', 'presshub-ai-editor' ) . '</p>',
         ];
         if ( function_exists( 'get_current_screen' ) ) {
             $screen = get_current_screen();
@@ -2039,10 +2035,6 @@ class PressHub_AI_Settings_Render {
 
     public function render_github_section() {
         echo '<p>' . __( 'Configure GitHub Personal Access Token for private repository plugin updates and release tracking.', 'presshub-ai-editor' ) . '</p>';
-    }
-
-    public function render_media_section() {
-        echo '<p>' . __( 'Google Cloud credentials used for Imagen image generation and Text-to-Speech.', 'presshub-ai-editor' ) . '</p>';
     }
 
     public function render_rate_limits_section() {
@@ -2114,37 +2106,6 @@ class PressHub_AI_Settings_Render {
         ] );
         ?>
         <p class="description" id="presshub_ai_github_token-desc"><?php echo esc_html__( 'Needed only when the plugin repository on GitHub is private, so that updates can be downloaded.', 'presshub-ai-editor' ); ?></p>
-        <?php
-    }
-
-    public function render_google_cloud_api_key_field() {
-        $saved = (string) get_option( 'presshub_ai_google_cloud_api_key', '' );
-        PressHub_Secret_Field::render( [
-            'name'        => 'presshub_ai_google_cloud_api_key',
-            'masked'      => '' !== $saved ? self::mask_key( $saved ) : '',
-            'remove_name' => 'presshub_ai_remove_google_cloud_api_key',
-            'describedby' => 'presshub_ai_google_cloud_api_key-desc',
-        ] );
-        ?>
-        <p class="description" id="presshub_ai_google_cloud_api_key-desc"><?php echo esc_html__( 'Used for Google Cloud Imagen images and Google Cloud Text-to-Speech.', 'presshub-ai-editor' ); ?></p>
-        <?php
-    }
-
-    public function render_gcloud_project_id_field() {
-        $option = 'presshub_ai_gcloud_project_id';
-        $value  = (string) get_option( $option, 'presshub-ai' );
-        ?>
-        <input type="text" name="<?php echo self::esc_attr_safe( $option ); ?>" id="<?php echo self::esc_attr_safe( $option ); ?>" value="<?php echo self::esc_attr_safe( $value ); ?>" class="regular-text" />
-        <p class="description"><?php echo __( 'Google Cloud project ID used in the Vertex AI Imagen endpoint URL. Defaults to presshub-ai.', 'presshub-ai-editor' ); ?></p>
-        <?php
-    }
-
-    public function render_imagen_region_field() {
-        $option = 'presshub_ai_imagen_region';
-        $value  = (string) get_option( $option, 'us-central1' );
-        ?>
-        <input type="text" name="<?php echo self::esc_attr_safe( $option ); ?>" id="<?php echo self::esc_attr_safe( $option ); ?>" value="<?php echo self::esc_attr_safe( $value ); ?>" class="regular-text" />
-        <p class="description"><?php echo __( 'Vertex AI region for Imagen. Default us-central1. European tenants may use e.g. europe-west4 for data residency.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -2732,8 +2693,8 @@ class PressHub_AI_Settings_Render {
                                         <input type="checkbox" name="presshub_ai_dossier_enabled" id="presshub_ai_dossier_enabled" value="1" <?php checked( true, $on ); ?> />
                                         <?php echo esc_html__( 'Write the brief, podcast and shorts from an internal daily dossier', 'presshub-ai-editor' ); ?>
                                     </label>
-                                    <p class="description"><?php echo esc_html__( 'After the morning harvest, one AI call (Briefing curator model) writes an internal dossier of the day\'s stories with their facts, verbatim quotes and sources, and updates it as later harvests and posts of monitored accounts arrive. The written brief, the podcast script and the shorts are then written from it. Never published; see it on the Briefing Hub. Default: off.', 'presshub-ai-editor' ); ?></p>
-                                    <?php echo $this->model_line( 'briefing_text' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?>
+                                    <p class="description"><?php echo esc_html__( 'After the morning harvest, one AI call (the Daily dossier model in AI models; empty = same as the Briefing curator) writes an internal dossier of the day\'s stories with their facts, verbatim quotes and sources, and updates it as later harvests and posts of monitored accounts arrive. The written brief, the podcast script and the shorts are then written from it. Never published; see it on the Briefing Hub. Default: off.', 'presshub-ai-editor' ); ?></p>
+                                    <?php echo $this->model_line( 'daily_dossier' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?>
                                 </td>
                             </tr>
         <?php foreach ( $numbers as $option => $row ) : ?>
@@ -3110,11 +3071,13 @@ class PressHub_AI_Settings_Render {
         ];
         $task_names = [
             'briefing_curation'     => __( 'Briefing curation', 'presshub-ai-editor' ),
+            'daily_dossier'         => __( 'Daily dossier', 'presshub-ai-editor' ),
             'podcast_script'        => __( 'Podcast script', 'presshub-ai-editor' ),
             'coauthor_draft'        => __( 'Co-Author draft', 'presshub-ai-editor' ),
             'copilot_chat'          => __( 'Copilot chat', 'presshub-ai-editor' ),
             'coauthor_scorecard'    => __( 'QA scorecard', 'presshub-ai-editor' ),
             'social_tiktok_shorts'  => __( 'Shorts script (TikTok/YouTube)', 'presshub-ai-editor' ),
+            'social_short_translation' => __( 'Shorts translation (other languages)', 'presshub-ai-editor' ),
             'generate_image_prompt' => __( 'Image prompt', 'presshub-ai-editor' ),
             'social_copy_'          => __( 'Social copy', 'presshub-ai-editor' ),
             'social_trending_summary' => __( 'Trending summary', 'presshub-ai-editor' ),
@@ -3812,9 +3775,7 @@ class PressHub_AI_Settings_Render {
         $option      = 'presshub_ai_briefing_podcast_language_voices';
         $current     = PressHub_AI_Settings_Storage::get_briefing_podcast_language_voices( $lang );
         $synthesizer = class_exists( 'PressHub_AI_Audio_Synthesizer' ) ? new PressHub_AI_Audio_Synthesizer() : null;
-        $engine      = PressHub_AI_Settings_Storage::get_briefing_tts_engine();
-        $engine_id   = ( 'gemini' === $engine || '' === $engine ) ? 'gemini-2.5' : $engine;
-        $voices      = $synthesizer ? $synthesizer->get_available_voices( $engine_id, 'google_cloud' === $engine_id ? $lang : '' ) : [];
+        $voices      = $synthesizer ? $synthesizer->get_available_voices( 'gemini-2.5' ) : [];
         $female      = $voices['female'] ?? [];
         $male        = $voices['male'] ?? [];
         $host_count  = PressHub_AI_Settings_Storage::get_briefing_host_count();
@@ -3851,7 +3812,7 @@ class PressHub_AI_Settings_Render {
                 <br />
             <?php endforeach; ?>
         </fieldset>
-        <p class="description"><?php echo esc_html__( 'Gemini voices speak every language, so the Greek podcast\'s voices are used by default. With Google Cloud TTS, choose a voice made for this language for every presenter, or this language is not voiced.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Gemini voices speak every language, so the Greek podcast\'s voices are used by default.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -3936,7 +3897,7 @@ class PressHub_AI_Settings_Render {
             return '';
         }
         /* translators: %s: stored voice name */
-        $label = sprintf( __( '%s (not available for this engine)', 'presshub-ai-editor' ), $selected );
+        $label = sprintf( __( '%s (not available)', 'presshub-ai-editor' ), $selected );
         return '<option value="' . esc_attr( $selected ) . '" selected="selected">' . esc_html( $label ) . '</option>';
     }
 
@@ -3944,9 +3905,7 @@ class PressHub_AI_Settings_Render {
         $option   = 'presshub_ai_briefing_voice_female';
         $selected = PressHub_AI_Settings_Storage::get_voice_female();
         $synthesizer = class_exists( 'PressHub_AI_Audio_Synthesizer' ) ? new PressHub_AI_Audio_Synthesizer() : null;
-        $engine   = PressHub_AI_Settings_Storage::get_briefing_tts_engine();
-        $engine_id = ( 'gemini' === $engine || '' === $engine ) ? 'gemini-2.5' : $engine;
-        $voices    = $synthesizer ? $synthesizer->get_available_voices( $engine_id ) : [];
+        $voices    = $synthesizer ? $synthesizer->get_available_voices( 'gemini-2.5' ) : [];
         $female_voices = $voices['female'] ?? [];
         $male_voices   = $voices['male'] ?? [];
         ?>
@@ -3979,9 +3938,7 @@ class PressHub_AI_Settings_Render {
         $option   = 'presshub_ai_briefing_voice_male';
         $selected = PressHub_AI_Settings_Storage::get_voice_male();
         $synthesizer = class_exists( 'PressHub_AI_Audio_Synthesizer' ) ? new PressHub_AI_Audio_Synthesizer() : null;
-        $engine   = PressHub_AI_Settings_Storage::get_briefing_tts_engine();
-        $engine_id = ( 'gemini' === $engine || '' === $engine ) ? 'gemini-2.5' : $engine;
-        $voices    = $synthesizer ? $synthesizer->get_available_voices( $engine_id ) : [];
+        $voices    = $synthesizer ? $synthesizer->get_available_voices( 'gemini-2.5' ) : [];
         $female_voices = $voices['female'] ?? [];
         $male_voices   = $voices['male'] ?? [];
         ?>
@@ -4014,9 +3971,7 @@ class PressHub_AI_Settings_Render {
         $option   = 'presshub_ai_briefing_voice_tertiary';
         $selected = PressHub_AI_Settings_Storage::get_voice_tertiary();
         $synthesizer = class_exists( 'PressHub_AI_Audio_Synthesizer' ) ? new PressHub_AI_Audio_Synthesizer() : null;
-        $engine   = PressHub_AI_Settings_Storage::get_briefing_tts_engine();
-        $engine_id = ( 'gemini' === $engine || '' === $engine ) ? 'gemini-2.5' : $engine;
-        $voices    = $synthesizer ? $synthesizer->get_available_voices( $engine_id ) : [];
+        $voices    = $synthesizer ? $synthesizer->get_available_voices( 'gemini-2.5' ) : [];
         $female_voices = $voices['female'] ?? [];
         $male_voices   = $voices['male'] ?? [];
         ?>
@@ -4078,7 +4033,7 @@ class PressHub_AI_Settings_Render {
             <?php endforeach; ?>
         </select>
         <p class="description">
-            <?php echo esc_html__( 'A temporary way to stay under a low daily Gemini speech limit. One request per turn sends each line on its own (about 40 requests for an episode). Joining back-to-back lines by the same voice saves a few, and is the big saving with one host. Two voices per request sends a few turns of both hosts at once, with the host names kept in the text so Gemini gives each line the right voice: about 8 to 10 requests for an episode, for the Greek podcast and its translations. It needs two hosts with two different voices; otherwise lines by the same voice are joined. Paused since 2.76.1: Gemini now rejects these requests, so this choice joins lines by the same voice until a request Gemini accepts is proven. A joined request that fails or comes back cut short is voiced again turn by turn. Listen to an episode before you rely on it, and go back to one request per turn once your Google limit is raised. Google Cloud TTS always uses one request per turn. Default: one request per turn.', 'presshub-ai-editor' ); ?>
+            <?php echo esc_html__( 'A temporary way to stay under a low daily Gemini speech limit. One request per turn sends each line on its own (about 40 requests for an episode). Joining back-to-back lines by the same voice saves a few, and is the big saving with one host. Two voices per request sends a few turns of both hosts at once, with the host names kept in the text so Gemini gives each line the right voice: about 8 to 10 requests for an episode, for the Greek podcast and its translations. It needs two hosts with two different voices; otherwise lines by the same voice are joined. Paused since 2.76.1: Gemini now rejects these requests, so this choice joins lines by the same voice until a request Gemini accepts is proven. A joined request that fails or comes back cut short is voiced again turn by turn. Listen to an episode before you rely on it, and go back to one request per turn once your Google limit is raised. Default: one request per turn.', 'presshub-ai-editor' ); ?>
         </p>
         <?php
     }

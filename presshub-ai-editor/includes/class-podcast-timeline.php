@@ -11,8 +11,8 @@
  * WAV turns (Gemini TTS, 24 kHz 16-bit mono) are measured exactly, and the gaps follow
  * stitch_wav_chunks(): the turn pause between turns, the topic pause between topics (or
  * 150 ms + transition sound + 150 ms when one is set), and the topic pause around the
- * intro and outro sounds. MP3 turns (Google Cloud TTS) are estimated from their text and
- * the timeline is marked `estimated`; the worker then scales it to the real audio length.
+ * intro and outro sounds. A timeline marked `estimated` (MP3 episodes made with Google
+ * Cloud TTS before 2.95.0) is scaled by the worker to the real audio length.
  *
  * Stored shape:
  * [
@@ -48,21 +48,15 @@ class PressHub_AI_Podcast_Timeline {
     /** Padding on each side of the transition sound, as in stitch_wav_chunks(). */
     const SFX_PAD_SECONDS = 0.15;
 
-    /** Characters per second used to estimate an MP3 turn. */
-    const MP3_CHARS_PER_SECOND = 14;
-
     /** YouTube shows chapters only with at least three, each at least 10 seconds long. */
     const MIN_CHAPTERS        = 3;
     const MIN_CHAPTER_SECONDS = 10;
 
     /**
-     * Length in seconds of one synthesized turn: measured for WAV or raw 24 kHz 16-bit
-     * mono PCM, estimated from the text for MP3.
+     * Length in seconds of one synthesized turn, measured from the WAV or raw 24 kHz
+     * 16-bit mono PCM. $text is kept for callers; the length comes from the audio.
      */
-    public static function turn_seconds( string $audio, string $text, bool $is_mp3 ): float {
-        if ( $is_mp3 ) {
-            return max( 0.5, mb_strlen( trim( $text ) ) / self::MP3_CHARS_PER_SECOND );
-        }
+    public static function turn_seconds( string $audio, string $text = '' ): float {
         return self::pcm_seconds( $audio );
     }
 

@@ -265,7 +265,7 @@ class PressHub_Social_TikTok_Narrator {
         }
         PressHub_AI_Generation_Recorder::update_record( $record_id, [
             'tts' => [
-                'engine'         => class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_engine() : 'gemini',
+                'engine'         => 'gemini', // The only speech engine since 2.95.0.
                 'model'          => class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_model() : '',
                 'models_used'    => ! empty( $used ) ? PressHub_AI_TTS_Call_Recorder::stored_summary( $used ) : [],
                 'voices'         => [ 'narrator' => (string) ( $result['voice'] ?? '' ) ],

@@ -501,6 +501,7 @@ if ( file_exists( $base_dir . '/includes/class-number-digits.php' ) ) {
 }
 require_once $base_dir . '/includes/class-social-activator.php';
 require_once $base_dir . '/includes/class-social-queue.php';
+require_once $base_dir . '/includes/class-social-posting-times.php';
 require_once $base_dir . '/includes/class-social-tiktok-narrator.php';
 require_once $base_dir . '/includes/class-social-image-library.php';
 require_once $base_dir . '/includes/class-social-post-images.php';
@@ -522,6 +523,11 @@ require_once $base_dir . '/includes/class-social-rest-controller.php';
 
 // TikTok Photo Slides are on by default (#333); the suites before theirs count only the shorts.
 update_option( 'presshub_social_tiktok_slides_enabled', false );
+// Posting times (2.97.0) are on by default; the suites before theirs check the raw schedule.
+update_option( 'presshub_social_posting_hours_from', 0 );
+update_option( 'presshub_social_posting_hours_until', 0 );
+update_option( 'presshub_social_posting_gap_minutes', 0 );
+update_option( 'presshub_social_evening_story_hour', 0 );
 
 // Force queue into in-memory mode for clean unit testing
 PressHub_Social_Queue::$force_memory = true;
@@ -2118,8 +2124,7 @@ update_option( 'presshub_social_tiktok_shorts_narrators', 2 );
 $timings = PressHub_Social_TikTok_Shorts::turn_timings(
     [ [ 'speaker' => 'female', 'text' => 'Πρώτη ατάκα.' ], [ 'speaker' => 'male', 'text' => 'Δεύτερη ατάκα.' ] ],
     [ $pcm_1s, $wav_1s5 ],
-    400,
-    false
+    400
 );
 assert_equals( [ 1, 0.0, 1.0 ], [ $timings[0]['speaker'], $timings[0]['start'], $timings[0]['end'] ], 'The first turn starts at 0 and lasts its audio length' );
 assert_equals( [ 2, 1.4, 2.9 ], [ $timings[1]['speaker'], $timings[1]['start'], $timings[1]['end'] ], 'The next turn starts after the stitched pause' );
@@ -2148,22 +2153,19 @@ assert_equals( [ 70, 150 ], [ PressHub_Social_Settings_Storage::sanitize_tiktok_
 assert_equals( 'el-GR-Chirp3-HD-Achird', PressHub_Social_Settings_Storage::sanitize_tiktok_shorts_voice( ' el-GR-Chirp3-HD-Achird; ' ), 'Voice names keep letters, digits and dashes only' );
 assert_true( strlen( PressHub_Social_Settings_Storage::get_tiktok_shorts_tts_style() ) > 15, 'The narration style seeds an energetic instruction long enough to be sent as is' );
 assert_true( isset( PressHub_Social_Settings_Storage::gemini_tts_voices()['Puck'] ), 'The Gemini voice list offers Puck' );
-assert_true( PressHub_Social_TikTok_Shorts::voice_fits_engine( 'Puck', 'gemini' ) && ! PressHub_Social_TikTok_Shorts::voice_fits_engine( 'Puck', 'google_cloud' ), 'A Gemini voice fits only the Gemini engine' );
-assert_true( PressHub_Social_TikTok_Shorts::voice_fits_engine( 'el-GR-Wavenet-A', 'google_cloud' ) && ! PressHub_Social_TikTok_Shorts::voice_fits_engine( 'el-GR-Wavenet-A', 'gemini' ), 'A Cloud voice fits only the Google Cloud engine' );
+assert_true( PressHub_Social_TikTok_Shorts::is_gemini_voice( 'Puck' ) && ! PressHub_Social_TikTok_Shorts::is_gemini_voice( 'el-GR-Wavenet-A' ), 'A Gemini voice is accepted; a Google Cloud voice saved before 2.95.0 is not' );
 $two_voice_turns = [ [ 'speaker' => 'female', 'text' => 'Ένα.' ], [ 'speaker' => 'male', 'text' => 'Δύο.' ], [ 'speaker' => 'male', 'text' => 'Τρία.' ], [ 'speaker' => 'female', 'text' => ' ' ] ];
 $merged_one = PressHub_Social_TikTok_Shorts::merge_turns( $two_voice_turns, 1 );
 assert_equals( [ 1, 'Ένα. Δύο. Τρία.' ], [ count( $merged_one ), $merged_one[0]['text'] ], 'A single narrator reads the whole script in one turn' );
 $merged_two = PressHub_Social_TikTok_Shorts::merge_turns( $two_voice_turns, 2 );
 assert_equals( [ 'Ένα.', 'Δύο. Τρία.' ], array_column( $merged_two, 'text' ), 'With two narrators only consecutive lines of the same voice are joined' );
-$single_timings = PressHub_Social_TikTok_Shorts::turn_timings( [ [ 'speaker' => 'male', 'text' => 'Δύο.' ] ], [ $pcm_1s ], 400, false );
+$single_timings = PressHub_Social_TikTok_Shorts::turn_timings( [ [ 'speaker' => 'male', 'text' => 'Δύο.' ] ], [ $pcm_1s ], 400 );
 assert_equals( 1, $single_timings[0]['speaker'], 'With one narrator every caption segment is narrator 1' );
 $one_prompt = PressHub_Social_TikTok_Shorts::build_prompt( 0, '{speakers}', '', 1, 100 );
 assert_true( false !== strpos( $one_prompt, '[SPEAKER_1] μόνο' ) && false === strpos( $one_prompt, '[SPEAKER_2]' ), 'The script prompt asks for a single narrator by default' );
 update_option( 'presshub_social_tiktok_shorts_narrators', 2 );
 assert_true( false !== strpos( PressHub_Social_TikTok_Shorts::build_prompt( 0, '{speakers}', '', 1, 100 ), '[SPEAKER_2]' ), 'With 2 narrators the script prompt asks for two alternating voices' );
 delete_option( 'presshub_social_tiktok_shorts_narrators' );
-$mp3_timings = PressHub_Social_TikTok_Shorts::turn_timings( [ [ 'speaker' => 'female', 'text' => str_repeat( 'α', 28 ) ] ], [ 'mp3' ], 400, true );
-assert_true( ! empty( $mp3_timings[0]['estimated'] ) && 2.0 === $mp3_timings[0]['end'], 'MP3 turn timings are estimates marked as such' );
 
 $short_json = function ( int $n ): string {
     $shorts = [];
@@ -2338,6 +2340,7 @@ assert_true( str_starts_with( (string) PressHub_Social_Queue::get_job( $claimed_
 assert_equals( 0, count( PressHub_Social_REST_Controller::handle_claim( $req_short )['jobs'] ), 'A second overlapping claim gets none of the already-claimed jobs' );
 assert_false( PressHub_Social_Queue::claim_for_processing( (int) $claimed_by_index[0]['id'] ), 'claim_for_processing refuses a job that is no longer pending' );
 
+
 // A short prepared before turn timings and images existed is prepared again.
 $old_style = PressHub_Social_Queue::get_job( $claimed_by_index[2]['id'] );
 $old_meta  = json_decode( (string) $old_style['metadata'], true );
@@ -2360,6 +2363,115 @@ update_option( 'presshub_social_worker_mode', 'push' );
 $push_short = PressHub_Social_Dispatcher::dispatch_job( $repost_id );
 assert_true( is_wp_error( $push_short ) && 'tiktok_short_needs_pull' === $push_short->get_error_code(), 'Dispatching a short outside Pull Mode fails loudly' );
 update_option( 'presshub_social_worker_mode', 'pull' );
+
+// Shorts in other languages (2.96.0): each short also in English, translated and voiced again.
+assert_equals( [], PressHub_Social_Settings_Storage::get_shorts_languages(), 'Shorts in other languages are off by default' );
+assert_equals( [ 'en', 'tr' ], PressHub_Social_Settings_Storage::sanitize_shorts_languages( [ 'tr', 'xx', 'en', 'en' ] ), 'Only known languages are kept, in their order, once' );
+assert_equals( 30, PressHub_Social_Settings_Storage::get_shorts_language_delay_minutes(), 'Language versions follow 30 minutes apart by default' );
+assert_equals( 360, PressHub_Social_Settings_Storage::sanitize_shorts_language_delay_minutes( 9999 ), 'The language delay is clamped to 6 hours' );
+update_option( 'presshub_social_shorts_languages', [ 'en' ] );
+$lang_ai = [];
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$lang_ai, $short_json ) {
+    if ( ! str_contains( $sys, 'You translate a PressHub.cy news short' ) ) {
+        return $short_json( 3 );
+    }
+    $lang_ai[] = [ $sys, $user ];
+    $greek     = json_decode( explode( "\n\n", substr( $user, strpos( $user, '{' ) ) )[0], true );
+    $lines     = array_map( fn( $l ) => preg_replace( '/^(\[SPEAKER_\d\]:)\s*/', '$1 In English: ', $l ), $greek['lines'] );
+    if ( 1 === count( $lang_ai ) ) {
+        array_pop( $lines ); // The first answer loses a line and is refused.
+    }
+    return wp_json_encode( [ 'topic' => 'Topic EN', 'hook' => 'Hook EN', 'badge' => 'news', 'caption' => "Caption EN https://x.example/a\n#cyprus", 'stories' => [], 'lines' => array_values( $lines ) ] );
+} );
+PressHub_Social_Queue::reset_memory_store();
+delete_post_meta( 880, PressHub_Social_TikTok_Shorts::TRANSLATIONS_META );
+$lang_ids  = PressHub_Social_Dispatcher::enqueue_for_post( 880, [ 'tiktok' ] );
+$lang_jobs = array_map( fn( $id ) => PressHub_Social_Queue::get_job( $id ), $lang_ids );
+assert_equals( 6, count( $lang_ids ), 'With English on, every short job gets an English copy' );
+$en_jobs = array_values( array_filter( $lang_jobs, fn( $j ) => 'en' === PressHub_Social_TikTok_Shorts::language_of( $j ) ) );
+$el_jobs = array_values( array_filter( $lang_jobs, fn( $j ) => '' === PressHub_Social_TikTok_Shorts::language_of( $j ) ) );
+assert_equals( 3, count( $en_jobs ), 'Three English short jobs' );
+assert_equals( 30 * 60, strtotime( $en_jobs[1]['scheduled_at'] ) - strtotime( $el_jobs[1]['scheduled_at'] ), 'An English short goes out the language delay after its Greek one' );
+assert_false( PressHub_Social_TikTok_Shorts::has_classic_fallback( $en_jobs[0] ), 'A short in another language never falls back to the classic post' );
+assert_equals( 'Tiktok (EN)', PressHub_Social_YouTube::platform_label( $en_jobs[0] ), 'The Queue shows the language of the short' );
+foreach ( $lang_ids as $cid ) {
+    PressHub_Social_Queue::update_job( $cid, [ 'scheduled_at' => gmdate( 'Y-m-d H:i:s', time() - 60 ) ] );
+}
+$tts_before = count( $shorts_tts );
+$img_before = count( $shorts_images );
+PressHub_Social_TikTok_Shorts::prepare_post( 880 );
+assert_equals( 4, count( $lang_ai ), 'Each English story is translated once, the refused answer once more' );
+assert_true( str_contains( $lang_ai[0][0], 'into English' ) && ! str_contains( $lang_ai[0][0], '{notes}' ) && ! str_contains( $lang_ai[0][0], '{language}' ), 'The translation prompt names the language and fills its notes' );
+assert_true( str_contains( $lang_ai[1][1], 'was refused' ), 'A translation that lost a line is asked for again with the reason' );
+assert_equals( 6, count( $shorts_tts ) - $tts_before, 'Greek and English shorts are each voiced' );
+assert_equals( 3, count( array_filter( array_slice( $shorts_tts, $tts_before ), fn( $t ) => str_contains( (string) $t, 'In English:' ) ) ), 'The English shorts are voiced from the translated script' );
+$en_ready = PressHub_Social_Queue::get_job( (int) $en_jobs[1]['id'] );
+$el_ready = PressHub_Social_Queue::get_job( (int) $el_jobs[1]['id'] );
+assert_true( PressHub_Social_TikTok_Shorts::is_ready( $en_ready ), 'The English short is prepared' );
+$en_meta = json_decode( (string) $en_ready['metadata'], true )['tiktok_short'];
+$el_meta = json_decode( (string) $el_ready['metadata'], true )['tiktok_short'];
+assert_equals( $el_meta['images'], $en_meta['images'], 'The English short reuses the Greek story images' );
+assert_true( $el_meta['audio']['audio_url'] !== $en_meta['audio']['audio_url'], 'The English short has its own audio' );
+assert_equals( "Caption EN\n#cyprus", $en_meta['caption'], 'The translated caption has no link' );
+assert_equals( '', $en_meta['badge'] ?? 'x', 'A podcast story short has no translated badge (the claim numbers it)' );
+// The worker must announce it can take the end card lines.
+$req_lang = new WP_REST_Request( 'POST', '/worker/claim' );
+$req_lang->set_param( 'sessions', [ 'tiktok' => true ] );
+$req_lang->set_param( 'limit', 10 );
+$old_worker = PressHub_Social_REST_Controller::handle_claim( $req_lang );
+assert_equals( 3, count( $old_worker['jobs'] ), 'A worker without the capability gets only the Greek shorts' );
+assert_true( str_starts_with( (string) PressHub_Social_Queue::get_job( (int) $en_jobs[0]['id'] )['last_error'], 'Waiting for a worker that can post shorts in other languages' ), 'The English short waits with a note' );
+$req_lang->set_param( 'capabilities', [ PressHub_Social_TikTok_Shorts::LANGUAGES_CAPABILITY ] );
+$new_worker = PressHub_Social_REST_Controller::handle_claim( $req_lang );
+assert_equals( 3, count( $new_worker['jobs'] ), 'A 1.14.0 worker gets the English shorts' );
+$en_claim = null;
+foreach ( $new_worker['jobs'] as $cj ) {
+    if ( 1 === (int) $cj['tiktok_short']['index'] ) {
+        $en_claim = $cj;
+    }
+}
+assert_equals( 'en', $en_claim['tiktok_short']['lang'] ?? '', 'The claim carries the language' );
+assert_equals( 'NEWS 2/3', $en_claim['tiktok_short']['badge'] ?? '', 'An English story short is badged NEWS n/N' );
+assert_true( str_starts_with( (string) ( $en_claim['tiktok_short']['end_card_line'] ?? '' ), 'Full stories and sources at ' ), 'The end card line is in English' );
+assert_equals( 'Follow for the next update', $en_claim['tiktok_short']['end_card_follow'] ?? '', 'The end card follow line is in English' );
+assert_equals( 'Hook EN', $en_claim['video_title'] ?? '', 'The English short shows the translated hook' );
+assert_true( str_starts_with( (string) $en_claim['post_copy'], 'Caption EN' ), 'The English short is posted with the translated caption' );
+// The translations are kept: preparing again makes no new call.
+$calls_before = count( $lang_ai );
+$again = PressHub_Social_TikTok_Shorts::translate_short( 880, [ 'script' => "[SPEAKER_1]: Γεγονός 1, γιατί μας αφορά;\n[SPEAKER_2]: Γιατί αλλάζει το πορτοφόλι μας.\n[SPEAKER_1]: Ακολούθησε το PressHub.", 'topic' => 'Θέμα 1', 'hook' => 'Hook 1 σε λίγες λέξεις', 'caption' => "Λεζάντα 1\nΟλόκληρη η ενημέρωση: λινκ στο bio #κύπρος #cyprus #ειδήσεις" ], 'en', 'x:0' );
+assert_true( is_array( $again ) && count( $lang_ai ) === $calls_before + 1, 'Another story key is translated with its own call' );
+PressHub_Social_TikTok_Shorts::translate_short( 880, [ 'script' => "[SPEAKER_1]: Γεγονός 1, γιατί μας αφορά;\n[SPEAKER_2]: Γιατί αλλάζει το πορτοφόλι μας.\n[SPEAKER_1]: Ακολούθησε το PressHub.", 'topic' => 'Θέμα 1', 'hook' => 'Hook 1 σε λίγες λέξεις', 'caption' => "Λεζάντα 1\nΟλόκληρη η ενημέρωση: λινκ στο bio #κύπρος #cyprus #ειδήσεις" ], 'en', 'x:0' );
+assert_equals( $calls_before + 1, count( $lang_ai ), 'The same Greek short is not translated twice' );
+// A daily brief's story starts follow the translated script.
+$src = [ '[SPEAKER_1]: Ένα δύο τρία.', '[SPEAKER_2]: Τέσσερα πέντε.', '[SPEAKER_1]: Έξι.' ];
+$dst = [ '[SPEAKER_1]: One two three four five six.', '[SPEAKER_2]: Seven.', '[SPEAKER_1]: Eight nine.' ];
+assert_equals( 6, PressHub_Social_TikTok_Shorts::map_word( 3, $src, $dst ), 'A story that starts on line 2 starts on line 2 of the translation' );
+assert_equals( 2, PressHub_Social_TikTok_Shorts::map_word( 1, $src, $dst ), 'A word inside a line keeps its share of the line' );
+assert_equals( 9, PressHub_Social_TikTok_Shorts::map_word( 6, $src, $dst ), 'The end of the script maps to the end' );
+assert_true( '' !== PressHub_Social_TikTok_Shorts::translation_error( $src, [ 'hook' => 'h', 'caption' => 'c', 'lines' => [ '[SPEAKER_2]: x', '[SPEAKER_2]: y', '[SPEAKER_1]: z' ] ] ), 'A changed speaker label is refused' );
+assert_equals( '', PressHub_Social_TikTok_Shorts::translation_error( $src, [ 'hook' => 'h', 'caption' => 'c', 'lines' => $dst ] ), 'A full translation passes' );
+$brief_short = [
+    'brief'   => true, 'topic' => 'Ενημέρωση', 'hook' => 'Τα νέα της μέρας', 'caption' => 'Λεζάντα #κύπρος',
+    'script'  => "[SPEAKER_1]: Καλημέρα.\n[SPEAKER_1]: Πρώτη είδηση εδώ.\n[SPEAKER_1]: Δεύτερη είδηση.",
+    'stories' => [ [ 'topic' => 'Α', 'visual' => 'v1', 'from' => 1, 'to' => 4, 'story_key' => 'a' ], [ 'topic' => 'Β', 'visual' => 'v2', 'from' => 4, 'to' => 6, 'story_key' => 'b' ] ],
+    'words'   => 6, 'visuals' => [ 'v1', 'v2' ],
+];
+$brief_en = PressHub_Social_TikTok_Shorts::translate_short( 880, $brief_short, 'en', 'brief:0', PressHub_Social_TikTok_Shorts::BRIEF_BADGE );
+assert_equals( [ 3, 8 ], [ $brief_en['stories'][0]['from'] ?? -1, $brief_en['stories'][1]['from'] ?? -1 ], 'A brief\'s story starts move to the translated lines they start on' );
+assert_equals( 12, $brief_en['words'] ?? 0, 'A translated brief counts its own words' );
+assert_equals( 'NEWS', $brief_en['badge'] ?? '', 'A brief gets its badge translated' );
+assert_equals( [ 'v1', 'v2', 'a' ], [ $brief_en['stories'][0]['visual'], $brief_en['stories'][1]['visual'], $brief_en['stories'][0]['story_key'] ], 'Images and story keys stay the Greek brief\'s' );
+// A story the Greek job told is not counted twice by the story ledger.
+PressHub_Social_Queue::update_job( (int) $en_jobs[1]['id'], [ 'status' => 'published' ] );
+PressHub_Social_Queue::update_job( (int) $el_jobs[1]['id'], [ 'status' => 'published' ] );
+$told_now = PressHub_Social_Story_Check::told( 0, [ 'tiktok' ], 24, [ 'published' ] );
+assert_equals( 0, count( array_filter( $told_now, fn( $t ) => (int) $t['job_id'] === (int) $en_jobs[1]['id'] ) ), 'The story ledger skips the English copy of a story' );
+delete_option( 'presshub_social_shorts_languages' );
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$shorts_ai_calls, $short_json ) {
+    $shorts_ai_calls[] = $user;
+    return $short_json( 3 );
+} );
+PressHub_Social_Queue::reset_memory_store();
 
 // Test render: real preparation, claimed with test_render, saved by the worker, never posted.
 update_option( 'presshub_social_tiktok_shorts_enabled', false );
@@ -3161,8 +3273,7 @@ $wav = static function ( float $sec ): string {
     $pcm = str_repeat( "\x00", (int) round( $sec * 48000 ) );
     return 'RIFF' . pack( 'V', 36 + strlen( $pcm ) ) . 'WAVEfmt ' . pack( 'VvvVVvv', 16, 1, 1, 24000, 48000, 2, 16 ) . 'data' . pack( 'V', strlen( $pcm ) ) . $pcm;
 };
-assert_equals( 2.5, PressHub_AI_Podcast_Timeline::turn_seconds( $wav( 2.5 ), 'x', false ), 'A WAV turn is measured from its samples' );
-assert_equals( 2.0, PressHub_AI_Podcast_Timeline::turn_seconds( '', str_repeat( 'α', 28 ), true ), 'An MP3 turn is estimated from its text' );
+assert_equals( 2.5, PressHub_AI_Podcast_Timeline::turn_seconds( $wav( 2.5 ), 'x' ), 'A WAV turn is measured from its samples' );
 $tl = PressHub_AI_Podcast_Timeline::build( [
     [ 'title' => 'Η Βουλή ψηφίζει τον προϋπολογισμό', 'turns' => [ [ 'speaker' => 'female', 'text' => 'Καλημέρα.', 'seconds' => 10.0 ], [ 'speaker' => 'male', 'text' => 'Καλημέρα σας.', 'seconds' => 5.0 ] ] ],
     [ 'title' => 'Καιρός', 'turns' => [ [ 'speaker' => 'male', 'text' => 'Βροχές.', 'seconds' => 12.0 ] ] ],
@@ -3177,7 +3288,7 @@ assert_equals( 20.15, $tl['topics'][1]['start'], 'Topics are separated by 150 ms
 assert_equals( 1, $tl['segments'][2]['topic'], 'Each turn knows its topic' );
 assert_equals( 56.05, $tl['duration'], 'The timeline ends after the topic pause and the outro sound' );
 $tl_mp3 = PressHub_AI_Podcast_Timeline::build( [ [ 'title' => '', 'turns' => [ [ 'speaker' => 'male', 'text' => 'α', 'seconds' => 1 ] ] ] ], [ 'host_count' => 1, 'estimated' => true ] );
-assert_true( $tl_mp3['estimated'] && 1 === $tl_mp3['segments'][0]['speaker'], 'With one host every turn is speaker 1; an MP3 timeline is marked estimated' );
+assert_true( $tl_mp3['estimated'] && 1 === $tl_mp3['segments'][0]['speaker'], 'With one host every turn is speaker 1; a stored pre-2.95.0 MP3 timeline stays marked estimated' );
 assert_equals( "0:00 Η Βουλή ψηφίζει τον προϋπολογισμό\n0:20 Καιρός\n0:33 Ποδόσφαιρο: νίκη της Ομόνοιας", PressHub_AI_Podcast_Timeline::chapters( $tl ), 'Chapters start at 0:00 and follow the topics' );
 assert_equals( '', PressHub_AI_Podcast_Timeline::chapters( [ 'duration' => 60, 'topics' => array_slice( $tl['topics'], 0, 2 ) ] ), 'Fewer than three topics give no chapters' );
 assert_equals( '', PressHub_AI_Podcast_Timeline::chapters( [ 'duration' => 40, 'topics' => [ [ 'title' => 'A', 'start' => 0 ], [ 'title' => 'B', 'start' => 15 ], [ 'title' => 'C', 'start' => 20 ] ] ] ), 'When merging short chapters leaves fewer than three there are no chapters' );
@@ -5616,6 +5727,96 @@ foreach ( array_keys( $contract_removed ) as $k ) {
     delete_option( $k );
 }
 delete_option( PressHub_Settings_Cleanup::VERSION_OPTION );
+
+// ---------------------------------------------------------------------------
+// Posting times (2.97.0): posting hours, gap between posts, evening story post.
+// ---------------------------------------------------------------------------
+echo "\n--- Posting times ---\n";
+$pt_saved_offset = get_option( 'gmt_offset', 0 );
+update_option( 'gmt_offset', 2 ); // Cyprus winter time, as the stubs have no wp_timezone().
+delete_option( 'presshub_social_posting_hours_from' );
+delete_option( 'presshub_social_posting_hours_until' );
+delete_option( 'presshub_social_posting_gap_minutes' );
+delete_option( 'presshub_social_evening_story_hour' );
+assert_equals( 7, PressHub_Social_Settings_Storage::get_posting_hours_from(), 'Posting hours open at 07:00 by default' );
+assert_equals( 23, PressHub_Social_Settings_Storage::get_posting_hours_until(), 'Posting hours close at 23:00 by default' );
+assert_equals( 30, PressHub_Social_Settings_Storage::get_posting_gap_minutes(), 'Gap between posts is 30 minutes by default' );
+assert_equals( 20, PressHub_Social_Settings_Storage::get_evening_story_hour(), 'Evening story post is at 20:00 by default' );
+assert_equals( 23, PressHub_Social_Settings_Storage::sanitize_posting_hour( 40 ), 'A posting hour clamps to 23' );
+assert_equals( 180, PressHub_Social_Settings_Storage::sanitize_posting_gap_minutes( 999 ), 'The gap clamps to 180 minutes' );
+
+PressHub_Social_Queue::reset_memory_store();
+// 01:30 Cyprus (23:30 UTC the day before) waits for 07:00 Cyprus (05:00 UTC).
+assert_equals( '2026-12-02 05:00:00', PressHub_Social_Posting_Times::adjust( 'twitter', '2026-12-01 23:30:00' ), 'An overnight X post waits until the posting hours open' );
+// 23:10 Cyprus (21:10 UTC) is after Until: next morning.
+assert_equals( '2026-12-02 05:00:00', PressHub_Social_Posting_Times::adjust( 'facebook', '2026-12-01 21:10:00' ), 'A post after the closing hour waits for the next morning' );
+assert_equals( '2026-12-01 10:00:00', PressHub_Social_Posting_Times::adjust( 'twitter', '2026-12-01 10:00:00' ), 'A post inside the posting hours keeps its time' );
+assert_equals( '2026-12-01 01:00:00', PressHub_Social_Posting_Times::adjust( 'tiktok', '2026-12-01 01:00:00', [ 'tiktok_short' => [ 'test' => true ] ] ), 'A test render is never moved' );
+
+// Gap: a TikTok job 10 minutes after another TikTok post slides to 30 minutes after it.
+PressHub_Social_Queue::enqueue( [ 'post_id' => 9101, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'first', 'scheduled_at' => '2026-12-01 11:00:00' ] );
+$pt_id  = PressHub_Social_Queue::enqueue( [ 'post_id' => 9102, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'second', 'scheduled_at' => '2026-12-01 11:10:00' ] );
+$pt_job = PressHub_Social_Queue::get_job( (int) $pt_id );
+assert_equals( '2026-12-01 11:30:00', $pt_job['scheduled_at'] ?? null, 'A TikTok post too close to another slides to the gap after it' );
+// A third one at 11:20 clears both: 30 minutes after the second.
+$pt_id3  = PressHub_Social_Queue::enqueue( [ 'post_id' => 9103, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'third', 'scheduled_at' => '2026-12-01 11:20:00' ] );
+assert_equals( '2026-12-01 12:00:00', PressHub_Social_Queue::get_job( (int) $pt_id3 )['scheduled_at'] ?? null, 'A post slides past every post closer than the gap' );
+// X has no gap: its link post and video sit next to each other by design.
+$pt_x = PressHub_Social_Queue::enqueue( [ 'post_id' => 9104, 'platform' => 'twitter', 'engine' => 'automation', 'post_copy' => 'x one', 'scheduled_at' => '2026-12-01 11:00:00' ] );
+$pt_x2 = PressHub_Social_Queue::enqueue( [ 'post_id' => 9104, 'platform' => 'twitter', 'engine' => 'automation', 'post_copy' => 'x two', 'scheduled_at' => '2026-12-01 11:05:00' ] );
+assert_equals( '2026-12-01 11:05:00', PressHub_Social_Queue::get_job( (int) $pt_x2 )['scheduled_at'] ?? null, 'X posts get no gap' );
+// A gap that pushes past closing time waits for the morning.
+PressHub_Social_Queue::enqueue( [ 'post_id' => 9105, 'platform' => 'youtube', 'engine' => 'automation', 'post_copy' => 'late', 'scheduled_at' => '2026-12-01 20:50:00' ] );
+$pt_late = PressHub_Social_Queue::enqueue( [ 'post_id' => 9106, 'platform' => 'youtube', 'engine' => 'automation', 'post_copy' => 'later', 'scheduled_at' => '2026-12-01 20:55:00' ] );
+assert_equals( '2026-12-02 05:00:00', PressHub_Social_Queue::get_job( (int) $pt_late )['scheduled_at'] ?? null, 'A gap that runs past closing time waits for the morning' );
+// Cancelled and failed posts hold no place.
+PressHub_Social_Queue::reset_memory_store();
+$pt_c = PressHub_Social_Queue::enqueue( [ 'post_id' => 9107, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'gone', 'scheduled_at' => '2026-12-01 09:00:00', 'status' => 'cancelled' ] );
+$pt_n = PressHub_Social_Queue::enqueue( [ 'post_id' => 9108, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'new', 'scheduled_at' => '2026-12-01 09:05:00' ] );
+assert_equals( '2026-12-01 09:05:00', PressHub_Social_Queue::get_job( (int) $pt_n )['scheduled_at'] ?? null, 'A cancelled post holds no place on the account' );
+$pt_rp = PressHub_Social_Queue::repost_as_new_job( (int) $pt_n );
+$pt_rp_job = is_wp_error( $pt_rp ) ? [] : PressHub_Social_Queue::get_job( (int) $pt_rp );
+assert_true( ! is_wp_error( $pt_rp ) && strtotime( ( $pt_rp_job['scheduled_at'] ?? '' ) . ' UTC' ) <= time() + 5, 'A repost by hand goes out now, without posting hours or gap' );
+update_option( 'presshub_social_posting_gap_minutes', 0 );
+$pt_n2 = PressHub_Social_Queue::enqueue( [ 'post_id' => 9109, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'no gap', 'scheduled_at' => '2026-12-01 09:06:00' ] );
+assert_equals( '2026-12-01 09:06:00', PressHub_Social_Queue::get_job( (int) $pt_n2 )['scheduled_at'] ?? null, 'Gap 0 turns the gap off' );
+delete_option( 'presshub_social_posting_gap_minutes' );
+
+// Evening story post: 18:05 Cyprus (16:05 UTC) moves to 20:00 Cyprus (18:00 UTC).
+$pt_ts = strtotime( '2026-12-01 16:05:00 UTC' );
+assert_equals( strtotime( '2026-12-01 18:00:00 UTC' ), PressHub_Social_Posting_Times::evening_time( $pt_ts ), 'A late-afternoon story post moves to the evening hour' );
+assert_equals( strtotime( '2026-12-01 10:00:00 UTC' ), PressHub_Social_Posting_Times::evening_time( strtotime( '2026-12-01 10:00:00 UTC' ) ), 'A noon story post (12:00 Cyprus) keeps its time' );
+assert_equals( strtotime( '2026-12-01 18:30:00 UTC' ), PressHub_Social_Posting_Times::evening_time( strtotime( '2026-12-01 18:30:00 UTC' ) ), 'A story post already in the evening keeps its time' );
+update_option( 'presshub_social_posting_hours_until', 20 );
+assert_equals( $pt_ts, PressHub_Social_Posting_Times::evening_time( $pt_ts ), 'An evening hour outside the posting hours leaves the story post where it was' );
+delete_option( 'presshub_social_posting_hours_until' );
+update_option( 'presshub_social_evening_story_hour', 0 );
+assert_equals( $pt_ts, PressHub_Social_Posting_Times::evening_time( $pt_ts ), 'Evening Story Post 0 turns it off' );
+delete_option( 'presshub_social_evening_story_hour' );
+
+// The noon podcast's story posts: only the last one moves (brief at 13:35 Cyprus = 11:35 UTC).
+update_option( 'presshub_social_tiktok_story_posts', 3 );
+update_option( 'presshub_social_tiktok_shorts_spacing_minutes', 90 );
+$pt_jobs = PressHub_Social_TikTok_Shorts::build_story_post_jobs( 9110, strtotime( '2026-12-01 11:35:00 UTC' ) );
+assert_equals( [ '2026-12-01 13:05:00', '2026-12-01 14:35:00', '2026-12-01 18:00:00' ], array_column( $pt_jobs, 'scheduled_at' ), 'The noon podcast\'s last story post moves to 20:00 Cyprus, the others keep their slots' );
+$pt_yt = PressHub_Social_TikTok_Shorts::youtube_story_post_jobs( $pt_jobs, 'automation', 300 );
+assert_equals( '2026-12-01 18:05:00', $pt_yt[2]['scheduled_at'], 'Its YouTube Short follows it into the evening' );
+// The morning podcast (brief at 07:30 Cyprus = 05:30 UTC) keeps all three.
+$pt_am = PressHub_Social_TikTok_Shorts::build_story_post_jobs( 9111, strtotime( '2026-12-01 05:30:00 UTC' ) );
+assert_equals( [ '2026-12-01 07:00:00', '2026-12-01 08:30:00', '2026-12-01 10:00:00' ], array_column( $pt_am, 'scheduled_at' ), 'The morning podcast\'s story posts keep their slots' );
+delete_option( 'presshub_social_tiktok_story_posts' );
+delete_option( 'presshub_social_tiktok_shorts_spacing_minutes' );
+
+// 2.97.2: the queue shows its UTC times in the site time zone, with the zone named.
+assert_equals( '2026-12-01 07:19 UTC+02:00', PressHub_Social_Posting_Times::local_label( '2026-12-01 05:19:19' ), 'Queue times show in the site time zone' );
+assert_equals( '', PressHub_Social_Posting_Times::local_label( '' ), 'An empty queue time stays empty' );
+
+update_option( 'gmt_offset', $pt_saved_offset );
+update_option( 'presshub_social_posting_hours_from', 0 );
+update_option( 'presshub_social_posting_hours_until', 0 );
+update_option( 'presshub_social_posting_gap_minutes', 0 );
+update_option( 'presshub_social_evening_story_hour', 0 );
+PressHub_Social_Queue::reset_memory_store();
 
 // ----------------------------------------------------------------------
 // Test Summary
