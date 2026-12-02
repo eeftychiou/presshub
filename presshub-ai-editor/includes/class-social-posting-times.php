@@ -145,6 +145,23 @@ class PressHub_Social_Posting_Times {
         return $times;
     }
 
+    /**
+     * A queue time (stored as UTC 'Y-m-d H:i:s') shown in the site time zone, with the zone
+     * named, e.g. "2026-12-01 07:19 EET". The queue stores UTC; showing it bare read as
+     * posts going out two hours early.
+     */
+    public static function local_label( string $utc ): string {
+        $ts = '' !== trim( $utc ) ? strtotime( $utc . ' UTC' ) : false;
+        if ( false === $ts ) {
+            return $utc;
+        }
+        $local = ( new DateTimeImmutable( '@' . $ts ) )->setTimezone( self::timezone() );
+        $abbr  = $local->format( 'T' );
+        // Offset zones ("+02:00") have no abbreviation; PHP prints the offset itself then.
+        $zone  = preg_match( '/^[A-Za-z]+$/', $abbr ) ? $abbr : 'UTC' . $local->format( 'P' );
+        return $local->format( 'Y-m-d H:i' ) . ' ' . $zone;
+    }
+
     /** The site time zone (WordPress setting), UTC when it cannot be read. */
     public static function timezone(): DateTimeZone {
         if ( function_exists( 'wp_timezone' ) ) {

@@ -211,10 +211,10 @@ class PressHub_Social_Queue_Admin {
                                     <td>
                                         <?php if ( 'published' === $status && ! empty( $job['dispatched_at'] ) ) : ?>
                                             <small><?php esc_html_e( 'Dispatched:', 'presshub-social-autopost' ); ?></small><br />
-                                            <code><?php echo esc_html( $job['dispatched_at'] ); ?></code>
+                                            <code><?php echo esc_html( class_exists( 'PressHub_Social_Posting_Times' ) ? PressHub_Social_Posting_Times::local_label( (string) $job['dispatched_at'] ) : $job['dispatched_at'] ); ?></code>
                                         <?php else : ?>
                                             <small><?php esc_html_e( 'Scheduled:', 'presshub-social-autopost' ); ?></small><br />
-                                            <code><?php echo esc_html( $job['scheduled_at'] ); ?></code>
+                                            <code><?php echo esc_html( class_exists( 'PressHub_Social_Posting_Times' ) ? PressHub_Social_Posting_Times::local_label( (string) $job['scheduled_at'] ) : $job['scheduled_at'] ); ?></code>
                                         <?php endif; ?>
                                     </td>
                                     <td class="presshub-actions-cell">
