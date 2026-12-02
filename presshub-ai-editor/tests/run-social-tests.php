@@ -3350,6 +3350,14 @@ update_post_meta( 880, PressHub_AI_Podcast_Timeline::META_KEY, array_merge( $tl,
 $ep_est = PressHub_Social_YouTube::attach_upload( array_merge( $ep_job, [ 'audio_url' => 'https://example.com/uploads/podcast-880.mp3', 'post_copy' => 'Η ενημέρωση.' ] ) );
 assert_false( str_contains( $ep_est['youtube']['description'] ?? '', '0:00' ), 'An estimated timeline gives no chapters' );
 assert_true( ! empty( $ep_est['youtube']['episode_video']['estimated'] ), 'The worker is told the timeline is estimated' );
+// The TikTok episode: the same data, rendered 9:16 by the worker.
+$tt_ev = PressHub_Social_YouTube::tiktok_episode_video( 880 );
+assert_equals( count( $tl['segments'] ), count( $tt_ev['segments'] ?? [] ), 'The TikTok episode carries every spoken turn for the captions' );
+assert_equals( $ep_est['youtube']['episode_video']['scenes'] ?? null, $tt_ev['scenes'] ?? [], 'The TikTok episode has the same scenes as the YouTube one' );
+update_option( 'presshub_social_youtube_episode_enhanced', false );
+assert_true( null !== PressHub_Social_YouTube::tiktok_episode_video( 880 ), 'The TikTok episode does not depend on the YouTube setting' );
+delete_option( 'presshub_social_youtube_episode_enhanced' );
+assert_true( null === PressHub_Social_YouTube::tiktok_episode_video( 501 ), 'A post that is not a podcast gets no TikTok episode' );
 delete_post_meta( 880, PressHub_AI_Podcast_Timeline::META_KEY );
 PressHub_Social_Queue::cancel_job( (int) $sh_id );
 $ep_plain = PressHub_Social_YouTube::attach_upload( array_merge( $ep_job, [ 'audio_url' => 'https://example.com/uploads/podcast-880.mp3' ] ) );
@@ -5816,6 +5824,20 @@ update_option( 'presshub_social_posting_hours_from', 0 );
 update_option( 'presshub_social_posting_hours_until', 0 );
 update_option( 'presshub_social_posting_gap_minutes', 0 );
 update_option( 'presshub_social_evening_story_hour', 0 );
+PressHub_Social_Queue::reset_memory_store();
+
+// A claimed TikTok podcast job carries the episode data; an article's TikTok job does not.
+update_post_meta( 880, PressHub_AI_Podcast_Timeline::META_KEY, $tl );
+$tt_ep_past = gmdate( 'Y-m-d H:i:s', time() - 60 );
+$tt_ep_id   = PressHub_Social_Queue::enqueue( [ 'post_id' => 880, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'Η ενημέρωση της ημέρας.', 'scheduled_at' => $tt_ep_past ] );
+$tt_ep_req  = new WP_REST_Request( 'POST', '/worker/claim' );
+$tt_ep_req->set_param( 'sessions', [ 'tiktok' => true ] );
+$tt_ep_res  = PressHub_Social_REST_Controller::handle_claim( $tt_ep_req );
+$tt_ep_job  = $tt_ep_res['jobs'][0] ?? [];
+assert_equals( 'https://example.com/uploads/podcast-880.mp3', $tt_ep_job['audio_url'] ?? '', 'The TikTok podcast job carries the whole episode audio' );
+assert_equals( count( $tl['segments'] ), count( $tt_ep_job['tiktok_episode']['segments'] ?? [] ), 'The claimed TikTok podcast job carries the episode timeline' );
+assert_true( isset( $tt_ep_job['tiktok_episode']['scenes'] ), 'The claimed TikTok podcast job carries the episode scenes' );
+delete_post_meta( 880, PressHub_AI_Podcast_Timeline::META_KEY );
 PressHub_Social_Queue::reset_memory_store();
 
 // ----------------------------------------------------------------------

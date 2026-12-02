@@ -592,6 +592,58 @@ describe('Poller: YouTube jobs', () => {
     expect(fs.existsSync(rendered)).toBe(false);
   });
 
+  test('a TikTok podcast episode with a timeline is rendered 9:16 like the YouTube one, labelled AI and removed after posting', async () => {
+    const tiktok_episode = {
+      duration: 600,
+      segments: [{ speaker: 1, text: 'Καλημέρα', start: 3.6, end: 5 }],
+      scenes: [{ start: 0, end: 600, title: 'Α', images: ['https://presshub.test/a.jpg'] }],
+      images: ['https://presshub.test/a.jpg']
+    };
+    const job: ClaimedJob = {
+      id: 52,
+      platform: 'tiktok',
+      post_id: 881,
+      post_title: 'Πρωινό Podcast',
+      post_copy: 'Περιγραφή',
+      audio_url: 'https://presshub.test/podcast.mp3',
+      media_url: 'https://presshub.test/cover.jpg',
+      tiktok_episode
+    };
+    const { poller, posted, overrides, rendered, reports } = makePoller(job);
+    const stats = await poller.pollOnce();
+    expect(stats).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+    expect(overrides.videoParams).toBeUndefined();
+    expect(overrides.episodeParams).toMatchObject({
+      audioUrl: 'https://presshub.test/podcast.mp3',
+      title: 'Πρωινό Podcast',
+      orientation: 'portrait',
+      segments: tiktok_episode.segments,
+      scenes: tiktok_episode.scenes,
+      fallbackImageUrl: 'https://presshub.test/cover.jpg',
+      timelineDuration: 600
+    });
+    expect(posted[0]).toMatchObject({ platform: 'tiktok', mediaPath: rendered, aiGenerated: true });
+    expect(reports[0]).toMatchObject({ job_id: 52, status: 'published' });
+    expect(fs.existsSync(rendered)).toBe(false);
+  });
+
+  test('a TikTok podcast job without episode data keeps the plain vertical video', async () => {
+    const job: ClaimedJob = {
+      id: 53,
+      platform: 'tiktok',
+      post_id: 881,
+      post_title: 'Πρωινό Podcast',
+      post_copy: 'Περιγραφή',
+      audio_url: 'https://presshub.test/podcast.mp3',
+      media_url: 'https://presshub.test/cover.jpg',
+      tiktok_episode: { images: [], segments: [] }
+    };
+    const { poller, overrides } = makePoller(job);
+    await poller.pollOnce();
+    expect(overrides.episodeParams).toBeUndefined();
+    expect(overrides.videoParams).toMatchObject({ audioUrl: 'https://presshub.test/podcast.mp3' });
+  });
+
   test('an enhanced episode is rendered with the story images, scenes and captions', async () => {
     const episode_video = {
       duration: 600,
