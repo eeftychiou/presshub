@@ -5,6 +5,8 @@ import {
   buildEpisodeFfmpegArgs,
   EPISODE_MAX_SLOTS,
   EPISODE_SLOT_SECONDS,
+  episodeCanvas,
+  fillsEpisodeFrame,
 } from '../src/media/episode-video';
 import { buildCaptionChunks, timeWords } from '../src/media/short-video';
 
@@ -110,5 +112,54 @@ describe('YouTube episode renderer', () => {
     expect(ass).toMatch(/Dialogue: 4,0:01:36\.50,0:01:40\.50,EndLine,.*presshub\.cy/);
     expect(ass).toMatch(/Style: Label,.*,7,64,362,0,1/);
     expect(ass).not.toMatch(/Dialogue: [^\n]*,Brand,/);
+  });
+  test('the 9:16 episode for TikTok uses the shorts\' layout', () => {
+    expect(episodeCanvas('portrait')).toEqual({ width: 1080, height: 1920 });
+    expect(episodeCanvas()).toEqual({ width: 1920, height: 1080 });
+    const fit = fitTimeline(segments, scenes, 100, 100);
+    const ass = buildEpisodeAssScript({
+      title: 'Πρωινό Podcast',
+      siteName: 'PressHub',
+      chunks: buildCaptionChunks(timeWords(fit.segments)),
+      scenes: fit.scenes,
+      totalDuration: 100.5,
+      hasLogo: true,
+      endCardLine: 'Ολόκληρη η ενημέρωση στο presshub.cy',
+      orientation: 'portrait',
+    });
+    expect(ass).toContain('PlayResX: 1080');
+    expect(ass).toContain('PlayResY: 1920');
+    expect(ass).toMatch(/Style: Caption,Inter ExtraBold,84,/);
+    expect(ass).toMatch(/Caption,,0,0,0,,\{\\pos\(540,1150\)/);
+    expect(ass).toMatch(/Card,,0,0,0,,\{\\pos\(540,860\)/);
+    expect(ass).toMatch(/Label,,0,0,0,,\{\\pos\(90,300\)/);
+  });
+
+  test('a story image fills the 9:16 frame; a landscape image fills the 16:9 one', () => {
+    expect(fillsEpisodeFrame(9 / 16, 'portrait')).toBe(true);
+    expect(fillsEpisodeFrame(16 / 9, 'portrait')).toBe(false);
+    expect(fillsEpisodeFrame(9 / 16, 'landscape')).toBe(false);
+    expect(fillsEpisodeFrame(16 / 9)).toBe(true);
+  });
+
+  test('the 9:16 FFmpeg graph renders 1080x1920', () => {
+    const slots = planEpisodeSlots([], 60, () => -1, 2);
+    const args = buildEpisodeFfmpegArgs({
+      slots,
+      images: ['img-0.jpg', 'img-1.jpg'],
+      audio: 'voice.mp3',
+      shade: 'shade.png',
+      ass: 'captions.ass',
+      fonts: 'fonts',
+      output: 'out.mp4',
+      fps: 25,
+      total: 60,
+      logo: 'logo.png',
+      orientation: 'portrait',
+    });
+    const graph = args[args.indexOf('-filter_complex') + 1];
+    expect(graph).toContain(':s=1080x1920:');
+    expect(graph).toContain('scale=230:-1');
+    expect(graph).toContain('overlay=x=W-w-90:y=262');
   });
 });
