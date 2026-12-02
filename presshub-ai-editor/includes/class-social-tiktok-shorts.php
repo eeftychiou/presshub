@@ -245,6 +245,9 @@ class PressHub_Social_TikTok_Shorts {
     private static $last_record_id = 0;
     private static $last_log_id    = 0;
 
+    /** Prompt versions (PressHub_AI_Prompt_Versions refs) of the plan being written. */
+    private static array $prompt_versions = [];
+
     /** What parse_plan() repaired in the last response (empty when nothing). */
     private static $last_repairs = [];
 
@@ -1701,6 +1704,14 @@ class PressHub_Social_TikTok_Shorts {
             }
         }
         $sys_prompt  = PressHub_Social_Settings_Storage::get_system_prompt();
+        // 2.99.0: the prompt studio versions the plan is written with.
+        self::$prompt_versions = [];
+        if ( class_exists( 'PressHub_AI_Prompt_Versions' ) ) {
+            self::$prompt_versions = PressHub_AI_Prompt_Versions::clean_refs( [
+                PressHub_AI_Prompt_Versions::ref( $brief ? 'presshub_social_prompt_tiktok_brief' : ( $article ? 'presshub_social_prompt_tiktok_article_short' : 'presshub_social_prompt_tiktok_shorts' ), $prompt ),
+                PressHub_AI_Prompt_Versions::ref( 'presshub_social_prompt_system', $sys_prompt ),
+            ] );
+        }
 
         if ( $brief ) {
             PressHub_Social_Logger::info( sprintf( 'Generating the daily brief video of podcast post #%d.', $post_id ) );
@@ -2772,7 +2783,8 @@ class PressHub_Social_TikTok_Shorts {
                 self::$last_log_id    = PressHub_Social_AI_Json::last_log_id();
                 self::$last_record_id = PressHub_AI_API_Client::finish_generation_record( $t0, $record_kind, $client, $sys_prompt, $user_prompt, $result, [
                     'post_id' => $post_id,
-                    'config'  => [ 'action' => $action, 'platform' => 'shorts' ],
+                    // 2.99.0: the plan's prompt versions; a translation uses its own prompt.
+                    'config'  => [ 'action' => $action, 'platform' => 'shorts' ] + ( self::RECORD_KIND_SCRIPT === $record_kind ? [ 'prompt_versions' => self::$prompt_versions ] : [] ),
                 ] );
             }
         }
