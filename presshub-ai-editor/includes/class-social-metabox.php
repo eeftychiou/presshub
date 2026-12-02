@@ -225,9 +225,9 @@ class PressHub_Social_Metabox {
                                     <td><?php echo esc_html( $job['attempts'] . '/' . $job['max_attempts'] ); ?></td>
                                     <td>
                                         <?php if ( 'published' === $status && ! empty( $job['dispatched_at'] ) ) : ?>
-                                            <code><?php echo esc_html( $job['dispatched_at'] ); ?></code>
+                                            <code><?php echo esc_html( class_exists( 'PressHub_Social_Posting_Times' ) ? PressHub_Social_Posting_Times::local_label( (string) $job['dispatched_at'] ) : $job['dispatched_at'] ); ?></code>
                                         <?php else : ?>
-                                            <code><?php echo esc_html( $job['scheduled_at'] ); ?></code>
+                                            <code><?php echo esc_html( class_exists( 'PressHub_Social_Posting_Times' ) ? PressHub_Social_Posting_Times::local_label( (string) $job['scheduled_at'] ) : $job['scheduled_at'] ); ?></code>
                                         <?php endif; ?>
                                     </td>
                                     <td>
