@@ -12,7 +12,8 @@ import { getReaderSessionsDir, getSessionsDir } from '../automation/session-mana
 import { WorkerLogger } from '../logger';
 import { challengeBackoffUntil, clearChallenge, isChallengeError, recordChallenge } from '../automation/challenge-backoff';
 import { warmUp } from '../automation/warm-up';
-import { MonitorPlatform, parseTikTokItemList, parseXGraphql, ScannedPost } from './parsers';
+import type { Response } from 'playwright';
+import { MonitorPlatform, parseTikTokItemList, parseXGraphql, parseXHtml, ScannedPost } from './parsers';
 import { FacebookPost, parseFacebookStories, splitFacebookPayload } from '../trending/facebook-parser';
 
 export interface ScanTarget {
@@ -98,6 +99,23 @@ export function resolveReaderSession(platform: 'x' | 'tiktok' | 'facebook', post
   return undefined;
 }
 
+/** Rejects after `ms`, so a response body that never finishes (a stream) cannot hold a scan. */
+export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('timeout')), ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      }
+    );
+  });
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -106,7 +124,14 @@ function jitter(minMs: number, maxMs: number): number {
   return minMs + Math.floor(Math.random() * (maxMs - minMs));
 }
 
-const X_TIMELINE_RE = /\/i\/api\/graphql\/[^/]+\/(UserTweets|UserTweetsAndReplies|UserMedia|ListLatestTweetsTimeline)/;
+/**
+ * X timeline GraphQL calls. Since December 2026 the web app calls api.x.com/graphql
+ * (not x.com/i/api/graphql) and the List timeline is `ListTimeline`; any query
+ * named like a timeline of tweets is matched so the next rename does not blind us.
+ */
+export const X_TIMELINE_RE = /(?:x\.com\/i\/api|api\.x\.com)\/graphql\/[^/]+\/(\w*(?:Tweets|Timeline|Media)\w*)(?=[?#]|$)/;
+/** Server-rendered queries (inside the page HTML) that carry the timeline. */
+export const X_SSR_QUERY_RE = /Tweets|Timeline|Media/;
 const TIKTOK_LIST_RE = /\/api\/post\/item_list\//;
 const FACEBOOK_GRAPHQL_RE = /facebook\.com\/api\/graphql\/?/;
 const FACEBOOK_LOGIN_RE = /\/login(\.php)?(\/|\?|$)|\/checkpoint\//;
@@ -235,30 +260,41 @@ async function scanPage(
   const page = await conn.context.newPage();
   const found = new Map<string, ScannedPost>();
   const pending: Promise<void>[] = [];
-  page.on('response', (res) => {
+  const handled = new Set<Response>();
+  const onResponse = (res: Response) => {
     const u = res.url();
     const match = platform === 'x' ? X_TIMELINE_RE.test(u) : TIKTOK_LIST_RE.test(u);
-    if (!match) return;
+    if (!match || handled.has(res)) return;
+    handled.add(res);
     pending.push(
-      res
-        .json()
-        .then((json: any) => {
+      withTimeout(res.text(), 10000)
+        .then((body) => {
+          const json = JSON.parse(body);
           const posts = platform === 'x' ? parseXGraphql(json, maxVideoBytes) : parseTikTokItemList(json, maxVideoBytes);
           for (const p of posts) found.set(p.id, p);
         })
         .catch(() => {})
     );
-  });
+  };
+  // Responses fetched through a service worker are reported on the context, not the page.
+  page.on('response', onResponse);
+  conn.context.on('response', onResponse);
   try {
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    const nav = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
     const landed = page.url();
     if (platform === 'x' && /\/i\/flow\/login|\/login/.test(landed)) {
       throw new Error('X asked for a login (reader session missing or expired)');
+    }
+    if (platform === 'x' && nav) {
+      // The first page of posts comes inside the HTML (server-rendered); only later pages are fetched.
+      const html = await withTimeout(nav.text(), 15000).catch(() => '');
+      for (const p of parseXHtml(html, maxVideoBytes, X_SSR_QUERY_RE)) found.set(p.id, p);
     }
     await sleep(jitter(3500, 6000));
     for (let i = 0; i < scrolls; i++) {
       await Promise.all(pending.splice(0));
       if (stopWhen(Array.from(found.values()))) break;
+      if (platform === 'x') await page.keyboard.press('End').catch(() => {});
       await page.mouse.wheel(0, jitter(1800, 3200)).catch(() => {});
       await sleep(jitter(2000, 4000));
     }
@@ -270,6 +306,7 @@ async function scanPage(
       }
     }
   } finally {
+    conn.context.off('response', onResponse);
     await page.close().catch(() => {});
   }
   return Array.from(found.values()).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));

@@ -405,3 +405,19 @@ describe('X search read from the page', () => {
     expect(posts[0].metrics).toEqual({ likes: 797, comments: 81, shares: 29, views: 7972 });
   });
 });
+
+describe('X search page of December 2026', () => {
+  it('dates page-read posts from their id when the page shows no timestamp', () => {
+    const { xIdTime } = require('../src/trending/scanner');
+    // Post 2127914305488289959 was shown as "4h" at 2026-12-02T04:51Z.
+    const t = xIdTime('2127914305488289959');
+    expect(t).toBeGreaterThan(Date.parse('2026-12-01T22:00:00Z'));
+    expect(t).toBeLessThan(Date.parse('2026-12-02T01:00:00Z'));
+    expect(xIdTime('not-a-number')).toBeNaN();
+    const posts = fromShownX([
+      { href: '/saylor/status/2127914305488289959', name: 'Michael Saylor', text: 'Warren Buffett…', datetime: '', replies: '397 Replies. Reply', reposts: '1393 reposts. Repost', likes: '16733 Likes. Like', views: ' 328298 views', image: '' }
+    ]);
+    expect(posts[0].created_at).toBe(new Date(t).toISOString());
+    expect(posts[0].metrics).toEqual({ likes: 16733, comments: 397, shares: 1393, views: 328298 });
+  });
+});

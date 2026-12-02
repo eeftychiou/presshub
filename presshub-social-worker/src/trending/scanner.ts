@@ -10,8 +10,8 @@
 import { connectOrLaunchChrome, ChromeConnection } from '../automation/browser-helper';
 import { WorkerLogger } from '../logger';
 import { challengeBackoffUntil, clearChallenge, isChallengeError, recordChallenge } from '../automation/challenge-backoff';
-import { parseTikTokItemList, parseXGraphql, PostMetrics, ScannedPost } from '../monitor/parsers';
-import { resolveReaderSession } from '../monitor/scanner';
+import { parseTikTokItemList, parseXGraphql, parseXHtml, PostMetrics, ScannedPost } from '../monitor/parsers';
+import { resolveReaderSession, withTimeout } from '../monitor/scanner';
 import { parseFacebookStories, splitFacebookPayload } from './facebook-parser';
 import { warmUp, warmUpUrl } from '../automation/warm-up';
 import type { Response } from 'playwright';
@@ -62,11 +62,15 @@ export interface TrendingScanResult {
 export type TrendingScanFn = (plan: TrendingPlan) => Promise<TrendingScanResult>;
 
 const RESPONSE_MATCH: Record<TrendingPlatform, RegExp> = {
-  // SearchByRawQuery replaced SearchTimeline in late 2026; both are matched.
-  x: /\/i\/api\/graphql\/[^/]+\/(SearchTimeline|SearchByRawQuery)\b/,
+  // SearchByRawQuery replaced SearchTimeline in late 2026, and in December 2026
+  // the web app moved from x.com/i/api/graphql to api.x.com/graphql.
+  x: /(?:x\.com\/i\/api|api\.x\.com)\/graphql\/[^/]+\/(\w*Search\w*)(?=[?#]|$)/,
   tiktok: /\/api\/(search\/(item|general)\/full|challenge\/item_list)\//,
   facebook: /facebook\.com\/api\/graphql\/?/
 };
+
+/** Server-rendered search queries inside an X search page's HTML. */
+const X_SSR_SEARCH_RE = /Search/;
 
 const SCROLLS: Record<TrendingPlatform, number> = { x: 4, tiktok: 3, facebook: 4 };
 
@@ -137,22 +141,6 @@ export function trimTrending(posts: TrendingPost[], maxAgeHours: number, limit: 
 /** A response body that never finishes (a stream) must not hold the scan. */
 const BODY_TIMEOUT_MS = 10000;
 
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('timeout')), ms);
-    p.then(
-      (v) => {
-        clearTimeout(t);
-        resolve(v);
-      },
-      (e) => {
-        clearTimeout(t);
-        reject(e);
-      }
-    );
-  });
-}
-
 /** A tweet as read from the rendered search page (fallback when no API response is readable). */
 export interface ShownXPost {
   href: string;
@@ -169,32 +157,49 @@ export interface ShownXPost {
 /**
  * Runs in the page: the tweets on screen. Counts come from the action buttons'
  * aria-labels ("45 Likes. Like", "45 Μου αρέσει"), whose first number does not
- * depend on the interface language.
+ * depend on the interface language. Reads both the old markup
+ * (article[data-testid="tweet"], <time>) and the December 2026 web app (plain
+ * <article>, [data-engagement-action] buttons, no timestamps: the date then
+ * comes from the post id, see fromShownX).
  */
 export function readXArticles(): ShownXPost[] {
   const doc: any = (globalThis as any).document;
-  const label = (root: any, testid: string): string =>
-    (root.querySelector(`[data-testid="${testid}"]`)?.getAttribute('aria-label') || '').trim();
+  const label = (root: any, sel: string): string => (root.querySelector(sel)?.getAttribute('aria-label') || '').trim();
   const out: ShownXPost[] = [];
-  doc.querySelectorAll('article[data-testid="tweet"]').forEach((a: any) => {
+  doc.querySelectorAll('article').forEach((a: any) => {
+    // Reposts wrap the original in a second <article>, quotes nest one: skip inner ones and reposts.
+    if (a.parentElement && a.parentElement.closest('article')) return;
+    if (a.querySelector('[data-testid="socialContext"]') || a.querySelector(':scope > div > span > svg[data-icon="icon-repost-fill"]')) return;
+    const links = Array.from(a.querySelectorAll('a[href*="/status/"]')) as any[];
     const time = a.querySelector('a[href*="/status/"] time');
-    const link = time ? time.closest('a') : null;
-    if (!time || !link) return;
-    if (a.querySelector('[data-testid="socialContext"]')) return; // reposts and pinned
-    const viewsLink = a.querySelector('a[href$="/analytics"]');
+    const link = time ? time.closest('a') : links.find((l) => l.closest('article') === a && /^\/[A-Za-z0-9_]{1,15}\/status\/\d+$/.test(l.getAttribute('href') || ''));
+    if (!link) return;
+    const group = a.querySelector('[role="group"][aria-label]');
+    const groupLabel = group ? String(group.getAttribute('aria-label') || '') : '';
+    const viewsPart = groupLabel.split(',').find((x: string) => /view|προβολ/i.test(x)) || '';
+    const textEl = a.querySelector('[data-testid="tweetText"]') || a.querySelector('div[dir="auto"][lang]');
     out.push({
       href: link.getAttribute('href') || '',
-      name: (a.querySelector('[data-testid="User-Name"] span')?.textContent || '').trim(),
-      text: a.querySelector('[data-testid="tweetText"]')?.innerText || '',
-      datetime: time.getAttribute('datetime') || '',
-      replies: label(a, 'reply'),
-      reposts: label(a, 'retweet') || label(a, 'unretweet'),
-      likes: label(a, 'like') || label(a, 'unlike'),
-      views: viewsLink?.getAttribute('aria-label') || '',
-      image: a.querySelector('[data-testid="tweetPhoto"] img')?.src || ''
+      name: (a.querySelector('[data-testid="User-Name"] span')?.textContent || a.querySelector('a[href^="/"] .font-bold')?.textContent || '').trim(),
+      text: textEl?.innerText || '',
+      datetime: time?.getAttribute('datetime') || '',
+      replies: label(a, '[data-testid="reply"]') || label(a, '[data-engagement-action="reply"] button'),
+      reposts: label(a, '[data-testid="retweet"]') || label(a, '[data-testid="unretweet"]') || label(a, '[data-engagement-action="retweet"] button'),
+      likes: label(a, '[data-testid="like"]') || label(a, '[data-testid="unlike"]') || label(a, '[data-engagement-action="like"] button'),
+      views: a.querySelector('a[href$="/analytics"]')?.getAttribute('aria-label') || viewsPart,
+      image: (a.querySelector('[data-testid="tweetPhoto"] img') || a.querySelector('img[src*="pbs.twimg.com/media/"]'))?.src || ''
     });
   });
   return out;
+}
+
+/** When X shows no timestamp: a post id (snowflake) holds its creation time. */
+export function xIdTime(id: string): number {
+  try {
+    return Number(BigInt(id) >> BigInt(22)) + 1288834974657;
+  } catch {
+    return NaN;
+  }
 }
 
 /** First number in an aria-label: "1,234 Likes" → 1234, "1.2K" → 1200, "3 M" → 3000000. */
@@ -214,8 +219,9 @@ export function fromShownX(rows: ShownXPost[]): TrendingPost[] {
   const out: TrendingPost[] = [];
   for (const r of rows || []) {
     const m = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/.exec(r.href || '');
-    const created = Date.parse(r.datetime || '');
-    if (!m || isNaN(created)) continue;
+    if (!m) continue;
+    const created = r.datetime ? Date.parse(r.datetime) : xIdTime(m[2]);
+    if (isNaN(created)) continue;
     out.push({
       platform: 'x',
       id: m[2],
@@ -257,10 +263,15 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
   page.on('response', onResponse);
   conn.context.on('response', onResponse);
   try {
-    await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    const nav = await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
     const landed = page.url();
     if (/\/i\/flow\/login|\/login(\.php)?(\/|\?|$)|\/checkpoint\//.test(landed)) {
       throw new Error(`${target.platform} asked for a login (reader session missing or expired)`);
+    }
+    if (target.platform === 'x' && nav) {
+      // X renders the first page of results on the server, inside the HTML.
+      const html = await withTimeout(nav.text(), 15000).catch(() => '');
+      add(parseXHtml(html, 0, X_SSR_SEARCH_RE).filter((p) => !p.pinned).map(fromScanned));
     }
     await sleep(jitter(4000, 7000));
     if (target.platform === 'facebook') {
@@ -273,6 +284,7 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
       }
     }
     for (let i = 0; i < SCROLLS[target.platform]; i++) {
+      if (target.platform === 'x') await page.keyboard.press('End').catch(() => {});
       await page.mouse.wheel(0, jitter(1800, 3200)).catch(() => {});
       await sleep(jitter(2500, 4500));
       await Promise.all(pending.splice(0));

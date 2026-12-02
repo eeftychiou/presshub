@@ -128,12 +128,14 @@ export function parseXTweet(node: any, maxVideoBytes: number): ScannedPost | nul
   if (!handle) {
     return null;
   }
-  const fullText = String(details.full_text ?? legacy.full_text ?? '');
-  if (legacy.retweeted_status_result || tweet?.retweeted_status_result || /^RT @/.test(fullText)) {
+  let fullText = String(details.full_text ?? legacy.full_text ?? '');
+  if (legacy.retweeted_status_result || legacy.retweeted_status_results || tweet?.retweeted_status_result || /^RT @/.test(fullText)) {
     return null;
   }
-  const replyTo = String(legacy.in_reply_to_screen_name || details.in_reply_to_screen_name || '');
-  const replyId = legacy.in_reply_to_status_id_str || details.in_reply_to_status_id_str;
+  const replyTo = String(
+    legacy.in_reply_to_screen_name || details.in_reply_to_screen_name || tweet?.reply_to_user_results?.result?.core?.screen_name || ''
+  );
+  const replyId = legacy.in_reply_to_status_id_str || details.in_reply_to_status_id_str || tweet?.reply_to_results?.rest_id;
   if (replyId && replyTo.toLowerCase() !== handle.toLowerCase()) {
     return null;
   }
@@ -143,8 +145,11 @@ export function parseXTweet(node: any, maxVideoBytes: number): ScannedPost | nul
     return null;
   }
 
-  const noteText = tweet?.note_tweet?.note_tweet_results?.result?.text;
-  const media: any[] = legacy?.extended_entities?.media || legacy?.entities?.media || details?.media_entities || [];
+  const noteText = tweet?.note_tweet?.note_tweet_results?.result?.text ?? tweet?.note_tweet_results?.result?.text;
+  // The December 2026 web app puts typed media in `media_entities2` and leaves
+  // `legacy.entities.media` with only links, so take the first list whose items say their type.
+  const mediaLists = [tweet?.media_entities2, tweet?.media_entities, legacy?.extended_entities?.media, legacy?.entities?.media, details?.media_entities];
+  const media: any[] = mediaLists.find((l) => Array.isArray(l) && l.some((m: any) => m?.type)) || [];
   const videoMedia = media.find((m) => m?.type === 'video' || m?.type === 'animated_gif');
   let mediaInfo: ScannedPost['media'] = { type: 'none', duration_sec: 0 };
   let video: VideoSource[] | undefined;
@@ -156,6 +161,13 @@ export function parseXTweet(node: any, maxVideoBytes: number): ScannedPost | nul
     mediaInfo = { type: 'image', duration_sec: 0 };
   }
   const num = (key: string) => counts[key] ?? legacy[key];
+  // The newer schema has no t.co link for the media in its entities; the visible
+  // range (code points) leaves out the trailing media link and leading @replies.
+  const range = details.display_text_range;
+  if (!noteText && Array.isArray(range) && range.length === 2 && tweet?.media_entities2) {
+    fullText = Array.from(fullText).slice(Number(range[0]) || 0, Number(range[1]) || undefined).join('');
+  }
+  const urls = legacy?.entities?.urls || tweet?.url_entities || details?.url_entities || [];
 
   return {
     platform: 'x',
@@ -163,7 +175,7 @@ export function parseXTweet(node: any, maxVideoBytes: number): ScannedPost | nul
     handle: handle.toLowerCase(),
     author_name: name,
     url: `https://x.com/${handle}/status/${id}`,
-    text: expandXText({ ...legacy, full_text: fullText }, noteText),
+    text: expandXText({ ...legacy, full_text: fullText, entities: { ...(legacy.entities || {}), urls }, extended_entities: { media } }, noteText),
     created_at: created.toISOString(),
     media: mediaInfo,
     video,
@@ -175,6 +187,70 @@ export function parseXTweet(node: any, maxVideoBytes: number): ScannedPost | nul
       views: toCount(tweet?.views?.count ?? counts.view_count)
     }
   };
+}
+
+/** Keys that hold another account's tweet (quoted, reposted, replied to): never descended into. */
+const SKIP_KEYS = new Set([
+  'quoted_status_result',
+  'quoted_status_results',
+  'quoted_tweet_results',
+  'retweeted_status_result',
+  'retweeted_status_results',
+  'reply_to_results'
+]);
+
+/**
+ * X's web app (December 2026) renders the first page on the server. The Relay
+ * query results travel inside the HTML as
+ *   $R[n]={kind:0,requestId:7,key:"…",name:"ListTimeline"}
+ *   $R[m]={kind:1,requestId:7,key:"…",result:$R[k]={kind:"Result.Ok",value:"<JSON as a JS string>"}}
+ * Returns each result's JSON with the name of its query ('' when unknown).
+ */
+export function extractXRelayResults(html: string): { name: string; json: any }[] {
+  const names = new Map<string, string>();
+  const nameRe = /kind:0,requestId:(\d+),key:"(?:[^"\\]|\\.)*",name:"(\w+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = nameRe.exec(html || ''))) names.set(m[1], m[2]);
+  const out: { name: string; json: any }[] = [];
+  const resRe = /kind:1,requestId:(\d+),key:"(?:[^"\\]|\\.)*",result:\$R\[\d+\]=\{kind:"Result\.Ok",value:"/g;
+  while ((m = resRe.exec(html || ''))) {
+    const start = resRe.lastIndex;
+    let i = start;
+    while (i < html.length && html[i] !== '"') i += html[i] === '\\' ? 2 : 1;
+    resRe.lastIndex = i;
+    const raw = html.slice(start, i);
+    try {
+      let text: string;
+      try {
+        text = JSON.parse(`"${raw}"`);
+      } catch {
+        // JS-only escapes (\xNN, \') are not valid JSON.
+        text = JSON.parse(`"${raw.replace(/\\x([0-9a-fA-F]{2})/g, '\\u00$1').replace(/\\'/g, "'")}"`);
+      }
+      out.push({ name: names.get(m[1]) || '', json: JSON.parse(text) });
+    } catch {
+      // Not JSON: skip this result.
+    }
+  }
+  return out;
+}
+
+/**
+ * Tweets in a server-rendered X page, from the queries whose name matches `nameFilter`;
+ * from all queries when none match (or no filter is given).
+ */
+export function parseXHtml(html: string, maxVideoBytes: number, nameFilter?: RegExp): ScannedPost[] {
+  const results = extractXRelayResults(html);
+  const collect = (list: { name: string; json: any }[]) => {
+    const out = new Map<string, ScannedPost>();
+    for (const r of list) {
+      for (const p of parseXGraphql(r.json, maxVideoBytes)) if (!out.has(p.id)) out.set(p.id, p);
+    }
+    return Array.from(out.values());
+  };
+  const named = nameFilter ? collect(results.filter((r) => nameFilter.test(r.name))) : [];
+  // A renamed query must not blind the scan: fall back to every query on the page.
+  return named.length ? named : collect(results);
 }
 
 /**
@@ -199,8 +275,9 @@ export function parseXGraphql(json: any, maxVideoBytes: number): ScannedPost[] {
     const pinned =
       parentPinned ||
       node.type === 'TimelinePinEntry' ||
-      /^pinned/i.test(String(node.entryId || '')) ||
-      node.socialContext?.contextType === 'Pin';
+      /^pinned/i.test(String(node.entryId || node.entry_id || '')) ||
+      node.socialContext?.contextType === 'Pin' ||
+      node.social_context?.context_type === 'Pin';
     const typename = node.__typename;
     if ((typename === 'Tweet' || typename === 'TweetWithVisibilityResults') && (node.legacy || node.details || node.tweet)) {
       const post = parseXTweet(node, maxVideoBytes);
@@ -213,7 +290,7 @@ export function parseXGraphql(json: any, maxVideoBytes: number): ScannedPost[] {
     const entries = Object.entries(node);
     for (let i = entries.length - 1; i >= 0; i--) {
       const [key, value] = entries[i];
-      if (key === 'quoted_status_result' || key === 'retweeted_status_result') continue;
+      if (SKIP_KEYS.has(key)) continue;
       if (value && typeof value === 'object') stack.push({ node: value, pinned });
     }
   }
