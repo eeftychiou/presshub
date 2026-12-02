@@ -1,9 +1,9 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { parseXGraphql, parseXTweet, parseTikTokItemList, rankXVideoVariants, toWirePost, ScannedPost } from '../src/monitor/parsers';
+import { extractXRelayResults, parseXGraphql, parseXHtml, parseXTweet, parseTikTokItemList, rankXVideoVariants, toWirePost, ScannedPost } from '../src/monitor/parsers';
 import { SocialMonitor } from '../src/monitor/monitor-client';
-import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, resolveReaderSession, ScanPlan, ScanSession, ScanTarget } from '../src/monitor/scanner';
+import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, resolveReaderSession, ScanPlan, ScanSession, ScanTarget, X_SSR_QUERY_RE, X_TIMELINE_RE } from '../src/monitor/scanner';
 import { parseFacebookStories } from '../src/trending/facebook-parser';
 
 const MB = 1024 * 1024;
@@ -416,5 +416,113 @@ describe('Facebook Pages', () => {
       else process.env.PRESSHUB_MONITOR_SESSIONS_DIR = prev;
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('X web app of December 2026 (api.x.com, server-rendered first page)', () => {
+  // Shape as captured from x.com on 2026-12-02: text/date in `details`, numbers in
+  // `counts`, typed media in `media_entities2`, links in `url_entities`, replies in
+  // `reply_to_*_results`, reposts in `legacy.retweeted_status_results`, entries `entry_id`.
+  function newTweet(id: string, extra: any = {}): any {
+    return {
+      __typename: 'Tweet',
+      rest_id: id,
+      core: { user_results: { result: { __typename: 'User', core: { name: 'Fidias', screen_name: extra.handle || 'FidiasCyprus' } } } },
+      counts: { bookmark_count: 6, favorite_count: 15, quote_count: 1, reply_count: 2, retweet_count: 3 },
+      details: {
+        created_at_ms: 1796172361000,
+        display_text_range: extra.range || [0, 45],
+        full_text: extra.text || 'Νέο επεισόδιο https://t.co/link για την Κύπρο https://t.co/vid'
+      },
+      legacy: { conversation_id_str: id, entities: { media: [{ expanded_url: `https://x.com/FidiasCyprus/status/${id}/video/1` }] }, lang: 'el', ...extra.legacy },
+      media_entities2: extra.media ?? [
+        {
+          __typename: 'ApiMediaEntity',
+          type: 'video',
+          media_url_https: 'https://pbs.twimg.com/amplify_video_thumb/1/img/a.jpg',
+          video_info: { duration_millis: 106166, variants: [{ bitrate: 632000, content_type: 'video/mp4', url: 'https://video.twimg.com/a.mp4' }] }
+        }
+      ],
+      url_entities: [{ __typename: 'UrlsEntity', url: 'https://t.co/link', expanded_url: 'https://example.cy/ep' }],
+      views: { count: '7496' },
+      ...extra.top
+    };
+  }
+
+  function timeline(tweets: any[]): any {
+    return {
+      data: {
+        list_by_rest_id_v2: {
+          tweets_timeline: {
+            timeline: {
+              instructions: [
+                {
+                  __typename: 'TimelineAddEntries',
+                  entries: tweets.map((t) => ({ entry_id: `tweet-${t.rest_id}`, content: { __typename: 'TimelineTimelineItem', content: { tweet_results: { result: t } } } }))
+                }
+              ]
+            }
+          }
+        }
+      }
+    };
+  }
+
+  it('reads text, date, counts, links and video from the new tweet shape', () => {
+    const post = parseXTweet(newTweet('2127924727301779816'), 15 * MB) as ScannedPost;
+    expect(post.url).toBe('https://x.com/FidiasCyprus/status/2127924727301779816');
+    expect(post.text).toBe('Νέο επεισόδιο https://example.cy/ep για την Κύπρο');
+    expect(post.created_at).toBe(new Date(1796172361000).toISOString());
+    expect(post.media).toEqual({ type: 'video', duration_sec: 106 });
+    expect(post.video?.[0].url).toBe('https://video.twimg.com/a.mp4');
+    expect(post.thumbnail).toBe('https://pbs.twimg.com/amplify_video_thumb/1/img/a.jpg');
+    expect(post.metrics).toEqual({ likes: 15, comments: 2, shares: 4, views: 7496 });
+  });
+
+  it('skips reposts and replies to other accounts in the new shape, and does not walk into them', () => {
+    const original = newTweet('2127914305488289959', { handle: 'saylor' });
+    const repost = newTweet('2127924727301779817', {
+      text: 'RT @saylor: Warren…',
+      legacy: { retweeted_status_results: { rest_id: original.rest_id, result: original } }
+    });
+    const reply = newTweet('2127924727301779818', {
+      top: {
+        reply_to_results: { rest_id: '1' },
+        reply_to_user_results: { rest_id: '2', result: { __typename: 'User', core: { screen_name: 'Christys313' } } }
+      }
+    });
+    const selfReply = newTweet('2127924727301779819', {
+      top: { reply_to_results: { rest_id: '1' }, reply_to_user_results: { result: { core: { screen_name: 'fidiascyprus' } } } }
+    });
+    const ids = parseXGraphql(timeline([repost, reply, selfReply]), MB).map((p) => p.id);
+    expect(ids).toEqual(['2127924727301779819']);
+  });
+
+  it('reads the posts the server rendered into the page HTML', () => {
+    const value = JSON.stringify(timeline([newTweet('2127924727301779816'), newTweet('2127924727301779815', { media: [] })]));
+    const side = JSON.stringify({ data: { viewer: { id: 'x' } } });
+    const js = (s: string) => JSON.stringify(s); // a JS string literal, as X writes it
+    const html =
+      '<script>(function(){$R[18]={kind:0,requestId:0,key:"kM{\\"a\\":1}",name:"viewerQuery"},' +
+      `$R[20]={kind:1,requestId:0,key:"kM{\\"a\\":1}",result:$R[21]={kind:"Result.Ok",value:${js(side)}}},` +
+      '$R[24]={kind:0,requestId:7,key:"qT{\\"listId\\":\\"1\\"}",name:"ListTimeline"},' +
+      `$R[25]={kind:1,requestId:7,key:"qT{\\"listId\\":\\"1\\"}",result:$R[26]={kind:"Result.Ok",value:${js(value)}}}})()</script>`;
+    const results = extractXRelayResults(html);
+    expect(results.map((r) => r.name)).toEqual(['viewerQuery', 'ListTimeline']);
+    const posts = parseXHtml(html, 15 * MB, X_SSR_QUERY_RE);
+    expect(posts.map((p) => p.id)).toEqual(['2127924727301779816', '2127924727301779815']);
+    expect(posts[1].media.type).toBe('none');
+    // A renamed query still yields its posts.
+    expect(parseXHtml(html, 15 * MB, /NoSuchQuery/).length).toBe(2);
+    expect(parseXHtml('<html>no data</html>', MB, X_SSR_QUERY_RE)).toEqual([]);
+  });
+
+  it('matches timeline calls on api.x.com and the old x.com/i/api host, but not side panels', () => {
+    expect(X_TIMELINE_RE.test('https://api.x.com/graphql/95qfzEuJewIZvBa6vlClCg/ListTimeline?variables=%7B%7D')).toBe(true);
+    expect(X_TIMELINE_RE.test('https://x.com/i/api/graphql/abc/ListLatestTweetsTimeline?variables=1')).toBe(true);
+    expect(X_TIMELINE_RE.test('https://x.com/i/api/graphql/abc/UserTweets')).toBe(true);
+    expect(X_TIMELINE_RE.test('https://api.x.com/graphql/y4F/exploreSidebarQuery')).toBe(false);
+    expect(X_TIMELINE_RE.test('https://api.x.com/graphql/a_7/whoToFollowListQuery?x=1')).toBe(false);
+    expect(X_TIMELINE_RE.test('https://api.x.com/1.1/flow/timeline.json')).toBe(false);
   });
 });
