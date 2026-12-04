@@ -1457,6 +1457,7 @@ function presshub_ai_briefing_step_taken_over( $date, $edition, $step, $part, $s
     presshub_ai_refresh_cron_cache();
     if ( function_exists( 'wp_cache_delete' ) ) {
         wp_cache_delete( PRESSHUB_AI_BRIEFING_STEPS_STARTED_OPTION, 'options' );
+        wp_cache_delete( 'notoptions', 'options' );
     }
     if ( function_exists( 'wp_next_scheduled' ) && false !== wp_next_scheduled( 'presshub_ai_run_briefing_step', [ (string) $date, (string) $edition, (string) $step, (int) $part ] ) ) {
         return true;

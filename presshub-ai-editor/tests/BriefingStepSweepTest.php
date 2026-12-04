@@ -380,6 +380,8 @@ delete_option( 'presshub_ai_briefing_steps_started' );
 presshub_ai_execute_briefing_step( '2026-12-05', 'morning', 'translate:zz', 0 );
 $st = get_option( 'presshub_ai_briefing_steps_started', [] );
 bss_check( 'started: running a step event notes its start', isset( $st['2026-12-05|morning|translate:zz|0'] ) );
+bss_check( 'wiring: a Hub script run marks the script step started', false !== strpos( $ajax, "presshub_ai_mark_briefing_step_started( \$date, \$edition, 'script', 0 );" ) );
+bss_check( 'guard: clears the notoptions cache too', in_array( 'options:notoptions', $GLOBALS['BSS_CACHE_DELETES'], true ) );
 bss_check( 'wiring: uninstall removes the started-steps option', false !== strpos( $uninstall, "'presshub_ai_briefing_steps_started'" ) );
 
 @unlink( $log_file );

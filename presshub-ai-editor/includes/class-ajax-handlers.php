@@ -1274,6 +1274,10 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             if ( function_exists( 'presshub_ai_clear_pending_briefing_step' ) ) {
                 presshub_ai_clear_pending_briefing_step( $date, $edition, 'script', 0 );
             }
+            // A generation still curating then does not queue the script again.
+            if ( function_exists( 'presshub_ai_mark_briefing_step_started' ) ) {
+                presshub_ai_mark_briefing_step_started( $date, $edition, 'script', 0 );
+            }
             $producer = new PressHub_AI_Podcast_Producer();
             $result   = $producer->generate_dialogue_script( $date, null, $preset_id, $duration, $context_mode, $selected_articles, $edition );
 

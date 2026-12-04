@@ -2867,6 +2867,18 @@ assert_equals( 2, count( $formats_seen ), 'Random story post format picks both v
 update_option( 'presshub_social_tiktok_story_posts_format', 'video' );
 
 PressHub_Social_AI_Copywriter::set_ai_caller( fn() => 'Ολόκληρο το podcast της ημέρας #κύπρος' );
+
+// 2.100.1: a deferred enqueue that died after TikTok's full podcast but before the
+// shorts at the end. The retry queues TikTok's shorts only, not a second full podcast.
+PressHub_Social_Queue::reset_memory_store();
+PressHub_Social_Queue::enqueue( [ 'post_id' => 880, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'Full podcast already queued' ] );
+assert_equals( [ 'tiktok' ], PressHub_Social_Dispatcher::platforms_missing_shorts( 880, [ 'tiktok' ] ), 'Retry: TikTok has its full podcast but no shorts' );
+PressHub_Social_Dispatcher::enqueue_for_post( 880, [ 'tiktok' ], [ 'tiktok' ] );
+$rs_jobs = PressHub_Social_Queue::get_jobs_for_post( 880 );
+assert_equals( 1, count( array_filter( $rs_jobs, fn( $j ) => ! PressHub_Social_TikTok_Shorts::is_short_job( $j ) ) ), 'Retry: no second full podcast' );
+assert_equals( 4, count( array_filter( $rs_jobs, [ 'PressHub_Social_TikTok_Shorts', 'is_short_job' ] ) ), 'Retry: the brief and the 3 story posts are queued' );
+assert_equals( [], PressHub_Social_Dispatcher::platforms_missing_shorts( 880, [ 'tiktok' ] ), 'Retry: nothing missing once the shorts are queued' );
+
 update_post_meta( 880, PressHub_Social_TikTok_Shorts::PLAN_META, '' );
 update_post_meta( 880, PressHub_Social_TikTok_Shorts::STORY_POSTS_PLAN_META, '' );
 delete_post_meta( 880, PressHub_Social_TikTok_Shorts::PREP_ATTEMPTS_META );

@@ -163,17 +163,21 @@ class PressHub_Social_Dispatcher {
             return [];
         }
 
-        $state     = function_exists( 'get_post_meta' ) ? (string) get_post_meta( $post_id, self::ENQUEUE_STATE_META, true ) : '';
-        $platforms = [];
+        $state       = function_exists( 'get_post_meta' ) ? (string) get_post_meta( $post_id, self::ENQUEUE_STATE_META, true ) : '';
+        $platforms   = [];
+        $shorts_only = [];
         if ( self::has_publish_jobs( $post_id ) ) {
             if ( 'running' !== $state ) {
                 // Finished, or the jobs came from elsewhere (editor, manual queue).
                 return [];
             }
-            $platforms = array_values( array_diff(
+            $queued      = self::platforms_with_jobs( $post_id );
+            $shorts_only = self::platforms_missing_shorts( $post_id, $queued );
+            $platforms   = array_values( array_diff(
                 array_intersect( self::default_platforms( $post_id ), PressHub_Social_Queue::VALID_PLATFORMS ),
-                self::platforms_with_jobs( $post_id )
+                $queued
             ) );
+            $platforms   = array_values( array_unique( array_merge( $platforms, $shorts_only ) ) );
             if ( empty( $platforms ) ) {
                 self::set_enqueue_state( $post_id, 'done' );
                 return [];
@@ -204,7 +208,7 @@ class PressHub_Social_Dispatcher {
         }
 
         self::set_enqueue_state( $post_id, 'running' );
-        $job_ids = self::enqueue_for_post( $post_id, $platforms );
+        $job_ids = self::enqueue_for_post( $post_id, $platforms, $shorts_only );
         self::set_enqueue_state( $post_id, 'done' );
 
         if ( $retry_at > 0 && function_exists( 'wp_unschedule_event' ) ) {
@@ -278,13 +282,47 @@ class PressHub_Social_Dispatcher {
     }
 
     /**
+     * Platforms that have their first post (TikTok's full podcast, the YouTube episode,
+     * the Facebook or X link post) but not the shorts queued after it at the end of
+     * enqueue_for_post(): a request that died in between left them out.
+     *
+     * @param string[] $queued Platforms that already have a job.
+     * @return string[]
+     */
+    public static function platforms_missing_shorts( int $post_id, array $queued ): array {
+        if ( ! class_exists( 'PressHub_Social_TikTok_Shorts' ) ) {
+            return [];
+        }
+        $has_short = [];
+        foreach ( PressHub_Social_Queue::get_jobs_for_post( $post_id ) as $job ) {
+            if ( is_array( $job ) && PressHub_Social_TikTok_Shorts::is_short_job( $job ) && ! PressHub_Social_TikTok_Shorts::is_test_job( $job ) ) {
+                $has_short[ (string) $job['platform'] ] = true;
+            }
+        }
+        $missing = [];
+        foreach ( $queued as $platform ) {
+            if ( isset( $has_short[ $platform ] ) || ! in_array( $platform, PressHub_Social_TikTok_Shorts::PLATFORMS, true ) ) {
+                continue;
+            }
+            $engine = class_exists( 'PressHub_Social_Settings_Storage' ) && method_exists( 'PressHub_Social_Settings_Storage', 'get_platform_engine' )
+                ? PressHub_Social_Settings_Storage::get_platform_engine( $platform )
+                : 'api';
+            if ( self::shorts_wanted( $post_id, $platform, $engine ) ) {
+                $missing[] = $platform;
+            }
+        }
+        return $missing;
+    }
+
+    /**
      * Enqueue social posts for a given post across selected platforms.
      *
      * @param int   $post_id
      * @param array $platforms_override Optional list of platforms to post to.
+     * @param array $shorts_only        Platforms that get only their shorts (a retry after a part-way death).
      * @return array<int> Array of enqueued job IDs.
      */
-    public static function enqueue_for_post( int $post_id, array $platforms_override = [] ): array {
+    public static function enqueue_for_post( int $post_id, array $platforms_override = [], array $shorts_only = [] ): array {
         if ( $post_id <= 0 ) {
             return [];
         }
@@ -363,6 +401,15 @@ class PressHub_Social_Dispatcher {
 
             if ( '' !== $no_video && in_array( $platform, self::VIDEO_PLATFORMS, true ) ) {
                 PressHub_Social_Logger::info( sprintf( 'Post #%d is not queued for %s: %s', $post_id, $platform, $no_video ) );
+                continue;
+            }
+
+            // A retry after a request that died between a platform's first post and the
+            // shorts at the end (2.100.1): only the shorts are queued for it.
+            if ( in_array( $platform, $shorts_only, true ) ) {
+                if ( self::shorts_wanted( $post_id, $platform, $engine ) ) {
+                    $short_targets[ $platform ] = $engine;
+                }
                 continue;
             }
 
