@@ -4631,6 +4631,9 @@ class PressHub_AI_Settings_Render {
 
     /** A stored template that was deleted: names the template used instead (the kind's default). */
     private function missing_template_label( string $kind ): string {
+        if ( 'light_story' === $kind ) {
+            return __( 'Missing template (Editorial illustration is used)', 'presshub-ai-editor' );
+        }
         return 'social_trending' === $kind
             ? __( 'Missing template (Editorial cartoon is used)', 'presshub-ai-editor' )
             : __( 'Missing template (Editorial photo is used)', 'presshub-ai-editor' );
@@ -4665,6 +4668,7 @@ class PressHub_AI_Settings_Render {
             'podcast_morning'  => __( 'Morning podcast', 'presshub-ai-editor' ),
             'podcast_noon'     => __( 'Noon podcast', 'presshub-ai-editor' ),
             'social_trending'  => __( 'Trending in Cyprus', 'presshub-ai-editor' ),
+            'light_story'      => __( 'Daily light story', 'presshub-ai-editor' ),
         ];
         foreach ( [ 'briefing_morning', 'briefing_noon' ] as $kind ) {
             $rows[ $kind ] = array_merge( [ $labels[ $kind ] ], $source( $text_ai, $pool, $pool_off ), [ PressHub_Settings_Sections::url( 'daily-briefing', 'presshub_ai_briefing_featured_image_source' ), $in_brief, 'presshub_ai_briefing_featured_image_source' ] );
@@ -4673,12 +4677,22 @@ class PressHub_AI_Settings_Render {
             $rows[ $kind ] = array_merge( [ $labels[ $kind ] ], $source( $podcast_ai, $pool, $pool_off ), [ PressHub_Settings_Sections::url( 'daily-briefing', 'presshub_ai_briefing_podcast_featured_image_source' ), $in_brief, 'presshub_ai_briefing_podcast_featured_image_source' ] );
         }
         $rows['social_trending'] = array_merge( [ $labels['social_trending'] ], $source( $trend_ai, $top, $top_off ), [ PressHub_Settings_Sections::url( 'social-listening', 'presshub_ai_social_trending_image_source' ), __( 'Change in Social listening', 'presshub-ai-editor' ), 'presshub_ai_social_trending_image_source' ] );
+        // The light story always makes an AI image when the feature is on, and none otherwise.
+        $light_on = class_exists( 'PressHub_Social_Settings_Storage' ) && PressHub_Social_Settings_Storage::get_light_story_enabled();
+        $rows['light_story'] = [
+            $labels['light_story'],
+            $enabled ? $ai : __( 'No featured image: Generate featured images is off', 'presshub-ai-editor' ),
+            $enabled,
+            PressHub_Settings_Sections::url( 'social-publishing', 'presshub_social_light_story_enabled' ),
+            $light_on ? __( 'On in Social publishing', 'presshub-ai-editor' ) : __( 'Off: turn on in Social publishing', 'presshub-ai-editor' ),
+            'presshub_social_light_story_enabled',
+        ];
         return $rows;
     }
 
     /**
      * Writing & QA → Featured images: one row per automatic post type with
-     * the prompt template its AI image uses (the home of these five settings).
+     * the prompt template its AI image uses (the home of these six settings).
      */
     public function render_auto_images_table() {
         $enabled = PressHub_AI_Settings_Storage::get_image_feature_enabled();

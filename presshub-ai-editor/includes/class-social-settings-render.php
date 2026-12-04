@@ -692,6 +692,43 @@ class PressHub_Social_Settings_Render {
         <?php
     }
 
+    public function render_light_story_enabled_field(): void {
+        $enabled = PressHub_Social_Settings_Storage::get_light_story_enabled();
+        ?>
+        <input type="hidden" name="presshub_social_light_story_enabled_present" value="1" />
+        <label>
+            <input type="checkbox" id="presshub_social_light_story_enabled" name="presshub_social_light_story_enabled" value="1" <?php checked( $enabled, true ); ?> />
+            <?php echo esc_html__( 'Once a day, the AI picks the nicest feel-good Cyprus story from the day\'s harvested news (people, animals, achievements, culture, a quirky find), writes a short article about it in its own words with a link to the source, and publishes it in the light story category. Its short then goes out like any article\'s, where Article Shorts are on, with a playful hook and upbeat music. On a day with nothing light, nothing is posted. Default: off.', 'presshub-social-autopost' ); ?>
+        </label>
+        <?php
+        if ( ! class_exists( 'PressHub_Social_Light_Story' ) ) {
+            return;
+        }
+        $state = PressHub_Social_Light_Story::get_state();
+        if ( ! empty( $state['date'] ) ) {
+            $status = (string) ( $state['status'] ?? '' );
+            if ( 'done' === $status && ! empty( $state['post_id'] ) ) {
+                /* translators: 1: date, 2: post title */
+                $line = sprintf( __( 'Last light story (%1$s): %2$s.', 'presshub-social-autopost' ), $state['date'], get_the_title( (int) $state['post_id'] ) );
+            } elseif ( 'none' === $status ) {
+                /* translators: 1: date, 2: the AI's reason */
+                $line = sprintf( __( 'No light story on %1$s: %2$s', 'presshub-social-autopost' ), $state['date'], (string) ( $state['reason'] ?? '' ) );
+            } elseif ( 'failed' === $status ) {
+                /* translators: 1: date, 2: error */
+                $line = sprintf( __( 'The light story of %1$s failed: %2$s', 'presshub-social-autopost' ), $state['date'], (string) ( $state['error'] ?? '' ) );
+            } else {
+                /* translators: %s: date */
+                $line = sprintf( __( 'The light story of %s is being made.', 'presshub-social-autopost' ), $state['date'] );
+            }
+            echo '<p class="description">' . esc_html( $line ) . '</p>';
+        }
+        $url = wp_nonce_url( admin_url( 'admin-post.php?action=' . PressHub_Social_Light_Story::RUN_ACTION ), PressHub_Social_Light_Story::RUN_ACTION );
+        ?>
+        <p><a class="button" href="<?php echo esc_url( $url ); ?>"><?php echo esc_html__( 'Make today\'s light story now', 'presshub-social-autopost' ); ?></a></p>
+        <p class="description"><?php echo esc_html__( 'Runs once a day: when today\'s light story is already out, or the AI found nothing light today, the button does nothing until tomorrow.', 'presshub-social-autopost' ); ?></p>
+        <?php
+    }
+
     public function render_shorts_languages_field(): void {
         $option  = 'presshub_social_shorts_languages';
         $enabled = PressHub_Social_Settings_Storage::get_shorts_languages();

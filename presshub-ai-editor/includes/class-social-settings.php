@@ -557,6 +557,44 @@ class PressHub_Social_Settings {
         add_settings_section( 'presshub_social_shorts_narration_sec', __( 'Narration', 'presshub-social-autopost' ), [ $render, 'render_shorts_narration_intro' ], 'presshub_social_shorts' );
         add_settings_section( 'presshub_social_shorts_music_sec', __( 'Music', 'presshub-social-autopost' ), '__return_empty_string', 'presshub_social_shorts' );
         add_settings_section( 'presshub_social_shorts_youtube_sec', __( 'YouTube', 'presshub-social-autopost' ), '__return_empty_string', 'presshub_social_shorts' );
+        add_settings_section( 'presshub_social_shorts_light_sec', __( 'Daily light story', 'presshub-social-autopost' ), '__return_empty_string', 'presshub_social_shorts' );
+
+        add_settings_field(
+            'presshub_social_light_story_enabled',
+            __( 'Daily Light Story', 'presshub-social-autopost' ),
+            [ $render, 'render_light_story_enabled_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_light_sec'
+        );
+
+        add_settings_field(
+            'presshub_social_light_story_hour',
+            __( 'Light Story Time', 'presshub-social-autopost' ),
+            [ $render, 'render_number_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_light_sec',
+            [
+                'option'  => 'presshub_social_light_story_hour',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_LIGHT_STORY_HOUR,
+                'min'     => 0,
+                'max'     => 23,
+                'unit'    => __( 'o\'clock (site time)', 'presshub-social-autopost' ),
+                'desc'    => __( 'Hour of the day from which the light story is picked and published (0 to 23), so it goes out apart from the morning and noon news. It is made once a day, at the first check after this hour. Default: 18.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_light_story_category',
+            __( 'Light Story Category', 'presshub-social-autopost' ),
+            [ $render, 'render_text_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_light_sec',
+            [
+                'option'  => 'presshub_social_light_story_category',
+                'default' => PressHub_Social_Settings_Storage::DEFAULT_LIGHT_STORY_CATEGORY,
+                'desc'    => __( 'Category of the light story posts, made when it does not exist. Its name, in capitals, is also the badge on the short. Default: Χαμόγελο.', 'presshub-social-autopost' ),
+            ]
+        );
 
         add_settings_field(
             'presshub_social_youtube_podcast_enabled',
@@ -1353,6 +1391,19 @@ class PressHub_Social_Settings {
                 'option' => 'presshub_social_prompt_tiktok_brief',
                 'rows'   => 10,
                 'desc'   => __( 'Used for podcast posts when Podcast Shorts Format is Daily brief. One call writes the brief as JSON {"shorts":[{"topic","hook","intro","stories":[{"topic","script","visual"}],"outro","mood","caption"}]}: the intro, one spoken part and one image description per story, and the outro are read in that order, and each story\'s image is shown while it is read. Placeholders: {max_words} (Daily Brief Script Length), {caption_words}, {moods} and {speakers} as in the Script Prompt above. From the podcast post: {title}, {date}, {script} (the podcast script). {site_name} is the site title. Emptied, the brief fails instead of being posted.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_prompt_light_story',
+            __( 'Daily Light Story: Prompt', 'presshub-social-autopost' ),
+            [ $render, 'render_textarea_field' ],
+            'presshub_social_shorts_prompts',
+            'presshub_social_shorts_prompts_sec',
+            [
+                'option' => 'presshub_social_prompt_light_story',
+                'rows'   => 10,
+                'desc'   => __( 'Used once a day when Daily Light Story is on. One call reads the day\'s harvested articles and answers as JSON {"pick","reason","title","excerpt","content"}: the number of the article it picked (0 when none is light enough, and nothing is posted) and the article it wrote. Placeholders: {articles} (the day\'s articles, numbered, with their source), {recent} (titles of the last light stories, so a theme is not repeated), {date}. {site_name} is the site title. The short is then written by the Article Shorts: Script Prompt. Emptied, the light story fails instead of being posted.', 'presshub-social-autopost' ),
             ]
         );
 

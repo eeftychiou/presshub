@@ -254,6 +254,7 @@ class PressHub_AI_Image_Prompt_Templates {
             'presshub_ai_briefing_podcast_image_template'      => __( 'Morning podcast', 'presshub-ai-editor' ),
             'presshub_ai_briefing_noon_podcast_image_template' => __( 'Noon podcast', 'presshub-ai-editor' ),
             'presshub_ai_social_trending_image_template'       => __( 'Trending in Cyprus', 'presshub-ai-editor' ),
+            'presshub_ai_light_story_image_template'           => __( 'Daily light story', 'presshub-ai-editor' ),
         ];
     }
 

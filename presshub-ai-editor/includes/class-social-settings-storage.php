@@ -315,6 +315,23 @@ class PressHub_Social_Settings_Storage {
             'default'           => false,
         ] );
 
+        // Daily light story (2.100.0): one feel-good story a day, as a site post and its short.
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_light_story_enabled', [
+            'type'              => 'boolean',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_light_story_enabled' ],
+            'default'           => false,
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_light_story_hour', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_light_story_hour' ],
+            'default'           => self::DEFAULT_LIGHT_STORY_HOUR,
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_light_story_category', [
+            'type'              => 'string',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_light_story_category' ],
+            'default'           => self::DEFAULT_LIGHT_STORY_CATEGORY,
+        ] );
+
         // Shorts in other languages (2.96.0): each video short also in English and Turkish.
         PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_shorts_languages', [
             'type'              => 'array',
@@ -646,6 +663,13 @@ class PressHub_Social_Settings_Storage {
             },
         ] );
 
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_prompt_light_story', [
+            'type'              => 'string',
+            'sanitize_callback' => function ( $val ) {
+                return self::sanitize_prompt( $val, 'presshub_social_prompt_light_story' );
+            },
+        ] );
+
         PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_prompt_tiktok_article_short', [
             'type'              => 'string',
             'sanitize_callback' => function( $val ) {
@@ -743,6 +767,15 @@ class PressHub_Social_Settings_Storage {
                 update_option( 'presshub_social_prompt_tiktok_article_short', PressHub_Social_Prompt_Loader::load( 'social_tiktok_article_short.txt' ) );
             } catch ( Exception $e ) {
                 PressHub_Social_Logger::error( 'Failed to seed TikTok article short prompt: ' . $e->getMessage() );
+            }
+        }
+
+        $light_prompt = get_option( 'presshub_social_prompt_light_story', false );
+        if ( false === $light_prompt || '' === trim( (string) $light_prompt ) ) {
+            try {
+                update_option( 'presshub_social_prompt_light_story', PressHub_Social_Prompt_Loader::load( 'social_light_story.txt' ) );
+            } catch ( Exception $e ) {
+                PressHub_Social_Logger::error( 'Failed to seed the daily light story prompt: ' . $e->getMessage() );
             }
         }
 
@@ -937,6 +970,7 @@ class PressHub_Social_Settings_Storage {
         update_option( 'presshub_social_prompt_tiktok_shorts', PressHub_Social_Prompt_Loader::load( 'social_tiktok_shorts.txt' ) );
         update_option( 'presshub_social_prompt_tiktok_article_short', PressHub_Social_Prompt_Loader::load( 'social_tiktok_article_short.txt' ) );
         update_option( 'presshub_social_prompt_tiktok_brief', PressHub_Social_Prompt_Loader::load( 'social_tiktok_brief.txt' ) );
+        update_option( 'presshub_social_prompt_light_story', PressHub_Social_Prompt_Loader::load( 'social_light_story.txt' ) );
         update_option( 'presshub_social_prompt_post_images', PressHub_Social_Prompt_Loader::load( 'social_post_images.txt' ) );
         update_option( 'presshub_social_prompt_post_image_style', PressHub_Social_Prompt_Loader::load( 'social_post_image_style.txt' ) );
         update_option( 'presshub_social_prompt_tiktok_shorts_image_style', PressHub_Social_Prompt_Loader::load( 'social_tiktok_shorts_image_style.txt' ) );
@@ -1540,6 +1574,62 @@ class PressHub_Social_Settings_Storage {
 
     public static function sanitize_shorts_language_delay_minutes( $value ): int {
         return max( 0, min( 360, (int) $value ) );
+    }
+
+    /** Hour of the day (site time) from which the daily light story is made. */
+    public const DEFAULT_LIGHT_STORY_HOUR = 18;
+
+    /** Category of the daily light story posts (made when missing). */
+    public const DEFAULT_LIGHT_STORY_CATEGORY = 'Χαμόγελο';
+
+    public static function get_light_story_enabled(): bool {
+        return in_array( get_option( 'presshub_social_light_story_enabled', false ), [ true, 1, '1', 'on', 'yes', 'true' ], true );
+    }
+
+    public static function sanitize_light_story_enabled( $value ): bool {
+        if ( null === $value && empty( $_POST['presshub_social_light_story_enabled_present'] ) && ! empty( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- the settings save checks the nonce.
+            return self::get_light_story_enabled();
+        }
+        return in_array( $value, [ true, 1, '1', 'on', 'yes', 'true' ], true );
+    }
+
+    public static function get_light_story_hour(): int {
+        return self::sanitize_light_story_hour( get_option( 'presshub_social_light_story_hour', self::DEFAULT_LIGHT_STORY_HOUR ) );
+    }
+
+    public static function sanitize_light_story_hour( $value ): int {
+        if ( ! is_numeric( $value ) ) {
+            return self::DEFAULT_LIGHT_STORY_HOUR;
+        }
+        return max( 0, min( 23, (int) $value ) );
+    }
+
+    public static function get_light_story_category(): string {
+        return self::sanitize_light_story_category( get_option( 'presshub_social_light_story_category', self::DEFAULT_LIGHT_STORY_CATEGORY ) );
+    }
+
+    public static function sanitize_light_story_category( $value ): string {
+        $value = trim( wp_strip_all_tags( (string) wp_unslash( (string) $value ) ) );
+        $value = function_exists( 'mb_substr' ) ? mb_substr( $value, 0, 100 ) : substr( $value, 0, 100 );
+        return '' !== $value ? $value : self::DEFAULT_LIGHT_STORY_CATEGORY;
+    }
+
+    /**
+     * Prompt that picks and writes the daily light story. Seeds from social_light_story.txt
+     * if the option does not exist yet; an emptied prompt fails the day's run
+     * (Zero-Silent-Fallback), it never falls back to another prompt.
+     */
+    public static function get_light_story_prompt(): string {
+        $val = get_option( 'presshub_social_prompt_light_story', false );
+        if ( false === $val ) {
+            try {
+                $val = PressHub_Social_Prompt_Loader::load( 'social_light_story.txt' );
+                update_option( 'presshub_social_prompt_light_story', $val );
+            } catch ( Exception $e ) {
+                $val = '';
+            }
+        }
+        return is_string( $val ) ? trim( $val ) : '';
     }
 
     /** Default words of the script on one photo slide. */
@@ -2413,6 +2503,7 @@ class PressHub_Social_Settings_Storage {
             'presshub_social_prompt_tiktok_article_short',
             'presshub_social_prompt_tiktok_shorts',
             'presshub_social_prompt_tiktok_brief',
+            'presshub_social_prompt_light_story',
         ];
         foreach ( self::PLATFORMS as $platform ) {
             $keys[] = 'presshub_social_prompt_' . $platform;

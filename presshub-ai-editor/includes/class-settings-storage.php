@@ -486,6 +486,10 @@ class PressHub_AI_Settings_Storage {
             'sanitize_callback' => [ __CLASS__, 'sanitize_social_trending_image_template' ],
             'type'              => 'string',
         ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_light_story_image_template', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_light_story_image_template' ],
+            'type'              => 'string',
+        ] );
         foreach ( [ 'presshub_ai_briefing_noon_image_template', 'presshub_ai_briefing_noon_podcast_image_template' ] as $tpl_option ) {
             PressHub_Settings_Registry::register( 'presshub_ai_options', $tpl_option, [
                 'sanitize_callback' => [ __CLASS__, 'sanitize_briefing_image_template' ],
@@ -4176,9 +4180,31 @@ class PressHub_AI_Settings_Storage {
         return null !== PressHub_AI_Image_Prompt_Templates::get( $id ) ? $id : self::default_social_trending_image_template();
     }
 
+    /**
+     * Daily light story template (2.100.0): Editorial illustration, so a feel-good story
+     * gets a bright picture that is not taken for a news photo.
+     */
+    public static function default_light_story_image_template(): string {
+        return 'editorial_illustration';
+    }
+
+    public static function sanitize_light_story_image_template( $value ): string {
+        $id = sanitize_key( (string) $value );
+        if ( '' === $id ) {
+            return self::default_light_story_image_template();
+        }
+        if ( ! class_exists( 'PressHub_AI_Image_Prompt_Templates' ) ) {
+            require_once __DIR__ . '/class-image-prompt-templates.php';
+        }
+        return null !== PressHub_AI_Image_Prompt_Templates::get( $id ) ? $id : self::default_light_story_image_template();
+    }
+
     /** Default template of one automatic post type. */
     public static function default_auto_image_template( string $kind ): string {
-        return 'social_trending' === $kind ? self::default_social_trending_image_template() : self::default_briefing_image_template();
+        if ( 'social_trending' === $kind ) {
+            return self::default_social_trending_image_template();
+        }
+        return 'light_story' === $kind ? self::default_light_story_image_template() : self::default_briefing_image_template();
     }
 
     /**
@@ -4192,6 +4218,7 @@ class PressHub_AI_Settings_Storage {
             'podcast_morning'  => 'presshub_ai_briefing_podcast_image_template',
             'podcast_noon'     => 'presshub_ai_briefing_noon_podcast_image_template',
             'social_trending'  => 'presshub_ai_social_trending_image_template',
+            'light_story'      => 'presshub_ai_light_story_image_template',
         ];
     }
 
