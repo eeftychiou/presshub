@@ -386,6 +386,44 @@ describe('MemoryBridge', () => {
   });
 
   describe('async retain operations', () => {
+    test('waits on every id in operation_ids', async () => {
+      let claimed = false;
+      const seen: string[] = [];
+      const fx = fakeFetch({
+        '/worker/memory/claim': () => {
+          if (claimed) return json({ enabled: true, job: null });
+          claimed = true;
+          return json({ enabled: true, job: { id: 'r', kind: 'retain', bank: 'presshub', documents: [{ document_id: 'd', content: 'x', timestamp: '2026-12-03T12:00:00Z' }] } });
+        },
+        '/operations/': (_i: any, url: string) => { seen.push(url.split('/').pop()!); return json({ operation_id: 'x', status: 'completed' }); },
+        '/v1/default/banks/presshub/memories': () => json({ success: true, bank_id: 'presshub', items_count: 1, async: true, operation_id: 'a', operation_ids: ['a', 'b'] }),
+        '/v1/default/banks/presshub': () => json({}, 200),
+        '/worker/memory/complete': () => json({ ok: true })
+      });
+      const bridge = new MemoryBridge({ wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn, sleepFn: async () => undefined });
+      expect(await bridge.runOnce()).toEqual({ ran: true, retained: 1, recalled: 0, failed: 0 });
+      expect(seen).toEqual(['a', 'b']);
+    });
+
+    test('status not_found fails the job', async () => {
+      let claimed = false;
+      const fx = fakeFetch({
+        '/worker/memory/claim': () => {
+          if (claimed) return json({ enabled: true, job: null });
+          claimed = true;
+          return json({ enabled: true, job: { id: 'r', kind: 'retain', bank: 'presshub', documents: [] } });
+        },
+        '/operations/': () => json({ operation_id: 'a', status: 'not_found' }),
+        '/v1/default/banks/presshub/memories': () => json({ success: true, async: true, operation_id: 'a' }),
+        '/v1/default/banks/presshub': () => json({}, 200),
+        '/worker/memory/fail': () => json({ ok: true })
+      });
+      const bridge = new MemoryBridge({ wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn, sleepFn: async () => undefined });
+      expect(await bridge.runOnce()).toEqual({ ran: true, retained: 0, recalled: 0, failed: 1 });
+      const fail = fx.calls.find((c) => c.url.endsWith('/worker/memory/fail'))!;
+      expect(JSON.parse(fail.init.body).error).toBe('Hindsight retain operation a is not_found');
+    });
+
     function opFixture(statuses: any[]) {
       let claimed = false;
       let polls = 0;
@@ -400,7 +438,7 @@ describe('MemoryBridge', () => {
           polls++;
           return typeof st === 'function' ? st() : json(st);
         },
-        '/v1/default/banks/presshub/memories': () => json({ operation_id: 'op-1', status: 'pending' }),
+        '/v1/default/banks/presshub/memories': () => json({ success: true, bank_id: 'presshub', items_count: 1, async: true, operation_id: 'op-1', operation_ids: null }),
         '/v1/default/banks/presshub': () => json({}, 200),
         '/worker/memory/complete': () => json({ ok: true }),
         '/worker/memory/fail': () => json({ ok: true })

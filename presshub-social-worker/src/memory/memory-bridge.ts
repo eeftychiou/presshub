@@ -236,9 +236,15 @@ export class MemoryBridge {
       throw new Error(`Hindsight retain failed with HTTP ${res.status}: ${bodyText.slice(0, 200)}`);
     }
     const body: any = await res.json().catch(() => null);
-    const operationId = body && (body.operation_id || body.operationId || body.id);
-    if (!operationId) return; // Answered synchronously.
-    await this.waitForOperation(bank, String(operationId), started);
+    // Hindsight 0.8.5: operation_id, or operation_ids when items form several strategy groups.
+    const ids: string[] = Array.isArray(body?.operation_ids) && body.operation_ids.length
+      ? body.operation_ids.map(String)
+      : body?.operation_id
+      ? [String(body.operation_id)]
+      : [];
+    for (const id of ids) {
+      await this.waitForOperation(bank, id, started);
+    }
   }
 
   /** Polls a Hindsight operation until it completes; throws on failure or after retainMs. */
@@ -263,10 +269,11 @@ export class MemoryBridge {
       if (!res.ok) continue;
       const op: any = await res.json().catch(() => null);
       const status = String(op?.status || '').toLowerCase();
-      if (status === 'completed' || status === 'succeeded' || status === 'done') return;
-      if (status === 'failed' || status === 'error' || status === 'cancelled') {
-        const reason = String(op?.error || op?.error_message || op?.message || '').slice(0, 200);
-        throw new Error(`Hindsight retain operation ${operationId} failed${reason ? `: ${reason}` : ''}`);
+      if (status === 'completed') return;
+      // pending (also while Hindsight waits to retry it) and processing: keep waiting.
+      if (status === 'failed' || status === 'cancelled' || status === 'not_found') {
+        const reason = String(op?.error_message || '').slice(0, 200);
+        throw new Error(`Hindsight retain operation ${operationId} ${status === 'failed' ? 'failed' : `is ${status}`}${reason ? `: ${reason}` : ''}`);
       }
     }
   }
