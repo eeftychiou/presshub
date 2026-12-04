@@ -1040,8 +1040,10 @@ function presshub_ai_execute_edition_generation_cron( $edition = 'morning' ) {
     // the curation finishes it queues the step as before (which replaces this
     // entry); when the host ends this request first (04/12: no podcast after a
     // slow morning), the lost-step sweep finds the entry overdue and queues it.
+    $script_recorded = false;
     if ( presshub_ai_briefing_split_steps() ) {
         presshub_ai_record_pending_briefing_step( $date, $edition, 'script', 0, time() + presshub_ai_briefing_curation_grace_sec() );
+        $script_recorded = isset( presshub_ai_read_pending_briefing_steps()[ presshub_ai_pending_briefing_step_key( $date, $edition, 'script', 0 ) ] );
     }
 
     // 1. Text story curation
@@ -1057,6 +1059,23 @@ function presshub_ai_execute_edition_generation_cron( $edition = 'morning' ) {
         if ( class_exists( 'PressHub_AI_Logger' ) ) {
             $post_id = is_array( $results['curation'] ) ? (int) ( $results['curation']['post_id'] ?? 0 ) : 0;
             PressHub_AI_Logger::info( sprintf( $label . ' text story curated successfully (post ID: %d)', $post_id ) );
+        }
+    }
+
+    // 2.100.1: a curation that ran past the grace time may have had its script
+    // step queued by the sweep already. The step clears its entry when it starts,
+    // so a missing entry (or a listed event) means it is running or waiting.
+    if ( $script_recorded ) {
+        $key     = presshub_ai_pending_briefing_step_key( $date, $edition, 'script', 0 );
+        $pending = presshub_ai_read_pending_briefing_steps();
+        $listed  = function_exists( 'wp_next_scheduled' ) && false !== wp_next_scheduled( 'presshub_ai_run_briefing_step', [ (string) $date, (string) $edition, 'script', 0 ] );
+        if ( ! isset( $pending[ $key ] ) || ( $listed && (int) ( $pending[ $key ]['attempts'] ?? 0 ) > 0 ) ) {
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::info( 'Podcast script step already queued or started while the curation ran; not queued again.', [ 'date' => $date, 'edition' => $edition ] );
+            }
+            $results['podcast']   = 'scheduled';
+            $results['synthesis'] = 'scheduled';
+            return $results;
         }
     }
 
