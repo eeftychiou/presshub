@@ -139,9 +139,15 @@ class PressHub_AI_Memory_Bridge {
             uasort( $queue, static function ( $a, $b ) {
                 return ( (int) ( $a['queued_at'] ?? 0 ) ) <=> ( (int) ( $b['queued_at'] ?? 0 ) );
             } );
-            $queue = array_slice( $queue, -self::MAX_JOBS, null, true );
+            $evicted = array_slice( $queue, 0, count( $queue ) - self::MAX_JOBS, true );
+            $queue   = array_slice( $queue, -self::MAX_JOBS, null, true );
         }
         update_option( self::QUEUE_OPTION, $queue, false );
+        foreach ( $evicted ?? [] as $job ) {
+            if ( ! empty( $job['backfill'] ) ) {
+                self::backfill_step_done( false );
+            }
+        }
     }
 
     /**
@@ -280,8 +286,8 @@ class PressHub_AI_Memory_Bridge {
      * @return array|null The job as the worker sees it.
      */
     public static function claim_next(): ?array {
-        // A backfill day with nothing to send is skipped; try the next few.
-        for ( $i = 0; $i < 10; $i++ ) {
+        // A backfill day with nothing to send is skipped; try the next ones.
+        for ( $i = 0; $i < 50; $i++ ) {
             $job = self::claim_once();
             if ( null !== $job ) {
                 return $job;
@@ -299,8 +305,9 @@ class PressHub_AI_Memory_Bridge {
         $now   = self::now();
         $dirty = self::feed_backfill( $queue );
         uasort( $queue, static function ( $a, $b ) {
-            $ka = 'recall' === ( $a['kind'] ?? '' ) ? 0 : 1;
-            $kb = 'recall' === ( $b['kind'] ?? '' ) ? 0 : 1;
+            // Recalls, then live retains, then the backfill.
+            $ka = 'recall' === ( $a['kind'] ?? '' ) ? 0 : ( empty( $a['backfill'] ) ? 1 : 2 );
+            $kb = 'recall' === ( $b['kind'] ?? '' ) ? 0 : ( empty( $b['backfill'] ) ? 1 : 2 );
             return ( $ka <=> $kb ) ?: ( (int) ( $a['queued_at'] ?? 0 ) <=> (int) ( $b['queued_at'] ?? 0 ) );
         } );
         $picked = null;
@@ -310,6 +317,10 @@ class PressHub_AI_Memory_Bridge {
                 unset( $queue[ $id ] );
                 $dirty = true;
                 self::log( 'info', sprintf( 'Memory job %s expired before the worker took it.', $id ) );
+                if ( ! empty( $job['backfill'] ) ) {
+                    self::save_queue( $queue );
+                    self::backfill_step_done( false );
+                }
                 continue;
             }
             $claimed = (int) ( $job['claimed_at'] ?? 0 );
@@ -600,6 +611,12 @@ class PressHub_AI_Memory_Bridge {
                 }
             }
         }
+        // Jobs of an earlier run still in the queue finish as ordinary jobs and are not counted.
+        $queue = self::get_queue();
+        foreach ( $queue as $qid => $job ) {
+            unset( $queue[ $qid ]['backfill'] );
+        }
+        self::save_queue( $queue );
         update_option( self::BACKFILL_OPTION, [
             'started_at'  => self::now(),
             'total'       => count( $items ),
@@ -634,6 +651,8 @@ class PressHub_AI_Memory_Bridge {
             ? 'retain:digest:' . (int) ( $item['entry_id'] ?? 0 )
             : 'retain:dossier:' . (string) ( $item['date'] ?? '' );
         if ( isset( $queue[ $id ] ) ) {
+            // The day is already queued as a live job, which stores it: count it.
+            self::backfill_step_done( true );
             return false;
         }
         $queue[ $id ] = [

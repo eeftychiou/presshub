@@ -303,6 +303,40 @@ mb_check( 'finishing clears today\'s recalls so they run again', [] === $B::get_
 mb_check( 'nothing left to hand out', null === $B::claim_next() );
 mb_check( 'status line says older coverage stored', false !== strpos( $B::status_line(), 'Older coverage stored on' ) );
 mb_check( 'uninstall removes the backfill state', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' ), "'presshub_ai_memory_bridge_backfill'" ) );
+
+// 13. Backfill review fixes
+mb_reset();
+delete_option( $B::BACKFILL_OPTION );
+$fake->digests = [];
+delete_option( PressHub_AI_Daily_Dossier::OPTION_PREFIX . '2026-12-02' );
+$B::queue_retain( '2026-12-01' );
+$liveheld = $B::claim_next(); // a live retain of 2026-12-01 is out with the worker
+mb_check( 'live retain of an older day in hand', 'retain:dossier:2026-12-01' === $liveheld['id'] );
+mb_check( 'backfill of one day', 1 === $B::start_backfill() );
+mb_check( 'a day already queued live is counted, not stuck', null === $B::claim_next() && ! empty( $B::get_backfill()['finished_at'] ) && 1 === (int) $B::get_backfill()['done'] );
+
+mb_reset();
+delete_option( $B::RETAINED_OPTION );
+$B::start_backfill();
+$old = $B::claim_next();
+$B::start_backfill(); // pressed again while the first run's job is out
+$B::complete( $old['id'], [], (int) $old['attempt'] );
+mb_check( 'a job of an earlier run is not counted in the new run', 0 === (int) $B::get_backfill()['done'] );
+mb_check( 'the new run still finishes', null === $B::claim_next() && ! empty( $B::get_backfill()['finished_at'] ) );
+
+mb_reset();
+delete_option( $B::RETAINED_OPTION );
+$B::start_backfill();
+$bjob = $B::claim_next();
+$B::fail( $bjob['id'], 'x', (int) $bjob['attempt'] );
+$B::set_now( $now + 60 );
+PressHub_AI_Daily_Dossier::save( $date, mb_dossier( [ 'vasiliko' => 1 ] ) );
+$B::queue_retain( $date );
+$next = $B::claim_next();
+mb_check( 'a failed backfill job waits behind a newer live retain', 'retain:dossier:' . $date === $next['id'] );
+$B::set_now( $now + $B::RETAIN_TTL + 120 );
+mb_check( 'expired backfill job is counted as failed and the run finishes', null === $B::claim_next() && 1 === (int) $B::get_backfill()['failed'] && ! empty( $B::get_backfill()['finished_at'] ) );
+$B::set_now( $now );
 $GLOBALS['wpdb'] = $saved_wpdb;
 
 $B::set_now( null );
