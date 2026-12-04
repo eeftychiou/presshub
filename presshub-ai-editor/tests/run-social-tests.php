@@ -2746,6 +2746,14 @@ PressHub_Social_Queue::update_job( $brief_ids[0], [ 'metadata' => wp_json_encode
 $old_claimed = PressHub_Social_TikTok_Shorts::attach_short( PressHub_Social_Queue::get_job( $brief_ids[0] ) );
 assert_equals( 'Οι ειδήσεις της 28 Νοεμβρίου', $old_claimed['video_title'] ?? '', 'An older plan gets a digits video title at claim' );
 assert_equals( 'Οι ειδήσεις της 28 Νοεμβρίου', $old_claimed['tiktok_short']['hook'] ?? '', 'An older plan gets a digits on-screen hook at claim' );
+// 2.99.1: the on-screen captions show digits too; the stored turns (the voice's text) stay as written.
+$old_meta['tiktok_short']['audio']['segments'] = [ [ 'speaker' => 1, 'text' => 'Το δύο χιλιάδες είκοσι έξι, χίλια ευρώ και δεκαπέντε τοις εκατό.', 'start' => 0.0, 'end' => 5.0 ] ];
+PressHub_Social_Queue::update_job( $brief_ids[0], [ 'metadata' => wp_json_encode( $old_meta ) ] );
+$seg_claimed = PressHub_Social_TikTok_Shorts::attach_short( PressHub_Social_Queue::get_job( $brief_ids[0] ) );
+assert_equals( 'Το 2026, 1.000 ευρώ και 15%.', $seg_claimed['tiktok_short']['segments'][0]['text'] ?? '', 'The caption turns sent to the worker show numbers as digits' );
+assert_equals( 5.0, (float) ( $seg_claimed['tiktok_short']['segments'][0]['end'] ?? 0 ), 'The caption turns keep their timings' );
+assert_true( str_contains( (string) ( json_decode( (string) PressHub_Social_Queue::get_job( $brief_ids[0] )['metadata'], true )['tiktok_short']['audio']['segments'][0]['text'] ?? '' ), 'δύο χιλιάδες είκοσι έξι' ), 'The stored turns keep the spoken words' );
+assert_equals( [ 'Μόνο 45 θέσεις.' ], PressHub_Social_TikTok_Shorts::slide_texts( PressHub_Social_TikTok_Shorts::digits( '[SPEAKER_1]: Μόνο σαράντα πέντε θέσεις.' ), 20, 5 ), 'Slide texts can be written as digits' );
 
 // YouTube episode scenes take one image group per story of the brief.
 $groups = PressHub_Social_YouTube::short_image_groups( 880 );

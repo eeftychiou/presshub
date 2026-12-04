@@ -1127,7 +1127,7 @@ class PressHub_Social_YouTube {
             $video['segments']  = array_values( array_map(
                 static fn( $s ) => [
                     'speaker' => 2 === (int) ( $s['speaker'] ?? 1 ) ? 2 : 1,
-                    'text'    => (string) ( $s['text'] ?? '' ),
+                    'text'    => class_exists( 'PressHub_Social_TikTok_Shorts' ) ? PressHub_Social_TikTok_Shorts::digits( (string) ( $s['text'] ?? '' ) ) : (string) ( $s['text'] ?? '' ),
                     'start'   => (float) ( $s['start'] ?? 0 ),
                     'end'     => (float) ( $s['end'] ?? 0 ),
                 ],
