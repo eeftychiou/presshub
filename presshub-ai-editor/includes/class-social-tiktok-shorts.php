@@ -1009,6 +1009,24 @@ class PressHub_Social_TikTok_Shorts {
     }
 
     /**
+     * Timed turns for the worker's on-screen captions, with numbers spelled out in words
+     * written as digits (2.99.1). Only the copy sent to the worker changes: the stored
+     * segments, the audio and its timings stay as they are, and the worker spreads each
+     * turn's words over the turn, so fewer words still fill the same time.
+     *
+     * @param array<int, mixed> $segments Timed turns ({speaker, text, start, end, ...}).
+     * @return array<int, mixed>
+     */
+    public static function caption_segments( array $segments ): array {
+        return array_values( array_map( static function ( $s ) {
+            if ( is_array( $s ) && isset( $s['text'] ) ) {
+                $s['text'] = self::digits( (string) $s['text'] );
+            }
+            return $s;
+        }, $segments ) );
+    }
+
+    /**
      * Attach a prepared short's audio, caption and on-screen hook to a claimed job.
      * Makes no LLM or TTS call: an unprepared job is an error (claims skip those).
      *
@@ -1062,7 +1080,7 @@ class PressHub_Social_TikTok_Shorts {
             'topic'    => (string) ( $short['topic'] ?? '' ),
             'hook'     => self::digits( (string) $short['hook'] ),
             'images'   => array_values( array_filter( array_map( fn( $img ) => is_array( $img ) ? (string) ( $img['url'] ?? '' ) : '', (array) ( $short['images'] ?? [] ) ) ) ),
-            'segments' => array_values( (array) ( $short['audio']['segments'] ?? [] ) ),
+            'segments' => self::caption_segments( (array) ( $short['audio']['segments'] ?? [] ) ),
         ];
         if ( self::SOURCE_ARTICLE === ( $short['source'] ?? '' ) ) {
             $job['tiktok_short']['source'] = self::SOURCE_ARTICLE;
@@ -1112,7 +1130,7 @@ class PressHub_Social_TikTok_Shorts {
     private static function attach_slides( array $job, array $short, string $copy ): array {
         $max    = PressHub_Social_Settings_Storage::get_tiktok_slides_max();
         // The worker adds the title slide and the closing slide.
-        $texts  = self::slide_texts( (string) $short['script'], PressHub_Social_Settings_Storage::get_tiktok_slides_words(), max( 1, $max - 2 ) );
+        $texts  = self::slide_texts( self::digits( (string) $short['script'] ), PressHub_Social_Settings_Storage::get_tiktok_slides_words(), max( 1, $max - 2 ) );
         $mood   = (string) ( $short['mood'] ?? '' );
         $slides = [
             'index'       => (int) $short['index'],
