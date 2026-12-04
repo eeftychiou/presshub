@@ -106,7 +106,7 @@ mb_check( 'recalls first', 'recall' === $j1['kind'] && 'recall' === $j2['kind'] 
 mb_check( 'job carries bank and attempt', 'presshub' === $j1['bank'] && 1 === $j1['attempt'] && 10 === $j1['limit'] );
 mb_check( 'retain has one document per story', 2 === count( $j3['documents'] ) );
 $doc = $j3['documents'][0];
-mb_check( 'document id, date and metadata', 0 === strpos( $doc['id'], 'dossier:2026-12-04:' ) && '2026-12-04T12:00:00Z' === $doc['timestamp'] && '2026-12-04' === $doc['metadata']['date'] );
+mb_check( 'document id, date and metadata', 0 === strpos( $doc['document_id'], 'dossier:2026-12-04:' ) && '2026-12-04T12:00:00Z' === $doc['timestamp'] && '2026-12-04' === $doc['metadata']['date'] );
 mb_check( 'document text is the rendered story with its date', false !== strpos( $doc['content'], 'Ημερομηνία: 2026-12-04' ) && false !== strpos( $doc['content'], 'Στοιχείο για' ) );
 mb_check( 'worker does not see the sent revisions', ! isset( $j3['sent'] ) );
 mb_check( 'nothing else to hand out while all are in hand', null === $B::claim_next() );
@@ -136,7 +136,7 @@ mb_check( 'retained revisions recorded', 1 === $ret[ $date ]['vasiliko'] && 2 ==
 $q = $B::get_queue();
 mb_check( 'story updated meanwhile is queued again', isset( $q[ 'retain:dossier:' . $date ] ) );
 $r2 = $B::claim_next();
-mb_check( 'next retain sends only the changed story', 1 === count( $r2['documents'] ) && 'dossier:2026-12-04:vasiliko' === $r2['documents'][0]['id'] );
+mb_check( 'next retain sends only the changed story', 1 === count( $r2['documents'] ) && 'dossier:2026-12-04:vasiliko' === $r2['documents'][0]['document_id'] );
 $B::complete( $r2['id'], [] );
 mb_check( 'no retain left when nothing changed', [] === $B::pending_stories( $date, $dos2 ) );
 
@@ -209,6 +209,43 @@ $B::prune();
 mb_check( 'prune drops old retained days', [ $date ] === array_keys( $B::get_retained() ) );
 $src = (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' );
 mb_check( 'uninstall removes the options and caches', false !== strpos( $src, "'presshub_ai_memory_bridge_queue'" ) && false !== strpos( $src, "'presshub_ai_memory_recall_'" ) );
+
+// 11. Review fixes: claimed retain kept, stale answers refused, block capped, UTC cutoff
+mb_reset();
+PressHub_AI_Daily_Dossier::save( $date, $dos );
+$B::queue_retain( $date );
+$held = $B::claim_next();
+$B::queue_retain( $date );
+$q = $B::get_queue();
+mb_check( 'refresh leaves a claimed retain alone', ! empty( $q[ 'retain:dossier:' . $date ]['claimed_at'] ) && isset( $q[ 'retain:dossier:' . $date ]['sent'] ) );
+mb_check( 'claimed retain still completes', true === $B::complete( $held['id'], [], (int) $held['attempt'] ) );
+
+mb_reset();
+$B::queue_recall( $date, 'vasiliko', 'Βασιλικό' );
+$first = $B::claim_next();
+$B::set_now( $now + $B::CLAIM_TIMEOUT + 1 );
+$second = $B::claim_next();
+mb_check( 'late fail from a timed-out claim refused', false === $B::fail( $first['id'], 'late', (int) $first['attempt'] ) );
+mb_check( 'late complete from a timed-out claim refused', false === $B::complete( $first['id'], [ 'memories' => [] ], (int) $first['attempt'] ) );
+mb_check( 'current claim completes', true === $B::complete( $second['id'], [ 'memories' => [] ], (int) $second['attempt'] ) );
+$B::set_now( $now );
+
+mb_reset();
+$many = [];
+$cache = [];
+for ( $i = 0; $i < 20; $i++ ) {
+    $many[ 's' . $i ] = [ 'title' => 'Θέμα ' . $i ];
+    $cache[ 's' . $i ] = [ 'at' => $now, 'memories' => array_fill( 0, 5, [ 'date' => '2026-10-01', 'text' => str_repeat( 'α', 600 ) ] ) ];
+}
+update_option( $B::CACHE_PREFIX . $date, $cache, false );
+$block = $B::recall_block( $date, $many );
+mb_check( 'recall block is capped', '' !== $block && mb_strlen( $block ) < $B::BLOCK_CHARS + 2000 && false !== strpos( $block, 'Θέμα 0' ) && false === strpos( $block, 'Θέμα 19' ) );
+
+$prev_tz = date_default_timezone_get();
+date_default_timezone_set( 'Asia/Nicosia' );
+$edge = $B::clean_memories( [ [ 'text' => 'Ακριβώς επτά μέρες', 'date' => '2026-11-27' ], [ 'text' => 'Οκτώ μέρες', 'date' => '2026-11-26' ] ], $date, 'x' );
+date_default_timezone_set( $prev_tz );
+mb_check( 'cutoff does not depend on the PHP time zone', 1 === count( $edge ) && 'Οκτώ μέρες' === $edge[0]['text'] );
 
 $B::set_now( null );
 if ( $failures > 0 ) {

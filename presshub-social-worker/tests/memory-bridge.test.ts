@@ -178,7 +178,7 @@ describe('MemoryBridge', () => {
     });
 
     const completeCall = fx.calls.find((c) => c.url.endsWith('/worker/memory/complete'))!;
-    expect(JSON.parse(completeCall.init.body)).toEqual({ id: 42 });
+    expect(JSON.parse(completeCall.init.body)).toEqual({ id: 42, attempt: 1 });
   });
 
   test('recall maps occurred_start/mentioned_at, sets query_timestamp, caps at limit*3 and completes', async () => {
@@ -228,6 +228,7 @@ describe('MemoryBridge', () => {
     const completeCall = fx.calls.find((c) => c.url.endsWith('/worker/memory/complete'))!;
     expect(JSON.parse(completeCall.init.body)).toEqual({
       id: 99,
+      attempt: 1,
       memories: [
         { text: 'm1', date: '2026-12-01', document_id: 'd1', metadata: { topic: 'energy' } },
         { text: 'm2', date: '2026-12-02', document_id: 'd2', metadata: {} },

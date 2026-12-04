@@ -87,6 +87,9 @@ class PressHub_AI_Memory_Bridge {
     /** Jobs kept in the queue (oldest dropped first). */
     private const MAX_JOBS = 500;
 
+    /** Longest recall block a prompt gets; stories past it are left out whole. */
+    public const BLOCK_CHARS = 8000;
+
     /** Clock override for tests. */
     private static ?int $now = null;
 
@@ -134,14 +137,18 @@ class PressHub_AI_Memory_Bridge {
         update_option( self::QUEUE_OPTION, $queue, false );
     }
 
-    /** Queue the retain of a day's dossier (one job per day: a job already waiting covers it). */
+    /**
+     * Queue the retain of a day's dossier (one job per day). A job already waiting
+     * covers it; a job out with the worker is left alone, and complete() queues the
+     * day again when stories changed while it was out.
+     */
     public static function queue_retain( string $date ): bool {
         if ( ! self::valid_date( $date ) ) {
             return false;
         }
         $id    = 'retain:dossier:' . $date;
         $queue = self::get_queue();
-        if ( isset( $queue[ $id ] ) && empty( $queue[ $id ]['claimed_at'] ) ) {
+        if ( isset( $queue[ $id ] ) ) {
             return true;
         }
         $queue[ $id ] = [
@@ -245,7 +252,7 @@ class PressHub_AI_Memory_Bridge {
             $content = mb_substr( $content, 0, self::DOCUMENT_CHARS ) . '…';
         }
         return [
-            'id'        => 'dossier:' . $date . ':' . $key,
+            'document_id' => 'dossier:' . $date . ':' . $key,
             'content'   => $content,
             'timestamp' => $date . 'T12:00:00Z',
             'metadata'  => [
@@ -350,10 +357,10 @@ class PressHub_AI_Memory_Bridge {
      *
      * @param array $result recall: { memories: [ { text, date?, document_id?, metadata? } ] }.
      */
-    public static function complete( string $id, array $result ): bool {
+    public static function complete( string $id, array $result, int $attempt = 0 ): bool {
         $queue = self::get_queue();
         $job   = $queue[ $id ] ?? null;
-        if ( ! is_array( $job ) || empty( $job['claimed_at'] ) ) {
+        if ( ! is_array( $job ) || ! self::holds_claim( $job, $attempt ) ) {
             return false;
         }
         unset( $queue[ $id ] );
@@ -387,10 +394,22 @@ class PressHub_AI_Memory_Bridge {
         return true;
     }
 
+    /**
+     * True when the job is out with the worker and, when the worker names its
+     * attempt, that attempt is the current claim (a late answer from a claim that
+     * timed out and was handed out again is refused).
+     */
+    private static function holds_claim( array $job, int $attempt ): bool {
+        if ( empty( $job['claimed_at'] ) ) {
+            return false;
+        }
+        return $attempt <= 0 || $attempt === (int) ( $job['attempts'] ?? 0 );
+    }
+
     /** The worker could not run a job: hand it out again later (claim_next drops it after MAX_ATTEMPTS). */
-    public static function fail( string $id, string $error ): bool {
+    public static function fail( string $id, string $error, int $attempt = 0 ): bool {
         $queue = self::get_queue();
-        if ( ! isset( $queue[ $id ] ) || empty( $queue[ $id ]['claimed_at'] ) ) {
+        if ( ! isset( $queue[ $id ] ) || ! is_array( $queue[ $id ] ) || ! self::holds_claim( $queue[ $id ], $attempt ) ) {
             return false;
         }
         $queue[ $id ]['claimed_at'] = 0;
@@ -408,7 +427,7 @@ class PressHub_AI_Memory_Bridge {
      * @return array<int, array{text: string, date: string}>
      */
     public static function clean_memories( array $raw, string $date, string $key ): array {
-        $cutoff = gmdate( 'Y-m-d', (int) strtotime( $date . ' -' . self::SKIP_RECENT_DAYS . ' days' ) );
+        $cutoff = gmdate( 'Y-m-d', (int) strtotime( $date . ' 00:00:00 UTC' ) - self::SKIP_RECENT_DAYS * DAY_IN_SECONDS );
         $own    = 'dossier:' . $date . ':' . $key;
         $out    = [];
         $seen   = [];
@@ -468,6 +487,7 @@ class PressHub_AI_Memory_Bridge {
         }
         $cache = self::get_cache( $date );
         $parts = [];
+        $used  = 0;
         foreach ( $stories as $key => $story ) {
             $memories = (array) ( $cache[ (string) $key ]['memories'] ?? [] );
             if ( empty( $memories ) || ! is_array( $story ) ) {
@@ -477,7 +497,12 @@ class PressHub_AI_Memory_Bridge {
             foreach ( $memories as $m ) {
                 $lines[] = sprintf( '- %s: %s', (string) ( $m['date'] ?? '' ), (string) ( $m['text'] ?? '' ) );
             }
-            $parts[] = implode( "\n", $lines );
+            $part = implode( "\n", $lines );
+            if ( ! empty( $parts ) && $used + mb_strlen( $part ) > self::BLOCK_CHARS ) {
+                break;
+            }
+            $used   += mb_strlen( $part ) + 2;
+            $parts[] = $part;
         }
         if ( empty( $parts ) ) {
             return '';
@@ -494,11 +519,17 @@ class PressHub_AI_Memory_Bridge {
 
     /** @return array<string, array<string, int>> */
     public static function get_retained(): array {
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( self::RETAINED_OPTION, 'options' );
+        }
         $r = get_option( self::RETAINED_OPTION, [] );
         return is_array( $r ) ? $r : [];
     }
 
     public static function get_status(): array {
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( self::STATUS_OPTION, 'options' );
+        }
         $s = get_option( self::STATUS_OPTION, [] );
         return is_array( $s ) ? $s : [];
     }
@@ -619,15 +650,15 @@ class PressHub_AI_Memory_Bridge {
         return [ 'enabled' => true, 'job' => self::claim_next() ];
     }
 
-    /** POST /worker/memory/complete { id, memories? } */
+    /** POST /worker/memory/complete { id, attempt?, memories? } */
     public static function rest_complete( $request ): array {
         $memories = self::param( $request, 'memories' );
-        $ok       = self::complete( (string) self::param( $request, 'id' ), [ 'memories' => is_array( $memories ) ? $memories : [] ] );
+        $ok       = self::complete( (string) self::param( $request, 'id' ), [ 'memories' => is_array( $memories ) ? $memories : [] ], (int) self::param( $request, 'attempt' ) );
         return [ 'ok' => $ok ];
     }
 
-    /** POST /worker/memory/fail { id, error } */
+    /** POST /worker/memory/fail { id, attempt?, error } */
     public static function rest_fail( $request ): array {
-        return [ 'ok' => self::fail( (string) self::param( $request, 'id' ), (string) self::param( $request, 'error' ) ) ];
+        return [ 'ok' => self::fail( (string) self::param( $request, 'id' ), (string) self::param( $request, 'error' ), (int) self::param( $request, 'attempt' ) ) ];
     }
 }

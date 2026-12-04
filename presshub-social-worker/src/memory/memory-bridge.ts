@@ -4,8 +4,8 @@
  *
  * Routes (presshub-social/v1, worker secret):
  *   POST /worker/memory/claim     -> { enabled: boolean, job: null | MemoryJob }
- *   POST /worker/memory/complete  { id, memories? }
- *   POST /worker/memory/fail      { id, error }
+ *   POST /worker/memory/complete  { id, attempt?, memories? }
+ *   POST /worker/memory/fail      { id, attempt?, error }
  */
 import { WorkerLogger } from '../logger';
 
@@ -95,6 +95,12 @@ function stringifyMetadata(meta: unknown): Record<string, string> {
     out[key] = val === null || val === undefined ? '' : String(val);
   }
   return out;
+}
+
+/** The claim's attempt, sent back so WordPress can refuse an answer from a claim that timed out. */
+function attemptField(job: MemoryJob): { attempt?: number } {
+  const n = Number(job.attempt);
+  return Number.isInteger(n) && n > 0 ? { attempt: n } : {};
 }
 
 export class MemoryBridge {
@@ -263,7 +269,7 @@ export class MemoryBridge {
     job: MemoryJob,
     memories?: RecalledMemory[]
   ): Promise<'ok' | 'conflict' | 'error'> {
-    const payload: Record<string, unknown> = { id: job.id };
+    const payload: Record<string, unknown> = { id: job.id, ...attemptField(job) };
     if (memories !== undefined) {
       payload.memories = memories;
     }
@@ -300,7 +306,7 @@ export class MemoryBridge {
       {
         method: 'POST',
         headers: this.wpHeaders(),
-        body: JSON.stringify({ id: job.id, error: error.slice(0, 500) })
+        body: JSON.stringify({ id: job.id, ...attemptField(job), error: error.slice(0, 500) })
       },
       this.timeouts.requestMs,
       'Reporting memory failure'
