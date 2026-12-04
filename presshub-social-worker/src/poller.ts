@@ -12,6 +12,7 @@ import path from 'path';
 import { SocialMonitor } from './monitor/monitor-client';
 import { TrendingClient } from './trending/trending-client';
 import { Mp3Converter } from './media/mp3-converter';
+import { MemoryBridge } from './memory/memory-bridge';
 import { uploadToYouTube, YouTubeUploadMeta, YouTubeUploadOptions, YouTubeUploadResult } from './youtube/uploader';
 import { findUpload, recordUpload } from './youtube/upload-log';
 import { ShortRenderCache, shortRenderKey, SHORT_CACHE_DIRNAME, DEFAULT_SHORT_CACHE_TTL_MS } from './media/short-cache';
@@ -141,6 +142,8 @@ export interface PollerOptions {
   trending?: TrendingClient;
   /** Converts WAV podcast episodes to MP3, one per poll, beside job polling. */
   mp3?: Mp3Converter;
+  /** Syncs editorial memory with Hindsight (retain dossiers, recall context), beside job polling. */
+  memory?: MemoryBridge;
 }
 
 export interface PollStats {
@@ -183,6 +186,7 @@ export class PressHubPoller {
   private readonly monitor?: SocialMonitor;
   private readonly trending?: TrendingClient;
   private readonly mp3?: Mp3Converter;
+  private readonly memory?: MemoryBridge;
   private scansRunning = false;
 
   private pollTimer?: NodeJS.Timeout;
@@ -220,6 +224,7 @@ export class PressHubPoller {
     this.monitor = options.monitor;
     this.trending = options.trending;
     this.mp3 = options.mp3;
+    this.memory = options.memory;
   }
 
   /**
@@ -1073,6 +1078,17 @@ export class PressHubPoller {
   }
 
   /**
+   * Processes queued editorial memory jobs (retain/recall) with Hindsight in the
+   * background (the bridge skips a cycle while the previous one is still running).
+   */
+  private runMemory(): void {
+    if (!this.memory) return;
+    this.memory.runOnce().catch((err: any) => {
+      WorkerLogger.warn('Poller', `Memory cycle failed: ${err.message}`);
+    });
+  }
+
+  /**
    * Starts periodic polling in background mode.
    */
   public start(): void {
@@ -1088,11 +1104,13 @@ export class PressHubPoller {
     });
     this.runMonitor();
     this.runMp3();
+    this.runMemory();
 
     this.pollTimer = setInterval(async () => {
       if (!this.isRunning) return;
       this.runMonitor();
       this.runMp3();
+      this.runMemory();
       try {
         await this.pollOnce();
       } catch (err: any) {
