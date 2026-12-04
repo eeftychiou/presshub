@@ -48,10 +48,13 @@ MobaXterm has its own X server. Open an SSH session with X11 forwarding on
 ```bash
 ssh -X presshub@192.168.77.199          # MobaXterm does -X for you
 cd ~/presshub-social-worker
-npm run login -- tiktok --reader         # or twitter, facebook, instagram; --reader for the reader slot
+npm run login -- tiktok --reader -b      # or twitter, facebook, instagram; --reader for the reader slot
 ```
 
-Chrome opens on your PC. Sign in, finish 2FA, and the command saves the session.
+`-b` opens Chrome straight away (without it the command first asks you to press
+ENTER). Chrome opens on your PC. Sign in, finish 2FA, then press ENTER in the
+terminal and the command saves the session. Other flags: `--force` saves even when
+the signed-in account differs from the saved one, `-c` pastes cookies by hand.
 `xauth` is installed on the server for this. Chrome over X forwarding is slow but
 works.
 
@@ -65,7 +68,7 @@ ssh presshub@192.168.77.199 cat .vnc/password.txt
 ```
 
 Open a terminal in the remote desktop (right-click, xterm), then run the same
-`npm run login -- ...` command.
+`npm run login -- <platform> [--reader] -b` command.
 
 ## Updating the worker
 
