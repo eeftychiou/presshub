@@ -173,12 +173,19 @@ mb_check( 'cached story not recalled again', ! isset( $q[ 'recall:' . $date . ':
 $f = $B::claim_next();
 mb_check( 'fail hands the job out again', true === $B::fail( $f['id'], 'Hindsight down' ) );
 mb_check( 'error noted in status', false !== strpos( (string) $B::get_status()['last_error'], 'Hindsight down' ) );
+mb_check( 'failed job waits before the next try', null === $B::claim_next() );
+$B::set_now( $now + $B::RETRY_DELAY + 1 );
 $f2 = $B::claim_next();
-mb_check( 'failed job handed out again', $f2['id'] === $f['id'] && 2 === $f2['attempt'] );
+mb_check( 'failed job handed out again after the delay', $f2['id'] === $f['id'] && 2 === $f2['attempt'] );
 $B::fail( $f2['id'], 'x' );
+$B::set_now( $now + $B::RETRY_DELAY * 3 - 10 );
+mb_check( 'second failure waits twice as long', null === $B::claim_next() );
+$B::set_now( $now + $B::RETRY_DELAY * 5 );
 $f3 = $B::claim_next();
 $B::fail( $f3['id'], 'x' );
+$B::set_now( $now + $B::RETRY_DELAY * 9 );
 mb_check( 'dropped after the maximum attempts', null === $B::claim_next() && ! isset( $B::get_queue()[ $f['id'] ] ) );
+$B::set_now( $now );
 $B::queue_recall( $date, 'old', 'Παλιό θέμα' );
 $B::set_now( $now + $B::RECALL_TTL + 1 );
 mb_check( 'recall dropped after its time to live', null === $B::claim_next() && [] === $B::get_queue() );
@@ -336,6 +343,40 @@ $next = $B::claim_next();
 mb_check( 'a failed backfill job waits behind a newer live retain', 'retain:dossier:' . $date === $next['id'] );
 $B::set_now( $now + $B::RETAIN_TTL + 120 );
 mb_check( 'expired backfill job is counted as failed and the run finishes', null === $B::claim_next() && 1 === (int) $B::get_backfill()['failed'] && ! empty( $B::get_backfill()['finished_at'] ) );
+$B::set_now( $now );
+
+// 14. A backfill day dropped after its attempts goes back to the end once; failed jobs don't block the backfill
+mb_reset();
+delete_option( $B::RETAINED_OPTION );
+$fake->digests = [];
+foreach ( array_keys( $GLOBALS['OPTIONS_STORE'] ) as $o ) {
+    if ( 0 === strpos( (string) $o, PressHub_AI_Daily_Dossier::OPTION_PREFIX ) ) {
+        delete_option( $o );
+    }
+}
+PressHub_AI_Daily_Dossier::save( '2026-12-01', mb_dossier( [ 'vasiliko' => 1 ] ) );
+PressHub_AI_Daily_Dossier::save( '2026-12-02', mb_dossier( [ 'vasiliko' => 1 ] ) );
+mb_check( 'two days to backfill', 2 === $B::start_backfill() );
+$t = $now;
+$first = $B::claim_next();
+mb_check( 'newest day first', 'retain:dossier:2026-12-02' === $first['id'] );
+$B::fail( $first['id'], 'down', (int) $first['attempt'] );
+$other = $B::claim_next();
+mb_check( 'a failed backfill job waiting out its delay lets the next day go', 'retain:dossier:2026-12-01' === $other['id'] );
+$B::complete( $other['id'], [], (int) $other['attempt'] );
+for ( $k = 0; $k < 2; $k++ ) {
+    $t += $B::RETRY_DELAY * 4;
+    $B::set_now( $t );
+    $j = $B::claim_next();
+    $B::fail( $j['id'], 'down', (int) $j['attempt'] );
+}
+$t += $B::RETRY_DELAY * 4;
+$B::set_now( $t );
+$again = $B::claim_next();
+mb_check( 'dropped backfill day comes back once', is_array( $again ) && 'retain:dossier:2026-12-02' === $again['id'] && 1 === $again['attempt'] );
+$B::complete( $again['id'], [], (int) $again['attempt'] );
+$bf = $B::get_backfill();
+mb_check( 'run finishes with both days stored', ! empty( $bf['finished_at'] ) && 2 === (int) $bf['done'] && 0 === (int) $bf['failed'] );
 $B::set_now( $now );
 $GLOBALS['wpdb'] = $saved_wpdb;
 
