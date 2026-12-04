@@ -864,6 +864,77 @@ PressHub_Social_Dispatcher::handle_post_status_transition( 'publish', 'draft', $
 $enqueued_jobs = PressHub_Social_Queue::get_jobs_for_post( 202 );
 assert_true( count( $enqueued_jobs ) > 0, 'Transition draft -> publish successfully enqueues social jobs' );
 
+// 2.100.1: a publish in a cron request hands the enqueue to its own cron event.
+$GLOBALS['WP_DOING_CRON']    = true;
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$GLOBALS['UNSCHEDULED_EVENTS'] = [];
+$cron_post = new WP_Post( [ 'ID' => 203, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Brief published from cron' ] );
+$GLOBALS['test_posts'][203] = $cron_post;
+$GLOBALS['POSTS_STORE'][203] = [ 'ID' => 203, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Brief published from cron' ];
+PressHub_Social_Dispatcher::handle_post_status_transition( 'publish', 'draft', $cron_post );
+assert_equals( 0, count( PressHub_Social_Queue::get_jobs_for_post( 203 ) ), 'Cron publish: no jobs written in the publishing request' );
+$deferred = array_values( array_filter( $GLOBALS['SCHEDULED_EVENTS'], fn( $e ) => 'presshub_social_enqueue_post' === $e['hook'] ) );
+assert_equals( 1, count( $deferred ), 'Cron publish: one deferred enqueue event queued' );
+assert_equals( [ 203, 1 ], $deferred[0]['args'] ?? null, 'Deferred enqueue event carries the post and attempt 1' );
+assert_true( false !== strpos( (string) file_get_contents( $base_dir . '/presshub-ai-editor.php' ), "add_action( 'presshub_social_enqueue_post', [ 'PressHub_Social_Dispatcher', 'handle_enqueue_event' ], 10, 2 )" ), 'Deferred enqueue hook is registered' );
+
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$deferred_ids = PressHub_Social_Dispatcher::handle_enqueue_event( 203, 1 );
+assert_true( count( $deferred_ids ) > 0 && count( PressHub_Social_Queue::get_jobs_for_post( 203 ) ) > 0, 'Deferred enqueue event writes the jobs' );
+$unscheduled = array_values( array_filter( $GLOBALS['UNSCHEDULED_EVENTS'] ?? [], fn( $e ) => 'presshub_social_enqueue_post' === $e['hook'] ) );
+assert_equals( [ 203, 2 ], $unscheduled[0]['args'] ?? null, 'Deferred enqueue queued a retry and removed it once it finished' );
+$jobs_before = count( PressHub_Social_Queue::get_jobs_for_post( 203 ) );
+assert_equals( [], PressHub_Social_Dispatcher::handle_enqueue_event( 203, 2 ), 'Retry does nothing when the post has jobs' );
+assert_equals( $jobs_before, count( PressHub_Social_Queue::get_jobs_for_post( 203 ) ), 'Retry adds no jobs' );
+
+assert_equals( 'done', get_post_meta( 203, PressHub_Social_Dispatcher::ENQUEUE_STATE_META, true ), 'Deferred enqueue marks the post done' );
+
+// A first attempt that died part way: the retry queues only the missing platforms.
+$all_platforms = PressHub_Social_Dispatcher::platforms_with_jobs( 203 );
+sort( $all_platforms );
+$GLOBALS['test_posts'][205]  = new WP_Post( [ 'ID' => 205, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Died part way' ] );
+$GLOBALS['POSTS_STORE'][205] = [ 'ID' => 205, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Died part way' ];
+$first_platform = $all_platforms[0] ?? 'twitter';
+PressHub_Social_Queue::enqueue( [ 'post_id' => 205, 'platform' => $first_platform, 'post_copy' => 'Already written' ] );
+update_post_meta( 205, PressHub_Social_Dispatcher::ENQUEUE_STATE_META, 'running' );
+PressHub_Social_Dispatcher::handle_enqueue_event( 205, 2 );
+$got = PressHub_Social_Dispatcher::platforms_with_jobs( 205 );
+sort( $got );
+assert_true( count( $all_platforms ) > 1 && $all_platforms === $got, 'Retry after a part-way death queues the missing platforms' );
+$first_count = count( array_filter( PressHub_Social_Queue::get_jobs_for_post( 205 ), fn( $j ) => $first_platform === ( $j['platform'] ?? '' ) ) );
+assert_equals( 1, $first_count, 'Retry does not queue a platform that already had a job' );
+assert_equals( 'done', get_post_meta( 205, PressHub_Social_Dispatcher::ENQUEUE_STATE_META, true ), 'Retry marks the post done' );
+
+// Jobs from elsewhere (no running mark): the retry leaves the post alone.
+$GLOBALS['test_posts'][206]  = new WP_Post( [ 'ID' => 206, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Queued by hand' ] );
+$GLOBALS['POSTS_STORE'][206] = [ 'ID' => 206, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Queued by hand' ];
+PressHub_Social_Queue::enqueue( [ 'post_id' => 206, 'platform' => $first_platform, 'post_copy' => 'By hand' ] );
+assert_equals( [], PressHub_Social_Dispatcher::handle_enqueue_event( 206, 2 ), 'Retry ignores a post queued by hand' );
+assert_equals( 1, count( PressHub_Social_Queue::get_jobs_for_post( 206 ) ), 'Post queued by hand keeps its single job' );
+
+// A post taken back to draft before the event ran gets nothing.
+$GLOBALS['test_posts'][207]  = new WP_Post( [ 'ID' => 207, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Pulled back' ] );
+$GLOBALS['POSTS_STORE'][207] = [ 'ID' => 207, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Pulled back' ];
+assert_equals( [], PressHub_Social_Dispatcher::handle_enqueue_event( 207, 1 ), 'Deferred enqueue skips a post that is no longer published' );
+assert_equals( 0, count( PressHub_Social_Queue::get_jobs_for_post( 207 ) ), 'Unpublished post gets no jobs' );
+
+// Auto-publish turned off before the event ran: nothing is queued.
+$GLOBALS['test_posts'][208]  = new WP_Post( [ 'ID' => 208, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Auto-publish off' ] );
+$GLOBALS['POSTS_STORE'][208] = [ 'ID' => 208, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Auto-publish off' ];
+update_option( 'presshub_social_auto_publish_enabled', false );
+assert_equals( [], PressHub_Social_Dispatcher::handle_enqueue_event( 208, 1 ), 'Deferred enqueue does nothing with auto-publish off' );
+update_option( 'presshub_social_auto_publish_enabled', true );
+assert_equals( 0, count( PressHub_Social_Queue::get_jobs_for_post( 208 ) ), 'Auto-publish off: no jobs' );
+
+// The filter keeps the enqueue inline in cron.
+add_filter( 'presshub_social_defer_enqueue', '__return_false' );
+$inline_post = new WP_Post( [ 'ID' => 204, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Inline in cron' ] );
+$GLOBALS['test_posts'][204] = $inline_post;
+PressHub_Social_Dispatcher::handle_post_status_transition( 'publish', 'draft', $inline_post );
+assert_true( count( PressHub_Social_Queue::get_jobs_for_post( 204 ) ) > 0, 'presshub_social_defer_enqueue false: jobs written inline' );
+remove_filter( 'presshub_social_defer_enqueue', '__return_false' );
+unset( $GLOBALS['WP_DOING_CRON'] );
+
 // ----------------------------------------------------------------------
 // Test Suite 10: Metabox Save Verification
 // ----------------------------------------------------------------------
@@ -2796,6 +2867,18 @@ assert_equals( 2, count( $formats_seen ), 'Random story post format picks both v
 update_option( 'presshub_social_tiktok_story_posts_format', 'video' );
 
 PressHub_Social_AI_Copywriter::set_ai_caller( fn() => 'Ολόκληρο το podcast της ημέρας #κύπρος' );
+
+// 2.100.1: a deferred enqueue that died after TikTok's full podcast but before the
+// shorts at the end. The retry queues TikTok's shorts only, not a second full podcast.
+PressHub_Social_Queue::reset_memory_store();
+PressHub_Social_Queue::enqueue( [ 'post_id' => 880, 'platform' => 'tiktok', 'engine' => 'automation', 'post_copy' => 'Full podcast already queued' ] );
+assert_equals( [ 'tiktok' ], PressHub_Social_Dispatcher::platforms_missing_shorts( 880, [ 'tiktok' ] ), 'Retry: TikTok has its full podcast but no shorts' );
+PressHub_Social_Dispatcher::enqueue_for_post( 880, [ 'tiktok' ], [ 'tiktok' ] );
+$rs_jobs = PressHub_Social_Queue::get_jobs_for_post( 880 );
+assert_equals( 1, count( array_filter( $rs_jobs, fn( $j ) => ! PressHub_Social_TikTok_Shorts::is_short_job( $j ) ) ), 'Retry: no second full podcast' );
+assert_equals( 4, count( array_filter( $rs_jobs, [ 'PressHub_Social_TikTok_Shorts', 'is_short_job' ] ) ), 'Retry: the brief and the 3 story posts are queued' );
+assert_equals( [], PressHub_Social_Dispatcher::platforms_missing_shorts( 880, [ 'tiktok' ] ), 'Retry: nothing missing once the shorts are queued' );
+
 update_post_meta( 880, PressHub_Social_TikTok_Shorts::PLAN_META, '' );
 update_post_meta( 880, PressHub_Social_TikTok_Shorts::STORY_POSTS_PLAN_META, '' );
 delete_post_meta( 880, PressHub_Social_TikTok_Shorts::PREP_ATTEMPTS_META );

@@ -134,6 +134,7 @@ $presshub_ai_options = [
     'presshub_ai_social_trending_image_source',
     'presshub_ai_briefing_pending_steps',
     'presshub_ai_briefing_pending_steps_lock',
+    'presshub_ai_briefing_steps_started',
     'presshub_ai_seo_auto_enabled',
     'presshub_ai_briefing_seo_enhance_enabled',
     'presshub_ai_seo_max_tags',
@@ -327,6 +328,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         wp_unschedule_hook( 'presshub_ai_podcast_mp3_delete_wav' );
         wp_unschedule_hook( 'presshub_ai_dossier_refresh' );
         wp_unschedule_hook( 'presshub_ai_refresh_model_lists' );
+        wp_unschedule_hook( 'presshub_social_enqueue_post' );
     }
 };
 

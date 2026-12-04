@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.100.0
+ * Version: 2.100.1
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.100.0' );
+define( 'PRESSHUB_AI_VERSION', '2.100.1' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -325,6 +325,8 @@ add_action( 'presshub_social_cron_dispatch', [ 'PressHub_Social_Dispatcher', 'pr
 
 // Hook post status transition for social auto-posting (priority 20 runs after editorial workflow gate)
 add_action( 'transition_post_status', [ 'PressHub_Social_Dispatcher', 'handle_post_status_transition' ], 20, 3 );
+// 2.100.1: the deferred enqueue of a post published in a cron request.
+add_action( 'presshub_social_enqueue_post', [ 'PressHub_Social_Dispatcher', 'handle_enqueue_event' ], 10, 2 );
 
 /**
  * Auto-update hardening: force the canonical plugin folder name during
@@ -1034,6 +1036,17 @@ function presshub_ai_execute_edition_generation_cron( $edition = 'morning' ) {
         'synthesis' => null,
     ];
 
+    // 2.100.1: remember the podcast script step before the curation starts. When
+    // the curation finishes it queues the step as before (which replaces this
+    // entry); when the host ends this request first (04/12: no podcast after a
+    // slow morning), the lost-step sweep finds the entry overdue and queues it.
+    $script_recorded   = false;
+    $generation_start  = time();
+    if ( presshub_ai_briefing_split_steps() ) {
+        presshub_ai_record_pending_briefing_step( $date, $edition, 'script', 0, time() + presshub_ai_briefing_curation_grace_sec() );
+        $script_recorded = isset( presshub_ai_read_pending_briefing_steps()[ presshub_ai_pending_briefing_step_key( $date, $edition, 'script', 0 ) ] );
+    }
+
     // 1. Text story curation
     $curator = new PressHub_AI_News_Curator();
     $preset_text = (string) get_option( 'presshub_ai_briefing_text_preset', '' );
@@ -1048,6 +1061,18 @@ function presshub_ai_execute_edition_generation_cron( $edition = 'morning' ) {
             $post_id = is_array( $results['curation'] ) ? (int) ( $results['curation']['post_id'] ?? 0 ) : 0;
             PressHub_AI_Logger::info( sprintf( $label . ' text story curated successfully (post ID: %d)', $post_id ) );
         }
+    }
+
+    // 2.100.1: a curation that ran past the grace time may have had its script
+    // step queued by the sweep already: skip it when that event is waiting or
+    // has started. When the sweep gave up or could not queue it, queue it here.
+    if ( $script_recorded && presshub_ai_briefing_step_taken_over( $date, $edition, 'script', 0, $generation_start ) ) {
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::info( 'Podcast script step already queued or started while the curation ran; not queued again.', [ 'date' => $date, 'edition' => $edition ] );
+        }
+        $results['podcast']   = 'scheduled';
+        $results['synthesis'] = 'scheduled';
+        return $results;
     }
 
     // 2 + 3. Podcast script, then audio: each in its own request when possible.
@@ -1073,6 +1098,17 @@ function presshub_ai_execute_edition_generation_cron( $edition = 'morning' ) {
 function presshub_ai_briefing_split_steps() {
     $on = function_exists( 'apply_filters' ) ? (bool) apply_filters( 'presshub_ai_briefing_split_steps', true ) : true;
     return $on && function_exists( 'wp_schedule_single_event' );
+}
+
+/**
+ * Seconds the generation request has for the curation before the podcast
+ * script step, recorded as pending when it starts, counts as due. The sweep
+ * queues it presshub_ai_briefing_step_lost_after_sec() later. Filter:
+ * `presshub_ai_briefing_curation_grace_sec`.
+ */
+function presshub_ai_briefing_curation_grace_sec() {
+    $sec = function_exists( 'apply_filters' ) ? (int) apply_filters( 'presshub_ai_briefing_curation_grace_sec', 1200 ) : 1200;
+    return max( 300, $sec );
 }
 
 /**
@@ -1162,6 +1198,7 @@ function presshub_ai_execute_briefing_step( $date = '', $edition = 'morning', $s
     $edition = 'noon' === $edition ? 'noon' : 'morning';
 
     // The event ran, so the lost-step sweep has nothing to watch for it.
+    presshub_ai_mark_briefing_step_started( $date, $edition, (string) $step, (int) $part );
     presshub_ai_clear_pending_briefing_step( $date, $edition, (string) $step, (int) $part );
 
     if ( 'audio' === $step ) {
@@ -1389,6 +1426,45 @@ function presshub_ai_restore_pending_briefing_step( $date, $edition, $step, $par
     } finally {
         presshub_ai_pending_steps_unlock( $lock );
     }
+}
+
+/** Option: when each briefing step event last started, keyed like the pending steps. */
+const PRESSHUB_AI_BRIEFING_STEPS_STARTED_OPTION = 'presshub_ai_briefing_steps_started';
+
+/**
+ * Note that a step's event started (entries older than two days are dropped).
+ */
+function presshub_ai_mark_briefing_step_started( $date, $edition, $step, $part, $now = null ) {
+    $now     = null === $now ? time() : (int) $now;
+    $started = get_option( PRESSHUB_AI_BRIEFING_STEPS_STARTED_OPTION, [] );
+    $started = is_array( $started ) ? $started : [];
+    foreach ( $started as $k => $at ) {
+        if ( (int) $at < $now - 2 * DAY_IN_SECONDS ) {
+            unset( $started[ $k ] );
+        }
+    }
+    $started[ presshub_ai_pending_briefing_step_key( $date, $edition, $step, $part ) ] = $now;
+    update_option( PRESSHUB_AI_BRIEFING_STEPS_STARTED_OPTION, $started, false );
+}
+
+/**
+ * Whether a step is already in hand: its event is in the cron list, or it
+ * started at or after $since. A step the sweep gave up on (or could not
+ * queue) is neither, so the caller queues it.
+ */
+function presshub_ai_briefing_step_taken_over( $date, $edition, $step, $part, $since ) {
+    // A long request holds an old copy of the cron list and of the options.
+    presshub_ai_refresh_cron_cache();
+    if ( function_exists( 'wp_cache_delete' ) ) {
+        wp_cache_delete( PRESSHUB_AI_BRIEFING_STEPS_STARTED_OPTION, 'options' );
+        wp_cache_delete( 'notoptions', 'options' );
+    }
+    if ( function_exists( 'wp_next_scheduled' ) && false !== wp_next_scheduled( 'presshub_ai_run_briefing_step', [ (string) $date, (string) $edition, (string) $step, (int) $part ] ) ) {
+        return true;
+    }
+    $started = get_option( PRESSHUB_AI_BRIEFING_STEPS_STARTED_OPTION, [] );
+    $key     = presshub_ai_pending_briefing_step_key( $date, $edition, $step, $part );
+    return is_array( $started ) && isset( $started[ $key ] ) && (int) $started[ $key ] >= (int) $since;
 }
 
 /**
