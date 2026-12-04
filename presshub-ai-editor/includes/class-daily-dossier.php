@@ -1244,6 +1244,10 @@ class PressHub_AI_Daily_Dossier {
                 <?php endif; ?>
                 <?php if ( null === $dossier || ( empty( $dossier['stories'] ) && empty( $dossier['history'] ) ) ) : ?>
                     <p><?php echo esc_html__( 'No dossier for this day yet. It is built after the harvest.', 'presshub-ai-editor' ); ?></p>
+                    <?php $memory_line = class_exists( 'PressHub_AI_Memory_Bridge' ) ? PressHub_AI_Memory_Bridge::status_line() : ''; ?>
+                    <?php if ( '' !== $memory_line ) : ?>
+                        <p class="description"><?php echo esc_html( $memory_line ); ?></p>
+                    <?php endif; ?>
                 <?php else : ?>
                     <?php
                     $updated = strtotime( (string) $dossier['updated_at'] );

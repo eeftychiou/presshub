@@ -87,6 +87,9 @@ class PressHub_AI_Memory_Bridge {
     /** Jobs kept in the queue (oldest dropped first). */
     private const MAX_JOBS = 500;
 
+    /** Seconds a failed job waits before it is handed out again, times its attempts. */
+    public const RETRY_DELAY = 300;
+
     /** Backfill of older dossiers and daily digests: { started_at, total, done, failed, items, finished_at }. */
     public const BACKFILL_OPTION = 'presshub_ai_memory_bridge_backfill';
 
@@ -327,11 +330,15 @@ class PressHub_AI_Memory_Bridge {
             if ( $claimed > 0 && $claimed + self::CLAIM_TIMEOUT > $now ) {
                 continue; // In hand.
             }
+            if ( (int) ( $job['not_before'] ?? 0 ) > $now ) {
+                continue; // Failed recently; waiting before the next try.
+            }
             if ( (int) ( $job['attempts'] ?? 0 ) >= self::MAX_ATTEMPTS ) {
                 unset( $queue[ $id ] );
                 $dirty = true;
                 self::note_error( sprintf( 'Memory job %s dropped after %d attempts.', $id, self::MAX_ATTEMPTS ) );
-                if ( ! empty( $job['backfill'] ) ) {
+                if ( ! empty( $job['backfill'] ) && ! self::backfill_requeue( $job ) ) {
+                    self::save_queue( $queue );
                     self::backfill_step_done( false );
                 }
                 continue;
@@ -464,6 +471,8 @@ class PressHub_AI_Memory_Bridge {
             return false;
         }
         $queue[ $id ]['claimed_at'] = 0;
+        // Wait before the next try, so a short Hindsight outage does not use up every attempt.
+        $queue[ $id ]['not_before'] = self::now() + self::RETRY_DELAY * max( 1, (int) ( $queue[ $id ]['attempts'] ?? 1 ) );
         $queue[ $id ]['last_error'] = mb_substr( $error, 0, 300 );
         self::save_queue( $queue );
         self::note_error( sprintf( 'Memory job %s failed (attempt %d of %d): %s', $id, (int) ( $queue[ $id ]['attempts'] ?? 0 ), self::MAX_ATTEMPTS, mb_substr( $error, 0, 300 ) ) );
@@ -637,8 +646,9 @@ class PressHub_AI_Memory_Bridge {
      */
     private static function feed_backfill( array &$queue ): bool {
         foreach ( $queue as $job ) {
-            if ( empty( $job['claimed_at'] ) || (int) $job['claimed_at'] + self::CLAIM_TIMEOUT <= self::now() ) {
-                return false; // Something is waiting already.
+            $free = empty( $job['claimed_at'] ) || (int) $job['claimed_at'] + self::CLAIM_TIMEOUT <= self::now();
+            if ( $free && (int) ( $job['not_before'] ?? 0 ) <= self::now() ) {
+                return false; // Something can be handed out already.
             }
         }
         $b = self::get_backfill();
@@ -664,7 +674,32 @@ class PressHub_AI_Memory_Bridge {
             'queued_at' => self::now(),
             'attempts'  => 0,
             'backfill'  => true,
+            'requeued'  => ! empty( $item['requeued'] ),
         ];
+        return true;
+    }
+
+    /**
+     * A backfill day dropped after MAX_ATTEMPTS goes back to the end of the list
+     * once, so a bad hour does not lose it.
+     *
+     * @return bool True when it was put back.
+     */
+    private static function backfill_requeue( array $job ): bool {
+        if ( ! empty( $job['requeued'] ) ) {
+            return false;
+        }
+        $b = self::get_backfill();
+        if ( empty( $b['total'] ) || ! empty( $b['finished_at'] ) ) {
+            return false;
+        }
+        $b['items'][] = [
+            'source'   => (string) ( $job['source'] ?? 'dossier' ),
+            'date'     => (string) ( $job['date'] ?? '' ),
+            'entry_id' => (int) ( $job['entry_id'] ?? 0 ),
+            'requeued' => true,
+        ];
+        update_option( self::BACKFILL_OPTION, $b, false );
         return true;
     }
 
@@ -675,7 +710,14 @@ class PressHub_AI_Memory_Bridge {
             return;
         }
         $b[ $ok ? 'done' : 'failed' ] = (int) ( $b[ $ok ? 'done' : 'failed' ] ?? 0 ) + 1;
-        if ( empty( $b['items'] ) && empty( $b['finished_at'] ) ) {
+        $out = false; // Another day of this run still with the worker or waiting to retry.
+        foreach ( self::get_queue() as $job ) {
+            if ( ! empty( $job['backfill'] ) ) {
+                $out = true;
+                break;
+            }
+        }
+        if ( empty( $b['items'] ) && ! $out && empty( $b['finished_at'] ) ) {
             $b['finished_at'] = self::now();
             // Today's stories were recalled against an empty bank: recall them again at the next refresh.
             delete_option( self::CACHE_PREFIX . self::today() );
