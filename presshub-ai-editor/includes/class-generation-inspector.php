@@ -584,6 +584,7 @@ class PressHub_AI_Generation_Inspector {
             'post_images_plan'    => __( 'Post image plan (social)', 'presshub-ai-editor' ),
             'seo'              => __( 'SEO & media metadata', 'presshub-ai-editor' ),
             'daily_dossier'    => __( 'Daily dossier', 'presshub-ai-editor' ),
+            'light_story'      => __( 'Daily light story', 'presshub-ai-editor' ),
         ];
         return $labels[ $kind ] ?? $kind;
     }

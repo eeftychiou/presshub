@@ -187,6 +187,7 @@ class SettingsPageTest
             'presshub_ai_briefing_noon_image_template',
             'presshub_ai_briefing_noon_podcast_image_template',
             'presshub_ai_social_trending_image_template',
+            'presshub_ai_light_story_image_template',
             'presshub_ai_social_trending_image_source',
             // Issue #132 — Editorial Memory
             'presshub_ai_memory_enabled',

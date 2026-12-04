@@ -1634,6 +1634,17 @@ class PressHub_Social_TikTok_Shorts {
         if ( ! empty( $trending ) ) {
             $article_key .= '|trending:' . PressHub_Social_Trending_Short::signature( $trending );
         }
+        // 2.100.0: the daily light story's short gets a playful hook, upbeat mood and a
+        // comment question that invites the viewer's own story.
+        $light_block = '';
+        if ( $article && class_exists( 'PressHub_Social_Light_Story' ) && PressHub_Social_Light_Story::is_light_story( $post_id ) ) {
+            try {
+                $light_block  = PressHub_Social_Light_Story::short_prompt_block();
+                $article_key .= '|light:' . md5( $light_block );
+            } catch ( \Throwable $e ) {
+                PressHub_Social_Logger::warning( sprintf( 'Light story short of post #%d: the light story block could not be loaded (%s); the short uses the article prompt only.', $post_id, $e->getMessage() ) );
+            }
+        }
         $hash      = hash( 'sha256', $script . $article_key . '|' . $prompt . '|' . $count . '|' . $max_words . '|' . self::narrators() . '|' . $images . '|' . implode( ',', PressHub_Social_TikTok_Music::moods() ) . '|' . PressHub_Social_Settings_Storage::get_tiktok_shorts_caption_words() . '|yt' . (int) PressHub_Social_Settings_Storage::get_youtube_shorts_enabled() . ( $brief ? '|brief' : '' ) . ( $story_posts ? '|story_posts' : '' ) );
 
         $stored = get_post_meta( $post_id, $plan_meta, true );
@@ -1694,6 +1705,9 @@ class PressHub_Social_TikTok_Shorts {
                     PressHub_Social_Logger::warning( sprintf( 'Shorts of post #%d: the daily dossier block could not be built (%s); the plan reads the podcast script only.', $post_id, $e->getMessage() ) );
                 }
             }
+        }
+        if ( '' !== $light_block ) {
+            $user_prompt .= "\n\n" . $light_block;
         }
         if ( ! empty( $trending ) ) {
             try {

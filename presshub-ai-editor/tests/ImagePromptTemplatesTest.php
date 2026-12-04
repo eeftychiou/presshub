@@ -328,7 +328,7 @@ class ImagePromptTemplatesTest {
         foreach ( [ 'briefing_morning', 'briefing_noon', 'podcast_morning', 'podcast_noon' ] as $kind ) {
             $this->assert( 'editorial_photo' === PressHub_AI_Settings_Storage::get_auto_image_template( $kind ), "Default {$kind} template is Editorial photo" );
         }
-        $this->assert( 5 === count( PressHub_AI_Settings_Storage::auto_image_template_options() ), 'Five automatic post types' );
+        $this->assert( 6 === count( PressHub_AI_Settings_Storage::auto_image_template_options() ), 'Six automatic post types' );
         $GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_noon_image_template']         = 'editorial_cartoon';
         $GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_noon_podcast_image_template'] = 'custom_night_photo';
         $this->assert( 'editorial_cartoon' === PressHub_AI_Settings_Storage::get_briefing_edition_image_template( 'briefing', 'noon' ), 'Noon briefing reads its own setting' );
@@ -377,7 +377,7 @@ class ImagePromptTemplatesTest {
         ob_start();
         $render->render_auto_images_table();
         $on = ob_get_clean();
-        $this->assert( 2 === substr_count( $on, 'AI image with this template' ) && false === strpos( $on, 'Generate featured images is off' ), 'On: the podcast rows make AI images' );
+        $this->assert( 3 === substr_count( $on, 'AI image with this template' ) && false === strpos( $on, 'Generate featured images is off' ), 'On: the podcast rows and the light story make AI images' );
         $this->assert( false === strpos( $html, 'style=' ), 'No inline styles' );
 
         // Daily Briefing shows the templates read-only, linking to their home.

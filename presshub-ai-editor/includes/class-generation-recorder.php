@@ -48,6 +48,8 @@ class PressHub_AI_Generation_Recorder {
      * tiktok_short_translation: the LLM call that translates a short into another
      * language for the English and Turkish copies (2.96.0).
      * daily_dossier: a build or update of the day's internal news dossier (2.93.0).
+     * light_story: the LLM call that picks and writes the daily light story (2.100.0);
+     * a response that cannot be used is marked error.
      */
     const KINDS = [
         'briefing_text',
@@ -70,6 +72,7 @@ class PressHub_AI_Generation_Recorder {
         'post_images_plan',
         'seo',
         'daily_dossier',
+        'light_story',
     ];
 
     /**

@@ -190,6 +190,7 @@ class PressHub_AI_Token_Logger {
             'social_tiktok_shorts'    => function_exists( '__' ) ? __( 'Shorts script (TikTok/YouTube)', 'presshub-ai-editor' ) : 'Shorts script (TikTok/YouTube)',
             'social_post_images'      => function_exists( '__' ) ? __( 'Post image plan (social)', 'presshub-ai-editor' ) : 'Post image plan (social)',
             'social_trending_summary' => function_exists( '__' ) ? __( 'Trending roundup summary', 'presshub-ai-editor' ) : 'Trending roundup summary',
+            'social_light_story'      => function_exists( '__' ) ? __( 'Daily light story', 'presshub-ai-editor' ) : 'Daily light story',
             'social_video_transcribe' => function_exists( '__' ) ? __( 'Social video transcription', 'presshub-ai-editor' ) : 'Social video transcription',
             'generate_image_prompt'   => function_exists( '__' ) ? __( 'Image prompt', 'presshub-ai-editor' ) : 'Image prompt',
             'generate_featured_image' => function_exists( '__' ) ? __( 'Image generation', 'presshub-ai-editor' ) : 'Image generation',
