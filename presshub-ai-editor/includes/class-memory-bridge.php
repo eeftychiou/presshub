@@ -1,0 +1,633 @@
+<?php
+/**
+ * PressHub_AI_Memory_Bridge — long-term memory through Hindsight (2.101.0).
+ *
+ * Hindsight runs next to the social worker on the editor's home server and
+ * listens on localhost only. WordPress never calls it: it keeps a queue of
+ * memory jobs, and the worker (Pull Mode) claims them, runs them against
+ * Hindsight and posts the results back.
+ *
+ *   1. After each dossier refresh, on_dossier_refreshed() queues one `retain`
+ *      job for the day (the stories whose revision Hindsight has not seen) and
+ *      one `recall` job per story that has no recall cached for the day yet.
+ *   2. The worker asks POST /worker/memory/claim. A retain job is built at claim
+ *      time: one document per story, id `dossier:<date>:<key>`, so a story
+ *      updated later in the day replaces its earlier document.
+ *   3. It reports POST /worker/memory/complete (recall: the memories found) or
+ *      POST /worker/memory/fail. A failed job is handed out again up to
+ *      MAX_ATTEMPTS times; a claimed job not reported within CLAIM_TIMEOUT is
+ *      handed out again.
+ *   4. Recall results land in a cache per day (CACHE_PREFIX . Y-m-d). The
+ *      dossier update, the podcast script and the shorts read the cache through
+ *      recall_block(); they never wait for the worker. Without a cache (switch
+ *      off, worker offline, Hindsight down) every output reads what it read
+ *      before.
+ *
+ * The story ledger (PressHub_Social_Story_Check) still decides what counts as a
+ * repeat; the recall block is background already reported, never news.
+ *
+ * Switch: `presshub_ai_memory_bridge_enabled` (Daily Briefing → Sources, under
+ * Daily dossier, default off). Queue, retained revisions, caches and status are
+ * runtime state in options (not autoloaded).
+ *
+ * @package PressHub_AI_Editor
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+class PressHub_AI_Memory_Bridge {
+
+    /** Runtime state: job id => job. */
+    public const QUEUE_OPTION = 'presshub_ai_memory_bridge_queue';
+
+    /** Runtime state: date => [ story key => revision Hindsight has ]. */
+    public const RETAINED_OPTION = 'presshub_ai_memory_bridge_retained';
+
+    /** Runtime state: last retain, recall and error, counters. */
+    public const STATUS_OPTION = 'presshub_ai_memory_bridge_status';
+
+    /** Recall cache of one day: CACHE_PREFIX . Y-m-d. */
+    public const CACHE_PREFIX = 'presshub_ai_memory_recall_';
+
+    /** The Hindsight bank PressHub writes to and reads from. */
+    public const BANK = 'presshub';
+
+    /** Protocol constant: a claimed job not reported within this time is handed out again (s). */
+    public const CLAIM_TIMEOUT = 1800;
+
+    /** Protocol constant: tries per job before it is dropped. */
+    public const MAX_ATTEMPTS = 3;
+
+    /** A recall job not done within this time is dropped: its day has moved on (s). */
+    public const RECALL_TTL = 6 * HOUR_IN_SECONDS;
+
+    /** A retain job not done within this time is dropped (s). */
+    public const RETAIN_TTL = 3 * DAY_IN_SECONDS;
+
+    /** Memories asked for per recall (the block keeps at most MAX_PER_STORY of them). */
+    public const RECALL_LIMIT = 10;
+
+    /** Memories per story in the prompt block. */
+    public const MAX_PER_STORY = 5;
+
+    /** Memories newer than this many days before the day are left out (the editorial memory's 7 days cover them). */
+    public const SKIP_RECENT_DAYS = 7;
+
+    /** Characters kept per memory. */
+    public const MEMORY_CHARS = 600;
+
+    /** Characters of a story document sent to Hindsight. */
+    public const DOCUMENT_CHARS = 8000;
+
+    /** Days of retained revisions and recall caches kept. */
+    public const KEEP_DAYS = 3;
+
+    /** Jobs kept in the queue (oldest dropped first). */
+    private const MAX_JOBS = 500;
+
+    /** Clock override for tests. */
+    private static ?int $now = null;
+
+    public static function set_now( ?int $now ): void {
+        self::$now = $now;
+    }
+
+    private static function now(): int {
+        return self::$now ?? time();
+    }
+
+    public static function register_hooks(): void {
+        if ( ! function_exists( 'add_action' ) ) {
+            return;
+        }
+        add_action( 'rest_api_init', [ __CLASS__, 'register_routes' ] );
+        add_action( 'presshub_ai_dossier_refreshed', [ __CLASS__, 'on_dossier_refreshed' ], 10, 2 );
+        add_action( 'presshub_ai_prune_memory_entries', [ __CLASS__, 'prune' ], 30, 0 );
+    }
+
+    public static function enabled(): bool {
+        return class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_memory_bridge_enabled();
+    }
+
+    /* ------------------------------------------------------------------
+     * Queue
+     * ---------------------------------------------------------------- */
+
+    /** @return array<string, array> */
+    public static function get_queue(): array {
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( self::QUEUE_OPTION, 'options' );
+        }
+        $queue = get_option( self::QUEUE_OPTION, [] );
+        return is_array( $queue ) ? $queue : [];
+    }
+
+    private static function save_queue( array $queue ): void {
+        if ( count( $queue ) > self::MAX_JOBS ) {
+            uasort( $queue, static function ( $a, $b ) {
+                return ( (int) ( $a['queued_at'] ?? 0 ) ) <=> ( (int) ( $b['queued_at'] ?? 0 ) );
+            } );
+            $queue = array_slice( $queue, -self::MAX_JOBS, null, true );
+        }
+        update_option( self::QUEUE_OPTION, $queue, false );
+    }
+
+    /** Queue the retain of a day's dossier (one job per day: a job already waiting covers it). */
+    public static function queue_retain( string $date ): bool {
+        if ( ! self::valid_date( $date ) ) {
+            return false;
+        }
+        $id    = 'retain:dossier:' . $date;
+        $queue = self::get_queue();
+        if ( isset( $queue[ $id ] ) && empty( $queue[ $id ]['claimed_at'] ) ) {
+            return true;
+        }
+        $queue[ $id ] = [
+            'id'        => $id,
+            'kind'      => 'retain',
+            'source'    => 'dossier',
+            'date'      => $date,
+            'queued_at' => self::now(),
+            'attempts'  => 0,
+        ];
+        self::save_queue( $queue );
+        return true;
+    }
+
+    /** Queue the recall of one story (a job already waiting for it is kept). */
+    public static function queue_recall( string $date, string $key, string $query ): bool {
+        $query = trim( $query );
+        if ( ! self::valid_date( $date ) || '' === $key || '' === $query ) {
+            return false;
+        }
+        $id    = 'recall:' . $date . ':' . $key;
+        $queue = self::get_queue();
+        if ( isset( $queue[ $id ] ) ) {
+            return true;
+        }
+        $queue[ $id ] = [
+            'id'        => $id,
+            'kind'      => 'recall',
+            'date'      => $date,
+            'key'       => $key,
+            'query'     => mb_substr( $query, 0, 500 ),
+            'queued_at' => self::now(),
+            'attempts'  => 0,
+        ];
+        self::save_queue( $queue );
+        return true;
+    }
+
+    /**
+     * A dossier refresh saved new or changed stories: queue their retain and a
+     * recall for each story that has none cached for the day.
+     */
+    public static function on_dossier_refreshed( $date = '', $dossier = null ): void {
+        if ( ! self::enabled() || ! self::valid_date( (string) $date ) || ! is_array( $dossier ) ) {
+            return;
+        }
+        $date = (string) $date;
+        if ( ! empty( self::pending_stories( $date, $dossier ) ) ) {
+            self::queue_retain( $date );
+        }
+        $cache = self::get_cache( $date );
+        foreach ( (array) ( $dossier['stories'] ?? [] ) as $key => $story ) {
+            if ( ! is_array( $story ) || isset( $cache[ (string) $key ] ) ) {
+                continue;
+            }
+            self::queue_recall( $date, (string) $key, self::recall_query( $story ) );
+        }
+    }
+
+    /** What a story's recall asks: its title and the start of its summary. */
+    public static function recall_query( array $story ): string {
+        $title   = trim( (string) ( $story['title'] ?? '' ) );
+        $summary = trim( (string) ( $story['summary'] ?? '' ) );
+        if ( '' !== $summary ) {
+            $summary = mb_substr( $summary, 0, 240 );
+        }
+        return trim( $title . ( '' !== $summary ? '. ' . $summary : '' ) );
+    }
+
+    /**
+     * Stories of a day's dossier whose revision Hindsight has not seen.
+     *
+     * @return array<string, array> key => story
+     */
+    public static function pending_stories( string $date, array $dossier ): array {
+        $retained = self::get_retained();
+        $seen     = (array) ( $retained[ $date ] ?? [] );
+        $pending  = [];
+        foreach ( (array) ( $dossier['stories'] ?? [] ) as $key => $story ) {
+            if ( ! is_array( $story ) ) {
+                continue;
+            }
+            if ( (int) ( $story['revision'] ?? 1 ) > (int) ( $seen[ (string) $key ] ?? 0 ) ) {
+                $pending[ (string) $key ] = $story;
+            }
+        }
+        return $pending;
+    }
+
+    /**
+     * One story as a Hindsight document.
+     *
+     * @return array{id: string, content: string, timestamp: string, metadata: array}
+     */
+    public static function story_document( string $date, string $key, array $story, array $dossier ): array {
+        $content = class_exists( 'PressHub_AI_Daily_Dossier' )
+            ? PressHub_AI_Daily_Dossier::render_story( $story, $dossier, true )
+            : (string) ( $story['title'] ?? '' );
+        $content = sprintf( "Ημερομηνία: %s\n%s", $date, $content );
+        if ( mb_strlen( $content ) > self::DOCUMENT_CHARS ) {
+            $content = mb_substr( $content, 0, self::DOCUMENT_CHARS ) . '…';
+        }
+        return [
+            'id'        => 'dossier:' . $date . ':' . $key,
+            'content'   => $content,
+            'timestamp' => $date . 'T12:00:00Z',
+            'metadata'  => [
+                'source'    => 'dossier',
+                'date'      => $date,
+                'story_key' => $key,
+                'revision'  => (string) (int) ( $story['revision'] ?? 1 ),
+                'status'    => (string) ( $story['status'] ?? '' ),
+            ],
+        ];
+    }
+
+    /**
+     * Hand out the next job: recalls first (they feed today's outputs), then
+     * retains, oldest first. Expired jobs and retains with nothing left to send
+     * are dropped on the way.
+     *
+     * @return array|null The job as the worker sees it.
+     */
+    public static function claim_next(): ?array {
+        $queue = self::get_queue();
+        $now   = self::now();
+        $dirty = false;
+        uasort( $queue, static function ( $a, $b ) {
+            $ka = 'recall' === ( $a['kind'] ?? '' ) ? 0 : 1;
+            $kb = 'recall' === ( $b['kind'] ?? '' ) ? 0 : 1;
+            return ( $ka <=> $kb ) ?: ( (int) ( $a['queued_at'] ?? 0 ) <=> (int) ( $b['queued_at'] ?? 0 ) );
+        } );
+        $picked = null;
+        foreach ( $queue as $id => $job ) {
+            $ttl = 'recall' === ( $job['kind'] ?? '' ) ? self::RECALL_TTL : self::RETAIN_TTL;
+            if ( (int) ( $job['queued_at'] ?? 0 ) + $ttl < $now ) {
+                unset( $queue[ $id ] );
+                $dirty = true;
+                self::log( 'info', sprintf( 'Memory job %s expired before the worker took it.', $id ) );
+                continue;
+            }
+            $claimed = (int) ( $job['claimed_at'] ?? 0 );
+            if ( $claimed > 0 && $claimed + self::CLAIM_TIMEOUT > $now ) {
+                continue; // In hand.
+            }
+            if ( (int) ( $job['attempts'] ?? 0 ) >= self::MAX_ATTEMPTS ) {
+                unset( $queue[ $id ] );
+                $dirty = true;
+                self::note_error( sprintf( 'Memory job %s dropped after %d attempts.', $id, self::MAX_ATTEMPTS ) );
+                continue;
+            }
+            $payload = self::job_payload( $job );
+            if ( null === $payload ) {
+                unset( $queue[ $id ] );
+                $dirty = true;
+                continue;
+            }
+            $job['claimed_at'] = $now;
+            $job['attempts']   = (int) ( $job['attempts'] ?? 0 ) + 1;
+            if ( 'retain' === $job['kind'] ) {
+                $job['sent'] = $payload['sent'];
+                unset( $payload['sent'] );
+            }
+            $queue[ $id ] = $job;
+            $dirty        = true;
+            $picked       = $payload + [ 'id' => $id, 'kind' => $job['kind'], 'attempt' => $job['attempts'], 'bank' => self::BANK ];
+            break;
+        }
+        if ( $dirty ) {
+            self::save_queue( $queue );
+        }
+        return $picked;
+    }
+
+    /** The work a job carries, built now; null when there is nothing to do. */
+    private static function job_payload( array $job ): ?array {
+        if ( 'recall' === ( $job['kind'] ?? '' ) ) {
+            return [
+                'query' => (string) ( $job['query'] ?? '' ),
+                'limit' => self::RECALL_LIMIT,
+                'date'  => (string) ( $job['date'] ?? '' ),
+            ];
+        }
+        if ( 'retain' !== ( $job['kind'] ?? '' ) || ! class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
+            return null;
+        }
+        $date    = (string) ( $job['date'] ?? '' );
+        $dossier = PressHub_AI_Daily_Dossier::load( $date );
+        if ( null === $dossier ) {
+            return null;
+        }
+        $documents = [];
+        $sent      = [];
+        foreach ( self::pending_stories( $date, $dossier ) as $key => $story ) {
+            $documents[]  = self::story_document( $date, (string) $key, $story, $dossier );
+            $sent[ $key ] = (int) ( $story['revision'] ?? 1 );
+        }
+        if ( empty( $documents ) ) {
+            return null;
+        }
+        return [ 'documents' => $documents, 'sent' => $sent ];
+    }
+
+    /**
+     * The worker finished a job.
+     *
+     * @param array $result recall: { memories: [ { text, date?, document_id?, metadata? } ] }.
+     */
+    public static function complete( string $id, array $result ): bool {
+        $queue = self::get_queue();
+        $job   = $queue[ $id ] ?? null;
+        if ( ! is_array( $job ) || empty( $job['claimed_at'] ) ) {
+            return false;
+        }
+        unset( $queue[ $id ] );
+        self::save_queue( $queue );
+
+        $status = self::get_status();
+        if ( 'recall' === $job['kind'] ) {
+            $memories = self::clean_memories( (array) ( $result['memories'] ?? [] ), (string) $job['date'], (string) $job['key'] );
+            $cache    = self::get_cache( (string) $job['date'] );
+            $cache[ (string) $job['key'] ] = [ 'at' => self::now(), 'memories' => $memories ];
+            update_option( self::CACHE_PREFIX . $job['date'], $cache, false );
+            $status['last_recall'] = self::now();
+            $status['recalls']     = (int) ( $status['recalls'] ?? 0 ) + 1;
+        } else {
+            $retained = self::get_retained();
+            $day      = (array) ( $retained[ $job['date'] ] ?? [] );
+            foreach ( (array) ( $job['sent'] ?? [] ) as $key => $revision ) {
+                $day[ (string) $key ] = max( (int) ( $day[ (string) $key ] ?? 0 ), (int) $revision );
+            }
+            $retained[ $job['date'] ] = $day;
+            update_option( self::RETAINED_OPTION, $retained, false );
+            $status['last_retain'] = self::now();
+            $status['retained']    = (int) ( $status['retained'] ?? 0 ) + count( (array) ( $job['sent'] ?? [] ) );
+            // Stories updated while the job was out go in the next one.
+            $dossier = class_exists( 'PressHub_AI_Daily_Dossier' ) ? PressHub_AI_Daily_Dossier::load( (string) $job['date'] ) : null;
+            if ( is_array( $dossier ) && ! empty( self::pending_stories( (string) $job['date'], $dossier ) ) ) {
+                self::queue_retain( (string) $job['date'] );
+            }
+        }
+        update_option( self::STATUS_OPTION, $status, false );
+        return true;
+    }
+
+    /** The worker could not run a job: hand it out again later (claim_next drops it after MAX_ATTEMPTS). */
+    public static function fail( string $id, string $error ): bool {
+        $queue = self::get_queue();
+        if ( ! isset( $queue[ $id ] ) || empty( $queue[ $id ]['claimed_at'] ) ) {
+            return false;
+        }
+        $queue[ $id ]['claimed_at'] = 0;
+        $queue[ $id ]['last_error'] = mb_substr( $error, 0, 300 );
+        self::save_queue( $queue );
+        self::note_error( sprintf( 'Memory job %s failed (attempt %d of %d): %s', $id, (int) ( $queue[ $id ]['attempts'] ?? 0 ), self::MAX_ATTEMPTS, mb_substr( $error, 0, 300 ) ) );
+        return true;
+    }
+
+    /**
+     * Memories as the prompt uses them: text cut to MEMORY_CHARS, older than
+     * SKIP_RECENT_DAYS before the day, not the story's own document of that day,
+     * newest first, at most MAX_PER_STORY.
+     *
+     * @return array<int, array{text: string, date: string}>
+     */
+    public static function clean_memories( array $raw, string $date, string $key ): array {
+        $cutoff = gmdate( 'Y-m-d', (int) strtotime( $date . ' -' . self::SKIP_RECENT_DAYS . ' days' ) );
+        $own    = 'dossier:' . $date . ':' . $key;
+        $out    = [];
+        $seen   = [];
+        foreach ( $raw as $m ) {
+            if ( ! is_array( $m ) ) {
+                continue;
+            }
+            $text = trim( preg_replace( '/\s+/u', ' ', wp_strip_all_tags( (string) ( $m['text'] ?? '' ) ) ) );
+            if ( '' === $text || (string) ( $m['document_id'] ?? '' ) === $own ) {
+                continue;
+            }
+            $when = substr( (string) ( $m['date'] ?? ( $m['metadata']['date'] ?? '' ) ), 0, 10 );
+            if ( ! self::valid_date( $when ) && preg_match( '/^dossier:(\d{4}-\d{2}-\d{2}):/', (string) ( $m['document_id'] ?? '' ), $mm ) ) {
+                $when = $mm[1];
+            }
+            if ( ! self::valid_date( $when ) || $when >= $cutoff ) {
+                continue;
+            }
+            $norm = mb_strtolower( $text );
+            if ( isset( $seen[ $norm ] ) ) {
+                continue;
+            }
+            $seen[ $norm ] = true;
+            $out[]         = [ 'text' => mb_substr( $text, 0, self::MEMORY_CHARS ), 'date' => $when ];
+        }
+        usort( $out, static function ( $a, $b ) {
+            return strcmp( $b['date'], $a['date'] );
+        } );
+        return array_slice( $out, 0, self::MAX_PER_STORY );
+    }
+
+    /* ------------------------------------------------------------------
+     * Reading the cache
+     * ---------------------------------------------------------------- */
+
+    /** @return array<string, array{at: int, memories: array}> */
+    public static function get_cache( string $date ): array {
+        if ( ! self::valid_date( $date ) ) {
+            return [];
+        }
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( self::CACHE_PREFIX . $date, 'options' );
+        }
+        $cache = get_option( self::CACHE_PREFIX . $date, [] );
+        return is_array( $cache ) ? $cache : [];
+    }
+
+    /**
+     * The "what we wrote before" block for a day's stories, '' when the switch is
+     * off or nothing older was found.
+     *
+     * @param array $stories key => story (title used as the heading).
+     */
+    public static function recall_block( string $date, array $stories ): string {
+        if ( ! self::enabled() ) {
+            return '';
+        }
+        $cache = self::get_cache( $date );
+        $parts = [];
+        foreach ( $stories as $key => $story ) {
+            $memories = (array) ( $cache[ (string) $key ]['memories'] ?? [] );
+            if ( empty( $memories ) || ! is_array( $story ) ) {
+                continue;
+            }
+            $lines = [ '### ' . (string) ( $story['title'] ?? $key ) ];
+            foreach ( $memories as $m ) {
+                $lines[] = sprintf( '- %s: %s', (string) ( $m['date'] ?? '' ), (string) ( $m['text'] ?? '' ) );
+            }
+            $parts[] = implode( "\n", $lines );
+        }
+        if ( empty( $parts ) ) {
+            return '';
+        }
+        return strtr( PressHub_AI_Prompt_Loader::load( 'memory/recall_block.txt' ), [
+            '{date}'    => $date,
+            '{stories}' => implode( "\n\n", $parts ),
+        ] );
+    }
+
+    /* ------------------------------------------------------------------
+     * Status and housekeeping
+     * ---------------------------------------------------------------- */
+
+    /** @return array<string, array<string, int>> */
+    public static function get_retained(): array {
+        $r = get_option( self::RETAINED_OPTION, [] );
+        return is_array( $r ) ? $r : [];
+    }
+
+    public static function get_status(): array {
+        $s = get_option( self::STATUS_OPTION, [] );
+        return is_array( $s ) ? $s : [];
+    }
+
+    /** One line for the Briefing Hub. */
+    public static function status_line(): string {
+        if ( ! self::enabled() ) {
+            return '';
+        }
+        $s      = self::get_status();
+        $queue  = self::get_queue();
+        $fmt    = static function ( int $t ): string {
+            if ( $t <= 0 ) {
+                return 'never';
+            }
+            return function_exists( 'wp_date' ) ? (string) wp_date( 'd/m H:i', $t ) : gmdate( 'd/m H:i', $t );
+        };
+        $line = sprintf(
+            'Long-term memory: last stored %s, last recall %s, %d job(s) waiting.',
+            $fmt( (int) ( $s['last_retain'] ?? 0 ) ),
+            $fmt( (int) ( $s['last_recall'] ?? 0 ) ),
+            count( $queue )
+        );
+        if ( '' !== (string) ( $s['last_error'] ?? '' ) && (int) ( $s['last_error_at'] ?? 0 ) > max( (int) ( $s['last_retain'] ?? 0 ), (int) ( $s['last_recall'] ?? 0 ) ) ) {
+            $line .= ' Last error: ' . (string) $s['last_error'];
+        }
+        return $line;
+    }
+
+    /** Drop retained revisions and recall caches older than KEEP_DAYS. */
+    public static function prune(): int {
+        $cutoff   = gmdate( 'Y-m-d', self::now() - self::KEEP_DAYS * DAY_IN_SECONDS );
+        $done     = 0;
+        $retained = self::get_retained();
+        foreach ( array_keys( $retained ) as $date ) {
+            if ( (string) $date < $cutoff ) {
+                unset( $retained[ $date ] );
+                $done++;
+            }
+        }
+        update_option( self::RETAINED_OPTION, $retained, false );
+        global $wpdb;
+        if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'get_col' ) ) {
+            $names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( self::CACHE_PREFIX ) . '%' ) );
+            foreach ( (array) $names as $name ) {
+                $date = substr( (string) $name, strlen( self::CACHE_PREFIX ) );
+                if ( self::valid_date( $date ) && $date < $cutoff ) {
+                    delete_option( (string) $name );
+                    $done++;
+                }
+            }
+        }
+        return $done;
+    }
+
+    private static function note_error( string $message ): void {
+        $status                  = self::get_status();
+        $status['last_error']    = mb_substr( $message, 0, 300 );
+        $status['last_error_at'] = self::now();
+        update_option( self::STATUS_OPTION, $status, false );
+        self::log( 'warning', $message );
+    }
+
+    private static function log( string $level, string $message ): void {
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            'warning' === $level ? PressHub_AI_Logger::warning( $message ) : PressHub_AI_Logger::info( $message );
+        }
+    }
+
+    public static function valid_date( string $date ): bool {
+        return 1 === preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date );
+    }
+
+    /* ------------------------------------------------------------------
+     * REST (worker, Pull Mode)
+     * ---------------------------------------------------------------- */
+
+    public static function register_routes(): void {
+        $ns   = PressHub_Social_REST_Controller::REST_NAMESPACE;
+        $auth = [ 'PressHub_Social_REST_Controller', 'verify_worker_secret' ];
+        register_rest_route( $ns, '/worker/memory/claim', [
+            'methods'             => 'POST',
+            'callback'            => [ __CLASS__, 'rest_claim' ],
+            'permission_callback' => $auth,
+        ] );
+        register_rest_route( $ns, '/worker/memory/complete', [
+            'methods'             => 'POST',
+            'callback'            => [ __CLASS__, 'rest_complete' ],
+            'permission_callback' => $auth,
+        ] );
+        register_rest_route( $ns, '/worker/memory/fail', [
+            'methods'             => 'POST',
+            'callback'            => [ __CLASS__, 'rest_fail' ],
+            'permission_callback' => $auth,
+        ] );
+    }
+
+    private static function param( $request, string $key ) {
+        if ( is_array( $request ) ) {
+            return $request[ $key ] ?? null;
+        }
+        $val = method_exists( $request, 'get_param' ) ? $request->get_param( $key ) : null;
+        if ( null === $val && method_exists( $request, 'get_json_params' ) ) {
+            $json = $request->get_json_params();
+            $val  = is_array( $json ) ? ( $json[ $key ] ?? null ) : null;
+        }
+        return $val;
+    }
+
+    /**
+     * POST /worker/memory/claim → { enabled, job: null | job }.
+     * Job: { id, kind: retain|recall, attempt, bank, documents? [ {id, content, timestamp, metadata} ], query?, limit?, date? }.
+     */
+    public static function rest_claim( $request ): array {
+        if ( ! self::enabled() ) {
+            return [ 'enabled' => false, 'job' => null ];
+        }
+        return [ 'enabled' => true, 'job' => self::claim_next() ];
+    }
+
+    /** POST /worker/memory/complete { id, memories? } */
+    public static function rest_complete( $request ): array {
+        $memories = self::param( $request, 'memories' );
+        $ok       = self::complete( (string) self::param( $request, 'id' ), [ 'memories' => is_array( $memories ) ? $memories : [] ] );
+        return [ 'ok' => $ok ];
+    }
+
+    /** POST /worker/memory/fail { id, error } */
+    public static function rest_fail( $request ): array {
+        return [ 'ok' => self::fail( (string) self::param( $request, 'id' ), (string) self::param( $request, 'error' ) ) ];
+    }
+}

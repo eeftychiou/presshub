@@ -135,6 +135,10 @@ $presshub_ai_options = [
     'presshub_ai_briefing_pending_steps',
     'presshub_ai_briefing_pending_steps_lock',
     'presshub_ai_briefing_steps_started',
+    'presshub_ai_memory_bridge_enabled',
+    'presshub_ai_memory_bridge_queue',
+    'presshub_ai_memory_bridge_retained',
+    'presshub_ai_memory_bridge_status',
     'presshub_ai_seo_auto_enabled',
     'presshub_ai_briefing_seo_enhance_enabled',
     'presshub_ai_seo_max_tags',
@@ -276,7 +280,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     // no-JS save result, YouTube OAuth state, TTS pacing), and the audio run
     // locks of each date and edition (2.74.0), and the daily dossiers (2.93.0).
     if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'esc_like' ) ) {
-        foreach ( [ '_transient_presshub_', '_transient_timeout_presshub_', 'presshub_ai_audio_run_lock_', 'presshub_ai_dossier_day_', 'presshub_ai_dossier_lock_' ] as $presshub_ai_prefix ) {
+        foreach ( [ '_transient_presshub_', '_transient_timeout_presshub_', 'presshub_ai_audio_run_lock_', 'presshub_ai_dossier_day_', 'presshub_ai_dossier_lock_', 'presshub_ai_memory_recall_' ] as $presshub_ai_prefix ) {
             $wpdb->query( $wpdb->prepare(
                 "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
                 $wpdb->esc_like( $presshub_ai_prefix ) . '%'
