@@ -247,6 +247,64 @@ $edge = $B::clean_memories( [ [ 'text' => 'Ακριβώς επτά μέρες', 
 date_default_timezone_set( $prev_tz );
 mb_check( 'cutoff does not depend on the PHP time zone', 1 === count( $edge ) && 'Οκτώ μέρες' === $edge[0]['text'] );
 
+// 12. Backfill: older dossiers first (newest first), then daily digests; one day at a time after live jobs
+class MB_Fake_Wpdb {
+    public $options = 'wp_options';
+    public $prefix  = 'wp_';
+    public $digests = [];
+    public function esc_like( $t ) { return addcslashes( (string) $t, '_%\\' ); }
+    public function prepare( $q, ...$a ) { return [ $q, $a ]; }
+    public function get_col( $p ) {
+        $like = str_replace( [ '\\_', '%' ], [ '_', '' ], (string) $p[1][0] );
+        return array_values( array_filter( array_keys( $GLOBALS['OPTIONS_STORE'] ?? [] ), static function ( $n ) use ( $like ) { return 0 === strpos( (string) $n, $like ); } ) );
+    }
+    public function get_results( $p, $o = null ) { return array_values( $this->digests ); }
+    public function get_row( $p, $o = null ) { return $this->digests[ (int) $p[1][0] ] ?? null; }
+}
+$saved_wpdb = $GLOBALS['wpdb'] ?? null;
+$fake = new MB_Fake_Wpdb();
+$GLOBALS['wpdb'] = $fake;
+mb_reset();
+delete_option( $B::BACKFILL_OPTION );
+foreach ( [ '2026-12-01', '2026-12-02', $date ] as $d ) {
+    PressHub_AI_Daily_Dossier::save( $d, mb_dossier( [ 'vasiliko' => 1 ] ) );
+}
+$digest = [ 'stories' => [
+    [ 'key' => 'ntora', 'title' => 'Τα δημόσια έργα', 'development' => 'Η Βουλή ενέκρινε τον προϋπολογισμό.', 'status' => 'developing', 'entities' => [ 'Βουλή' ], 'source_urls' => [ 'https://example.cy/a' ], 'include' => true ],
+] ];
+$fake->digests = [
+    7 => [ 'id' => 7, 'scope' => 'daily', 'period_start' => '2026-10-01', 'period_end' => '2026-10-01', 'edition' => 'morning', 'status' => 'active', 'content_json' => json_encode( $digest ) ],
+    9 => [ 'id' => 9, 'scope' => 'daily', 'period_start' => '2026-10-02', 'period_end' => '2026-10-02', 'edition' => 'noon', 'status' => 'active', 'content_json' => json_encode( $digest ) ],
+];
+update_option( $B::CACHE_PREFIX . $date, [ 'vasiliko' => [ 'at' => $now, 'memories' => [] ] ], false );
+mb_check( 'backfill counts older dossiers and digests, not today', 4 === $B::start_backfill() );
+$bf = $B::get_backfill();
+mb_check( 'dossiers first, newest first, then digests newest first', [ '2026-12-02', '2026-12-01', '2026-10-02', '2026-10-01' ] === array_column( $bf['items'], 'date' ) && 'digest' === $bf['items'][2]['source'] );
+$B::queue_recall( $date, 'schengen', 'Σένγκεν' );
+$live = $B::claim_next();
+mb_check( 'live jobs go before the backfill', 'recall' === $live['kind'] );
+$d1 = $B::claim_next();
+mb_check( 'backfill hands out the newest dossier day', 'retain:dossier:2026-12-02' === $d1['id'] && 1 === count( $d1['documents'] ) );
+mb_check( 'status line shows backfill progress', false !== strpos( $B::status_line(), 'Storing older coverage: 0 of 4 days done.' ) );
+mb_check( 'backfill dossier day completes', true === $B::complete( $d1['id'], [], (int) $d1['attempt'] ) );
+update_option( $B::RETAINED_OPTION, [ '2026-12-01' => [ 'vasiliko' => 1 ] ], false ); // already stored live
+$g = $B::claim_next();
+mb_check( 'a day already stored is skipped, next is the newest digest', 'retain:digest:9' === $g['id'] );
+$gd = $g['documents'][0];
+mb_check( 'digest document id, time and metadata', 'digest:2026-10-02:noon:ntora' === $gd['document_id'] && '2026-10-02T12:00:00Z' === $gd['timestamp'] && 'digest' === $gd['metadata']['source'] && '2026-10-02' === $gd['metadata']['date'] );
+mb_check( 'digest document text', false !== strpos( $gd['content'], 'Ημερομηνία: 2026-10-02 (μεσημεριανό δελτίο PressHub)' ) && false !== strpos( $gd['content'], 'Τι γράψαμε: Η Βουλή' ) && false !== strpos( $gd['content'], 'Πρόσωπα και φορείς: Βουλή' ) );
+$B::complete( $g['id'], [], (int) $g['attempt'] );
+$g2 = $B::claim_next();
+mb_check( 'morning digest uses 07:00', '2026-10-01T07:00:00Z' === $g2['documents'][0]['timestamp'] );
+$B::complete( $g2['id'], [], (int) $g2['attempt'] );
+$bf = $B::get_backfill();
+mb_check( 'backfill finishes with every day counted', ! empty( $bf['finished_at'] ) && 4 === (int) $bf['done'] && 0 === (int) $bf['failed'] );
+mb_check( 'finishing clears today\'s recalls so they run again', [] === $B::get_cache( $date ) );
+mb_check( 'nothing left to hand out', null === $B::claim_next() );
+mb_check( 'status line says older coverage stored', false !== strpos( $B::status_line(), 'Older coverage stored on' ) );
+mb_check( 'uninstall removes the backfill state', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' ), "'presshub_ai_memory_bridge_backfill'" ) );
+$GLOBALS['wpdb'] = $saved_wpdb;
+
 $B::set_now( null );
 if ( $failures > 0 ) {
     fwrite( STDERR, "{$failures} of {$checks} checks failed\n" );

@@ -139,6 +139,7 @@ $presshub_ai_options = [
     'presshub_ai_memory_bridge_queue',
     'presshub_ai_memory_bridge_retained',
     'presshub_ai_memory_bridge_status',
+    'presshub_ai_memory_bridge_backfill',
     'presshub_ai_seo_auto_enabled',
     'presshub_ai_briefing_seo_enhance_enabled',
     'presshub_ai_seo_max_tags',
