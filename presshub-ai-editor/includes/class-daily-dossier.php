@@ -1271,6 +1271,15 @@ class PressHub_AI_Daily_Dossier {
                     <?php $memory_line = class_exists( 'PressHub_AI_Memory_Bridge' ) ? PressHub_AI_Memory_Bridge::status_line() : ''; ?>
                     <?php if ( '' !== $memory_line ) : ?>
                         <p class="description"><?php echo esc_html( $memory_line ); ?></p>
+                        <?php if ( isset( $_GET['memory_backfill'] ) ) : // phpcs:ignore WordPress.Security.NonceVerification.Recommended ?>
+                            <?php $bf_days = (int) $_GET['memory_backfill']; // phpcs:ignore WordPress.Security.NonceVerification.Recommended ?>
+                            <p class="notice notice-info inline"><?php echo esc_html( $bf_days >= 0 ? sprintf( /* translators: %d: number of days */ __( 'Storing %d older days in long-term memory. The worker takes one day at a time, after the day\'s own jobs.', 'presshub-ai-editor' ), $bf_days ) : __( 'Long-term memory is off, so nothing was queued.', 'presshub-ai-editor' ) ); ?></p>
+                        <?php endif; ?>
+                        <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                            <input type="hidden" name="action" value="<?php echo esc_attr( PressHub_AI_Memory_Bridge::POST_BACKFILL ); ?>" />
+                            <?php wp_nonce_field( PressHub_AI_Memory_Bridge::POST_BACKFILL ); ?>
+                            <button type="submit" class="button button-secondary"><?php echo esc_html__( 'Store older dossiers and digests in long-term memory', 'presshub-ai-editor' ); ?></button>
+                        </form>
                     <?php endif; ?>
                     <?php foreach ( self::sorted_stories( $dossier ) as $s ) : ?>
                         <details class="presshub-dossier-story">

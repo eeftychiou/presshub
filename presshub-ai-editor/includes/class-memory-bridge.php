@@ -87,6 +87,12 @@ class PressHub_AI_Memory_Bridge {
     /** Jobs kept in the queue (oldest dropped first). */
     private const MAX_JOBS = 500;
 
+    /** Backfill of older dossiers and daily digests: { started_at, total, done, failed, items, finished_at }. */
+    public const BACKFILL_OPTION = 'presshub_ai_memory_bridge_backfill';
+
+    /** admin-post action of the Hub's backfill button. */
+    public const POST_BACKFILL = 'presshub_ai_memory_backfill';
+
     /** Longest recall block a prompt gets; stories past it are left out whole. */
     public const BLOCK_CHARS = 8000;
 
@@ -108,6 +114,7 @@ class PressHub_AI_Memory_Bridge {
         add_action( 'rest_api_init', [ __CLASS__, 'register_routes' ] );
         add_action( 'presshub_ai_dossier_refreshed', [ __CLASS__, 'on_dossier_refreshed' ], 10, 2 );
         add_action( 'presshub_ai_prune_memory_entries', [ __CLASS__, 'prune' ], 30, 0 );
+        add_action( 'admin_post_' . self::POST_BACKFILL, [ __CLASS__, 'handle_admin_backfill' ] );
     }
 
     public static function enabled(): bool {
@@ -132,9 +139,15 @@ class PressHub_AI_Memory_Bridge {
             uasort( $queue, static function ( $a, $b ) {
                 return ( (int) ( $a['queued_at'] ?? 0 ) ) <=> ( (int) ( $b['queued_at'] ?? 0 ) );
             } );
-            $queue = array_slice( $queue, -self::MAX_JOBS, null, true );
+            $evicted = array_slice( $queue, 0, count( $queue ) - self::MAX_JOBS, true );
+            $queue   = array_slice( $queue, -self::MAX_JOBS, null, true );
         }
         update_option( self::QUEUE_OPTION, $queue, false );
+        foreach ( $evicted ?? [] as $job ) {
+            if ( ! empty( $job['backfill'] ) ) {
+                self::backfill_step_done( false );
+            }
+        }
     }
 
     /**
@@ -273,12 +286,28 @@ class PressHub_AI_Memory_Bridge {
      * @return array|null The job as the worker sees it.
      */
     public static function claim_next(): ?array {
+        // A backfill day with nothing to send is skipped; try the next ones.
+        for ( $i = 0; $i < 50; $i++ ) {
+            $job = self::claim_once();
+            if ( null !== $job ) {
+                return $job;
+            }
+            $b = self::get_backfill();
+            if ( empty( $b['items'] ) || ! empty( $b['finished_at'] ) ) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static function claim_once(): ?array {
         $queue = self::get_queue();
         $now   = self::now();
-        $dirty = false;
+        $dirty = self::feed_backfill( $queue );
         uasort( $queue, static function ( $a, $b ) {
-            $ka = 'recall' === ( $a['kind'] ?? '' ) ? 0 : 1;
-            $kb = 'recall' === ( $b['kind'] ?? '' ) ? 0 : 1;
+            // Recalls, then live retains, then the backfill.
+            $ka = 'recall' === ( $a['kind'] ?? '' ) ? 0 : ( empty( $a['backfill'] ) ? 1 : 2 );
+            $kb = 'recall' === ( $b['kind'] ?? '' ) ? 0 : ( empty( $b['backfill'] ) ? 1 : 2 );
             return ( $ka <=> $kb ) ?: ( (int) ( $a['queued_at'] ?? 0 ) <=> (int) ( $b['queued_at'] ?? 0 ) );
         } );
         $picked = null;
@@ -288,6 +317,10 @@ class PressHub_AI_Memory_Bridge {
                 unset( $queue[ $id ] );
                 $dirty = true;
                 self::log( 'info', sprintf( 'Memory job %s expired before the worker took it.', $id ) );
+                if ( ! empty( $job['backfill'] ) ) {
+                    self::save_queue( $queue );
+                    self::backfill_step_done( false );
+                }
                 continue;
             }
             $claimed = (int) ( $job['claimed_at'] ?? 0 );
@@ -298,20 +331,28 @@ class PressHub_AI_Memory_Bridge {
                 unset( $queue[ $id ] );
                 $dirty = true;
                 self::note_error( sprintf( 'Memory job %s dropped after %d attempts.', $id, self::MAX_ATTEMPTS ) );
+                if ( ! empty( $job['backfill'] ) ) {
+                    self::backfill_step_done( false );
+                }
                 continue;
             }
             $payload = self::job_payload( $job );
             if ( null === $payload ) {
                 unset( $queue[ $id ] );
                 $dirty = true;
+                if ( ! empty( $job['backfill'] ) ) {
+                    self::save_queue( $queue );
+                    self::backfill_step_done( true ); // Already stored, or nothing in it.
+                }
                 continue;
             }
             $job['claimed_at'] = $now;
             $job['attempts']   = (int) ( $job['attempts'] ?? 0 ) + 1;
             if ( 'retain' === $job['kind'] ) {
-                $job['sent'] = $payload['sent'];
+                $job['sent'] = $payload['sent'] ?? [];
                 unset( $payload['sent'] );
             }
+            $job['documents'] = count( (array) ( $payload['documents'] ?? [] ) );
             $queue[ $id ] = $job;
             $dirty        = true;
             $picked       = $payload + [ 'id' => $id, 'kind' => $job['kind'], 'attempt' => $job['attempts'], 'bank' => self::BANK ];
@@ -331,6 +372,10 @@ class PressHub_AI_Memory_Bridge {
                 'limit' => self::RECALL_LIMIT,
                 'date'  => (string) ( $job['date'] ?? '' ),
             ];
+        }
+        if ( 'retain' === ( $job['kind'] ?? '' ) && 'digest' === ( $job['source'] ?? '' ) ) {
+            $documents = self::digest_documents( (int) ( $job['entry_id'] ?? 0 ) );
+            return empty( $documents ) ? null : [ 'documents' => $documents, 'sent' => [] ];
         }
         if ( 'retain' !== ( $job['kind'] ?? '' ) || ! class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
             return null;
@@ -374,6 +419,9 @@ class PressHub_AI_Memory_Bridge {
             update_option( self::CACHE_PREFIX . $job['date'], $cache, false );
             $status['last_recall'] = self::now();
             $status['recalls']     = (int) ( $status['recalls'] ?? 0 ) + 1;
+        } elseif ( 'digest' === ( $job['source'] ?? '' ) ) {
+            $status['last_retain'] = self::now();
+            $status['retained']    = (int) ( $status['retained'] ?? 0 ) + (int) ( $job['documents'] ?? 0 );
         } else {
             $retained = self::get_retained();
             $day      = (array) ( $retained[ $job['date'] ] ?? [] );
@@ -391,6 +439,9 @@ class PressHub_AI_Memory_Bridge {
             }
         }
         update_option( self::STATUS_OPTION, $status, false );
+        if ( ! empty( $job['backfill'] ) ) {
+            self::backfill_step_done( true );
+        }
         return true;
     }
 
@@ -514,6 +565,213 @@ class PressHub_AI_Memory_Bridge {
     }
 
     /* ------------------------------------------------------------------
+     * Backfill: older dossiers first, then the daily memory digests
+     * ---------------------------------------------------------------- */
+
+    public static function get_backfill(): array {
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( self::BACKFILL_OPTION, 'options' );
+        }
+        $b = get_option( self::BACKFILL_OPTION, [] );
+        return is_array( $b ) ? $b : [];
+    }
+
+    /**
+     * Start (or restart) storing older coverage in Hindsight: every stored
+     * dossier before today, newest first, then every active daily digest
+     * before today, newest first. The worker takes one day at a time, only
+     * when no live job is waiting. Re-sending a day replaces its documents.
+     *
+     * @return int Days to store.
+     */
+    public static function start_backfill(): int {
+        $today = self::today();
+        $items = [];
+        global $wpdb;
+        if ( class_exists( 'PressHub_AI_Daily_Dossier' ) && isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'get_col' ) ) {
+            $prefix = PressHub_AI_Daily_Dossier::OPTION_PREFIX;
+            $dates  = [];
+            foreach ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( $prefix ) . '%' ) ) as $name ) {
+                $date = substr( (string) $name, strlen( $prefix ) );
+                if ( self::valid_date( $date ) && $date < $today ) {
+                    $dates[] = $date;
+                }
+            }
+            rsort( $dates );
+            foreach ( $dates as $date ) {
+                $items[] = [ 'source' => 'dossier', 'date' => $date ];
+            }
+        }
+        if ( class_exists( 'PressHub_AI_Memory_Store' ) ) {
+            $yesterday = gmdate( 'Y-m-d', (int) strtotime( $today . ' 00:00:00 UTC' ) - DAY_IN_SECONDS );
+            $entries   = PressHub_AI_Memory_Store::get_entries_for_range( '2000-01-01', $yesterday, 'daily', 'active' );
+            foreach ( array_reverse( (array) $entries ) as $e ) {
+                if ( ! empty( $e['id'] ) && self::valid_date( (string) ( $e['period_start'] ?? '' ) ) ) {
+                    $items[] = [ 'source' => 'digest', 'date' => (string) $e['period_start'], 'edition' => (string) ( $e['edition'] ?? '' ), 'entry_id' => (int) $e['id'] ];
+                }
+            }
+        }
+        // Jobs of an earlier run still in the queue finish as ordinary jobs and are not counted.
+        $queue = self::get_queue();
+        foreach ( $queue as $qid => $job ) {
+            unset( $queue[ $qid ]['backfill'] );
+        }
+        self::save_queue( $queue );
+        update_option( self::BACKFILL_OPTION, [
+            'started_at'  => self::now(),
+            'total'       => count( $items ),
+            'done'        => 0,
+            'failed'      => 0,
+            'items'       => $items,
+            'finished_at' => empty( $items ) ? self::now() : 0,
+        ], false );
+        self::log( 'info', sprintf( 'Long-term memory backfill started: %d days to store.', count( $items ) ) );
+        return count( $items );
+    }
+
+    /**
+     * Put the next backfill day in the queue when no live job is waiting.
+     *
+     * @param array $queue The queue, changed in place.
+     * @return bool True when a job was added.
+     */
+    private static function feed_backfill( array &$queue ): bool {
+        foreach ( $queue as $job ) {
+            if ( empty( $job['claimed_at'] ) || (int) $job['claimed_at'] + self::CLAIM_TIMEOUT <= self::now() ) {
+                return false; // Something is waiting already.
+            }
+        }
+        $b = self::get_backfill();
+        if ( empty( $b['items'] ) || ! empty( $b['finished_at'] ) ) {
+            return false;
+        }
+        $item = array_shift( $b['items'] );
+        update_option( self::BACKFILL_OPTION, $b, false );
+        $id  = 'digest' === ( $item['source'] ?? '' )
+            ? 'retain:digest:' . (int) ( $item['entry_id'] ?? 0 )
+            : 'retain:dossier:' . (string) ( $item['date'] ?? '' );
+        if ( isset( $queue[ $id ] ) ) {
+            // The day is already queued as a live job, which stores it: count it.
+            self::backfill_step_done( true );
+            return false;
+        }
+        $queue[ $id ] = [
+            'id'        => $id,
+            'kind'      => 'retain',
+            'source'    => (string) ( $item['source'] ?? 'dossier' ),
+            'date'      => (string) ( $item['date'] ?? '' ),
+            'entry_id'  => (int) ( $item['entry_id'] ?? 0 ),
+            'queued_at' => self::now(),
+            'attempts'  => 0,
+            'backfill'  => true,
+        ];
+        return true;
+    }
+
+    /** One backfill day stored (or given up): count it, and finish when none are left. */
+    private static function backfill_step_done( bool $ok ): void {
+        $b = self::get_backfill();
+        if ( empty( $b['total'] ) ) {
+            return;
+        }
+        $b[ $ok ? 'done' : 'failed' ] = (int) ( $b[ $ok ? 'done' : 'failed' ] ?? 0 ) + 1;
+        if ( empty( $b['items'] ) && empty( $b['finished_at'] ) ) {
+            $b['finished_at'] = self::now();
+            // Today's stories were recalled against an empty bank: recall them again at the next refresh.
+            delete_option( self::CACHE_PREFIX . self::today() );
+            self::log( 'info', sprintf( 'Long-term memory backfill finished: %d stored, %d failed.', (int) $b['done'], (int) $b['failed'] ) );
+        }
+        update_option( self::BACKFILL_OPTION, $b, false );
+    }
+
+    /**
+     * A daily memory digest's stories as Hindsight documents.
+     *
+     * @return array<int, array>
+     */
+    public static function digest_documents( int $entry_id ): array {
+        if ( $entry_id <= 0 || ! class_exists( 'PressHub_AI_Memory_Store' ) ) {
+            return [];
+        }
+        $entry = PressHub_AI_Memory_Store::get_entry( $entry_id );
+        if ( ! is_array( $entry ) || 'active' !== ( $entry['status'] ?? '' ) ) {
+            return [];
+        }
+        $date    = (string) ( $entry['period_start'] ?? '' );
+        $edition = (string) ( $entry['edition'] ?? '' );
+        if ( ! self::valid_date( $date ) ) {
+            return [];
+        }
+        $content = PressHub_AI_Memory_Store::decode_content( (string) ( $entry['content_json'] ?? '' ) );
+        $hour    = 'morning' === $edition ? '07' : '12';
+        $label   = 'morning' === $edition ? 'πρωινό' : ( 'noon' === $edition ? 'μεσημεριανό' : '' );
+        $docs    = [];
+        foreach ( (array) ( $content['stories'] ?? [] ) as $story ) {
+            $key = is_array( $story ) ? (string) ( $story['key'] ?? '' ) : '';
+            if ( '' === $key || '' === trim( (string) ( $story['title'] ?? '' ) ) ) {
+                continue;
+            }
+            $lines = [
+                sprintf( 'Ημερομηνία: %s%s', $date, '' !== $label ? ' (' . $label . ' δελτίο PressHub)' : '' ),
+                'Θέμα: ' . trim( (string) $story['title'] ),
+                'Τι γράψαμε: ' . trim( (string) ( $story['development'] ?? '' ) ),
+                'Κατάσταση: ' . (string) ( $story['status'] ?? '' ),
+            ];
+            $entities = array_filter( array_map( 'strval', (array) ( $story['entities'] ?? [] ) ) );
+            if ( ! empty( $entities ) ) {
+                $lines[] = 'Πρόσωπα και φορείς: ' . implode( ', ', $entities );
+            }
+            $urls = array_filter( array_map( 'strval', (array) ( $story['source_urls'] ?? [] ) ) );
+            if ( ! empty( $urls ) ) {
+                $lines[] = 'Πηγές: ' . implode( ' ', array_slice( $urls, 0, 5 ) );
+            }
+            $text = implode( "\n", $lines );
+            if ( mb_strlen( $text ) > self::DOCUMENT_CHARS ) {
+                $text = mb_substr( $text, 0, self::DOCUMENT_CHARS ) . '…';
+            }
+            $docs[] = [
+                'document_id' => 'digest:' . $date . ':' . ( '' !== $edition ? $edition : 'day' ) . ':' . $key,
+                'content'     => $text,
+                'timestamp'   => $date . 'T' . $hour . ':00:00Z',
+                'context'     => 'PressHub daily memory digest',
+                'metadata'    => [
+                    'source'    => 'digest',
+                    'date'      => $date,
+                    'edition'   => $edition,
+                    'story_key' => $key,
+                    'status'    => (string) ( $story['status'] ?? '' ),
+                ],
+            ];
+        }
+        return $docs;
+    }
+
+    /** The Hub's "Store older coverage" button. */
+    public static function handle_admin_backfill(): void {
+        if ( ! current_user_can( PressHub_Capabilities::briefing() ) ) {
+            wp_die( esc_html__( 'Permission denied.', 'presshub-ai-editor' ) );
+        }
+        check_admin_referer( self::POST_BACKFILL );
+        $days = self::enabled() ? self::start_backfill() : -1;
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( 'memory_backfill_started', 'memory', 0, [ 'days' => $days ] );
+        }
+        $url = add_query_arg( [ 'page' => 'presshub-ai-briefing-hub', 'memory_backfill' => $days ], admin_url( 'admin.php' ) );
+        if ( function_exists( 'wp_safe_redirect' ) ) {
+            wp_safe_redirect( $url . '#presshub-dossier-section' );
+            exit;
+        }
+    }
+
+    /** The day in the site's time zone, as the dossier counts it. */
+    private static function today(): string {
+        if ( class_exists( 'PressHub_AI_Daily_Dossier' ) && method_exists( 'PressHub_AI_Daily_Dossier', 'today' ) ) {
+            return (string) PressHub_AI_Daily_Dossier::today();
+        }
+        return gmdate( 'Y-m-d', self::now() );
+    }
+
+    /* ------------------------------------------------------------------
      * Status and housekeeping
      * ---------------------------------------------------------------- */
 
@@ -553,6 +811,12 @@ class PressHub_AI_Memory_Bridge {
             $fmt( (int) ( $s['last_recall'] ?? 0 ) ),
             count( $queue )
         );
+        $b = self::get_backfill();
+        if ( ! empty( $b['total'] ) ) {
+            $line .= empty( $b['finished_at'] )
+                ? sprintf( ' Storing older coverage: %d of %d days done.', (int) $b['done'] + (int) $b['failed'], (int) $b['total'] )
+                : sprintf( ' Older coverage stored on %s (%d days, %d failed).', $fmt( (int) $b['finished_at'] ), (int) $b['total'], (int) $b['failed'] );
+        }
         if ( '' !== (string) ( $s['last_error'] ?? '' ) && (int) ( $s['last_error_at'] ?? 0 ) > max( (int) ( $s['last_retain'] ?? 0 ), (int) ( $s['last_recall'] ?? 0 ) ) ) {
             $line .= ' Last error: ' . (string) $s['last_error'];
         }
