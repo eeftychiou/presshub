@@ -409,6 +409,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 |---|---|
 | `presshub_ai_briefing_cap` | code only |
 | `presshub_ai_briefing_claim_check` | `presshub_ai_claim_check_enabled` |
+| `presshub_ai_briefing_curation_grace_sec` | code only |
 | `presshub_ai_briefing_split_steps` | code only |
 | `presshub_ai_briefing_step_lost_after_sec` | code only |
 | `presshub_ai_briefing_step_max_continuations` | code only |
@@ -470,6 +471,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_legacy_admin_redirects` | code only |
 | `presshub_settings_registry` | code only |
 | `presshub_social_briefing_text_video` | code only |
+| `presshub_social_defer_enqueue` | code only |
 | `presshub_social_post_gate_checks` | code only |
 | `presshub_social_post_image_aspect` | code only |
 | `presshub_social_settings_cap` | code only |

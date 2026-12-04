@@ -327,6 +327,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         wp_unschedule_hook( 'presshub_ai_podcast_mp3_delete_wav' );
         wp_unschedule_hook( 'presshub_ai_dossier_refresh' );
         wp_unschedule_hook( 'presshub_ai_refresh_model_lists' );
+        wp_unschedule_hook( 'presshub_social_enqueue_post' );
     }
 };
 

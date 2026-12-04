@@ -329,6 +329,31 @@ $uninstall = (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' )
 bss_check( 'wiring: uninstall removes the lock option', false !== strpos( $uninstall, "'presshub_ai_briefing_pending_steps_lock'" ) );
 bss_check( 'wiring: uninstall removes the pending-steps option', false !== strpos( $uninstall, "'presshub_ai_briefing_pending_steps'" ) );
 
+// =========================================================================
+// 8. 2.100.1 - the generation request records the script step before the
+//    curation, so a request the host ends mid-curation still gets a podcast.
+// =========================================================================
+$gen = substr( $src, (int) strpos( $src, 'function presshub_ai_execute_edition_generation_cron(' ) );
+$gen = substr( $gen, 0, (int) strpos( $gen, "\nfunction " , 10 ) );
+$pre = strpos( $gen, "presshub_ai_record_pending_briefing_step( \$date, \$edition, 'script', 0, time() + presshub_ai_briefing_curation_grace_sec() );" );
+$cur = strpos( $gen, 'new PressHub_AI_News_Curator()' );
+bss_check( 'grace: the generation cron records the script step before the curation', false !== $pre && false !== $cur && $pre < $cur );
+bss_check( 'grace: 20 minutes by default', 1200 === presshub_ai_briefing_curation_grace_sec() );
+add_filter( 'presshub_ai_briefing_curation_grace_sec', function () { return 10; } );
+bss_check( 'grace: never under 5 minutes', 300 === presshub_ai_briefing_curation_grace_sec() );
+remove_all_filters( 'presshub_ai_briefing_curation_grace_sec' );
+
+$t0 = time();
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+presshub_ai_write_pending_briefing_steps( [] );
+presshub_ai_record_pending_briefing_step( '2026-12-04', 'morning', 'script', 0, $t0 + presshub_ai_briefing_curation_grace_sec() );
+$lost = presshub_ai_briefing_step_lost_after_sec();
+delete_transient( 'presshub_ai_briefing_pending_steps_lock' );
+bss_check( 'grace: nothing is queued while the curation may still be running', 0 === presshub_ai_sweep_lost_briefing_steps( $t0 + presshub_ai_briefing_curation_grace_sec() + $lost - 1 ) );
+$n = presshub_ai_sweep_lost_briefing_steps( $t0 + presshub_ai_briefing_curation_grace_sec() + $lost );
+$q = array_values( array_filter( $GLOBALS['SCHEDULED_EVENTS'], function ( $e ) { return 'presshub_ai_run_briefing_step' === $e['hook'] && [ '2026-12-04', 'morning', 'script', 0 ] === array_values( (array) $e['args'] ); } ) );
+bss_check( 'grace: after a request that died, the sweep queues the podcast script', 1 === $n && 1 === count( $q ) );
+
 @unlink( $log_file );
 
 if ( $failures > 0 ) {

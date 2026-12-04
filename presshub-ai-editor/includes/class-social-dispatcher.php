@@ -76,7 +76,110 @@ class PressHub_Social_Dispatcher {
             return;
         }
 
+        // 2.100.1: in a cron request (the briefing chain publishes the brief and
+        // the podcast from cron) the social copy is written in its own request.
+        // On 04/12 the morning chain spent its time on slow Gemini calls and the
+        // host ended it while it wrote the brief's social copy, so nothing after
+        // it ran: no social jobs and no podcast.
+        if ( self::schedule_enqueue( (int) $post->ID ) ) {
+            return;
+        }
+
         self::enqueue_for_post( $post->ID );
+    }
+
+    /** Cron hook that writes a published post's social copy and queues its jobs. */
+    public const ENQUEUE_HOOK = 'presshub_social_enqueue_post';
+
+    /** Attempts of a deferred enqueue (the first plus retries after a request that died). */
+    public const ENQUEUE_ATTEMPTS = 2;
+
+    /** Seconds before a deferred enqueue is tried again when its request died. */
+    public const ENQUEUE_RETRY_SEC = 900;
+
+    /**
+     * Whether a publish in this request hands the enqueue to its own cron event:
+     * in cron requests only (an editor publish keeps it inline). Filter:
+     * `presshub_social_defer_enqueue`.
+     */
+    public static function defers_enqueue(): bool {
+        $cron = function_exists( 'wp_doing_cron' ) && wp_doing_cron();
+        $on   = function_exists( 'apply_filters' ) ? (bool) apply_filters( 'presshub_social_defer_enqueue', $cron ) : $cron;
+        return $on && function_exists( 'wp_schedule_single_event' );
+    }
+
+    /**
+     * Queue the enqueue of a post as its own cron event.
+     *
+     * @return bool True when the event was queued; false means enqueue now.
+     */
+    public static function schedule_enqueue( int $post_id, int $attempt = 1, int $delay = 5 ): bool {
+        if ( $post_id <= 0 || ! self::defers_enqueue() ) {
+            return false;
+        }
+        $args = [ $post_id, $attempt ];
+        if ( function_exists( 'wp_next_scheduled' ) && false !== wp_next_scheduled( self::ENQUEUE_HOOK, $args ) ) {
+            return true;
+        }
+        if ( function_exists( 'presshub_ai_refresh_cron_cache' ) ) {
+            // A long cron request holds an old copy of the cron list.
+            presshub_ai_refresh_cron_cache();
+        }
+        $ok = wp_schedule_single_event( time() + max( 0, $delay ), self::ENQUEUE_HOOK, $args );
+        if ( false === $ok || ( function_exists( 'is_wp_error' ) && is_wp_error( $ok ) ) ) {
+            return false;
+        }
+        PressHub_Social_Logger::info( sprintf( 'Social posts of post #%d will be written and queued in their own request (attempt %d).', $post_id, $attempt ) );
+        return true;
+    }
+
+    /**
+     * Cron handler: write the social copy of a published post and queue its jobs.
+     * A retry is queued first, so a request that dies here is tried again; the
+     * retry does nothing once the post has jobs.
+     */
+    public static function handle_enqueue_event( $post_id = 0, $attempt = 1 ): array {
+        $post_id = (int) $post_id;
+        $attempt = max( 1, (int) $attempt );
+        if ( $post_id <= 0 ) {
+            return [];
+        }
+        $post = function_exists( 'get_post' ) ? get_post( $post_id ) : null;
+        if ( ! is_object( $post ) || 'publish' !== (string) ( $post->post_status ?? '' ) ) {
+            return [];
+        }
+        $auto_publish = class_exists( 'PressHub_Social_Settings_Storage' ) && method_exists( 'PressHub_Social_Settings_Storage', 'get_auto_publish_enabled' )
+            ? PressHub_Social_Settings_Storage::get_auto_publish_enabled()
+            : true;
+        if ( ! $auto_publish || self::has_publish_jobs( $post_id ) ) {
+            return [];
+        }
+        if ( function_exists( 'set_time_limit' ) ) {
+            @set_time_limit( 0 );
+        }
+        if ( function_exists( 'ignore_user_abort' ) ) {
+            @ignore_user_abort( true );
+        }
+
+        if ( $attempt > 1 ) {
+            PressHub_Social_Logger::warning( sprintf( 'Social posts of post #%d: the earlier request ended before any job was queued; trying again (attempt %d).', $post_id, $attempt ) );
+        }
+        $retry_args = [ $post_id, $attempt + 1 ];
+        $retry_at   = 0;
+        if ( $attempt < self::ENQUEUE_ATTEMPTS && function_exists( 'wp_schedule_single_event' ) ) {
+            $retry_at = time() + self::ENQUEUE_RETRY_SEC;
+            $ok       = wp_schedule_single_event( $retry_at, self::ENQUEUE_HOOK, $retry_args );
+            if ( false === $ok || ( function_exists( 'is_wp_error' ) && is_wp_error( $ok ) ) ) {
+                $retry_at = 0;
+            }
+        }
+
+        $job_ids = self::enqueue_for_post( $post_id );
+
+        if ( $retry_at > 0 && function_exists( 'wp_unschedule_event' ) ) {
+            wp_unschedule_event( $retry_at, self::ENQUEUE_HOOK, $retry_args );
+        }
+        return $job_ids;
     }
 
     /**

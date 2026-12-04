@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.100.0
+ * Version: 2.100.1
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.100.0' );
+define( 'PRESSHUB_AI_VERSION', '2.100.1' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -325,6 +325,8 @@ add_action( 'presshub_social_cron_dispatch', [ 'PressHub_Social_Dispatcher', 'pr
 
 // Hook post status transition for social auto-posting (priority 20 runs after editorial workflow gate)
 add_action( 'transition_post_status', [ 'PressHub_Social_Dispatcher', 'handle_post_status_transition' ], 20, 3 );
+// 2.100.1: the deferred enqueue of a post published in a cron request.
+add_action( 'presshub_social_enqueue_post', [ 'PressHub_Social_Dispatcher', 'handle_enqueue_event' ], 10, 2 );
 
 /**
  * Auto-update hardening: force the canonical plugin folder name during
@@ -1034,6 +1036,14 @@ function presshub_ai_execute_edition_generation_cron( $edition = 'morning' ) {
         'synthesis' => null,
     ];
 
+    // 2.100.1: remember the podcast script step before the curation starts. When
+    // the curation finishes it queues the step as before (which replaces this
+    // entry); when the host ends this request first (04/12: no podcast after a
+    // slow morning), the lost-step sweep finds the entry overdue and queues it.
+    if ( presshub_ai_briefing_split_steps() ) {
+        presshub_ai_record_pending_briefing_step( $date, $edition, 'script', 0, time() + presshub_ai_briefing_curation_grace_sec() );
+    }
+
     // 1. Text story curation
     $curator = new PressHub_AI_News_Curator();
     $preset_text = (string) get_option( 'presshub_ai_briefing_text_preset', '' );
@@ -1073,6 +1083,17 @@ function presshub_ai_execute_edition_generation_cron( $edition = 'morning' ) {
 function presshub_ai_briefing_split_steps() {
     $on = function_exists( 'apply_filters' ) ? (bool) apply_filters( 'presshub_ai_briefing_split_steps', true ) : true;
     return $on && function_exists( 'wp_schedule_single_event' );
+}
+
+/**
+ * Seconds the generation request has for the curation before the podcast
+ * script step, recorded as pending when it starts, counts as due. The sweep
+ * queues it presshub_ai_briefing_step_lost_after_sec() later. Filter:
+ * `presshub_ai_briefing_curation_grace_sec`.
+ */
+function presshub_ai_briefing_curation_grace_sec() {
+    $sec = function_exists( 'apply_filters' ) ? (int) apply_filters( 'presshub_ai_briefing_curation_grace_sec', 1200 ) : 1200;
+    return max( 300, $sec );
 }
 
 /**

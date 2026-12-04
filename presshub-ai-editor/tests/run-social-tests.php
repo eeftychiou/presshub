@@ -864,6 +864,38 @@ PressHub_Social_Dispatcher::handle_post_status_transition( 'publish', 'draft', $
 $enqueued_jobs = PressHub_Social_Queue::get_jobs_for_post( 202 );
 assert_true( count( $enqueued_jobs ) > 0, 'Transition draft -> publish successfully enqueues social jobs' );
 
+// 2.100.1: a publish in a cron request hands the enqueue to its own cron event.
+$GLOBALS['WP_DOING_CRON']    = true;
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$GLOBALS['UNSCHEDULED_EVENTS'] = [];
+$cron_post = new WP_Post( [ 'ID' => 203, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Brief published from cron' ] );
+$GLOBALS['test_posts'][203] = $cron_post;
+$GLOBALS['POSTS_STORE'][203] = [ 'ID' => 203, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Brief published from cron' ];
+PressHub_Social_Dispatcher::handle_post_status_transition( 'publish', 'draft', $cron_post );
+assert_equals( 0, count( PressHub_Social_Queue::get_jobs_for_post( 203 ) ), 'Cron publish: no jobs written in the publishing request' );
+$deferred = array_values( array_filter( $GLOBALS['SCHEDULED_EVENTS'], fn( $e ) => 'presshub_social_enqueue_post' === $e['hook'] ) );
+assert_equals( 1, count( $deferred ), 'Cron publish: one deferred enqueue event queued' );
+assert_equals( [ 203, 1 ], $deferred[0]['args'] ?? null, 'Deferred enqueue event carries the post and attempt 1' );
+assert_true( false !== strpos( (string) file_get_contents( $base_dir . '/presshub-ai-editor.php' ), "add_action( 'presshub_social_enqueue_post', [ 'PressHub_Social_Dispatcher', 'handle_enqueue_event' ], 10, 2 )" ), 'Deferred enqueue hook is registered' );
+
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$deferred_ids = PressHub_Social_Dispatcher::handle_enqueue_event( 203, 1 );
+assert_true( count( $deferred_ids ) > 0 && count( PressHub_Social_Queue::get_jobs_for_post( 203 ) ) > 0, 'Deferred enqueue event writes the jobs' );
+$unscheduled = array_values( array_filter( $GLOBALS['UNSCHEDULED_EVENTS'] ?? [], fn( $e ) => 'presshub_social_enqueue_post' === $e['hook'] ) );
+assert_equals( [ 203, 2 ], $unscheduled[0]['args'] ?? null, 'Deferred enqueue queued a retry and removed it once it finished' );
+$jobs_before = count( PressHub_Social_Queue::get_jobs_for_post( 203 ) );
+assert_equals( [], PressHub_Social_Dispatcher::handle_enqueue_event( 203, 2 ), 'Retry does nothing when the post has jobs' );
+assert_equals( $jobs_before, count( PressHub_Social_Queue::get_jobs_for_post( 203 ) ), 'Retry adds no jobs' );
+
+// The filter keeps the enqueue inline in cron.
+add_filter( 'presshub_social_defer_enqueue', '__return_false' );
+$inline_post = new WP_Post( [ 'ID' => 204, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Inline in cron' ] );
+$GLOBALS['test_posts'][204] = $inline_post;
+PressHub_Social_Dispatcher::handle_post_status_transition( 'publish', 'draft', $inline_post );
+assert_true( count( PressHub_Social_Queue::get_jobs_for_post( 204 ) ) > 0, 'presshub_social_defer_enqueue false: jobs written inline' );
+remove_filter( 'presshub_social_defer_enqueue', '__return_false' );
+unset( $GLOBALS['WP_DOING_CRON'] );
+
 // ----------------------------------------------------------------------
 // Test Suite 10: Metabox Save Verification
 // ----------------------------------------------------------------------
