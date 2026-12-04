@@ -2697,6 +2697,16 @@ class PressHub_AI_Settings_Render {
                                     <?php echo $this->model_line( 'daily_dossier' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?>
                                 </td>
                             </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_memory_bridge_enabled"><?php echo esc_html__( 'Long-term memory (Hindsight)', 'presshub-ai-editor' ); ?></label></th>
+                                <td>
+                                    <label for="presshub_ai_memory_bridge_enabled">
+                                        <input type="checkbox" name="presshub_ai_memory_bridge_enabled" id="presshub_ai_memory_bridge_enabled" value="1" <?php checked( 1, (int) get_option( 'presshub_ai_memory_bridge_enabled', 0 ) ); ?> />
+                                        <?php echo esc_html__( 'Store dossier stories in Hindsight and recall older coverage', 'presshub-ai-editor' ); ?>
+                                    </label>
+                                    <p class="description"><?php echo esc_html__( 'Each dossier story is stored in Hindsight on the worker\'s server, and the dossier updates, the podcast script and the shorts get what PressHub reported on the same stories more than 7 days earlier, as background. The worker carries the traffic, so the server needs no inbound access. Needs the daily dossier. Default: off.', 'presshub-ai-editor' ); ?></p>
+                                </td>
+                            </tr>
         <?php foreach ( $numbers as $option => $row ) : ?>
                             <tr>
                                 <th scope="row"><label for="<?php echo self::esc_attr_safe( $option ); ?>"><?php echo self::esc_html_safe( $row[0] ); ?></label></th>

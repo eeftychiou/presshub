@@ -234,6 +234,12 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 0,
         ] );
+        // 2.101.0: long-term memory through Hindsight (PressHub_AI_Memory_Bridge).
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_memory_bridge_enabled', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_checkbox' ],
+            'type'              => 'integer',
+            'default'           => 0,
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_dossier_update_minutes', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_dossier_update_minutes' ],
             'type'              => 'integer',
@@ -1781,6 +1787,11 @@ class PressHub_AI_Settings_Storage {
     /** Daily dossier on (default off). */
     public static function get_dossier_enabled(): bool {
         return 1 === (int) get_option( 'presshub_ai_dossier_enabled', 0 );
+    }
+
+    /** Long-term memory through Hindsight on (2.101.0, default off; needs the daily dossier). */
+    public static function get_memory_bridge_enabled(): bool {
+        return self::get_dossier_enabled() && 1 === (int) get_option( 'presshub_ai_memory_bridge_enabled', 0 );
     }
 
     /** Minutes between dossier updates from new social posts (0 to 240, 0 = only at harvests, default 30). */

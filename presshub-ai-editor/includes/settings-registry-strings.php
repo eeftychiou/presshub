@@ -170,6 +170,8 @@ __( 'Maximum execution time in seconds allocated for crawling news sources and e
 __( 'Harvest Execution Time Budget (seconds)', 'presshub-ai-editor' );
 __( 'Daily dossier', 'presshub-ai-editor' );
 __( "After the morning harvest, one AI call (the Daily dossier model in AI models; empty = same as the Briefing curator) writes an internal dossier of the day's stories with their facts, verbatim quotes and sources, and updates it as later harvests and posts of monitored accounts arrive. The written brief, the podcast script and the shorts are then written from it. Never published. Default: off.", 'presshub-ai-editor' );
+__( 'Long-term memory (Hindsight)', 'presshub-ai-editor' );
+__( "Each dossier story is stored in Hindsight on the worker's server, and the dossier updates, the podcast script and the shorts get what PressHub reported on the same stories more than 7 days earlier, as background. The worker carries the traffic, so the server needs no inbound access. Needs the daily dossier. Default: off.", 'presshub-ai-editor' );
 __( 'Dossier update interval (minutes)', 'presshub-ai-editor' );
 __( 'At most one dossier update from new posts of the monitored accounts in this many minutes (0 to 240). 0 updates the dossier only at harvests and before each brief. Default: 30.', 'presshub-ai-editor' );
 __( 'Dossier items per update', 'presshub-ai-editor' );

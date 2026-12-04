@@ -13,12 +13,12 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Connections (`connections`) | 23 | 2 | 8 |
 | AI models (`ai-models`) | 40 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 29 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 87 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 88 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 17 | 0 | 0 |
 | Social publishing (`social-publishing`) | 93 | 0 | 0 |
 | Social listening (`social-listening`) | 35 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **339** | | |
+| **Total** | **340** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 39 option(s); both lists are at the end.
 
@@ -129,7 +129,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 87)
+## Daily Briefing (`daily-briefing`, 88)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -150,6 +150,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_press_inbox_extract_attachments` | Read press release attachments | string |  | ai / briefing | checkbox, needs `presshub_ai_press_inbox_enabled` on, was: Inbox Limits |
 | `presshub_ai_harvest_time_budget` | Harvest time budget (s) | integer | s | ai / briefing | was: Harvest Execution Time Budget (seconds) |
 | `presshub_ai_dossier_enabled` | Daily dossier | integer |  | ai / briefing | checkbox |
+| `presshub_ai_memory_bridge_enabled` | Long-term memory (Hindsight) | integer |  | ai / briefing | checkbox, needs `presshub_ai_dossier_enabled` on |
 | `presshub_ai_dossier_update_minutes` | Dossier update interval (minutes) | integer | minutes | ai / briefing | needs `presshub_ai_dossier_enabled` on |
 | `presshub_ai_dossier_max_items` | Dossier items per update | integer | items | ai / briefing | needs `presshub_ai_dossier_enabled` on |
 | `presshub_ai_dossier_max_chars_per_item` | Dossier characters per item | integer | characters | ai / briefing | needs `presshub_ai_dossier_enabled` on |

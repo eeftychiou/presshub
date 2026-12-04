@@ -55,6 +55,12 @@ PRESSHUB_LOG_LEVEL=DEBUG
 PRESSHUB_LOG_MAX_BYTES=10485760
 # Rotated copies to keep as worker.log.1 ... worker.log.N (default: 5; the oldest is deleted)
 PRESSHUB_LOG_MAX_FILES=5
+
+# Editorial memory bridge (Hindsight 0.8.5)
+# Base URL of the local Hindsight server (default: http://127.0.0.1:9178)
+PRESSHUB_HINDSIGHT_URL=http://127.0.0.1:9178
+# Set to true to disable editorial memory sync on this worker
+PRESSHUB_MEMORY_DISABLED=false
 ```
 
 ### Build & Run

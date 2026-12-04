@@ -1,0 +1,368 @@
+/**
+ * Editorial memory bridge: claims retain and recall jobs from WordPress and
+ * forwards them to the local Hindsight 0.8.5 instance.
+ *
+ * Routes (presshub-social/v1, worker secret):
+ *   POST /worker/memory/claim     -> { enabled: boolean, job: null | MemoryJob }
+ *   POST /worker/memory/complete  { id, attempt?, memories? }
+ *   POST /worker/memory/fail      { id, attempt?, error }
+ */
+import { WorkerLogger } from '../logger';
+
+export interface MemoryTimeouts {
+  /** Claim, bank setup, complete, and failure report (default 30 s). */
+  requestMs: number;
+  /** Hindsight retain call (default 10 min). */
+  retainMs: number;
+  /** Hindsight recall call (default 2 min). */
+  recallMs: number;
+}
+
+export const DEFAULT_MEMORY_TIMEOUTS: MemoryTimeouts = {
+  requestMs: 30_000,
+  retainMs: 600_000,
+  recallMs: 120_000
+};
+
+export interface MemoryDocument {
+  document_id: string;
+  content: string;
+  timestamp: string;
+  context?: string;
+  metadata?: Record<string, unknown>;
+  tags?: string[];
+}
+
+export interface MemoryRetainJob {
+  id: number | string;
+  kind: 'retain';
+  attempt?: number;
+  bank?: string;
+  documents: MemoryDocument[];
+}
+
+export interface MemoryRecallJob {
+  id: number | string;
+  kind: 'recall';
+  attempt?: number;
+  bank?: string;
+  query: string;
+  limit: number;
+  date: string;
+}
+
+export type MemoryJob = MemoryRetainJob | MemoryRecallJob;
+
+export interface RecalledMemory {
+  text: string;
+  date: string;
+  document_id: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface MemoryBridgeOptions {
+  wpUrl: string;
+  workerSecret: string;
+  hindsightUrl?: string;
+  fetchFn?: typeof fetch;
+  timeouts?: Partial<MemoryTimeouts>;
+  maxJobsPerRun?: number;
+}
+
+export interface MemoryRunResult {
+  ran: boolean;
+  retained: number;
+  recalled: number;
+  failed: number;
+}
+
+const RETAIN_MISSION =
+  'Greek-language news coverage of Cyprus by PressHub: who did what, when, and what was claimed.';
+
+/** Turns an aborted fetch into a readable error. */
+function timeoutError(err: any, what: string, ms: number): Error {
+  if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+    return new Error(`${what} timed out after ${Math.round(ms / 1000)} s`);
+  }
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+/** Converts every metadata value to a string, as Hindsight requires. */
+function stringifyMetadata(meta: unknown): Record<string, string> {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(meta as Record<string, unknown>)) {
+    out[key] = val === null || val === undefined ? '' : String(val);
+  }
+  return out;
+}
+
+/** The claim's attempt, sent back so WordPress can refuse an answer from a claim that timed out. */
+function attemptField(job: MemoryJob): { attempt?: number } {
+  const n = Number(job.attempt);
+  return Number.isInteger(n) && n > 0 ? { attempt: n } : {};
+}
+
+export class MemoryBridge {
+  private readonly wpUrl: string;
+  private readonly secret: string;
+  private readonly hindsightUrl: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly timeouts: MemoryTimeouts;
+  private readonly maxJobsPerRun: number;
+  private readonly ensuredBanks = new Set<string>();
+  private running = false;
+
+  constructor(options: MemoryBridgeOptions) {
+    this.wpUrl = options.wpUrl.trim().replace(/\/+$/, '');
+    this.secret = options.workerSecret.trim();
+    const rawHindsight = (options.hindsightUrl ?? process.env.PRESSHUB_HINDSIGHT_URL ?? '').trim();
+    this.hindsightUrl = (rawHindsight || 'http://127.0.0.1:9178').replace(/\/+$/, '');
+    this.fetchFn = options.fetchFn || globalThis.fetch;
+    this.timeouts = { ...DEFAULT_MEMORY_TIMEOUTS, ...(options.timeouts || {}) };
+    this.maxJobsPerRun =
+      typeof options.maxJobsPerRun === 'number' && options.maxJobsPerRun > 0
+        ? Math.floor(options.maxJobsPerRun)
+        : 5;
+  }
+
+  /** fetch with a time limit; a timeout throws "<what> timed out after N s". */
+  private async timedFetch(url: string, init: any, ms: number, what: string): Promise<Response> {
+    try {
+      return await this.fetchFn(url, { ...init, signal: AbortSignal.timeout(ms) });
+    } catch (err: any) {
+      throw timeoutError(err, what, ms);
+    }
+  }
+
+  private wpHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    return {
+      'Content-Type': 'application/json',
+      'X-PressHub-Secret': this.secret,
+      Authorization: `Bearer ${this.secret}`,
+      ...extra
+    };
+  }
+
+  private wpEndpoint(route: string): string {
+    return `${this.wpUrl}/wp-json/presshub-social/v1/worker/memory/${route}`;
+  }
+
+  private bankBase(bank: string): string {
+    return `${this.hindsightUrl}/v1/default/banks/${encodeURIComponent(bank)}`;
+  }
+
+  private async claim(): Promise<MemoryJob | null> {
+    const res = await this.timedFetch(
+      this.wpEndpoint('claim'),
+      { method: 'POST', headers: this.wpHeaders(), body: '{}' },
+      this.timeouts.requestMs,
+      'Claiming a memory job'
+    );
+    if (!res.ok) {
+      // 404: the WordPress plugin is older than this worker.
+      if (res.status !== 404) {
+        WorkerLogger.warn('Memory', `Claim failed with HTTP ${res.status}`);
+      }
+      return null;
+    }
+    const body: any = await res.json().catch(() => null);
+    if (!body || body.enabled === false || !body.job) {
+      return null;
+    }
+    const job = body.job;
+    if (job.id === undefined || job.id === null || (job.kind !== 'retain' && job.kind !== 'recall')) {
+      return null;
+    }
+    return job as MemoryJob;
+  }
+
+  private async ensureBank(bank: string): Promise<void> {
+    if (this.ensuredBanks.has(bank)) return;
+    const res = await this.timedFetch(
+      this.bankBase(bank),
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ retain_mission: RETAIN_MISSION })
+      },
+      this.timeouts.requestMs,
+      'Ensuring Hindsight bank'
+    );
+    if (!res.ok && res.status !== 409) {
+      const bodyText = await res.text().catch(() => '');
+      throw new Error(`Hindsight bank setup failed with HTTP ${res.status}: ${bodyText.slice(0, 200)}`);
+    }
+    this.ensuredBanks.add(bank);
+  }
+
+  private async handleRetain(job: MemoryRetainJob, bank: string): Promise<void> {
+    const documents = Array.isArray(job.documents) ? job.documents : [];
+    const items = documents.map((d) => ({
+      content: String(d.content ?? ''),
+      timestamp: String(d.timestamp ?? ''),
+      document_id: String(d.document_id ?? ''),
+      context: d.context || 'PressHub daily dossier',
+      metadata: stringifyMetadata(d.metadata),
+      tags: Array.isArray(d.tags) ? d.tags : [],
+      update_mode: 'replace'
+    }));
+
+    const res = await this.timedFetch(
+      `${this.bankBase(bank)}/memories`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items, async: false })
+      },
+      this.timeouts.retainMs,
+      'Hindsight retain'
+    );
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '');
+      throw new Error(`Hindsight retain failed with HTTP ${res.status}: ${bodyText.slice(0, 200)}`);
+    }
+  }
+
+  private async handleRecall(job: MemoryRecallJob, bank: string): Promise<RecalledMemory[]> {
+    const res = await this.timedFetch(
+      `${this.bankBase(bank)}/memories/recall`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: job.query,
+          budget: 'mid',
+          max_tokens: 4096,
+          query_timestamp: `${job.date}T23:59:59Z`
+        })
+      },
+      this.timeouts.recallMs,
+      'Hindsight recall'
+    );
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '');
+      throw new Error(`Hindsight recall failed with HTTP ${res.status}: ${bodyText.slice(0, 200)}`);
+    }
+
+    const raw: any = await res.json().catch(() => null);
+    const list: any[] = Array.isArray(raw)
+      ? raw
+      : Array.isArray(raw?.results)
+      ? raw.results
+      : Array.isArray(raw?.memories)
+      ? raw.memories
+      : [];
+
+    const mapped: RecalledMemory[] = list.map((item: any) => ({
+      text: String(item?.text ?? ''),
+      date: String(item?.occurred_start || item?.mentioned_at || ''),
+      document_id: String(item?.document_id || ''),
+      metadata: item?.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata) ? item.metadata : {}
+    }));
+
+    const limit = Number(job.limit);
+    return limit > 0 ? mapped.slice(0, limit * 3) : mapped;
+  }
+
+  private async reportComplete(
+    job: MemoryJob,
+    memories?: RecalledMemory[]
+  ): Promise<'ok' | 'conflict' | 'error'> {
+    const payload: Record<string, unknown> = { id: job.id, ...attemptField(job) };
+    if (memories !== undefined) {
+      payload.memories = memories;
+    }
+    const res = await this.timedFetch(
+      this.wpEndpoint('complete'),
+      {
+        method: 'POST',
+        headers: this.wpHeaders(),
+        body: JSON.stringify(payload)
+      },
+      this.timeouts.requestMs,
+      'Completing memory job'
+    );
+    if (res.status === 409) {
+      WorkerLogger.warn('Memory', `Job #${job.id}: complete returned HTTP 409 (superseded); skipping fail report.`);
+      return 'conflict';
+    }
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '');
+      throw new Error(`Complete failed with HTTP ${res.status}: ${bodyText.slice(0, 200)}`);
+    }
+    // { ok: false }: WordPress no longer holds this claim (expired or replaced); nothing to report.
+    const body: any = await res.json().catch(() => null);
+    if (body && body.ok === false) {
+      WorkerLogger.warn('Memory', `Job #${job.id}: WordPress no longer holds this claim; result dropped.`);
+      return 'conflict';
+    }
+    return 'ok';
+  }
+
+  private async reportFailure(job: MemoryJob, error: string): Promise<void> {
+    await this.timedFetch(
+      this.wpEndpoint('fail'),
+      {
+        method: 'POST',
+        headers: this.wpHeaders(),
+        body: JSON.stringify({ id: job.id, ...attemptField(job), error: error.slice(0, 500) })
+      },
+      this.timeouts.requestMs,
+      'Reporting memory failure'
+    ).catch((err: any) => {
+      WorkerLogger.warn('Memory', `Reporting the failure of job #${job.id} failed: ${err.message}`);
+    });
+  }
+
+  /** One cycle: claims and processes up to `maxJobsPerRun` memory jobs. Never throws. */
+  public async runOnce(): Promise<MemoryRunResult> {
+    if (this.running) {
+      return { ran: false, retained: 0, recalled: 0, failed: 0 };
+    }
+    this.running = true;
+    let retained = 0;
+    let recalled = 0;
+    let failed = 0;
+    let ran = false;
+
+    try {
+      for (let i = 0; i < this.maxJobsPerRun; i++) {
+        let job: MemoryJob | null = null;
+        try {
+          job = await this.claim();
+        } catch (err: any) {
+          WorkerLogger.warn('Memory', `Memory claim failed: ${err?.message || err}`);
+          break;
+        }
+        if (!job) break;
+        ran = true;
+
+        const bank = (typeof job.bank === 'string' && job.bank.trim()) || 'presshub';
+        try {
+          await this.ensureBank(bank);
+          if (job.kind === 'retain') {
+            WorkerLogger.info('Memory', `Job #${job.id}: retaining ${Array.isArray(job.documents) ? job.documents.length : 0} document(s) into bank "${bank}"...`);
+            await this.handleRetain(job, bank);
+            const status = await this.reportComplete(job);
+            if (status === 'ok') retained++;
+          } else {
+            WorkerLogger.info('Memory', `Job #${job.id}: recalling memories from bank "${bank}"...`);
+            const memories = await this.handleRecall(job, bank);
+            const status = await this.reportComplete(job, memories);
+            if (status === 'ok') recalled++;
+          }
+        } catch (err: any) {
+          const message = String(err?.message || err);
+          WorkerLogger.warn('Memory', `Job #${job.id} (${job.kind}) failed: ${message}`);
+          await this.reportFailure(job, message);
+          failed++;
+        }
+      }
+    } finally {
+      this.running = false;
+    }
+
+    return { ran, retained, recalled, failed };
+  }
+}

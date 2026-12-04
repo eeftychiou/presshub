@@ -399,6 +399,10 @@ class PressHub_AI_Daily_Dossier {
         ];
         $dossier['history'] = array_slice( $dossier['history'], -self::HISTORY_MAX );
         self::save( $date, $dossier );
+        if ( function_exists( 'do_action' ) ) {
+            // 2.101.0: long-term memory (PressHub_AI_Memory_Bridge) stores the changed stories.
+            do_action( 'presshub_ai_dossier_refreshed', $date, $dossier );
+        }
 
         if ( class_exists( 'PressHub_AI_Logger' ) ) {
             PressHub_AI_Logger::info( sprintf( 'Daily dossier %s for %s: %d new item(s), %d new and %d updated stories (%d in all).', 'build' === $mode ? 'built' : 'updated', $date, count( $items ), $merge['new'], $merge['updated'], count( $dossier['stories'] ) ), [
@@ -633,6 +637,10 @@ class PressHub_AI_Daily_Dossier {
         $user = sprintf( "Ημερομηνία: %s\n", $date );
         if ( 'update' === $mode ) {
             $user .= "\nΤρέχοντα θέματα του φακέλου (" . count( $dossier['stories'] ) . "):\n\n" . self::render_current( $dossier ) . "\n";
+            $history = class_exists( 'PressHub_AI_Memory_Bridge' ) ? PressHub_AI_Memory_Bridge::recall_block( $date, (array) $dossier['stories'] ) : '';
+            if ( '' !== $history ) {
+                $user .= "\n" . $history . "\n";
+            }
             $user .= "\nΝέο υλικό (" . count( $items ) . " στοιχεία):\n\n";
         } else {
             $user .= "\nΥλικό της ημέρας (" . count( $items ) . " στοιχεία):\n\n";
@@ -1169,12 +1177,19 @@ class PressHub_AI_Daily_Dossier {
             $text = mb_substr( $text, 0, $limit ) . '…';
         }
         $updated = strtotime( (string) ( $dossier['updated_at'] ?? '' ) );
+        $history = class_exists( 'PressHub_AI_Memory_Bridge' ) ? PressHub_AI_Memory_Bridge::recall_block( (string) ( $dossier['date'] ?? '' ), (array) ( $dossier['stories'] ?? [] ) ) : '';
+        if ( '' !== $history ) {
+            if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                $history = PressHub_AI_Knowledge_Cuts::clip_material( $for, $history, max( 2000, (int) ( $limit / 4 ) ), 'long-term memory', '…' );
+            }
+            $history = "\n\n" . $history;
+        }
         return strtr( PressHub_AI_Prompt_Loader::load( 'dossier/consumer_block.txt' ), [
             '{date}'    => (string) ( $dossier['date'] ?? '' ),
             '{updated}' => false !== $updated && $updated > 0 ? ( function_exists( 'wp_date' ) ? wp_date( 'H:i', $updated ) : gmdate( 'H:i', $updated ) ) : '',
             '{use}'     => trim( PressHub_AI_Prompt_Loader::load( 'dossier/use_' . $use . '.txt' ) ),
             '{stories}' => $text,
-        ] );
+        ] ) . $history;
     }
 
     /** The instruction added to the curation user prompt when the brief reads the dossier. */
@@ -1252,6 +1267,10 @@ class PressHub_AI_Daily_Dossier {
                     </p>
                     <?php if ( '' !== (string) $dossier['last_error'] ) : ?>
                         <p class="notice notice-error inline"><?php echo esc_html( sprintf( /* translators: %s: error message */ __( 'The last update failed: %s', 'presshub-ai-editor' ), (string) $dossier['last_error'] ) ); ?></p>
+                    <?php endif; ?>
+                    <?php $memory_line = class_exists( 'PressHub_AI_Memory_Bridge' ) ? PressHub_AI_Memory_Bridge::status_line() : ''; ?>
+                    <?php if ( '' !== $memory_line ) : ?>
+                        <p class="description"><?php echo esc_html( $memory_line ); ?></p>
                     <?php endif; ?>
                     <?php foreach ( self::sorted_stories( $dossier ) as $s ) : ?>
                         <details class="presshub-dossier-story">
