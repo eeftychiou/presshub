@@ -96,8 +96,9 @@ class PressHub_Social_Light_Story {
         if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
             PressHub_AI_Audit_Logger::log( 'light_story_run_now', 'post', (string) ( is_wp_error( $result ) ? 0 : $result ), [ 'status' => $status ] );
         }
+        // The outcome is shown under the switch (the day's state), so no notice is needed.
         $back = wp_get_referer();
-        wp_safe_redirect( add_query_arg( 'presshub_light_story', $status, $back ? $back : admin_url( 'admin.php?page=presshub-ai&section=social-publishing' ) ) );
+        wp_safe_redirect( $back ? $back : admin_url( 'admin.php?page=presshub-ai&section=social-publishing' ) );
         exit;
     }
 
@@ -132,7 +133,11 @@ class PressHub_Social_Light_Story {
         return self::open_today( $date );
     }
 
-    private static function open_today( string $date ): bool {
+    /**
+     * Whether today is still open: not done or skipped, and (unless $force, the settings
+     * button) not given up after MAX_ATTEMPTS failed runs.
+     */
+    private static function open_today( string $date, bool $force = false ): bool {
         $state = self::get_state();
         if ( ( $state['date'] ?? '' ) !== $date ) {
             return true;
@@ -140,7 +145,7 @@ class PressHub_Social_Light_Story {
         if ( in_array( (string) ( $state['status'] ?? '' ), [ 'done', 'none' ], true ) ) {
             return false;
         }
-        return (int) ( $state['attempts'] ?? 0 ) < self::MAX_ATTEMPTS;
+        return $force || (int) ( $state['attempts'] ?? 0 ) < self::MAX_ATTEMPTS;
     }
 
     public static function tick( ?int $now = null ): void {
@@ -159,7 +164,7 @@ class PressHub_Social_Light_Story {
     public static function run( ?int $now = null, bool $force = false ) {
         $now           = $now ?? time();
         [ $date ]      = self::local( $now );
-        if ( ! self::open_today( $date ) ) {
+        if ( ! self::open_today( $date, $force ) ) {
             return 0;
         }
         if ( ! $force && ! self::due( $now ) ) {
@@ -199,7 +204,8 @@ class PressHub_Social_Light_Story {
 
     /**
      * The day's harvested articles that can be offered: with a URL, a title and text, not
-     * used by an earlier light story, one per URL and title, at most MAX_CANDIDATES.
+     * used by an earlier light story, one per URL and title, at most MAX_CANDIDATES shared
+     * between the morning and noon harvests.
      */
     public static function candidates( string $date ): array {
         if ( ! class_exists( 'PressHub_AI_News_Harvester' ) ) {
@@ -207,8 +213,8 @@ class PressHub_Social_Light_Story {
         }
         $used      = array_flip( array_map( static fn( $r ) => (string) ( $r['url'] ?? '' ), self::recent() ) );
         $harvester = new PressHub_AI_News_Harvester();
-        $out       = [];
-        $seen      = [];
+        $by_edition = [ 'morning' => [], 'noon' => [] ];
+        $seen       = [];
         foreach ( [ 'morning', 'noon' ] as $edition ) {
             $snapshot = $harvester->load_snapshot( $date, $edition );
             foreach ( (array) ( $snapshot['articles'] ?? [] ) as $a ) {
@@ -226,18 +232,21 @@ class PressHub_Social_Light_Story {
                     continue;
                 }
                 $seen[ $url ] = $seen[ $key ] = true;
-                $out[]        = [
+                $by_edition[ $edition ][] = [
                     'url'     => $url,
                     'title'   => $title,
                     'content' => $text,
                     'source'  => trim( (string) ( $a['source'] ?? '' ) ) ?: (string) parse_url( $url, PHP_URL_HOST ),
                 ];
-                if ( count( $out ) >= self::MAX_CANDIDATES ) {
-                    return $out;
-                }
             }
         }
-        return $out;
+        // Both harvests get a fair share: half each, and what one leaves goes to the other.
+        $morning = $by_edition['morning'];
+        $noon    = $by_edition['noon'];
+        $half    = intdiv( self::MAX_CANDIDATES, 2 );
+        $take_m  = min( count( $morning ), max( $half, self::MAX_CANDIDATES - count( $noon ) ) );
+        $take_n  = min( count( $noon ), self::MAX_CANDIDATES - $take_m );
+        return array_merge( array_slice( $morning, 0, $take_m ), array_slice( $noon, 0, $take_n ) );
     }
 
     /** Earlier light stories, newest last: [{url, title, date, post_id}]. */

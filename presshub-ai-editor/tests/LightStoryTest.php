@@ -171,7 +171,8 @@ ls_check( 'image made for the post', $id === $image_for );
 ls_check( 'released to publish (gate off)', 'publish' === ( $GLOBALS['POSTS_STORE'][ $id ]['post_status'] ?? '' ) );
 $state = $L::get_state();
 ls_check( 'state done with the post', 'done' === $state['status'] && $id === $state['post_id'] && $day === $state['date'] );
-ls_check( 'remembered', $a3['url'] === ( end( $L::recent() )['url'] ?? '' ) );
+$recent = $L::recent();
+ls_check( 'remembered', $a3['url'] === ( end( $recent )['url'] ?? '' ) );
 ls_check( 'not run twice a day', 0 === $L::run( $at19 + 3600 ) );
 
 // "pick": 0.
@@ -210,6 +211,33 @@ ls_harvest( $day, [ $a1 ] );
 $L::$ai_caller = static fn() => json_encode( [ 'pick' => 1, 'reason' => 'ζώα', 'title' => 'Σκύλος σώθηκε', 'excerpt' => 'Ε.', 'content' => ls_words( 130 ) ], JSON_UNESCAPED_UNICODE );
 ls_check( 'not run before the hour without force', 0 === $L::run( $at17 ) );
 ls_check( 'forced run before the hour, switch off', $L::run( $at17, true ) > 0 );
+
+// The button may try again after a day was given up, never after it is done.
+ls_reset();
+ls_harvest( $day, [ $a1 ] );
+update_option( $L::OPTION_STATE, [ 'date' => $day, 'status' => 'failed', 'attempts' => $L::MAX_ATTEMPTS ] );
+$L::$ai_caller = static fn() => json_encode( [ 'pick' => 1, 'reason' => 'ζώα', 'title' => 'Σκύλος σώθηκε', 'excerpt' => 'Ε.', 'content' => ls_words( 130 ) ], JSON_UNESCAPED_UNICODE );
+update_option( 'presshub_social_light_story_enabled', true );
+ls_check( 'cron does not retry past the cap', 0 === $L::run( $at19 ) );
+ls_check( 'the button retries past the cap', $L::run( $at19, true ) > 0 );
+ls_check( 'the button does nothing once done', 0 === $L::run( $at19, true ) );
+
+// Both harvests get a share of the candidates.
+ls_reset();
+$many_m = [];
+$many_n = [];
+for ( $i = 0; $i < 45; $i++ ) {
+    $many_m[] = ls_article( 'm' . $i, 'Πρωινό ' . $i, 'κείμενο' );
+    $many_n[] = ls_article( 'n' . $i, 'Μεσημεριανό ' . $i, 'κείμενο' );
+}
+ls_harvest( $day, $many_m, $many_n );
+$c = $L::candidates( $day );
+$noon_count = count( array_filter( $c, static fn( $x ) => false !== strpos( $x['url'], '/news/n' ) ) );
+ls_check( 'at most MAX_CANDIDATES', $L::MAX_CANDIDATES === count( $c ) );
+ls_check( 'half from noon when both are full', intdiv( $L::MAX_CANDIDATES, 2 ) === $noon_count );
+ls_harvest( $day, $many_m, array_slice( $many_n, 0, 5 ) );
+$c = $L::candidates( $day );
+ls_check( 'a small noon harvest leaves the rest to the morning', $L::MAX_CANDIDATES === count( $c ) && 5 === count( array_filter( $c, static fn( $x ) => false !== strpos( $x['url'], '/news/n' ) ) ) );
 
 // 6. The short of a light story.
 $block = $L::short_prompt_block();
