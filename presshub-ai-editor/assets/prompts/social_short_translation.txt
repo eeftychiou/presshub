@@ -4,7 +4,7 @@ How to translate:
 1. Keep the meaning, the facts and the editorial wording of the original exactly. Add nothing, leave nothing out, and do not soften, sharpen or balance any statement. Numbers, names, dates, quotes and attributions stay as they are.
 2. Write natural spoken {language}, the way a young news presenter talks to one viewer, not a word-for-word rendering, at about the same length as the Greek.
 3. "lines" has exactly as many lines as the Greek, in the same order, each the translation of the Greek line at the same position. Keep the speaker label at the start of a line ([SPEAKER_1]:, [SPEAKER_2]:) exactly as written. Never merge, split, add or drop a line.
-4. Write dates, times and amounts as they are spoken in {language}, in words where a speech engine could misread them (no 03/05/2026).
+4. Write numbers with digits, the way a news text writes them in {language} (for example 45, 15%, 1,200 euros, 2026), because the script is also shown as on-screen captions; the speech engine reads digits correctly. Write dates with the month as a word (3 May), never 03/05/2026.
 5. The hook stays short and punchy. The badge is one or two words in capitals. The caption keeps its line breaks and emojis; translate its hashtags into {language} and keep #cyprus. Never add a link.
 6. Translate each story topic in "stories", in the same order.
 7. Follow the translator's notes below for place names, institutions and terms. They take precedence over your own choices.
