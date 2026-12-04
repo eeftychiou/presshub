@@ -118,12 +118,10 @@ class PressHub_Social_Dispatcher {
             return false;
         }
         $args = [ $post_id, $attempt ];
+        // A long cron request holds an old copy of the cron list.
+        self::refresh_cron_cache();
         if ( function_exists( 'wp_next_scheduled' ) && false !== wp_next_scheduled( self::ENQUEUE_HOOK, $args ) ) {
             return true;
-        }
-        if ( function_exists( 'presshub_ai_refresh_cron_cache' ) ) {
-            // A long cron request holds an old copy of the cron list.
-            presshub_ai_refresh_cron_cache();
         }
         $ok = wp_schedule_single_event( time() + max( 0, $delay ), self::ENQUEUE_HOOK, $args );
         if ( false === $ok || ( function_exists( 'is_wp_error' ) && is_wp_error( $ok ) ) ) {
@@ -133,10 +131,20 @@ class PressHub_Social_Dispatcher {
         return true;
     }
 
+    /** Post meta that tracks a deferred enqueue: 'running' while it writes, 'done' after. */
+    public const ENQUEUE_STATE_META = '_presshub_social_enqueue_state';
+
+    private static function refresh_cron_cache(): void {
+        if ( function_exists( 'presshub_ai_refresh_cron_cache' ) ) {
+            presshub_ai_refresh_cron_cache();
+        }
+    }
+
     /**
      * Cron handler: write the social copy of a published post and queue its jobs.
-     * A retry is queued first, so a request that dies here is tried again; the
-     * retry does nothing once the post has jobs.
+     * A retry is queued first, so a request that dies here is tried again. The
+     * retry does nothing once the enqueue finished; when the earlier request died
+     * part way (some platforms queued), it queues only the missing platforms.
      */
     public static function handle_enqueue_event( $post_id = 0, $attempt = 1 ): array {
         $post_id = (int) $post_id;
@@ -151,9 +159,27 @@ class PressHub_Social_Dispatcher {
         $auto_publish = class_exists( 'PressHub_Social_Settings_Storage' ) && method_exists( 'PressHub_Social_Settings_Storage', 'get_auto_publish_enabled' )
             ? PressHub_Social_Settings_Storage::get_auto_publish_enabled()
             : true;
-        if ( ! $auto_publish || self::has_publish_jobs( $post_id ) ) {
+        if ( ! $auto_publish ) {
             return [];
         }
+
+        $state     = function_exists( 'get_post_meta' ) ? (string) get_post_meta( $post_id, self::ENQUEUE_STATE_META, true ) : '';
+        $platforms = [];
+        if ( self::has_publish_jobs( $post_id ) ) {
+            if ( 'running' !== $state ) {
+                // Finished, or the jobs came from elsewhere (editor, manual queue).
+                return [];
+            }
+            $platforms = array_values( array_diff(
+                array_intersect( self::default_platforms( $post_id ), PressHub_Social_Queue::VALID_PLATFORMS ),
+                self::platforms_with_jobs( $post_id )
+            ) );
+            if ( empty( $platforms ) ) {
+                self::set_enqueue_state( $post_id, 'done' );
+                return [];
+            }
+        }
+
         if ( function_exists( 'set_time_limit' ) ) {
             @set_time_limit( 0 );
         }
@@ -162,11 +188,14 @@ class PressHub_Social_Dispatcher {
         }
 
         if ( $attempt > 1 ) {
-            PressHub_Social_Logger::warning( sprintf( 'Social posts of post #%d: the earlier request ended before any job was queued; trying again (attempt %d).', $post_id, $attempt ) );
+            PressHub_Social_Logger::warning( empty( $platforms )
+                ? sprintf( 'Social posts of post #%d: the earlier request ended before any job was queued; trying again (attempt %d).', $post_id, $attempt )
+                : sprintf( 'Social posts of post #%d: the earlier request ended part way; queueing the missing platforms (%s, attempt %d).', $post_id, implode( ', ', $platforms ), $attempt ) );
         }
         $retry_args = [ $post_id, $attempt + 1 ];
         $retry_at   = 0;
         if ( $attempt < self::ENQUEUE_ATTEMPTS && function_exists( 'wp_schedule_single_event' ) ) {
+            self::refresh_cron_cache();
             $retry_at = time() + self::ENQUEUE_RETRY_SEC;
             $ok       = wp_schedule_single_event( $retry_at, self::ENQUEUE_HOOK, $retry_args );
             if ( false === $ok || ( function_exists( 'is_wp_error' ) && is_wp_error( $ok ) ) ) {
@@ -174,12 +203,22 @@ class PressHub_Social_Dispatcher {
             }
         }
 
-        $job_ids = self::enqueue_for_post( $post_id );
+        self::set_enqueue_state( $post_id, 'running' );
+        $job_ids = self::enqueue_for_post( $post_id, $platforms );
+        self::set_enqueue_state( $post_id, 'done' );
 
         if ( $retry_at > 0 && function_exists( 'wp_unschedule_event' ) ) {
+            // enqueue_for_post can take minutes; read the cron list again first.
+            self::refresh_cron_cache();
             wp_unschedule_event( $retry_at, self::ENQUEUE_HOOK, $retry_args );
         }
         return $job_ids;
+    }
+
+    private static function set_enqueue_state( int $post_id, string $state ): void {
+        if ( function_exists( 'update_post_meta' ) ) {
+            update_post_meta( $post_id, self::ENQUEUE_STATE_META, $state );
+        }
     }
 
     /**
@@ -197,6 +236,48 @@ class PressHub_Social_Dispatcher {
     }
 
     /**
+     * Platforms a post goes to when no list is passed: the post's own picks,
+     * else the ready (or enabled) platforms from settings.
+     *
+     * @return string[]
+     */
+    public static function default_platforms( int $post_id ): array {
+        $meta_platforms = function_exists( 'get_post_meta' ) ? get_post_meta( $post_id, '_presshub_social_platforms', true ) : [];
+        if ( is_array( $meta_platforms ) && ! empty( $meta_platforms ) ) {
+            return array_map( 'sanitize_key', $meta_platforms );
+        }
+        if ( class_exists( 'PressHub_Social_Settings_Storage' ) && method_exists( 'PressHub_Social_Settings_Storage', 'get_ready_platforms' ) ) {
+            return PressHub_Social_Settings_Storage::get_ready_platforms();
+        }
+        if ( class_exists( 'PressHub_Social_Settings_Storage' ) && method_exists( 'PressHub_Social_Settings_Storage', 'get_enabled_platforms' ) ) {
+            return PressHub_Social_Settings_Storage::get_enabled_platforms();
+        }
+        return [ 'twitter', 'facebook', 'instagram', 'tiktok' ];
+    }
+
+    /**
+     * Platforms that already have a social job for the post (test renders not counted).
+     *
+     * @return string[]
+     */
+    public static function platforms_with_jobs( int $post_id ): array {
+        $found = [];
+        foreach ( PressHub_Social_Queue::get_jobs_for_post( $post_id ) as $job ) {
+            if ( ! is_array( $job ) ) {
+                continue;
+            }
+            if ( class_exists( 'PressHub_Social_TikTok_Shorts' ) && PressHub_Social_TikTok_Shorts::is_test_job( $job ) ) {
+                continue;
+            }
+            $platform = (string) ( $job['platform'] ?? '' );
+            if ( '' !== $platform ) {
+                $found[ $platform ] = true;
+            }
+        }
+        return array_keys( $found );
+    }
+
+    /**
      * Enqueue social posts for a given post across selected platforms.
      *
      * @param int   $post_id
@@ -209,20 +290,9 @@ class PressHub_Social_Dispatcher {
         }
 
         // 1. Determine target platforms
-        if ( ! empty( $platforms_override ) ) {
-            $platforms = array_map( 'sanitize_key', $platforms_override );
-        } else {
-            $meta_platforms = get_post_meta( $post_id, '_presshub_social_platforms', true );
-            if ( is_array( $meta_platforms ) && ! empty( $meta_platforms ) ) {
-                $platforms = array_map( 'sanitize_key', $meta_platforms );
-            } else {
-                $platforms = class_exists( 'PressHub_Social_Settings_Storage' ) && method_exists( 'PressHub_Social_Settings_Storage', 'get_ready_platforms' )
-                    ? PressHub_Social_Settings_Storage::get_ready_platforms()
-                    : ( class_exists( 'PressHub_Social_Settings_Storage' ) && method_exists( 'PressHub_Social_Settings_Storage', 'get_enabled_platforms' )
-                        ? PressHub_Social_Settings_Storage::get_enabled_platforms()
-                        : [ 'twitter', 'facebook', 'instagram', 'tiktok' ] );
-            }
-        }
+        $platforms = ! empty( $platforms_override )
+            ? array_map( 'sanitize_key', $platforms_override )
+            : self::default_platforms( $post_id );
 
         // Filter valid platforms only
         $platforms = array_values( array_intersect( $platforms, PressHub_Social_Queue::VALID_PLATFORMS ) );

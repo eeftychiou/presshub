@@ -340,7 +340,7 @@ $cur = strpos( $gen, 'new PressHub_AI_News_Curator()' );
 bss_check( 'grace: the generation cron records the script step before the curation', false !== $pre && false !== $cur && $pre < $cur );
 $guard = strpos( $gen, 'Podcast script step already queued or started while the curation ran' );
 $sched2 = strpos( $gen, "presshub_ai_schedule_briefing_step( \$date, \$edition, 'script' )" );
-bss_check( 'grace: a step the sweep already queued or started is not queued again after the curation', false !== $guard && false !== $sched2 && $cur < $guard && $guard < $sched2 && false !== strpos( $gen, 'if ( $script_recorded ) {' ) );
+bss_check( 'grace: a step the sweep already queued or started is not queued again after the curation', false !== $guard && false !== $sched2 && $cur < $guard && $guard < $sched2 && false !== strpos( $gen, "presshub_ai_briefing_step_taken_over( \$date, \$edition, 'script', 0, \$generation_start )" ) );
 bss_check( 'grace: 20 minutes by default', 1200 === presshub_ai_briefing_curation_grace_sec() );
 add_filter( 'presshub_ai_briefing_curation_grace_sec', function () { return 10; } );
 bss_check( 'grace: never under 5 minutes', 300 === presshub_ai_briefing_curation_grace_sec() );
@@ -356,6 +356,31 @@ bss_check( 'grace: nothing is queued while the curation may still be running', 0
 $n = presshub_ai_sweep_lost_briefing_steps( $t0 + presshub_ai_briefing_curation_grace_sec() + $lost );
 $q = array_values( array_filter( $GLOBALS['SCHEDULED_EVENTS'], function ( $e ) { return 'presshub_ai_run_briefing_step' === $e['hook'] && [ '2026-12-04', 'morning', 'script', 0 ] === array_values( (array) $e['args'] ); } ) );
 bss_check( 'grace: after a request that died, the sweep queues the podcast script', 1 === $n && 1 === count( $q ) );
+
+
+// The guard after the curation: skip only when the event is listed or started
+// since the generation began; a step the sweep dropped is queued again.
+$since = $t0 - 10;
+$GLOBALS['BSS_EVENTS'] = [];
+delete_option( 'presshub_ai_briefing_steps_started' );
+$GLOBALS['BSS_CACHE_DELETES'] = [];
+bss_check( 'guard: nothing listed or started -> queue it here (sweep gave up or could not queue)', false === presshub_ai_briefing_step_taken_over( '2026-12-04', 'morning', 'script', 0, $since ) );
+bss_check( 'guard: refreshes the cron list before reading it', in_array( 'options:cron', $GLOBALS['BSS_CACHE_DELETES'], true ) );
+bss_listed( '2026-12-04', 'morning', 'script', 0, $t0 + 60 );
+bss_check( 'guard: the sweep queued it and the event is waiting -> skip', true === presshub_ai_briefing_step_taken_over( '2026-12-04', 'morning', 'script', 0, $since ) );
+$GLOBALS['BSS_EVENTS'] = [];
+presshub_ai_mark_briefing_step_started( '2026-12-04', 'morning', 'script', 0, $t0 );
+bss_check( 'guard: the step started during the curation -> skip', true === presshub_ai_briefing_step_taken_over( '2026-12-04', 'morning', 'script', 0, $since ) );
+bss_check( 'guard: a start before this generation (an earlier run) does not count', false === presshub_ai_briefing_step_taken_over( '2026-12-04', 'morning', 'script', 0, $t0 + 1 ) );
+bss_check( 'guard: another edition does not count', false === presshub_ai_briefing_step_taken_over( '2026-12-04', 'noon', 'script', 0, $since ) );
+presshub_ai_mark_briefing_step_started( '2026-12-04', 'noon', 'script', 0, $t0 + 3 * DAY_IN_SECONDS );
+$st = get_option( 'presshub_ai_briefing_steps_started', [] );
+bss_check( 'started: entries over two days old are pruned', ! isset( $st['2026-12-04|morning|script|0'] ) && isset( $st['2026-12-04|noon|script|0'] ) );
+delete_option( 'presshub_ai_briefing_steps_started' );
+presshub_ai_execute_briefing_step( '2026-12-05', 'morning', 'translate:zz', 0 );
+$st = get_option( 'presshub_ai_briefing_steps_started', [] );
+bss_check( 'started: running a step event notes its start', isset( $st['2026-12-05|morning|translate:zz|0'] ) );
+bss_check( 'wiring: uninstall removes the started-steps option', false !== strpos( $uninstall, "'presshub_ai_briefing_steps_started'" ) );
 
 @unlink( $log_file );
 

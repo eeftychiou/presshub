@@ -887,6 +887,45 @@ $jobs_before = count( PressHub_Social_Queue::get_jobs_for_post( 203 ) );
 assert_equals( [], PressHub_Social_Dispatcher::handle_enqueue_event( 203, 2 ), 'Retry does nothing when the post has jobs' );
 assert_equals( $jobs_before, count( PressHub_Social_Queue::get_jobs_for_post( 203 ) ), 'Retry adds no jobs' );
 
+assert_equals( 'done', get_post_meta( 203, PressHub_Social_Dispatcher::ENQUEUE_STATE_META, true ), 'Deferred enqueue marks the post done' );
+
+// A first attempt that died part way: the retry queues only the missing platforms.
+$all_platforms = PressHub_Social_Dispatcher::platforms_with_jobs( 203 );
+sort( $all_platforms );
+$GLOBALS['test_posts'][205]  = new WP_Post( [ 'ID' => 205, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Died part way' ] );
+$GLOBALS['POSTS_STORE'][205] = [ 'ID' => 205, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Died part way' ];
+$first_platform = $all_platforms[0] ?? 'twitter';
+PressHub_Social_Queue::enqueue( [ 'post_id' => 205, 'platform' => $first_platform, 'post_copy' => 'Already written' ] );
+update_post_meta( 205, PressHub_Social_Dispatcher::ENQUEUE_STATE_META, 'running' );
+PressHub_Social_Dispatcher::handle_enqueue_event( 205, 2 );
+$got = PressHub_Social_Dispatcher::platforms_with_jobs( 205 );
+sort( $got );
+assert_true( count( $all_platforms ) > 1 && $all_platforms === $got, 'Retry after a part-way death queues the missing platforms' );
+$first_count = count( array_filter( PressHub_Social_Queue::get_jobs_for_post( 205 ), fn( $j ) => $first_platform === ( $j['platform'] ?? '' ) ) );
+assert_equals( 1, $first_count, 'Retry does not queue a platform that already had a job' );
+assert_equals( 'done', get_post_meta( 205, PressHub_Social_Dispatcher::ENQUEUE_STATE_META, true ), 'Retry marks the post done' );
+
+// Jobs from elsewhere (no running mark): the retry leaves the post alone.
+$GLOBALS['test_posts'][206]  = new WP_Post( [ 'ID' => 206, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Queued by hand' ] );
+$GLOBALS['POSTS_STORE'][206] = [ 'ID' => 206, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Queued by hand' ];
+PressHub_Social_Queue::enqueue( [ 'post_id' => 206, 'platform' => $first_platform, 'post_copy' => 'By hand' ] );
+assert_equals( [], PressHub_Social_Dispatcher::handle_enqueue_event( 206, 2 ), 'Retry ignores a post queued by hand' );
+assert_equals( 1, count( PressHub_Social_Queue::get_jobs_for_post( 206 ) ), 'Post queued by hand keeps its single job' );
+
+// A post taken back to draft before the event ran gets nothing.
+$GLOBALS['test_posts'][207]  = new WP_Post( [ 'ID' => 207, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Pulled back' ] );
+$GLOBALS['POSTS_STORE'][207] = [ 'ID' => 207, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Pulled back' ];
+assert_equals( [], PressHub_Social_Dispatcher::handle_enqueue_event( 207, 1 ), 'Deferred enqueue skips a post that is no longer published' );
+assert_equals( 0, count( PressHub_Social_Queue::get_jobs_for_post( 207 ) ), 'Unpublished post gets no jobs' );
+
+// Auto-publish turned off before the event ran: nothing is queued.
+$GLOBALS['test_posts'][208]  = new WP_Post( [ 'ID' => 208, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Auto-publish off' ] );
+$GLOBALS['POSTS_STORE'][208] = [ 'ID' => 208, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Auto-publish off' ];
+update_option( 'presshub_social_auto_publish_enabled', false );
+assert_equals( [], PressHub_Social_Dispatcher::handle_enqueue_event( 208, 1 ), 'Deferred enqueue does nothing with auto-publish off' );
+update_option( 'presshub_social_auto_publish_enabled', true );
+assert_equals( 0, count( PressHub_Social_Queue::get_jobs_for_post( 208 ) ), 'Auto-publish off: no jobs' );
+
 // The filter keeps the enqueue inline in cron.
 add_filter( 'presshub_social_defer_enqueue', '__return_false' );
 $inline_post = new WP_Post( [ 'ID' => 204, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Inline in cron' ] );

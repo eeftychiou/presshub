@@ -1040,7 +1040,8 @@ function presshub_ai_execute_edition_generation_cron( $edition = 'morning' ) {
     // the curation finishes it queues the step as before (which replaces this
     // entry); when the host ends this request first (04/12: no podcast after a
     // slow morning), the lost-step sweep finds the entry overdue and queues it.
-    $script_recorded = false;
+    $script_recorded   = false;
+    $generation_start  = time();
     if ( presshub_ai_briefing_split_steps() ) {
         presshub_ai_record_pending_briefing_step( $date, $edition, 'script', 0, time() + presshub_ai_briefing_curation_grace_sec() );
         $script_recorded = isset( presshub_ai_read_pending_briefing_steps()[ presshub_ai_pending_briefing_step_key( $date, $edition, 'script', 0 ) ] );
@@ -1063,20 +1064,15 @@ function presshub_ai_execute_edition_generation_cron( $edition = 'morning' ) {
     }
 
     // 2.100.1: a curation that ran past the grace time may have had its script
-    // step queued by the sweep already. The step clears its entry when it starts,
-    // so a missing entry (or a listed event) means it is running or waiting.
-    if ( $script_recorded ) {
-        $key     = presshub_ai_pending_briefing_step_key( $date, $edition, 'script', 0 );
-        $pending = presshub_ai_read_pending_briefing_steps();
-        $listed  = function_exists( 'wp_next_scheduled' ) && false !== wp_next_scheduled( 'presshub_ai_run_briefing_step', [ (string) $date, (string) $edition, 'script', 0 ] );
-        if ( ! isset( $pending[ $key ] ) || ( $listed && (int) ( $pending[ $key ]['attempts'] ?? 0 ) > 0 ) ) {
-            if ( class_exists( 'PressHub_AI_Logger' ) ) {
-                PressHub_AI_Logger::info( 'Podcast script step already queued or started while the curation ran; not queued again.', [ 'date' => $date, 'edition' => $edition ] );
-            }
-            $results['podcast']   = 'scheduled';
-            $results['synthesis'] = 'scheduled';
-            return $results;
+    // step queued by the sweep already: skip it when that event is waiting or
+    // has started. When the sweep gave up or could not queue it, queue it here.
+    if ( $script_recorded && presshub_ai_briefing_step_taken_over( $date, $edition, 'script', 0, $generation_start ) ) {
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::info( 'Podcast script step already queued or started while the curation ran; not queued again.', [ 'date' => $date, 'edition' => $edition ] );
         }
+        $results['podcast']   = 'scheduled';
+        $results['synthesis'] = 'scheduled';
+        return $results;
     }
 
     // 2 + 3. Podcast script, then audio: each in its own request when possible.
@@ -1202,6 +1198,7 @@ function presshub_ai_execute_briefing_step( $date = '', $edition = 'morning', $s
     $edition = 'noon' === $edition ? 'noon' : 'morning';
 
     // The event ran, so the lost-step sweep has nothing to watch for it.
+    presshub_ai_mark_briefing_step_started( $date, $edition, (string) $step, (int) $part );
     presshub_ai_clear_pending_briefing_step( $date, $edition, (string) $step, (int) $part );
 
     if ( 'audio' === $step ) {
@@ -1429,6 +1426,44 @@ function presshub_ai_restore_pending_briefing_step( $date, $edition, $step, $par
     } finally {
         presshub_ai_pending_steps_unlock( $lock );
     }
+}
+
+/** Option: when each briefing step event last started, keyed like the pending steps. */
+const PRESSHUB_AI_BRIEFING_STEPS_STARTED_OPTION = 'presshub_ai_briefing_steps_started';
+
+/**
+ * Note that a step's event started (entries older than two days are dropped).
+ */
+function presshub_ai_mark_briefing_step_started( $date, $edition, $step, $part, $now = null ) {
+    $now     = null === $now ? time() : (int) $now;
+    $started = get_option( PRESSHUB_AI_BRIEFING_STEPS_STARTED_OPTION, [] );
+    $started = is_array( $started ) ? $started : [];
+    foreach ( $started as $k => $at ) {
+        if ( (int) $at < $now - 2 * DAY_IN_SECONDS ) {
+            unset( $started[ $k ] );
+        }
+    }
+    $started[ presshub_ai_pending_briefing_step_key( $date, $edition, $step, $part ) ] = $now;
+    update_option( PRESSHUB_AI_BRIEFING_STEPS_STARTED_OPTION, $started, false );
+}
+
+/**
+ * Whether a step is already in hand: its event is in the cron list, or it
+ * started at or after $since. A step the sweep gave up on (or could not
+ * queue) is neither, so the caller queues it.
+ */
+function presshub_ai_briefing_step_taken_over( $date, $edition, $step, $part, $since ) {
+    // A long request holds an old copy of the cron list and of the options.
+    presshub_ai_refresh_cron_cache();
+    if ( function_exists( 'wp_cache_delete' ) ) {
+        wp_cache_delete( PRESSHUB_AI_BRIEFING_STEPS_STARTED_OPTION, 'options' );
+    }
+    if ( function_exists( 'wp_next_scheduled' ) && false !== wp_next_scheduled( 'presshub_ai_run_briefing_step', [ (string) $date, (string) $edition, (string) $step, (int) $part ] ) ) {
+        return true;
+    }
+    $started = get_option( PRESSHUB_AI_BRIEFING_STEPS_STARTED_OPTION, [] );
+    $key     = presshub_ai_pending_briefing_step_key( $date, $edition, $step, $part );
+    return is_array( $started ) && isset( $started[ $key ] ) && (int) $started[ $key ] >= (int) $since;
 }
 
 /**
