@@ -12,15 +12,21 @@ import { WorkerLogger } from '../logger';
 export interface MemoryTimeouts {
   /** Claim, bank setup, complete, and failure report (default 30 s). */
   requestMs: number;
-  /** Hindsight retain call (default 10 min). */
+  /**
+   * Whole Hindsight retain, from the request until its operation completes
+   * (default 25 min, under WordPress's 30-minute claim).
+   */
   retainMs: number;
+  /** Gap between checks of a retain operation (default 5 s). */
+  pollMs: number;
   /** Hindsight recall call (default 2 min). */
   recallMs: number;
 }
 
 export const DEFAULT_MEMORY_TIMEOUTS: MemoryTimeouts = {
   requestMs: 30_000,
-  retainMs: 600_000,
+  retainMs: 1_500_000,
+  pollMs: 5_000,
   recallMs: 120_000
 };
 
@@ -67,6 +73,8 @@ export interface MemoryBridgeOptions {
   fetchFn?: typeof fetch;
   timeouts?: Partial<MemoryTimeouts>;
   maxJobsPerRun?: number;
+  /** Waits between operation checks (tests pass a fake). */
+  sleepFn?: (ms: number) => Promise<void>;
 }
 
 export interface MemoryRunResult {
@@ -110,6 +118,7 @@ export class MemoryBridge {
   private readonly fetchFn: typeof fetch;
   private readonly timeouts: MemoryTimeouts;
   private readonly maxJobsPerRun: number;
+  private readonly sleepFn: (ms: number) => Promise<void>;
   private readonly ensuredBanks = new Set<string>();
   private running = false;
 
@@ -120,6 +129,7 @@ export class MemoryBridge {
     this.hindsightUrl = (rawHindsight || 'http://127.0.0.1:9178').replace(/\/+$/, '');
     this.fetchFn = options.fetchFn || globalThis.fetch;
     this.timeouts = { ...DEFAULT_MEMORY_TIMEOUTS, ...(options.timeouts || {}) };
+    this.sleepFn = options.sleepFn || ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.maxJobsPerRun =
       typeof options.maxJobsPerRun === 'number' && options.maxJobsPerRun > 0
         ? Math.floor(options.maxJobsPerRun)
@@ -208,19 +218,56 @@ export class MemoryBridge {
       update_mode: 'replace'
     }));
 
+    // Async: a long synchronous retain outlives Node's 300 s wait for response
+    // headers, so start an operation and poll it instead.
+    const started = Date.now();
     const res = await this.timedFetch(
       `${this.bankBase(bank)}/memories`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items, async: false })
+        body: JSON.stringify({ items, async: true })
       },
-      this.timeouts.retainMs,
+      this.timeouts.requestMs,
       'Hindsight retain'
     );
     if (!res.ok) {
       const bodyText = await res.text().catch(() => '');
       throw new Error(`Hindsight retain failed with HTTP ${res.status}: ${bodyText.slice(0, 200)}`);
+    }
+    const body: any = await res.json().catch(() => null);
+    const operationId = body && (body.operation_id || body.operationId || body.id);
+    if (!operationId) return; // Answered synchronously.
+    await this.waitForOperation(bank, String(operationId), started);
+  }
+
+  /** Polls a Hindsight operation until it completes; throws on failure or after retainMs. */
+  private async waitForOperation(bank: string, operationId: string, started: number): Promise<void> {
+    const url = `${this.bankBase(bank)}/operations/${encodeURIComponent(operationId)}`;
+    for (;;) {
+      if (Date.now() - started > this.timeouts.retainMs) {
+        throw new Error(`Hindsight retain timed out after ${Math.round(this.timeouts.retainMs / 1000)} s (operation ${operationId})`);
+      }
+      await this.sleepFn(this.timeouts.pollMs);
+      let res: Response;
+      try {
+        res = await this.timedFetch(url, { method: 'GET' }, this.timeouts.requestMs, 'Checking the Hindsight retain');
+      } catch (err: any) {
+        // Hindsight can be slow to answer while it works; keep waiting until retainMs.
+        WorkerLogger.debug('Memory', `Operation ${operationId}: check failed (${err?.message || err}), waiting.`);
+        continue;
+      }
+      if (res.status === 404) {
+        throw new Error(`Hindsight lost retain operation ${operationId}`);
+      }
+      if (!res.ok) continue;
+      const op: any = await res.json().catch(() => null);
+      const status = String(op?.status || '').toLowerCase();
+      if (status === 'completed' || status === 'succeeded' || status === 'done') return;
+      if (status === 'failed' || status === 'error' || status === 'cancelled') {
+        const reason = String(op?.error || op?.error_message || op?.message || '').slice(0, 200);
+        throw new Error(`Hindsight retain operation ${operationId} failed${reason ? `: ${reason}` : ''}`);
+      }
     }
   }
 

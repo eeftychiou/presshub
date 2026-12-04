@@ -174,7 +174,7 @@ describe('MemoryBridge', () => {
           update_mode: 'replace'
         }
       ],
-      async: false
+      async: true
     });
 
     const completeCall = fx.calls.find((c) => c.url.endsWith('/worker/memory/complete'))!;
@@ -319,7 +319,7 @@ describe('MemoryBridge', () => {
       workerSecret: 's',
       hindsightUrl: HS,
       fetchFn: fx.fetchFn,
-      timeouts: { retainMs: 40 }
+      timeouts: { requestMs: 40 }
     });
     const res = await bridge.runOnce();
     expect(res).toEqual({ ran: true, retained: 0, recalled: 0, failed: 1 });
@@ -383,5 +383,59 @@ describe('MemoryBridge', () => {
     expect(res).toEqual({ ran: true, retained: 2, recalled: 0, failed: 1 });
     const claims = fx.calls.filter((c) => c.url.endsWith('/worker/memory/claim'));
     expect(claims).toHaveLength(3);
+  });
+
+  describe('async retain operations', () => {
+    function opFixture(statuses: any[]) {
+      let claimed = false;
+      let polls = 0;
+      const fx = fakeFetch({
+        '/worker/memory/claim': () => {
+          if (claimed) return json({ enabled: true, job: null });
+          claimed = true;
+          return json({ enabled: true, job: { id: 'retain:dossier:2026-12-03', kind: 'retain', attempt: 2, bank: 'presshub', documents: [{ document_id: 'dossier:2026-12-03:a', content: 'x', timestamp: '2026-12-03T12:00:00Z' }] } });
+        },
+        '/v1/default/banks/presshub/operations/op-1': () => {
+          const st = statuses[Math.min(polls, statuses.length - 1)];
+          polls++;
+          return typeof st === 'function' ? st() : json(st);
+        },
+        '/v1/default/banks/presshub/memories': () => json({ operation_id: 'op-1', status: 'pending' }),
+        '/v1/default/banks/presshub': () => json({}, 200),
+        '/worker/memory/complete': () => json({ ok: true }),
+        '/worker/memory/fail': () => json({ ok: true })
+      });
+      return { fx, polls: () => polls };
+    }
+    const noSleep = async () => undefined;
+
+    test('polls the operation until it completes, then completes the job with its attempt', async () => {
+      const { fx, polls } = opFixture([{ status: 'pending' }, { status: 'processing' }, { status: 'completed' }]);
+      const bridge = new MemoryBridge({ wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn, sleepFn: noSleep });
+      expect(await bridge.runOnce()).toEqual({ ran: true, retained: 1, recalled: 0, failed: 0 });
+      expect(polls()).toBe(3);
+      const complete = fx.calls.find((c) => c.url.endsWith('/worker/memory/complete'))!;
+      expect(JSON.parse(complete.init.body)).toEqual({ id: 'retain:dossier:2026-12-03', attempt: 2 });
+    });
+
+    test('a slow or failing check is retried; a failed operation fails the job', async () => {
+      const { fx } = opFixture([() => { throw new Error('socket hang up'); }, { status: 'failed', error_message: 'LLM quota' }]);
+      const bridge = new MemoryBridge({ wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn, sleepFn: noSleep });
+      expect(await bridge.runOnce()).toEqual({ ran: true, retained: 0, recalled: 0, failed: 1 });
+      const fail = fx.calls.find((c) => c.url.endsWith('/worker/memory/fail'))!;
+      expect(JSON.parse(fail.init.body).error).toBe('Hindsight retain operation op-1 failed: LLM quota');
+    });
+
+    test('an operation that never finishes fails after retainMs', async () => {
+      const { fx } = opFixture([{ status: 'processing' }]);
+      const bridge = new MemoryBridge({
+        wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn,
+        sleepFn: () => new Promise((r) => setTimeout(r, 5)),
+        timeouts: { retainMs: 30, pollMs: 5 }
+      });
+      expect(await bridge.runOnce()).toEqual({ ran: true, retained: 0, recalled: 0, failed: 1 });
+      const fail = fx.calls.find((c) => c.url.endsWith('/worker/memory/fail'))!;
+      expect(JSON.parse(fail.init.body).error).toMatch(/^Hindsight retain timed out after 0 s \(operation op-1\)$/);
+    });
   });
 });
