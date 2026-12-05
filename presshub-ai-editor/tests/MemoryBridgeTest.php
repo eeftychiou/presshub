@@ -211,7 +211,16 @@ mb_check( 'claim carries the default mission', true === $rc['enabled'] && $B::DE
 update_option( 'presshub_ai_memory_bridge_mission', 'Μόνο Κύπρος.' );
 mb_check( 'claim carries the mission from Settings', 'Μόνο Κύπρος.' === $B::rest_claim( [] )['mission'] );
 delete_option( 'presshub_ai_memory_bridge_mission' );
-mb_check( 'mission: default stored as empty, spaces folded, capped', '' === PressHub_AI_Settings_Storage::sanitize_memory_bridge_mission( '  ' . $B::DEFAULT_MISSION . ' ' ) && 'a b' === PressHub_AI_Settings_Storage::sanitize_memory_bridge_mission( "a\n\n b" ) && 1000 === mb_strlen( PressHub_AI_Settings_Storage::sanitize_memory_bridge_mission( str_repeat( 'x', 1200 ) ) ) );
+mb_check( 'mission: spaces folded, capped', $B::DEFAULT_MISSION === PressHub_AI_Settings_Storage::sanitize_memory_bridge_mission( '  ' . $B::DEFAULT_MISSION . ' ' ) && 'a b' === PressHub_AI_Settings_Storage::sanitize_memory_bridge_mission( "a\n\n b" ) && 1000 === mb_strlen( PressHub_AI_Settings_Storage::sanitize_memory_bridge_mission( str_repeat( 'x', 1200 ) ) ) );
+update_option( 'presshub_ai_memory_bridge_mission', "  Κύπρος\n\nκαι Ελλάδα " . str_repeat( 'y', 1200 ) );
+mb_check( 'mission: a value written another way is cleaned on read', 0 === strpos( $B::mission(), 'Κύπρος και Ελλάδα y' ) && 1000 === mb_strlen( $B::mission() ) );
+update_option( 'presshub_ai_memory_bridge_mission', '   ' );
+mb_check( 'mission: empty falls back to the default', $B::DEFAULT_MISSION === $B::mission() );
+delete_option( 'presshub_ai_memory_bridge_mission' );
+$reg = include dirname( __DIR__ ) . '/includes/settings-registry-data.php';
+mb_check( 'mission: registry default is the real default', $B::DEFAULT_MISSION === ( $reg['presshub_ai_memory_bridge_mission']['default'] ?? null ) );
+$worker_src = (string) @file_get_contents( dirname( __DIR__, 2 ) . '/presshub-social-worker/src/memory/memory-bridge.ts' );
+mb_check( 'mission: the worker fallback is the same text', '' === $worker_src || false !== strpos( $worker_src, str_replace( "'", "\\'", $B::DEFAULT_MISSION ) ) );
 update_option( 'presshub_ai_memory_bridge_enabled', 0 );
 mb_reset();
 update_option( 'presshub_ai_memory_bridge_enabled', 1 );

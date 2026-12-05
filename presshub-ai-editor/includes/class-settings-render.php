@@ -2710,9 +2710,8 @@ class PressHub_AI_Settings_Render {
                             <tr>
                                 <th scope="row"><label for="presshub_ai_memory_bridge_mission"><?php echo esc_html__( 'What long-term memory keeps', 'presshub-ai-editor' ); ?></label></th>
                                 <td>
-                                    <?php $presshub_mission = (string) get_option( 'presshub_ai_memory_bridge_mission', '' ); ?>
-                                    <textarea name="presshub_ai_memory_bridge_mission" id="presshub_ai_memory_bridge_mission" rows="3" class="large-text" maxlength="1000"><?php echo esc_textarea( '' !== trim( $presshub_mission ) ? $presshub_mission : ( class_exists( 'PressHub_AI_Memory_Bridge' ) ? PressHub_AI_Memory_Bridge::DEFAULT_MISSION : '' ) ); ?></textarea>
-                                    <p class="description"><?php echo esc_html__( 'Hindsight reads every stored story with a small AI model and keeps short dated facts from it. This text tells that model what this memory is for, so it knows what to keep: a topic it leaves out is skipped. The worker sends it to Hindsight with its next memory job. A change applies to stories stored from then on; facts already stored stay as they are. Empty: Cyprus and the Turkish Cypriot community, Greece, Turkey, the EU and Europe, and international news.', 'presshub-ai-editor' ); ?></p>
+                                    <textarea name="presshub_ai_memory_bridge_mission" id="presshub_ai_memory_bridge_mission" rows="3" class="large-text" maxlength="1000"><?php echo esc_textarea( PressHub_AI_Settings_Storage::get_memory_bridge_mission() ); ?></textarea>
+                                    <p class="description"><?php echo esc_html__( 'Hindsight reads every stored story with a small AI model and keeps short dated facts from it. This text tells that model what this memory is for, so it knows what to keep: a topic it leaves out is skipped. The worker sends it to Hindsight with its next memory job. A change applies to stories stored from then on; facts already stored stay as they are. Empty uses the default.', 'presshub-ai-editor' ); ?></p>
                                 </td>
                             </tr>
         <?php foreach ( $numbers as $option => $row ) : ?>

@@ -240,11 +240,11 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 0,
         ] );
-        // 2.105.0: what Hindsight keeps from each document (the bank's retain mission; empty = default).
+        // 2.105.0: what Hindsight keeps from each document (the bank's retain mission).
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_memory_bridge_mission', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_memory_bridge_mission' ],
             'type'              => 'string',
-            'default'           => '',
+            'default'           => self::MEMORY_BRIDGE_MISSION_DEFAULT,
         ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_dossier_update_minutes', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_dossier_update_minutes' ],
@@ -1796,19 +1796,24 @@ class PressHub_AI_Settings_Storage {
     }
 
     /** Long-term memory through Hindsight on (2.101.0, default off; needs the daily dossier). */
-    /** One paragraph, at most 1000 characters; the default text is stored as empty. */
-    public static function sanitize_memory_bridge_mission( $value ): string {
-        $text = function_exists( 'sanitize_textarea_field' ) ? sanitize_textarea_field( (string) $value ) : trim( strip_tags( (string) $value ) );
-        $text = trim( preg_replace( '/\s+/u', ' ', $text ) );
-        $text = function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 1000 ) : substr( $text, 0, 1000 );
-        if ( class_exists( 'PressHub_AI_Memory_Bridge' ) && PressHub_AI_Memory_Bridge::DEFAULT_MISSION === $text ) {
-            return '';
-        }
-        return $text;
-    }
-
     public static function get_memory_bridge_enabled(): bool {
         return self::get_dossier_enabled() && 1 === (int) get_option( 'presshub_ai_memory_bridge_enabled', 0 );
+    }
+
+    /** What Hindsight keeps from each document unless Settings say otherwise (the bank's retain mission). */
+    public const MEMORY_BRIDGE_MISSION_DEFAULT = "PressHub's Greek-language news coverage: Cyprus and the Turkish Cypriot community, Greece, Turkey, the EU and Europe, and international news. Who did what, when, and what was claimed.";
+
+    /** One paragraph, at most 1000 characters. */
+    public static function sanitize_memory_bridge_mission( $value ): string {
+        $text = function_exists( 'sanitize_textarea_field' ) ? sanitize_textarea_field( (string) $value ) : trim( strip_tags( (string) $value ) );
+        $text = trim( preg_replace( '/\\s+/u', ' ', $text ) );
+        return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 1000 ) : substr( $text, 0, 1000 );
+    }
+
+    /** The bank's retain mission as stored (cleaned), or the default when empty. */
+    public static function get_memory_bridge_mission(): string {
+        $m = self::sanitize_memory_bridge_mission( get_option( 'presshub_ai_memory_bridge_mission', self::MEMORY_BRIDGE_MISSION_DEFAULT ) );
+        return '' !== $m ? $m : self::MEMORY_BRIDGE_MISSION_DEFAULT;
     }
 
     /** Minutes between dossier updates from new social posts (0 to 240, 0 = only at harvests, default 30). */

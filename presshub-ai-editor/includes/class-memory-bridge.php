@@ -57,8 +57,8 @@ class PressHub_AI_Memory_Bridge {
     /** Recall cache of one day: CACHE_PREFIX . Y-m-d. */
     public const CACHE_PREFIX = 'presshub_ai_memory_recall_';
 
-    /** What Hindsight keeps from each document unless Settings say otherwise (the bank's retain mission). */
-    public const DEFAULT_MISSION = "PressHub's Greek-language news coverage: Cyprus and the Turkish Cypriot community, Greece, Turkey, the EU and Europe, and international news. Who did what, when, and what was claimed.";
+    /** Default retain mission: PressHub_AI_Settings_Storage::MEMORY_BRIDGE_MISSION_DEFAULT. */
+    public const DEFAULT_MISSION = PressHub_AI_Settings_Storage::MEMORY_BRIDGE_MISSION_DEFAULT;
 
     /** The Hindsight bank PressHub writes to and reads from. */
     public const BANK = 'presshub';
@@ -138,10 +138,9 @@ class PressHub_AI_Memory_Bridge {
         add_action( 'admin_post_' . self::POST_BACKFILL, [ __CLASS__, 'handle_admin_backfill' ] );
     }
 
-    /** The bank's retain mission: Settings → Long-term memory, or DEFAULT_MISSION when empty. */
+    /** The bank's retain mission (Settings → What long-term memory keeps). */
     public static function mission(): string {
-        $m = function_exists( 'get_option' ) ? trim( (string) get_option( 'presshub_ai_memory_bridge_mission', '' ) ) : '';
-        return '' !== $m ? $m : self::DEFAULT_MISSION;
+        return PressHub_AI_Settings_Storage::get_memory_bridge_mission();
     }
 
     public static function enabled(): bool {
