@@ -18,6 +18,8 @@
  *   7. Diff: word level inside changed lines, removed text in <del>, added in
  *      <ins>, HTML escaped, word counts.
  *   8. Settings page data, history links, capabilities and uninstall entries.
+ *   2.106.0: a post keeps the versions its records used (post meta), also
+ *      after the records are pruned; older posts get theirs from their records.
  */
 
 require_once __DIR__ . '/wordpress-stubs.php';
@@ -191,12 +193,33 @@ $current = array_values( array_filter( $list['versions'], static function ( $v )
 pv_check( 'list payload: newest first with use counts', $list['versions'][0]['version'] > $list['versions'][1]['version'] && 2 === $list['versions'][ count( $list['versions'] ) - 3 ]['uses'] );
 pv_check( 'list payload: the version in force is marked', 1 === count( $current ) && $default_curation === PressHub_AI_Prompt_Versions::get( $current[0]['id'] )['content'] );
 
+// 2.106.0: the post keeps the prompt versions its records used.
+PressHub_AI_Generation_Recorder::attach_to_post( 501, $rid2 );
+PressHub_AI_Generation_Recorder::attach_to_post( 501, $rid2 );
+$on_post = PressHub_AI_Prompt_Versions::post_refs( 501 );
+pv_check( 'post: attach keeps the version on the post once', 1 === count( $on_post ) && $ref['version_id'] === $on_post[0]['version_id'] && $rid2 === $on_post[0]['record_id'] && 'podcast_script' === $on_post[0]['kind'] );
+// A post from before 2.106.0: only the record ids are on it.
+update_post_meta( 502, PressHub_AI_Generation_Recorder::POST_META_KEY, [ $rid ] );
+pv_check( 'post: older post gets its list from its records', 1 === count( PressHub_AI_Prompt_Versions::post_refs( 502 ) ) && ! empty( get_post_meta( 502, PressHub_AI_Prompt_Versions::POST_META, true ) ) );
+pv_check( 'post: no records, no versions', [] === PressHub_AI_Prompt_Versions::post_refs( 503 ) && '' === PressHub_AI_Prompt_Versions::render_post_refs( 503 ) );
+$line = PressHub_AI_Prompt_Versions::render_post_refs( 501, 'podcast_script' );
+pv_check( 'post: line names the prompt and version, links the history and the record', false !== strpos( $line, 'Prompt:' ) && false !== strpos( $line, 'v3' ) && false !== strpos( $line, 'prompt_version=' . $ref['version_id'] ) && false !== strpos( $line, 'record_id=' . $rid2 ) );
+pv_check( 'post: kind filter', '' === PressHub_AI_Prompt_Versions::render_post_refs( 501, 'briefing_text' ) );
+
+foreach ( $wpdb->tables[ PressHub_AI_Generation_Recorder::get_table_name() ] as &$rec_row ) {
+    $rec_row['created_at'] = '2000-01-01 00:00:00';
+}
+unset( $rec_row );
 foreach ( $wpdb->tables[ $ut ] as &$use_row ) {
     $use_row['created_at'] = '2000-01-01 00:00:00';
 }
 unset( $use_row );
 PressHub_AI_Generation_Recorder::prune( 30 );
 pv_check( 'prune: old links dropped with the records', 0 === PressHub_AI_Prompt_Versions::count_uses( $ref['version_id'] ) );
+$after = PressHub_AI_Prompt_Versions::post_refs( 501 );
+pv_check( 'prune: the post keeps its prompt version', 1 === count( $after ) && $ref['version_id'] === $after[0]['version_id'] );
+$line_after = PressHub_AI_Prompt_Versions::render_post_refs( 501 );
+pv_check( 'prune: the post line still links the history, not the pruned record', false !== strpos( $line_after, 'prompt_version=' . $ref['version_id'] ) && false === strpos( $line_after, 'record_id=' ) );
 pv_check( 'prune: versions are kept', count( PressHub_AI_Prompt_Versions::versions( $key ) ) >= 5 );
 
 // -------------------------------------------------------------------------

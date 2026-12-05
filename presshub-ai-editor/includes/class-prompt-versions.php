@@ -530,6 +530,126 @@ class PressHub_AI_Prompt_Versions {
         return $out;
     }
 
+    // ------------------------------------------------------------------
+    // Prompt versions kept on the post (2.106.0).
+    // ------------------------------------------------------------------
+
+    /**
+     * Post meta listing the prompt versions a post was written with. Kept on
+     * the post, so pruning generation records (and their uses rows) never
+     * loses which prompt wrote it. The versions table itself is never pruned.
+     */
+    const POST_META = '_presshub_prompt_versions';
+
+    /**
+     * Add the versions a generation record used to its post's list
+     * (deduplicated by version id). Never throws.
+     *
+     * @param array $refs ref() results (clean_refs() shape).
+     */
+    public static function remember_on_post( int $post_id, array $refs, int $record_id = 0, string $kind = '' ): void {
+        if ( $post_id <= 0 || ! function_exists( 'update_post_meta' ) ) {
+            return;
+        }
+        try {
+            $refs = self::clean_refs( $refs );
+            if ( ! $refs ) {
+                return;
+            }
+            $list = self::stored_post_refs( $post_id );
+            $seen = [];
+            foreach ( $list as $item ) {
+                $seen[ $item['version_id'] ] = true;
+            }
+            $changed = false;
+            foreach ( $refs as $ref ) {
+                if ( isset( $seen[ $ref['version_id'] ] ) ) {
+                    continue;
+                }
+                $seen[ $ref['version_id'] ] = true;
+                $list[]  = $ref + [ 'record_id' => max( 0, $record_id ), 'kind' => $kind ];
+                $changed = true;
+            }
+            if ( $changed ) {
+                update_post_meta( $post_id, self::POST_META, $list );
+            }
+        } catch ( \Throwable $t ) {
+            self::log_failure( 'Prompt versions on post failed: ' . $t->getMessage(), '' );
+        }
+    }
+
+    /** The list as stored on the post (cleaned), or [] when there is none. */
+    private static function stored_post_refs( int $post_id ): array {
+        $raw = function_exists( 'get_post_meta' ) ? get_post_meta( $post_id, self::POST_META, true ) : [];
+        $out = [];
+        foreach ( is_array( $raw ) ? $raw : [] as $item ) {
+            $clean = self::clean_refs( [ $item ] );
+            if ( $clean ) {
+                $out[] = $clean[0] + [
+                    'record_id' => (int) ( $item['record_id'] ?? 0 ),
+                    'kind'      => (string) ( $item['kind'] ?? '' ),
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The prompt versions a post was written with. A post made before 2.106.0
+     * gets its list from its generation records the first time it is asked
+     * for, while those records still exist, and keeps it from then on.
+     */
+    public static function post_refs( int $post_id ): array {
+        if ( $post_id <= 0 ) {
+            return [];
+        }
+        $list = self::stored_post_refs( $post_id );
+        if ( $list || ! class_exists( 'PressHub_AI_Generation_Recorder' ) || ! function_exists( 'get_post_meta' ) ) {
+            return $list;
+        }
+        $ids = get_post_meta( $post_id, PressHub_AI_Generation_Recorder::POST_META_KEY, true );
+        foreach ( is_array( $ids ) ? $ids : [] as $record_id ) {
+            $record = PressHub_AI_Generation_Recorder::get( (int) $record_id );
+            if ( null !== $record && ! empty( $record['config']['prompt_versions'] ) ) {
+                self::remember_on_post( $post_id, (array) $record['config']['prompt_versions'], (int) $record_id, (string) ( $record['kind'] ?? '' ) );
+            }
+        }
+        return self::stored_post_refs( $post_id );
+    }
+
+    /**
+     * "Prompt: Podcast script: BBC Broadcasting Standards, 2 presenters v3"
+     * lines for a post, each linking to that version in the prompt history
+     * (plain text for users who may not open the history). '' when none.
+     */
+    public static function render_post_refs( int $post_id, string $kind = '' ): string {
+        $refs = array_values( array_filter( self::post_refs( $post_id ), static function ( $ref ) use ( $kind ) {
+            return '' === $kind || '' === $ref['kind'] || $kind === $ref['kind'];
+        } ) );
+        if ( ! $refs ) {
+            return '';
+        }
+        $items = [];
+        foreach ( $refs as $ref ) {
+            $label = self::is_tracked( $ref['key'] ) ? self::label( $ref['key'] ) : ( '' !== $ref['label'] ? $ref['label'] : $ref['key'] );
+            /* translators: 1: prompt name, 2: version number */
+            $text   = sprintf( __( '%1$s v%2$d', 'presshub-ai-editor' ), $label, $ref['version'] );
+            $exists = null !== self::get( $ref['version_id'] );
+            $can    = $exists && self::is_tracked( $ref['key'] ) && ( ! function_exists( 'current_user_can' ) || current_user_can( self::capability_for( $ref['key'] ) ) );
+            $html   = $can
+                ? '<a href="' . esc_url( self::history_url( $ref['key'], $ref['version_id'] ) ) . '">' . esc_html( $text ) . '</a>'
+                : esc_html( $text );
+            if ( $can && $ref['record_id'] > 0 && class_exists( 'PressHub_AI_Generation_Recorder' ) && null !== PressHub_AI_Generation_Recorder::get( $ref['record_id'] ) ) {
+                $records = function_exists( 'add_query_arg' )
+                    ? add_query_arg( [ 'page' => 'presshub-ai-generation-records', 'record_id' => $ref['record_id'] ], admin_url( 'admin.php' ) )
+                    : admin_url( 'admin.php?page=presshub-ai-generation-records&record_id=' . $ref['record_id'] );
+                $html .= ' (<a href="' . esc_url( $records ) . '">' . esc_html__( 'generation record', 'presshub-ai-editor' ) . '</a>)';
+            }
+            $items[] = $html;
+        }
+        return '<p class="presshub-post-prompt-versions"><strong>' . esc_html__( 'Prompt:', 'presshub-ai-editor' ) . '</strong> ' . implode( ', ', $items ) . '</p>';
+    }
+
     /** Link a stored generation record to the versions it used. Never throws. */
     public static function record_uses( int $record_id, array $refs ): void {
         global $wpdb;
