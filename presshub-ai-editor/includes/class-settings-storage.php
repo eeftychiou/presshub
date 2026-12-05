@@ -1801,7 +1801,7 @@ class PressHub_AI_Settings_Storage {
     }
 
     /** What Hindsight keeps from each document unless Settings say otherwise (the bank's retain mission). */
-    public const MEMORY_BRIDGE_MISSION_DEFAULT = "PressHub's Greek-language news coverage: Cyprus and the Turkish Cypriot community, Greece, Turkey, the EU and Europe, and international news. Who did what, when, and what was claimed.";
+    public const MEMORY_BRIDGE_MISSION_DEFAULT = "PressHub's news coverage in Greek, English and Turkish: Cyprus and the Turkish Cypriot community, Greece, Turkey, the EU and Europe, and international news. Who did what, when, and what was claimed.";
 
     /** One paragraph, at most 1000 characters. */
     public static function sanitize_memory_bridge_mission( $value ): string {
@@ -1810,10 +1810,15 @@ class PressHub_AI_Settings_Storage {
         return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 1000 ) : substr( $text, 0, 1000 );
     }
 
-    /** The bank's retain mission as stored (cleaned), or the default when empty. */
+    /** Earlier defaults: a value saved unchanged from one of them follows the current default. */
+    public const MEMORY_BRIDGE_MISSION_OLD_DEFAULTS = [
+        "PressHub's Greek-language news coverage: Cyprus and the Turkish Cypriot community, Greece, Turkey, the EU and Europe, and international news. Who did what, when, and what was claimed.",
+    ];
+
+    /** The bank's retain mission as stored (cleaned), or the default when empty or an earlier default. */
     public static function get_memory_bridge_mission(): string {
         $m = self::sanitize_memory_bridge_mission( get_option( 'presshub_ai_memory_bridge_mission', self::MEMORY_BRIDGE_MISSION_DEFAULT ) );
-        return '' !== $m ? $m : self::MEMORY_BRIDGE_MISSION_DEFAULT;
+        return '' !== $m && ! in_array( $m, self::MEMORY_BRIDGE_MISSION_OLD_DEFAULTS, true ) ? $m : self::MEMORY_BRIDGE_MISSION_DEFAULT;
     }
 
     /** Minutes between dossier updates from new social posts (0 to 240, 0 = only at harvests, default 30). */

@@ -91,7 +91,7 @@ describe('MemoryBridge', () => {
     const bankPuts = fx.calls.filter((c) => c.url === `${HS}/v1/default/banks/presshub` && c.init.method === 'PUT');
     expect(bankPuts).toHaveLength(1);
     expect(JSON.parse(bankPuts[0].init.body)).toEqual({
-      retain_mission: 'PressHub\'s Greek-language news coverage: Cyprus and the Turkish Cypriot community, Greece, Turkey, the EU and Europe, and international news. Who did what, when, and what was claimed.'
+      retain_mission: 'PressHub\'s news coverage in Greek, English and Turkish: Cyprus and the Turkish Cypriot community, Greece, Turkey, the EU and Europe, and international news. Who did what, when, and what was claimed.'
     });
 
     // Failure on first PUT should NOT cache the bank, so next run retries PUT
