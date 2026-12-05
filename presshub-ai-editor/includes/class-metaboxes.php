@@ -382,6 +382,12 @@ class PressHub_AI_Metaboxes {
         wp_nonce_field( 'presshub_podcast_save_script', 'presshub_podcast_save_nonce' );
         ?>
         <div class="presshub-podcast-editor-container" style="padding: 10px 0;">
+            <?php
+            // 2.106.0: the prompt version this episode's script was written with.
+            if ( class_exists( 'PressHub_AI_Prompt_Versions' ) ) {
+                echo PressHub_AI_Prompt_Versions::render_post_refs( (int) $post->ID, 'podcast_script' ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in render_post_refs().
+            }
+            ?>
             <?php if ( ! empty( $audio_url ) ) : ?>
                 <div style="margin-bottom: 15px;">
                     <label style="display:block; font-weight: 600; margin-bottom: 5px;"><?php echo esc_html__( 'Current Podcast Audio Preview:', 'presshub-ai-editor' ); ?></label>

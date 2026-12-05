@@ -572,6 +572,10 @@ class PressHub_AI_Generation_Recorder {
         if ( null !== $record && 0 === (int) $record['post_id'] ) {
             self::update_record( $record_id, [ 'post_id' => $post_id ] );
         }
+        // 2.106.0: keep the prompt versions on the post, where pruning cannot reach them.
+        if ( null !== $record && ! empty( $record['config']['prompt_versions'] ) && class_exists( 'PressHub_AI_Prompt_Versions' ) ) {
+            PressHub_AI_Prompt_Versions::remember_on_post( $post_id, (array) $record['config']['prompt_versions'], $record_id, (string) ( $record['kind'] ?? '' ) );
+        }
     }
 
     /**
