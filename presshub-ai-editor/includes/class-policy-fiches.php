@@ -1378,7 +1378,7 @@ class PressHub_AI_Policy_Fiches {
         }
         // Memories sent are not sent again, whether or not the reply used them.
         foreach ( $memory as $slug => $memories ) {
-            if ( isset( $all[ $slug ] ) && ( empty( $allowed ) || in_array( $slug, $allowed, true ) ) ) {
+            if ( isset( $all[ $slug ] ) && ! $all[ $slug ]['locked'] && ( empty( $allowed ) || in_array( $slug, $allowed, true ) ) ) {
                 $all[ $slug ]['memory_seen'] = array_merge( $all[ $slug ]['memory_seen'], array_map( [ __CLASS__, 'memory_hash' ], (array) $memories ) );
                 $all[ $slug ] = self::normalize( $all[ $slug ] );
             }
@@ -2078,7 +2078,8 @@ class PressHub_AI_Policy_Fiches {
 
         // Suggestions first: they wait for a decision.
         if ( ! empty( $f['suggestions'] ) ) {
-            $html .= '<h3>' . esc_html__( 'Suggested changes to the core', 'presshub-ai-editor' ) . '</h3>'
+            $only_memory = ! in_array( '', array_map( static function ( $x ) { return (string) ( $x['source'] ?? '' ); }, $f['suggestions'] ), true );
+            $html .= '<h3>' . ( $only_memory ? esc_html__( 'Suggestions from older coverage', 'presshub-ai-editor' ) : esc_html__( 'Suggested changes to the core', 'presshub-ai-editor' ) ) . '</h3>'
                 . ( in_array( 'memory', array_column( $f['suggestions'], 'source' ), true ) ? '<p class="description">' . esc_html__( 'Items from older coverage come from long-term memory. Accepting one adds it to the timeline or the claims register, not the core.', 'presshub-ai-editor' ) . '</p>' : '' ) . '<table class="widefat striped"><tbody>';
             foreach ( $f['suggestions'] as $s ) {
                 $form  = static function ( string $decision, string $label, string $class ) use ( $url, $slug, $s ): string {

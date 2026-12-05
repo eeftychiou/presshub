@@ -191,6 +191,7 @@ $edit->setAccessible( true );
 $html = (string) $edit->invoke( null, $P::get( $pensions ) );
 fm_check( 'page: older coverage label with its date and speaker', false !== strpos( $html, 'Claim from older coverage (2026-10-06), for the claims register' ) && false !== strpos( $html, '(ΑΚΕΛ)' ) );
 fm_check( 'page: note that accepting leaves the core alone', false !== strpos( $html, 'not the core' ) );
+fm_check( 'page: heading for older coverage only', false !== strpos( $html, 'Suggestions from older coverage' ) && false === strpos( $html, 'Suggested changes to the core' ) );
 
 // 6. Bridge off: no extra input.
 update_option( 'presshub_ai_memory_bridge_enabled', 0 );
