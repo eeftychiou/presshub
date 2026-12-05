@@ -236,7 +236,7 @@ class PressHub_Social_Light_Story {
                 }
                 // Politicians' and parties' posts filled most of the list on 4/12; the light
                 // story is picked from news articles only.
-                if ( in_array( (string) ( $a['source_type'] ?? '' ), self::SKIPPED_SOURCE_TYPES, true ) || in_array( (string) ( $a['tier'] ?? '' ), self::SKIPPED_SOURCE_TYPES, true ) ) {
+                if ( ! empty( $a['is_social_post'] ) || in_array( (string) ( $a['source_type'] ?? '' ), self::SKIPPED_SOURCE_TYPES, true ) || in_array( (string) ( $a['tier'] ?? '' ), self::SKIPPED_SOURCE_TYPES, true ) ) {
                     continue;
                 }
                 $url   = trim( (string) ( $a['url'] ?? '' ) );

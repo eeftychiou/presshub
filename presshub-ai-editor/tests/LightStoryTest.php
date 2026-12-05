@@ -110,12 +110,17 @@ ls_check( 'category default', 'Καλά Νέα' === $S::get_light_story_category
 ls_check( 'empty category is the default', 'Καλά Νέα' === $S::sanitize_light_story_category( '  ' ) );
 update_option( 'presshub_social_light_story_category', 'Χαμόγελο' );
 $GLOBALS['LS_TERMS'] = [];
+delete_option( 'presshub_social_migrated_light_story_category' );
 $S::seed_defaults();
 ls_check( 'an unused stored Χαμόγελο moves to Καλά Νέα', 'Καλά Νέα' === get_option( 'presshub_social_light_story_category' ) );
 update_option( 'presshub_social_light_story_category', 'Χαμόγελο' );
+$S::seed_defaults();
+ls_check( 'Χαμόγελο chosen again after the move stays', 'Χαμόγελο' === get_option( 'presshub_social_light_story_category' ) );
+delete_option( 'presshub_social_migrated_light_story_category' );
 $GLOBALS['LS_TERMS'] = [ 'Χαμόγελο' ];
 $S::seed_defaults();
 ls_check( 'Χαμόγελο stays once that category exists', 'Χαμόγελο' === get_option( 'presshub_social_light_story_category' ) );
+delete_option( 'presshub_social_migrated_light_story_category' );
 update_option( 'presshub_social_light_story_category', 'Χιούμορ' );
 $S::seed_defaults();
 ls_check( 'a chosen category stays', 'Χιούμορ' === get_option( 'presshub_social_light_story_category' ) );
@@ -145,6 +150,9 @@ update_option( 'presshub_social_prompt_light_story', $legacy );
 $S::seed_defaults();
 ls_check( 'seeding upgrades the pick prompt', trim( (string) get_option( 'presshub_social_prompt_light_story' ) ) === trim( $prompt ) );
 ls_check( 'seeding keeps an edited writing prompt', 'δικό μου' === get_option( 'presshub_social_prompt_light_story_write' ) );
+update_option( 'presshub_social_prompt_light_story_write', 'δικό μου' );
+$S::reset_prompts_to_defaults();
+ls_check( 'reset to defaults resets the writing prompt', trim( (string) get_option( 'presshub_social_prompt_light_story_write' ) ) === trim( $write ) );
 delete_option( 'presshub_social_prompt_light_story_write' );
 ls_check( 'light_story is a generation record kind', in_array( 'light_story', PressHub_AI_Generation_Recorder::KINDS, true ) );
 ls_check( 'light story image template defaults to Editorial illustration', 'editorial_illustration' === PressHub_AI_Settings_Storage::get_auto_image_template( 'light_story' ) );
@@ -176,10 +184,11 @@ $a3 = ls_article( '3', 'Μαθητές κέρδισαν διεθνές βραβ�
 ls_harvest( $day, [ $a1, $a2, [ 'url' => 'https://example.cy/empty', 'title' => 'Κενό', 'content' => '' ], [ 'url' => 'not-a-url', 'title' => 'Χ', 'content' => 'κείμενο' ] ], [ $a1, $a3 ] );
 $social = ls_article( 's1', 'Ανάρτηση βουλευτή', 'Σήμερα στη Βουλή.' ) + [ 'source_type' => 'social_post' ];
 $trend  = ls_article( 's2', 'Τάση', 'Δημοφιλές.' ) + [ 'tier' => 'social_post' ];
-ls_harvest( $day, [ $a1, $a2, $social, $trend, [ 'url' => 'https://example.cy/empty', 'title' => 'Κενό', 'content' => '' ], [ 'url' => 'not-a-url', 'title' => 'Χ', 'content' => 'κείμενο' ] ], [ $a1, $a3 ] );
+$flag   = ls_article( 's3', 'Ανάρτηση κόμματος', 'Δήλωση.' ) + [ 'is_social_post' => true ];
+ls_harvest( $day, [ $a1, $a2, $social, $trend, $flag, [ 'url' => 'https://example.cy/empty', 'title' => 'Κενό', 'content' => '' ], [ 'url' => 'not-a-url', 'title' => 'Χ', 'content' => 'κείμενο' ] ], [ $a1, $a3 ] );
 $c = $L::candidates( $day );
 ls_check( 'three usable candidates, one per URL', 3 === count( $c ) );
-ls_check( 'social posts are left out', ! array_intersect( [ $social['url'], $trend['url'] ], array_column( $c, 'url' ) ) );
+ls_check( 'social posts are left out', ! array_intersect( [ $social['url'], $trend['url'], $flag['url'] ], array_column( $c, 'url' ) ) );
 ls_check( 'noon articles are included', in_array( $a3['url'], array_column( $c, 'url' ), true ) );
 update_option( $L::OPTION_RECENT, [ [ 'url' => $a1['url'], 'title' => 'παλιό', 'date' => '2026-12-01', 'post_id' => 5 ] ] );
 ls_check( 'a source used before is left out', ! in_array( $a1['url'], array_column( $L::candidates( $day ), 'url' ), true ) );
@@ -277,6 +286,16 @@ $L::$ai_caller = static function ( $sys, $user ) use ( &$calls ) {
 $id2 = $L::run( $at19 );
 ls_check( 'pick retried once, then written and posted', 3 === $calls && is_int( $id2 ) && $id2 > 0 );
 ls_check( 'no image when the feature is off', '' === (string) get_post_meta( $id2, '_thumbnail_id', true ) );
+
+// An emptied writing prompt fails the day loudly.
+ls_reset();
+update_option( 'presshub_social_light_story_enabled', true );
+ls_harvest( $day, [ $a1 ] );
+update_option( 'presshub_social_prompt_light_story_write', '   ' );
+$L::$ai_caller = ls_ai( 1 );
+$err = $L::run( $at19 );
+ls_check( 'an empty writing prompt is an error', is_wp_error( $err ) && 'missing_light_story_write_prompt' === $err->get_error_code() );
+delete_option( 'presshub_social_prompt_light_story_write' );
 
 // An unusable article is asked for again once; twice unusable fails the day.
 ls_reset();

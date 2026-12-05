@@ -776,11 +776,15 @@ class PressHub_Social_Settings_Storage {
             }
         }
 
-        // 2.106.1: the old default category name moves to «Καλά Νέα» while no category of
-        // that name exists yet (no light story was ever posted in it); a chosen name stays.
-        if ( self::LEGACY_LIGHT_STORY_CATEGORY === get_option( 'presshub_social_light_story_category', false )
-            && function_exists( 'get_term_by' ) && ! get_term_by( 'name', self::LEGACY_LIGHT_STORY_CATEGORY, 'category' ) ) {
-            update_option( 'presshub_social_light_story_category', self::DEFAULT_LIGHT_STORY_CATEGORY );
+        // 2.106.1, once: the old default category name moves to «Καλά Νέα» while no category
+        // of that name exists yet (no light story was ever posted in it); a chosen name stays,
+        // and «Χαμόγελο» chosen again after the move stays too.
+        if ( ! get_option( 'presshub_social_migrated_light_story_category', false ) && function_exists( 'get_term_by' ) ) {
+            if ( self::LEGACY_LIGHT_STORY_CATEGORY === get_option( 'presshub_social_light_story_category', false )
+                && ! get_term_by( 'name', self::LEGACY_LIGHT_STORY_CATEGORY, 'category' ) ) {
+                update_option( 'presshub_social_light_story_category', self::DEFAULT_LIGHT_STORY_CATEGORY );
+            }
+            update_option( 'presshub_social_migrated_light_story_category', '1' );
         }
 
         $light_prompt = get_option( 'presshub_social_prompt_light_story', false );
@@ -992,6 +996,7 @@ class PressHub_Social_Settings_Storage {
         update_option( 'presshub_social_prompt_tiktok_article_short', PressHub_Social_Prompt_Loader::load( 'social_tiktok_article_short.txt' ) );
         update_option( 'presshub_social_prompt_tiktok_brief', PressHub_Social_Prompt_Loader::load( 'social_tiktok_brief.txt' ) );
         update_option( 'presshub_social_prompt_light_story', PressHub_Social_Prompt_Loader::load( 'social_light_story.txt' ) );
+        update_option( 'presshub_social_prompt_light_story_write', PressHub_Social_Prompt_Loader::load( 'social_light_story_write.txt' ) );
         update_option( 'presshub_social_prompt_post_images', PressHub_Social_Prompt_Loader::load( 'social_post_images.txt' ) );
         update_option( 'presshub_social_prompt_post_image_style', PressHub_Social_Prompt_Loader::load( 'social_post_image_style.txt' ) );
         update_option( 'presshub_social_prompt_tiktok_shorts_image_style', PressHub_Social_Prompt_Loader::load( 'social_tiktok_shorts_image_style.txt' ) );
