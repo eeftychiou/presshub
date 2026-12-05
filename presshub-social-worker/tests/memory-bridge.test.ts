@@ -1,4 +1,4 @@
-import { MemoryBridge } from '../src/memory/memory-bridge';
+import { MemoryBridge, DEFAULT_MEMORY_TIMEOUTS } from '../src/memory/memory-bridge';
 
 const WP = 'https://presshub.test';
 const HS = 'http://127.0.0.1:9178';
@@ -475,5 +475,12 @@ describe('MemoryBridge', () => {
       const fail = fx.calls.find((c) => c.url.endsWith('/worker/memory/fail'))!;
       expect(JSON.parse(fail.init.body).error).toMatch(/^Hindsight retain timed out after 0 s \(operation op-1\)$/);
     });
+  });
+});
+
+describe('retain wait', () => {
+  test('waits up to 55 minutes, under the plugin\'s 60-minute claim', () => {
+    expect(DEFAULT_MEMORY_TIMEOUTS.retainMs).toBe(55 * 60 * 1000);
+    expect(DEFAULT_MEMORY_TIMEOUTS.retainMs).toBeLessThan(3600 * 1000);
   });
 });
