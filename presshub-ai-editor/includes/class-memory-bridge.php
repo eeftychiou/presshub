@@ -72,6 +72,15 @@ class PressHub_AI_Memory_Bridge {
     /** Memories per story in the prompt block. */
     public const MAX_PER_STORY = 5;
 
+    /** Cache key prefix of a policy fiche's recall (story keys never contain ':'). */
+    public const FICHE_PREFIX = 'fiche:';
+
+    /** Memories per policy fiche kept for the fiche updater. */
+    public const MAX_PER_FICHE = 8;
+
+    /** Policy fiches recalled per day (the ones the dossier mentions most). */
+    public const MAX_FICHE_RECALLS = 6;
+
     /** Memories newer than this many days before the day are left out (the editorial memory's 7 days cover them). */
     public const SKIP_RECENT_DAYS = 7;
 
@@ -222,6 +231,70 @@ class PressHub_AI_Memory_Bridge {
             }
             self::queue_recall( $date, (string) $key, self::recall_query( $story ) );
         }
+        self::queue_fiche_recalls( $date, $dossier, $cache );
+    }
+
+    /**
+     * Queue a recall for each policy fiche the day's stories mention (unlocked,
+     * at most MAX_FICHE_RECALLS, none already cached for the day). The fiche
+     * updater turns what comes back into suggestions for the editor.
+     */
+    private static function queue_fiche_recalls( string $date, array $dossier, array $cache ): void {
+        if ( ! class_exists( 'PressHub_AI_Policy_Fiches' ) || ! PressHub_AI_Policy_Fiches::is_enabled() ) {
+            return;
+        }
+        $text = '';
+        foreach ( (array) ( $dossier['stories'] ?? [] ) as $story ) {
+            if ( is_array( $story ) ) {
+                $text .= (string) ( $story['title'] ?? '' ) . "\n" . (string) ( $story['summary'] ?? '' ) . "\n";
+            }
+        }
+        if ( '' === trim( $text ) ) {
+            return;
+        }
+        $n = 0;
+        foreach ( PressHub_AI_Policy_Fiches::find_in_text( $text, null, false ) as $slug => $hit ) {
+            if ( ! empty( $hit['fiche']['locked'] ) ) {
+                continue;
+            }
+            if ( ++$n > self::MAX_FICHE_RECALLS ) {
+                break;
+            }
+            if ( ! isset( $cache[ self::FICHE_PREFIX . $slug ] ) ) {
+                self::queue_fiche_recall( $date, $hit['fiche'] );
+            }
+        }
+    }
+
+    /** Queue the recall of one policy fiche: its title and aliases. */
+    public static function queue_fiche_recall( string $date, array $fiche ): bool {
+        $slug = (string) ( $fiche['slug'] ?? '' );
+        if ( '' === $slug || ! self::enabled() ) {
+            return false;
+        }
+        return self::queue_recall( $date, self::FICHE_PREFIX . $slug, self::fiche_recall_query( $fiche ) );
+    }
+
+    /** What a fiche's recall asks: its title and aliases. */
+    public static function fiche_recall_query( array $fiche ): string {
+        $names = array_merge( [ (string) ( $fiche['title'] ?? '' ) ], array_map( 'strval', (array) ( $fiche['aliases'] ?? [] ) ) );
+        $names = array_values( array_unique( array_filter( array_map( 'trim', $names ), 'strlen' ) ) );
+        return implode( ', ', $names );
+    }
+
+    /**
+     * Older coverage recalled for a policy fiche on a day, or null when the
+     * switch is off or no recall has come back yet ([] when it found nothing).
+     *
+     * @return array<int, array{text: string, date: string}>|null
+     */
+    public static function fiche_memories( string $date, string $slug ): ?array {
+        if ( ! self::enabled() ) {
+            return null;
+        }
+        $cache = self::get_cache( $date );
+        $entry = $cache[ self::FICHE_PREFIX . $slug ] ?? null;
+        return is_array( $entry ) ? (array) ( $entry['memories'] ?? [] ) : null;
     }
 
     /** What a story's recall asks: its title and the start of its summary. */
@@ -376,7 +449,8 @@ class PressHub_AI_Memory_Bridge {
         if ( 'recall' === ( $job['kind'] ?? '' ) ) {
             return [
                 'query' => (string) ( $job['query'] ?? '' ),
-                'limit' => self::RECALL_LIMIT,
+                // A fiche spans weeks of coverage and its last 7 days are left out: ask for more.
+                'limit' => 0 === strpos( (string) ( $job['key'] ?? '' ), self::FICHE_PREFIX ) ? 2 * self::RECALL_LIMIT : self::RECALL_LIMIT,
                 'date'  => (string) ( $job['date'] ?? '' ),
             ];
         }
@@ -482,7 +556,7 @@ class PressHub_AI_Memory_Bridge {
     /**
      * Memories as the prompt uses them: text cut to MEMORY_CHARS, older than
      * SKIP_RECENT_DAYS before the day, not the story's own document of that day,
-     * newest first, at most MAX_PER_STORY.
+     * newest first, at most MAX_PER_STORY (MAX_PER_FICHE for a policy fiche).
      *
      * @return array<int, array{text: string, date: string}>
      */
@@ -516,7 +590,7 @@ class PressHub_AI_Memory_Bridge {
         usort( $out, static function ( $a, $b ) {
             return strcmp( $b['date'], $a['date'] );
         } );
-        return array_slice( $out, 0, self::MAX_PER_STORY );
+        return array_slice( $out, 0, 0 === strpos( $key, self::FICHE_PREFIX ) ? self::MAX_PER_FICHE : self::MAX_PER_STORY );
     }
 
     /* ------------------------------------------------------------------
@@ -807,6 +881,10 @@ class PressHub_AI_Memory_Bridge {
 
     /** The day in the site's time zone, as the dossier counts it. */
     private static function today(): string {
+        if ( null !== self::$now ) {
+            // Clock override (tests): the day of the overridden time, in the site's time zone when known.
+            return function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', self::$now ) : gmdate( 'Y-m-d', self::$now );
+        }
         if ( class_exists( 'PressHub_AI_Daily_Dossier' ) && method_exists( 'PressHub_AI_Daily_Dossier', 'today' ) ) {
             return (string) PressHub_AI_Daily_Dossier::today();
         }
