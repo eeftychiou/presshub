@@ -216,6 +216,8 @@ update_option( 'presshub_ai_memory_bridge_mission', "  Κύπρος\n\nκαι Ε
 mb_check( 'mission: a value written another way is cleaned on read', 0 === strpos( $B::mission(), 'Κύπρος και Ελλάδα y' ) && 1000 === mb_strlen( $B::mission() ) );
 update_option( 'presshub_ai_memory_bridge_mission', '   ' );
 mb_check( 'mission: empty falls back to the default', $B::DEFAULT_MISSION === $B::mission() );
+update_option( 'presshub_ai_memory_bridge_mission', PressHub_AI_Settings_Storage::MEMORY_BRIDGE_MISSION_OLD_DEFAULTS[0] );
+mb_check( 'mission: an earlier default saved unchanged follows the new one', $B::DEFAULT_MISSION === $B::mission() && false !== strpos( $B::mission(), 'Greek, English and Turkish' ) );
 delete_option( 'presshub_ai_memory_bridge_mission' );
 $reg = include dirname( __DIR__ ) . '/includes/settings-registry-data.php';
 mb_check( 'mission: registry default is the real default', $B::DEFAULT_MISSION === ( $reg['presshub_ai_memory_bridge_mission']['default'] ?? null ) );

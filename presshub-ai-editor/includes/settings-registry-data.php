@@ -1310,7 +1310,7 @@ escort
     'rendered' => true,
     'status' => 'active',
     'depends_on' => 'presshub_ai_memory_bridge_enabled',
-    'default' => "PressHub's Greek-language news coverage: Cyprus and the Turkish Cypriot community, Greece, Turkey, the EU and Europe, and international news. Who did what, when, and what was claimed.",
+    'default' => "PressHub's news coverage in Greek, English and Turkish: Cyprus and the Turkish Cypriot community, Greece, Turkey, the EU and Europe, and international news. Who did what, when, and what was claimed.",
   ],
   'presshub_ai_memory_bridge_enabled' => [
     'page' => 'ai',
