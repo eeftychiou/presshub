@@ -3732,12 +3732,76 @@ class PressHub_AI_Settings_Storage {
         return max( 0, $n );
     }
 
+    /**
+     * Longest curator or podcast prompt a save keeps, in characters (2.105.2).
+     * Until 2.105.1 the sanitizer cut at 10,000 bytes, about 5,700 Greek
+     * characters, so long Greek prompts lost their end on every save.
+     */
+    const BRIEFING_PROMPT_MAX_CHARS = 50000;
+
+    /** Options saved through sanitize_briefing_prompt(). */
+    public static function briefing_prompt_options(): array {
+        $options = [ 'presshub_ai_briefing_text_prompt' ];
+        foreach ( [ 'default_greek_chat', 'bbc_broadcasting_standards', 'conversational_news_reporting' ] as $style_key ) {
+            foreach ( [ 1, 2, 3 ] as $host_count ) {
+                $options[] = 'presshub_ai_briefing_podcast_prompt_' . $host_count . '_' . $style_key;
+            }
+        }
+        return $options;
+    }
+
+    public static function prompt_length( string $text ): int {
+        return function_exists( 'mb_strlen' ) ? mb_strlen( $text, 'UTF-8' ) : strlen( $text );
+    }
+
+    /**
+     * Field errors for posted prompts longer than BRIEFING_PROMPT_MAX_CHARS.
+     * The section save refuses them before writing anything, so a prompt is
+     * never stored shortened.
+     *
+     * @param array<string,mixed> $post Posted fields.
+     * @return array<string,string> option => message
+     */
+    public static function briefing_prompt_length_errors( array $post ): array {
+        $errors = [];
+        foreach ( self::briefing_prompt_options() as $option ) {
+            if ( ! isset( $post[ $option ] ) || ! is_string( $post[ $option ] ) ) {
+                continue;
+            }
+            $length = self::prompt_length( trim( (string) wp_unslash( $post[ $option ] ) ) );
+            if ( $length > self::BRIEFING_PROMPT_MAX_CHARS ) {
+                $errors[ $option ] = sprintf(
+                    /* translators: 1: characters in the prompt, 2: the limit */
+                    __( 'This prompt has %1$s characters; the limit is %2$s. Shorten it and save again.', 'presshub-ai-editor' ),
+                    number_format_i18n( $length ),
+                    number_format_i18n( self::BRIEFING_PROMPT_MAX_CHARS )
+                );
+            }
+        }
+        return $errors;
+    }
+
     public static function sanitize_briefing_prompt( $value ): string {
         $value = wp_unslash( $value );
         if ( ! is_string( $value ) ) {
             return '';
         }
-        return substr( trim( $value ), 0, 10000 );
+        $value  = trim( $value );
+        $length = self::prompt_length( $value );
+        if ( $length <= self::BRIEFING_PROMPT_MAX_CHARS ) {
+            return $value;
+        }
+        // Only reached by a save path that skips briefing_prompt_length_errors()
+        // (options.php). Cut on a character, never inside one, and say so.
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( 'Briefing prompt shortened to the character limit on save', [
+                'chars' => $length,
+                'limit' => self::BRIEFING_PROMPT_MAX_CHARS,
+            ] );
+        }
+        return function_exists( 'mb_substr' )
+            ? mb_substr( $value, 0, self::BRIEFING_PROMPT_MAX_CHARS, 'UTF-8' )
+            : substr( $value, 0, self::BRIEFING_PROMPT_MAX_CHARS );
     }
 
     /** Pronunciation list for the voice (2.89.0), see PressHub_AI_TTS_Pronunciations::sanitize(). */
