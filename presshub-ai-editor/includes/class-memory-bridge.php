@@ -96,7 +96,7 @@ class PressHub_AI_Memory_Bridge {
     /** Characters of a story document sent to Hindsight. */
     public const DOCUMENT_CHARS = 8000;
 
-    /** Days of retained revisions and recall caches kept. */
+    /** Days of recall caches kept (retained revisions: LEDGER_DAYS). */
     public const KEEP_DAYS = 3;
 
     /** Jobs kept in the queue (oldest dropped first). */
@@ -318,8 +318,8 @@ class PressHub_AI_Memory_Bridge {
      *
      * @return array<string, array> key => story
      */
-    public static function pending_stories( string $date, array $dossier ): array {
-        $retained = self::get_retained();
+    public static function pending_stories( string $date, array $dossier, ?array $retained = null ): array {
+        $retained = $retained ?? self::get_retained();
         $seen     = (array) ( $retained[ $date ] ?? [] );
         $pending  = [];
         foreach ( (array) ( $dossier['stories'] ?? [] ) as $key => $story ) {
@@ -702,10 +702,11 @@ class PressHub_AI_Memory_Bridge {
                 }
             }
             rsort( $dates );
+            $retained = self::get_retained(); // read once, not per day
             foreach ( $dates as $date ) {
                 $dossier = PressHub_AI_Daily_Dossier::load( $date );
                 // Only days with stories Hindsight does not have yet (all of them before 2.104.0 kept a record).
-                if ( is_array( $dossier ) && ! empty( self::pending_stories( $date, $dossier ) ) ) {
+                if ( is_array( $dossier ) && ! empty( self::pending_stories( $date, $dossier, $retained ) ) ) {
                     $items[] = [ 'source' => 'dossier', 'date' => $date ];
                 }
             }
