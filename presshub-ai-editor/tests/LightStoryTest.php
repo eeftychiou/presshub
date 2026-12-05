@@ -1,17 +1,19 @@
 <?php
 /**
- * LightStoryTest — the daily light story (2.100.0).
+ * LightStoryTest — the daily light story (2.100.0; two tiers and two calls since 2.106.1).
  *
  * Test cases:
- *   1. Settings: off by default, hour 18 clamped to 0–23, category Χαμόγελο, prompt seeded
- *      from social_light_story.txt with its placeholders.
+ *   1. Settings: off by default, hour 18 clamped to 0–23, category «Καλά Νέα» (an unused
+ *      stored «Χαμόγελο» moves to it), pick and writing prompts seeded with their
+ *      placeholders, the unedited 2.100 prompt upgraded and an edited one kept.
  *   2. due(): only with the switch on, from the hour, once a day; a failed day is tried
  *      again up to MAX_ATTEMPTS.
  *   3. candidates(): morning and noon harvest, without empty items, duplicates or sources
- *      an earlier light story used.
- *   4. parse(): a pick, "pick": 0, a number outside the list, a missing title, a length
- *      outside the bounds.
- *   5. run(): the AI's pick becomes a post in the category with the source link and the
+ *      an earlier light story used, social posts left out, both harvests a fair share.
+ *   4. parse_pick() and parse_article(): a pick with its tier, "pick": 0, a number outside
+ *      the list, a missing title, a length outside the bounds; the writing prompt gets the
+ *      picked article's whole text.
+ *   5. run(): the AI's pick, written in a second call, becomes a post in the category with the source link and the
  *      source meta, goes through the gate to publish, gets its image, and is remembered;
  *      "pick": 0 posts nothing and closes the day; no articles is a retryable failure;
  *      an unusable answer is asked for again once.
@@ -30,6 +32,11 @@ if ( ! function_exists( 'plugin_dir_url' ) ) {
 }
 if ( ! function_exists( 'register_deactivation_hook' ) ) {
     function register_deactivation_hook( $file, $callback ) { $GLOBALS['DEACTIVATION_HOOKS'][] = $callback; }
+}
+if ( ! function_exists( 'get_term_by' ) ) {
+    function get_term_by( $field, $value, $taxonomy = '' ) {
+        return in_array( $value, $GLOBALS['LS_TERMS'] ?? [], true ) ? (object) [ 'term_id' => 9, 'name' => $value ] : false;
+    }
 }
 defined( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER' ) || define( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER', true );
 
@@ -78,6 +85,20 @@ function ls_words( int $n ): string {
     return trim( str_repeat( 'λέξη ', $n ) );
 }
 
+/** Whether a prompt is the writing prompt (it carries the picked article). */
+function ls_is_write( string $user ): bool {
+    return false !== strpos( $user, 'ΑΡΘΡΟ ΤΗΣ ΠΗΓΗΣ' );
+}
+
+/** An AI that picks article $pick and writes $title about it. */
+function ls_ai( int $pick, string $title = 'Σκύλος σώθηκε', string $tier = 'A' ): callable {
+    return static function ( $sys, $user ) use ( $pick, $title, $tier ) {
+        return ls_is_write( (string) $user )
+            ? json_encode( [ 'title' => $title, 'excerpt' => 'Ε.', 'content' => ls_words( 130 ) ], JSON_UNESCAPED_UNICODE )
+            : json_encode( [ 'pick' => $pick, 'tier' => $tier, 'reason' => 'ζώα' ], JSON_UNESCAPED_UNICODE );
+    };
+}
+
 // 1. Settings.
 ls_reset();
 ls_check( 'off by default', false === $S::get_light_story_enabled() );
@@ -85,14 +106,46 @@ ls_check( 'hour default 18', 18 === $S::get_light_story_hour() );
 ls_check( 'hour clamped high', 23 === $S::sanitize_light_story_hour( 40 ) );
 ls_check( 'hour clamped low', 0 === $S::sanitize_light_story_hour( -3 ) );
 ls_check( 'hour not a number is the default', 18 === $S::sanitize_light_story_hour( 'abc' ) );
-ls_check( 'category default', 'Χαμόγελο' === $S::get_light_story_category() );
-ls_check( 'empty category is the default', 'Χαμόγελο' === $S::sanitize_light_story_category( '  ' ) );
+ls_check( 'category default', 'Καλά Νέα' === $S::get_light_story_category() );
+ls_check( 'empty category is the default', 'Καλά Νέα' === $S::sanitize_light_story_category( '  ' ) );
+update_option( 'presshub_social_light_story_category', 'Χαμόγελο' );
+$GLOBALS['LS_TERMS'] = [];
+$S::seed_defaults();
+ls_check( 'an unused stored Χαμόγελο moves to Καλά Νέα', 'Καλά Νέα' === get_option( 'presshub_social_light_story_category' ) );
+update_option( 'presshub_social_light_story_category', 'Χαμόγελο' );
+$GLOBALS['LS_TERMS'] = [ 'Χαμόγελο' ];
+$S::seed_defaults();
+ls_check( 'Χαμόγελο stays once that category exists', 'Χαμόγελο' === get_option( 'presshub_social_light_story_category' ) );
+update_option( 'presshub_social_light_story_category', 'Χιούμορ' );
+$S::seed_defaults();
+ls_check( 'a chosen category stays', 'Χιούμορ' === get_option( 'presshub_social_light_story_category' ) );
+delete_option( 'presshub_social_light_story_category' );
+$GLOBALS['LS_TERMS'] = [];
 delete_option( 'presshub_social_prompt_light_story' );
 $prompt = $S::get_light_story_prompt();
 foreach ( [ '{articles}', '{recent}', '{date}', '{site_name}', '"pick"' ] as $ph ) {
     ls_check( "prompt has {$ph}", false !== strpos( $prompt, $ph ) );
 }
+ls_check( 'pick prompt asks for a tier', false !== strpos( $prompt, '"tier"' ) );
+delete_option( 'presshub_social_prompt_light_story_write' );
+$write = $S::get_light_story_write_prompt();
+foreach ( [ '{title}', '{source}', '{content}', '{date}', '{site_name}', '"title"', '"content"' ] as $ph ) {
+    ls_check( "writing prompt has {$ph}", false !== strpos( $write, $ph ) );
+}
 ls_check( 'prompt is a tracked prompt', PressHub_AI_Prompt_Versions::is_tracked( 'presshub_social_prompt_light_story' ) );
+ls_check( 'writing prompt is a tracked prompt', PressHub_AI_Prompt_Versions::is_tracked( 'presshub_social_prompt_light_story_write' ) );
+$legacy = (string) file_get_contents( __DIR__ . '/fixtures/light-story-prompt-2.100.txt' );
+ls_check( 'the 2.100 prompt is recognised', $S::is_legacy_light_story_prompt( str_replace( "\n", "\r\n", $legacy ) ) );
+update_option( 'presshub_social_prompt_light_story', $legacy );
+ls_check( 'the unedited 2.100 prompt is upgraded', trim( $S::get_light_story_prompt() ) === trim( $prompt ) );
+update_option( 'presshub_social_prompt_light_story', $legacy . "\nΠρόσθεσα κάτι." );
+ls_check( 'an edited prompt is kept', false !== strpos( $S::get_light_story_prompt(), 'Πρόσθεσα κάτι.' ) );
+update_option( 'presshub_social_prompt_light_story_write', 'δικό μου' );
+update_option( 'presshub_social_prompt_light_story', $legacy );
+$S::seed_defaults();
+ls_check( 'seeding upgrades the pick prompt', trim( (string) get_option( 'presshub_social_prompt_light_story' ) ) === trim( $prompt ) );
+ls_check( 'seeding keeps an edited writing prompt', 'δικό μου' === get_option( 'presshub_social_prompt_light_story_write' ) );
+delete_option( 'presshub_social_prompt_light_story_write' );
 ls_check( 'light_story is a generation record kind', in_array( 'light_story', PressHub_AI_Generation_Recorder::KINDS, true ) );
 ls_check( 'light story image template defaults to Editorial illustration', 'editorial_illustration' === PressHub_AI_Settings_Storage::get_auto_image_template( 'light_story' ) );
 
@@ -121,26 +174,40 @@ $a1 = ls_article( '1', 'Σκύλος σώθηκε από πυροσβέστες'
 $a2 = ls_article( '2', 'Η Βουλή ψήφισε τον προϋπολογισμό', 'Ψηφίστηκε ο προϋπολογισμός.' );
 $a3 = ls_article( '3', 'Μαθητές κέρδισαν διεθνές βραβείο', 'Μαθητές από τη Λάρνακα κέρδισαν βραβείο ρομποτικής.' );
 ls_harvest( $day, [ $a1, $a2, [ 'url' => 'https://example.cy/empty', 'title' => 'Κενό', 'content' => '' ], [ 'url' => 'not-a-url', 'title' => 'Χ', 'content' => 'κείμενο' ] ], [ $a1, $a3 ] );
+$social = ls_article( 's1', 'Ανάρτηση βουλευτή', 'Σήμερα στη Βουλή.' ) + [ 'source_type' => 'social_post' ];
+$trend  = ls_article( 's2', 'Τάση', 'Δημοφιλές.' ) + [ 'tier' => 'social_post' ];
+ls_harvest( $day, [ $a1, $a2, $social, $trend, [ 'url' => 'https://example.cy/empty', 'title' => 'Κενό', 'content' => '' ], [ 'url' => 'not-a-url', 'title' => 'Χ', 'content' => 'κείμενο' ] ], [ $a1, $a3 ] );
 $c = $L::candidates( $day );
 ls_check( 'three usable candidates, one per URL', 3 === count( $c ) );
+ls_check( 'social posts are left out', ! array_intersect( [ $social['url'], $trend['url'] ], array_column( $c, 'url' ) ) );
 ls_check( 'noon articles are included', in_array( $a3['url'], array_column( $c, 'url' ), true ) );
 update_option( $L::OPTION_RECENT, [ [ 'url' => $a1['url'], 'title' => 'παλιό', 'date' => '2026-12-01', 'post_id' => 5 ] ] );
 ls_check( 'a source used before is left out', ! in_array( $a1['url'], array_column( $L::candidates( $day ), 'url' ), true ) );
 $block = $L::articles_block( [ ls_article( '9', 'Τίτλος', str_repeat( 'α', 2000 ), 'Πολίτης' ) ] );
-ls_check( 'article text is clipped', mb_strlen( $block ) < 1300 && false !== strpos( $block, '1. [Πολίτης] Τίτλος:' ) );
+ls_check( 'article text is clipped', mb_strlen( $block ) < $L::CANDIDATE_TEXT_CHARS + 60 && false !== strpos( $block, '1. [Πολίτης] Τίτλος:' ) );
 $built = $L::build_prompt( 'Ρ {recent} Α {articles} Η {date}', $day, [ $a3 ] );
 ls_check( 'recent titles go in the prompt', false !== strpos( $built, '- παλιό' ) && false !== strpos( $built, 'Η 2026-12-04' ) );
 
-// 4. parse().
-$ok = $L::parse( json_encode( [ 'pick' => 2, 'reason' => 'χαρούμενο', 'title' => '«Ωραίος τίτλος»', 'excerpt' => 'Περίληψη.', 'content' => ls_words( 150 ) ] ), 3 );
-ls_check( 'a pick is read', is_array( $ok ) && 2 === $ok['pick'] && 'Ωραίος τίτλος' === $ok['title'] );
-$none = $L::parse( '{"pick":0,"reason":"όλα σοβαρά"}', 3 );
-ls_check( 'pick 0 is none', is_array( $none ) && 0 === $none['pick'] && 'όλα σοβαρά' === $none['reason'] );
-ls_check( 'a pick outside the list is refused', is_wp_error( $L::parse( '{"pick":7,"title":"Τ","content":"' . ls_words( 150 ) . '"}', 3 ) ) );
-ls_check( 'no title is refused', is_wp_error( $L::parse( '{"pick":1,"title":"","content":"' . ls_words( 150 ) . '"}', 3 ) ) );
-ls_check( 'too short is refused', is_wp_error( $L::parse( '{"pick":1,"title":"Τ","content":"' . ls_words( 20 ) . '"}', 3 ) ) );
-ls_check( 'no pick is refused', is_wp_error( $L::parse( '{"title":"Τ"}', 3 ) ) );
-ls_check( 'not JSON is refused', is_wp_error( $L::parse( 'καλημέρα', 3 ) ) );
+// 4. parse_pick(), parse_article(), build_write_prompt().
+$ok = $L::parse_pick( '{"pick":2,"tier":"b","reason":"καλά νέα"}', 3 );
+ls_check( 'a pick is read with its tier', is_array( $ok ) && 2 === $ok['pick'] && 'B' === $ok['tier'] && 'καλά νέα' === $ok['reason'] );
+$none = $L::parse_pick( '{"pick":0,"reason":"όλα σοβαρά"}', 3 );
+ls_check( 'pick 0 means none', is_array( $none ) && 0 === $none['pick'] && 'όλα σοβαρά' === $none['reason'] );
+ls_check( 'an unknown tier is left empty', '' === $L::parse_pick( '{"pick":1,"tier":"Z"}', 3 )['tier'] );
+ls_check( 'a pick outside the list is refused', is_wp_error( $L::parse_pick( '{"pick":7}', 3 ) ) );
+ls_check( 'no pick is refused', is_wp_error( $L::parse_pick( '{"tier":"A"}', 3 ) ) );
+ls_check( 'a pick that is not JSON is refused', is_wp_error( $L::parse_pick( 'καλημέρα', 3 ) ) );
+$art = $L::parse_article( json_encode( [ 'title' => '«Ωραίος τίτλος»', 'excerpt' => 'Περίληψη.', 'content' => ls_words( 150 ) ] ) );
+ls_check( 'an article is read, title without quotes', is_array( $art ) && 'Ωραίος τίτλος' === $art['title'] && 'Περίληψη.' === $art['excerpt'] );
+ls_check( 'no title is refused', is_wp_error( $L::parse_article( '{"title":"","content":"' . ls_words( 150 ) . '"}' ) ) );
+ls_check( 'too short is refused', is_wp_error( $L::parse_article( '{"title":"Τ","content":"' . ls_words( 20 ) . '"}' ) ) );
+ls_check( 'too long is refused', is_wp_error( $L::parse_article( '{"title":"Τ","content":"' . ls_words( 500 ) . '"}' ) ) );
+ls_check( 'an article that is not JSON is refused', is_wp_error( $L::parse_article( 'καλημέρα' ) ) );
+$long = ls_article( '8', 'Μεγάλο', str_repeat( 'β', 600 ) . 'ΤΕΛΟΣ', 'Πολίτης' );
+$wp   = $L::build_write_prompt( 'Τ {title} Π {source} Η {date} Κ {content}', $day, $long );
+ls_check( 'the writing prompt gets the whole article', false !== strpos( $wp, 'ΤΕΛΟΣ' ) && false !== strpos( $wp, 'Τ Μεγάλο Π Πολίτης Η 2026-12-04' ) );
+$huge = $L::build_write_prompt( '{content}', $day, ls_article( '7', 'Χ', str_repeat( 'γ', $L::WRITE_TEXT_CHARS + 500 ) ) );
+ls_check( 'a very long article is clipped for writing', mb_strlen( $huge ) === $L::WRITE_TEXT_CHARS + 1 );
 
 // 5. run().
 ls_reset();
@@ -149,9 +216,14 @@ update_option( 'presshub_ai_image_feature_enabled', 1 );
 update_option( 'presshub_ai_qa_enabled', 0 );
 ls_harvest( $day, [ $a1, $a2, $a3 ] );
 $seen_prompt = '';
-$L::$ai_caller = static function ( $sys, $user ) use ( &$seen_prompt ) {
+$seen_write  = '';
+$L::$ai_caller = static function ( $sys, $user ) use ( &$seen_prompt, &$seen_write ) {
+    if ( ls_is_write( (string) $user ) ) {
+        $seen_write = $user;
+        return json_encode( [ 'title' => 'Μαθητές της Λάρνακας κέρδισαν βραβείο', 'excerpt' => 'Μια ωραία επιτυχία.', 'content' => "Πρώτη παράγραφος " . ls_words( 60 ) . "\n\nΔεύτερη " . ls_words( 60 ) ], JSON_UNESCAPED_UNICODE );
+    }
     $seen_prompt = $user;
-    return json_encode( [ 'pick' => 3, 'reason' => 'μαθητές', 'title' => 'Μαθητές της Λάρνακας κέρδισαν βραβείο', 'excerpt' => 'Μια ωραία επιτυχία.', 'content' => "Πρώτη παράγραφος " . ls_words( 60 ) . "\n\nΔεύτερη " . ls_words( 60 ) ], JSON_UNESCAPED_UNICODE );
+    return json_encode( [ 'pick' => 3, 'tier' => 'B', 'reason' => 'μαθητές' ], JSON_UNESCAPED_UNICODE );
 };
 $image_for = 0;
 $L::$image_maker = static function ( $post_id ) use ( &$image_for ) {
@@ -161,6 +233,7 @@ $L::$image_maker = static function ( $post_id ) use ( &$image_for ) {
 $id = $L::run( $at19 );
 ls_check( 'run makes a post', is_int( $id ) && $id > 0 );
 ls_check( 'the prompt lists the articles', false !== strpos( $seen_prompt, '3. [Φιλελεύθερος] Μαθητές κέρδισαν διεθνές βραβείο' ) );
+ls_check( 'the writing prompt gets the picked article', false !== strpos( $seen_write, $a3['content'] ) && false === strpos( $seen_write, $a1['content'] ) );
 $ins = end( $GLOBALS['WP_INSERTED_POSTS'] );
 ls_check( 'title from the AI', 'Μαθητές της Λάρνακας κέρδισαν βραβείο' === ( $ins['post_title'] ?? '' ) );
 ls_check( 'inserted pending until released', 'pending' === ( $ins['post_status'] ?? '' ) );
@@ -172,7 +245,7 @@ ls_check( 'released to publish (gate off)', 'publish' === ( $GLOBALS['POSTS_STOR
 $state = $L::get_state();
 ls_check( 'state done with the post', 'done' === $state['status'] && $id === $state['post_id'] && $day === $state['date'] );
 $recent = $L::recent();
-ls_check( 'remembered', $a3['url'] === ( end( $recent )['url'] ?? '' ) );
+ls_check( 'remembered with its tier', $a3['url'] === ( end( $recent )['url'] ?? '' ) && 'B' === ( end( $recent )['tier'] ?? '' ) );
 ls_check( 'not run twice a day', 0 === $L::run( $at19 + 3600 ) );
 
 // "pick": 0.
@@ -197,18 +270,34 @@ ls_reset();
 update_option( 'presshub_social_light_story_enabled', true );
 ls_harvest( $day, [ $a1 ] );
 $calls = 0;
-$L::$ai_caller = static function () use ( &$calls ) {
+$L::$ai_caller = static function ( $sys, $user ) use ( &$calls ) {
     $calls++;
-    return 1 === $calls ? 'όχι JSON' : json_encode( [ 'pick' => 1, 'reason' => 'ζώα', 'title' => 'Σκύλος σώθηκε', 'excerpt' => 'Ε.', 'content' => ls_words( 130 ) ], JSON_UNESCAPED_UNICODE );
+    return 1 === $calls ? 'όχι JSON' : ls_ai( 1 )( $sys, $user );
 };
 $id2 = $L::run( $at19 );
-ls_check( 'retried once and posted', 2 === $calls && is_int( $id2 ) && $id2 > 0 );
+ls_check( 'pick retried once, then written and posted', 3 === $calls && is_int( $id2 ) && $id2 > 0 );
 ls_check( 'no image when the feature is off', '' === (string) get_post_meta( $id2, '_thumbnail_id', true ) );
+
+// An unusable article is asked for again once; twice unusable fails the day.
+ls_reset();
+update_option( 'presshub_social_light_story_enabled', true );
+ls_harvest( $day, [ $a1 ] );
+$writes = 0;
+$L::$ai_caller = static function ( $sys, $user ) use ( &$writes ) {
+    if ( ls_is_write( (string) $user ) ) {
+        $writes++;
+        return '{"title":"Τ","content":"λίγες λέξεις"}';
+    }
+    return '{"pick":1,"tier":"A"}';
+};
+$err = $L::run( $at19 );
+ls_check( 'a short article is asked for twice, then fails', 2 === $writes && is_wp_error( $err ) );
+ls_check( 'the failed day stays open', 'failed' === $L::get_state()['status'] );
 
 // Forced run before the hour (the settings button).
 ls_reset();
 ls_harvest( $day, [ $a1 ] );
-$L::$ai_caller = static fn() => json_encode( [ 'pick' => 1, 'reason' => 'ζώα', 'title' => 'Σκύλος σώθηκε', 'excerpt' => 'Ε.', 'content' => ls_words( 130 ) ], JSON_UNESCAPED_UNICODE );
+$L::$ai_caller = ls_ai( 1 );
 ls_check( 'not run before the hour without force', 0 === $L::run( $at17 ) );
 ls_check( 'forced run before the hour, switch off', $L::run( $at17, true ) > 0 );
 
@@ -216,7 +305,7 @@ ls_check( 'forced run before the hour, switch off', $L::run( $at17, true ) > 0 )
 ls_reset();
 ls_harvest( $day, [ $a1 ] );
 update_option( $L::OPTION_STATE, [ 'date' => $day, 'status' => 'failed', 'attempts' => $L::MAX_ATTEMPTS ] );
-$L::$ai_caller = static fn() => json_encode( [ 'pick' => 1, 'reason' => 'ζώα', 'title' => 'Σκύλος σώθηκε', 'excerpt' => 'Ε.', 'content' => ls_words( 130 ) ], JSON_UNESCAPED_UNICODE );
+$L::$ai_caller = ls_ai( 1 );
 update_option( 'presshub_social_light_story_enabled', true );
 ls_check( 'cron does not retry past the cap', 0 === $L::run( $at19 ) );
 ls_check( 'the button retries past the cap', $L::run( $at19, true ) > 0 );
@@ -226,7 +315,7 @@ ls_check( 'the button does nothing once done', 0 === $L::run( $at19, true ) );
 ls_reset();
 $many_m = [];
 $many_n = [];
-for ( $i = 0; $i < 45; $i++ ) {
+for ( $i = 0; $i < 150; $i++ ) {
     $many_m[] = ls_article( 'm' . $i, 'Πρωινό ' . $i, 'κείμενο' );
     $many_n[] = ls_article( 'n' . $i, 'Μεσημεριανό ' . $i, 'κείμενο' );
 }
@@ -235,6 +324,9 @@ $c = $L::candidates( $day );
 $noon_count = count( array_filter( $c, static fn( $x ) => false !== strpos( $x['url'], '/news/n' ) ) );
 ls_check( 'at most MAX_CANDIDATES', $L::MAX_CANDIDATES === count( $c ) );
 ls_check( 'half from noon when both are full', intdiv( $L::MAX_CANDIDATES, 2 ) === $noon_count );
+for ( $i = 150; $i < 250; $i++ ) {
+    $many_m[] = ls_article( 'm' . $i, 'Πρωινό ' . $i, 'κείμενο' );
+}
 ls_harvest( $day, $many_m, array_slice( $many_n, 0, 5 ) );
 $c = $L::candidates( $day );
 ls_check( 'a small noon harvest leaves the rest to the morning', $L::MAX_CANDIDATES === count( $c ) && 5 === count( array_filter( $c, static fn( $x ) => false !== strpos( $x['url'], '/news/n' ) ) ) );

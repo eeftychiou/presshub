@@ -669,6 +669,12 @@ class PressHub_Social_Settings_Storage {
                 return self::sanitize_prompt( $val, 'presshub_social_prompt_light_story' );
             },
         ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_prompt_light_story_write', [
+            'type'              => 'string',
+            'sanitize_callback' => function ( $val ) {
+                return self::sanitize_prompt( $val, 'presshub_social_prompt_light_story_write' );
+            },
+        ] );
 
         PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_prompt_tiktok_article_short', [
             'type'              => 'string',
@@ -770,12 +776,27 @@ class PressHub_Social_Settings_Storage {
             }
         }
 
+        // 2.106.1: the old default category name moves to «Καλά Νέα» while no category of
+        // that name exists yet (no light story was ever posted in it); a chosen name stays.
+        if ( self::LEGACY_LIGHT_STORY_CATEGORY === get_option( 'presshub_social_light_story_category', false )
+            && function_exists( 'get_term_by' ) && ! get_term_by( 'name', self::LEGACY_LIGHT_STORY_CATEGORY, 'category' ) ) {
+            update_option( 'presshub_social_light_story_category', self::DEFAULT_LIGHT_STORY_CATEGORY );
+        }
+
         $light_prompt = get_option( 'presshub_social_prompt_light_story', false );
-        if ( false === $light_prompt || '' === trim( (string) $light_prompt ) ) {
+        if ( false === $light_prompt || '' === trim( (string) $light_prompt ) || self::is_legacy_light_story_prompt( (string) $light_prompt ) ) {
             try {
                 update_option( 'presshub_social_prompt_light_story', PressHub_Social_Prompt_Loader::load( 'social_light_story.txt' ) );
             } catch ( Exception $e ) {
                 PressHub_Social_Logger::error( 'Failed to seed the daily light story prompt: ' . $e->getMessage() );
+            }
+        }
+        $light_write = get_option( 'presshub_social_prompt_light_story_write', false );
+        if ( false === $light_write || '' === trim( (string) $light_write ) ) {
+            try {
+                update_option( 'presshub_social_prompt_light_story_write', PressHub_Social_Prompt_Loader::load( 'social_light_story_write.txt' ) );
+            } catch ( Exception $e ) {
+                PressHub_Social_Logger::error( 'Failed to seed the daily light story writing prompt: ' . $e->getMessage() );
             }
         }
 
@@ -1579,8 +1600,11 @@ class PressHub_Social_Settings_Storage {
     /** Hour of the day (site time) from which the daily light story is made. */
     public const DEFAULT_LIGHT_STORY_HOUR = 18;
 
-    /** Category of the daily light story posts (made when missing). */
-    public const DEFAULT_LIGHT_STORY_CATEGORY = 'Χαμόγελο';
+    /** Category of the daily light story posts (made when missing). 2.106.1: «Καλά Νέα», for both tiers. */
+    public const DEFAULT_LIGHT_STORY_CATEGORY = 'Καλά Νέα';
+
+    /** The 2.100 default, moved to the new one while no post uses it (seed_defaults()). */
+    public const LEGACY_LIGHT_STORY_CATEGORY = 'Χαμόγελο';
 
     public static function get_light_story_enabled(): bool {
         return in_array( get_option( 'presshub_social_light_story_enabled', false ), [ true, 1, '1', 'on', 'yes', 'true' ], true );
@@ -1615,16 +1639,48 @@ class PressHub_Social_Settings_Storage {
     }
 
     /**
-     * Prompt that picks and writes the daily light story. Seeds from social_light_story.txt
-     * if the option does not exist yet; an emptied prompt fails the day's run
-     * (Zero-Silent-Fallback), it never falls back to another prompt.
+     * sha256 of earlier default light story prompts (trimmed, LF line endings). A stored
+     * prompt that still equals one was never edited, so it is replaced by the current
+     * default; an edited prompt is kept.
+     */
+    private const LEGACY_LIGHT_STORY_PROMPT_HASHES = [
+        '21c783e01c276ee1de81b754c832154205d69a8b80cb2e3ff4a37f977c3cf125', // v2.100: pick and write in one call, feel-good only.
+    ];
+
+    public static function is_legacy_light_story_prompt( string $prompt ): bool {
+        return in_array( hash( 'sha256', trim( str_replace( "\r\n", "\n", $prompt ) ) ), self::LEGACY_LIGHT_STORY_PROMPT_HASHES, true );
+    }
+
+    /**
+     * Prompt that picks the daily light story from the day's articles. Seeds from
+     * social_light_story.txt if the option does not exist yet (or still holds an unedited
+     * earlier default); an emptied prompt fails the day's run (Zero-Silent-Fallback), it
+     * never falls back to another prompt.
      */
     public static function get_light_story_prompt(): string {
         $val = get_option( 'presshub_social_prompt_light_story', false );
-        if ( false === $val ) {
+        if ( false === $val || ( is_string( $val ) && self::is_legacy_light_story_prompt( $val ) ) ) {
             try {
                 $val = PressHub_Social_Prompt_Loader::load( 'social_light_story.txt' );
                 update_option( 'presshub_social_prompt_light_story', $val );
+            } catch ( Exception $e ) {
+                $val = '';
+            }
+        }
+        return is_string( $val ) ? trim( $val ) : '';
+    }
+
+    /**
+     * Prompt that writes the daily light story from the picked article (2.106.1). Seeds
+     * from social_light_story_write.txt if the option does not exist yet; an emptied prompt
+     * fails the day's run.
+     */
+    public static function get_light_story_write_prompt(): string {
+        $val = get_option( 'presshub_social_prompt_light_story_write', false );
+        if ( false === $val ) {
+            try {
+                $val = PressHub_Social_Prompt_Loader::load( 'social_light_story_write.txt' );
+                update_option( 'presshub_social_prompt_light_story_write', $val );
             } catch ( Exception $e ) {
                 $val = '';
             }
@@ -2504,6 +2560,7 @@ class PressHub_Social_Settings_Storage {
             'presshub_social_prompt_tiktok_shorts',
             'presshub_social_prompt_tiktok_brief',
             'presshub_social_prompt_light_story',
+            'presshub_social_prompt_light_story_write',
         ];
         foreach ( self::PLATFORMS as $platform ) {
             $keys[] = 'presshub_social_prompt_' . $platform;
