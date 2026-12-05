@@ -80,7 +80,8 @@ html:has(#presshub-settings-page) { scroll-padding-top: 90px; scroll-padding-bot
 .presshub-settings-page .presshub-field-default .presshub-field-reset { margin-left: 4px; font-size: 12px; }
 .presshub-settings-page .presshub-applies-reason { font-style: italic; }
 .presshub-settings-page input:disabled + .presshub-field-default,
-.presshub-settings-page select:disabled + .presshub-field-default { opacity: .7; }
+.presshub-settings-page select:disabled + .presshub-field-default,
+.presshub-settings-page textarea:disabled + .presshub-field-default { opacity: .7; }
 
 /* ------------------------------------------------------- Advanced blocks */
 .presshub-settings-page .presshub-settings-advanced { margin: 12px 0 4px; }
