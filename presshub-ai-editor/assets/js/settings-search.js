@@ -344,7 +344,11 @@
                 return;
             }
             var el = fieldFor(e.key);
-            if (!el || !/^(INPUT|SELECT)$/.test(el.tagName) || el.type === 'password' || el.type === 'radio' || el.type === 'hidden') {
+            if (!el || el.type === 'password' || el.type === 'radio' || el.type === 'hidden') {
+                return;
+            }
+            // Text boxes show their default only when it is one line of text (lists keep their own controls).
+            if (!/^(INPUT|SELECT)$/.test(el.tagName) && !(el.tagName === 'TEXTAREA' && typeof e.default === 'string' && e.default !== '' && e.default.indexOf('\n') === -1)) {
                 return;
             }
             if (e.checkbox && el.type !== 'checkbox') {

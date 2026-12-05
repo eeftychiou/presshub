@@ -57,6 +57,9 @@ class PressHub_AI_Memory_Bridge {
     /** Recall cache of one day: CACHE_PREFIX . Y-m-d. */
     public const CACHE_PREFIX = 'presshub_ai_memory_recall_';
 
+    /** Default retain mission: PressHub_AI_Settings_Storage::MEMORY_BRIDGE_MISSION_DEFAULT. */
+    public const DEFAULT_MISSION = PressHub_AI_Settings_Storage::MEMORY_BRIDGE_MISSION_DEFAULT;
+
     /** The Hindsight bank PressHub writes to and reads from. */
     public const BANK = 'presshub';
 
@@ -133,6 +136,11 @@ class PressHub_AI_Memory_Bridge {
         add_action( 'presshub_ai_dossier_refreshed', [ __CLASS__, 'on_dossier_refreshed' ], 10, 2 );
         add_action( 'presshub_ai_prune_memory_entries', [ __CLASS__, 'prune' ], 30, 0 );
         add_action( 'admin_post_' . self::POST_BACKFILL, [ __CLASS__, 'handle_admin_backfill' ] );
+    }
+
+    /** The bank's retain mission (Settings → What long-term memory keeps). */
+    public static function mission(): string {
+        return PressHub_AI_Settings_Storage::get_memory_bridge_mission();
     }
 
     public static function enabled(): bool {
@@ -1081,7 +1089,7 @@ class PressHub_AI_Memory_Bridge {
         if ( ! self::enabled() ) {
             return [ 'enabled' => false, 'job' => null ];
         }
-        return [ 'enabled' => true, 'job' => self::claim_next() ];
+        return [ 'enabled' => true, 'mission' => self::mission(), 'job' => self::claim_next() ];
     }
 
     /** POST /worker/memory/complete { id, attempt?, memories? } */

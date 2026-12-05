@@ -88,6 +88,7 @@ class SettingsPageTest
             'presshub_ai_harvest_time_budget',
             'presshub_ai_dossier_enabled',
             'presshub_ai_memory_bridge_enabled',
+            'presshub_ai_memory_bridge_mission',
             'presshub_ai_dossier_update_minutes',
             'presshub_ai_dossier_max_items',
             'presshub_ai_dossier_max_chars_per_item',
