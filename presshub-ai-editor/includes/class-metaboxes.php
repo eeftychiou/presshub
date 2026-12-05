@@ -389,6 +389,13 @@ class PressHub_AI_Metaboxes {
                 </div>
             <?php endif; ?>
 
+            <?php
+            // 2.106.0: the prompt version(s) the script was written with.
+            if ( class_exists( 'PressHub_AI_Prompt_Versions' ) ) {
+                echo PressHub_AI_Prompt_Versions::post_links_html( (int) $post->ID ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in post_links_html().
+            }
+            ?>
+
             <label for="presshub_podcast_script" style="display:block; font-weight: 600; margin-bottom: 5px;">
                 <?php echo esc_html__( 'Podcast Dialogue Script:', 'presshub-ai-editor' ); ?>
             </label>

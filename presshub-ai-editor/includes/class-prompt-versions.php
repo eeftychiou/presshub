@@ -62,6 +62,13 @@ class PressHub_AI_Prompt_Versions {
         'youtube'   => 'YouTube',
     ];
 
+    /**
+     * 2.106.0 - post meta holding the prompt versions a podcast post's script
+     * was written with. Kept on the post itself, so it outlives the generation
+     * records (and their version links) that the retention prune deletes.
+     */
+    const POST_META_KEY = '_presshub_ai_prompt_versions';
+
     /** Sources a version can have. */
     const SOURCES = [ 'baseline', 'builtin', 'saved', 'restored' ];
 
@@ -617,6 +624,99 @@ class PressHub_AI_Prompt_Versions {
     public static function records_url( int $version_id ): string {
         $args = [ 'page' => 'presshub-ai-generation-records', 'prompt_version' => $version_id ];
         return function_exists( 'add_query_arg' ) ? add_query_arg( $args, admin_url( 'admin.php' ) ) : admin_url( 'admin.php?' . http_build_query( $args ) );
+    }
+
+    // ------------------------------------------------------------------
+    // Prompt versions kept on a post (2.106.0).
+    // ------------------------------------------------------------------
+
+    /**
+     * Keep the versions a post's text was generated with on the post. An empty
+     * list removes what was kept (the new script was written with a prompt
+     * that has no version). Never throws.
+     */
+    public static function store_on_post( int $post_id, $refs ): void {
+        if ( $post_id <= 0 || ! function_exists( 'update_post_meta' ) ) {
+            return;
+        }
+        try {
+            $refs = self::clean_refs( $refs );
+            if ( empty( $refs ) ) {
+                if ( function_exists( 'delete_post_meta' ) ) {
+                    delete_post_meta( $post_id, self::POST_META_KEY );
+                }
+                return;
+            }
+            update_post_meta( $post_id, self::POST_META_KEY, $refs );
+        } catch ( \Throwable $t ) {
+            self::log_failure( 'Prompt versions could not be kept on post ' . $post_id . ': ' . $t->getMessage(), '' );
+        }
+    }
+
+    /**
+     * The prompt versions kept on a post. A podcast post made before 2.106.0
+     * has none yet: they are taken from its newest podcast script generation
+     * record (while the prune has not deleted it) and kept on the post.
+     *
+     * @return array<int,array{key:string,label:string,version_id:int,version:int}>
+     */
+    public static function for_post( int $post_id ): array {
+        if ( $post_id <= 0 || ! function_exists( 'get_post_meta' ) ) {
+            return [];
+        }
+        try {
+            $stored = get_post_meta( $post_id, self::POST_META_KEY, true );
+            if ( is_array( $stored ) && ! empty( $stored ) ) {
+                return self::clean_refs( $stored );
+            }
+            if ( ! class_exists( 'PressHub_AI_Generation_Recorder' ) ) {
+                return [];
+            }
+            $records = PressHub_AI_Generation_Recorder::get_for_post( $post_id );
+            for ( $i = count( $records ) - 1; $i >= 0; $i-- ) {
+                $record = $records[ $i ];
+                if ( 'podcast_script' !== ( $record['kind'] ?? '' ) ) {
+                    continue;
+                }
+                $refs = self::clean_refs( $record['config']['prompt_versions'] ?? [] );
+                if ( ! empty( $refs ) ) {
+                    update_post_meta( $post_id, self::POST_META_KEY, $refs );
+                }
+                return $refs;
+            }
+        } catch ( \Throwable $t ) {
+            self::log_failure( 'Prompt versions of post ' . $post_id . ' could not be read: ' . $t->getMessage(), '' );
+        }
+        return [];
+    }
+
+    /**
+     * "Prompt: <label> vN" lines for a post, with links to the version in the
+     * prompt history (for users who may edit that prompt) and to the other
+     * generations made with it. Empty when the post has no kept version.
+     */
+    public static function post_links_html( int $post_id ): string {
+        $lines = [];
+        foreach ( self::for_post( $post_id ) as $ref ) {
+            $key     = $ref['key'];
+            $tracked = self::is_tracked( $key );
+            $label   = $tracked ? self::label( $key ) : ( '' !== $ref['label'] ? $ref['label'] : $key );
+            /* translators: 1: prompt name, 2: prompt version number */
+            $text = sprintf( __( '%1$s v%2$d', 'presshub-ai-editor' ), $label, $ref['version'] );
+            if ( $tracked && function_exists( 'current_user_can' ) && current_user_can( self::capability_for( $key ) ) ) {
+                $html = '<a href="' . esc_url( self::history_url( $key, $ref['version_id'] ) ) . '">' . esc_html( $text ) . '</a>';
+            } else {
+                $html = esc_html( $text );
+            }
+            $html   .= ' · <a href="' . esc_url( self::records_url( $ref['version_id'] ) ) . '">'
+                . esc_html__( 'Other generations with this version', 'presshub-ai-editor' ) . '</a>';
+            $lines[] = $html;
+        }
+        if ( empty( $lines ) ) {
+            return '';
+        }
+        return '<p class="presshub-ai-prompt-version-links"><strong>' . esc_html__( 'Prompt:', 'presshub-ai-editor' ) . '</strong> '
+            . implode( '<br />', $lines ) . '</p>';
     }
 
     public static function source_label( array $version ): string {

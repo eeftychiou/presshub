@@ -984,9 +984,11 @@ class PressHub_AI_Podcast_Producer {
      * @param string $attempted_at     Optional ISO 8601 attempted timestamp.
      * @param string $edition          Briefing edition ('morning' or 'noon').
      * @param int    $generation_record_id Optional Issue #131 generation record ID, stored in the sidecar meta.
+     * @param array|null $prompt_versions  2.106.0 - prompt version refs the script was written with, stored in the
+     *                                     sidecar meta (null: a save that is not a new generation).
      * @return bool True on success, false on failure.
      */
-    public function save_script( string $date, string $script, string $context_mode = '', int $source_post_id = 0, string $attempted_at = '', string $edition = 'morning', int $generation_record_id = 0 ): bool {
+    public function save_script( string $date, string $script, string $context_mode = '', int $source_post_id = 0, string $attempted_at = '', string $edition = 'morning', int $generation_record_id = 0, ?array $prompt_versions = null ): bool {
         // Smart parameter shift: if caller called save_script($date, $script, $edition)
         if ( in_array( $context_mode, [ 'morning', 'noon' ], true ) && 'morning' === $edition && 0 === $source_post_id && '' === $attempted_at ) {
             $edition = $context_mode;
@@ -1038,6 +1040,9 @@ class PressHub_AI_Podcast_Producer {
                 'edition'        => $edition,
                 'generation_record_id' => max( 0, $generation_record_id ),
             ];
+            if ( null !== $prompt_versions && class_exists( 'PressHub_AI_Prompt_Versions' ) ) {
+                $meta['prompt_versions'] = PressHub_AI_Prompt_Versions::clean_refs( $prompt_versions );
+            }
             @file_put_contents( $meta_path, wp_json_encode( $meta, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) );
         }
 
@@ -1079,7 +1084,10 @@ class PressHub_AI_Podcast_Producer {
      *
      * @param string $date    Briefing date (YYYY-MM-DD).
      * @param string $edition Briefing edition ('morning' or 'noon').
-     * @return array{context_mode:string,source_post_id:int,attempted_at:string,completed_at:string,edition:string,generation_record_id:int}
+     * 2.106.0: prompt_versions is null for a sidecar written before 2.106.0
+     * (unknown), else the refs the script was written with (may be empty).
+     *
+     * @return array{context_mode:string,source_post_id:int,attempted_at:string,completed_at:string,edition:string,generation_record_id:int,prompt_versions:?array}
      */
     public function get_script_meta( string $date, string $edition = 'morning' ): array {
         $edition = ( 'noon' === $edition ) ? 'noon' : 'morning';
@@ -1094,6 +1102,7 @@ class PressHub_AI_Podcast_Producer {
             'completed_at'   => '',
             'edition'        => $edition,
             'generation_record_id' => 0,
+            'prompt_versions'      => null,
         ];
 
         $harvester     = new PressHub_AI_News_Harvester();
@@ -1125,6 +1134,7 @@ class PressHub_AI_Podcast_Producer {
             'completed_at'   => isset( $decoded['completed_at'] ) ? (string) $decoded['completed_at'] : '',
             'edition'        => isset( $decoded['edition'] ) ? (string) $decoded['edition'] : $edition,
             'generation_record_id' => isset( $decoded['generation_record_id'] ) ? max( 0, (int) $decoded['generation_record_id'] ) : 0,
+            'prompt_versions'      => isset( $decoded['prompt_versions'] ) && is_array( $decoded['prompt_versions'] ) ? $decoded['prompt_versions'] : null,
         ];
     }
 
@@ -1386,7 +1396,7 @@ class PressHub_AI_Podcast_Producer {
                 $briefing_source_post_id = (int) $briefing_posts[0]->ID;
             }
         }
-        $this->save_script( $date, $response, $context_mode, $briefing_source_post_id, $script_attempted_at, $edition, $record_id );
+        $this->save_script( $date, $response, $context_mode, $briefing_source_post_id, $script_attempted_at, $edition, $record_id, $this->last_prompt_versions() );
 
         // 6. Calculate word count
         $word_count = (int) PressHub_AI_Context_Estimator::utf8_word_count( $response );

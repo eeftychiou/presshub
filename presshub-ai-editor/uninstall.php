@@ -321,6 +321,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         delete_post_meta_by_key( '_presshub_light_story_source' );
         delete_post_meta_by_key( '_presshub_light_story_date' );
         delete_post_meta_by_key( '_presshub_ai_seo_review' );
+        delete_post_meta_by_key( '_presshub_ai_prompt_versions' );
         delete_post_meta_by_key( '_presshub_policy_source_hash' );
         delete_post_meta_by_key( '_presshub_stakeholders_source_hash' );
     }

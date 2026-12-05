@@ -2825,6 +2825,29 @@ class PressHub_AI_Audio_Synthesizer {
             return $post_id;
         }
 
+        // 2.106.0: keep the prompt version(s) the script was written with on the
+        // post, so the link survives the generation record prune. The script's
+        // sidecar knows them (a sidecar from before 2.106.0 does not: then the
+        // script's generation record, if it is still there). Never breaks synthesis.
+        if ( class_exists( 'PressHub_AI_Prompt_Versions' ) && (int) $post_id > 0 ) {
+            try {
+                $pv_meta = $producer->get_script_meta( $date, $edition );
+                if ( is_array( $pv_meta['prompt_versions'] ?? null ) ) {
+                    PressHub_AI_Prompt_Versions::store_on_post( (int) $post_id, $pv_meta['prompt_versions'] );
+                } elseif ( (int) ( $pv_meta['generation_record_id'] ?? 0 ) > 0 && class_exists( 'PressHub_AI_Generation_Recorder' ) ) {
+                    $pv_record = PressHub_AI_Generation_Recorder::get( (int) $pv_meta['generation_record_id'] );
+                    $pv_refs   = PressHub_AI_Prompt_Versions::clean_refs( $pv_record['config']['prompt_versions'] ?? [] );
+                    if ( ! empty( $pv_refs ) ) {
+                        PressHub_AI_Prompt_Versions::store_on_post( (int) $post_id, $pv_refs );
+                    }
+                }
+            } catch ( \Throwable $e ) {
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Podcast prompt version could not be kept on the post: ' . $e->getMessage() );
+                }
+            }
+        }
+
         // Caption timeline of the episode, for its YouTube video. Never breaks synthesis.
         if ( function_exists( 'update_post_meta' ) && (int) $post_id > 0 ) {
             try {
