@@ -55,7 +55,7 @@ $B::set_now( $now );
 $B::register_hooks();
 
 function mb_reset(): void {
-    foreach ( [ PressHub_AI_Memory_Bridge::QUEUE_OPTION, PressHub_AI_Memory_Bridge::RETAINED_OPTION, PressHub_AI_Memory_Bridge::STATUS_OPTION, PressHub_AI_Memory_Bridge::CACHE_PREFIX . '2026-12-04' ] as $o ) {
+    foreach ( [ PressHub_AI_Memory_Bridge::QUEUE_OPTION, PressHub_AI_Memory_Bridge::RETAINED_OPTION, PressHub_AI_Memory_Bridge::DIGESTS_OPTION, PressHub_AI_Memory_Bridge::STATUS_OPTION, PressHub_AI_Memory_Bridge::CACHE_PREFIX . '2026-12-04' ] as $o ) {
         delete_option( $o );
     }
 }
@@ -211,9 +211,9 @@ $ns = PressHub_Social_REST_Controller::REST_NAMESPACE;
 mb_check( 'routes registered', isset( $GLOBALS['REST_ROUTES'][ $ns . '/worker/memory/claim' ], $GLOBALS['REST_ROUTES'][ $ns . '/worker/memory/complete' ], $GLOBALS['REST_ROUTES'][ $ns . '/worker/memory/fail' ] ) );
 mb_check( 'routes use the worker secret', [ 'PressHub_Social_REST_Controller', 'verify_worker_secret' ] === $GLOBALS['REST_ROUTES'][ $ns . '/worker/memory/claim' ]['permission_callback'] );
 mb_check( 'status line shown with the switch on', 0 === strpos( $B::status_line(), 'Long-term memory:' ) );
-update_option( $B::RETAINED_OPTION, [ '2026-11-20' => [ 'a' => 1 ], $date => [ 'b' => 1 ] ] );
+update_option( $B::RETAINED_OPTION, [ '2025-10-01' => [ 'a' => 1 ], '2026-11-20' => [ 'a' => 1 ], $date => [ 'b' => 1 ] ] );
 $B::prune();
-mb_check( 'prune drops old retained days', [ $date ] === array_keys( $B::get_retained() ) );
+mb_check( 'prune keeps retained days for LEDGER_DAYS, drops older', [ '2026-11-20', $date ] === array_keys( $B::get_retained() ) );
 $src = (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' );
 mb_check( 'uninstall removes the options and caches', false !== strpos( $src, "'presshub_ai_memory_bridge_queue'" ) && false !== strpos( $src, "'presshub_ai_memory_recall_'" ) );
 
@@ -294,7 +294,7 @@ $d1 = $B::claim_next();
 mb_check( 'backfill hands out the newest dossier day', 'retain:dossier:2026-12-02' === $d1['id'] && 1 === count( $d1['documents'] ) );
 mb_check( 'status line shows backfill progress', false !== strpos( $B::status_line(), 'Storing older coverage: 0 of 4 days done.' ) );
 mb_check( 'backfill dossier day completes', true === $B::complete( $d1['id'], [], (int) $d1['attempt'] ) );
-update_option( $B::RETAINED_OPTION, [ '2026-12-01' => [ 'vasiliko' => 1 ] ], false ); // already stored live
+update_option( $B::RETAINED_OPTION, $B::get_retained() + [ '2026-12-01' => [ 'vasiliko' => 1 ] ], false ); // already stored live
 $g = $B::claim_next();
 mb_check( 'a day already stored is skipped, next is the newest digest', 'retain:digest:9' === $g['id'] );
 $gd = $g['documents'][0];
@@ -310,6 +310,26 @@ mb_check( 'finishing clears today\'s recalls so they run again', [] === $B::get_
 mb_check( 'nothing left to hand out', null === $B::claim_next() );
 mb_check( 'status line says older coverage stored', false !== strpos( $B::status_line(), 'Older coverage stored on' ) );
 mb_check( 'uninstall removes the backfill state', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' ), "'presshub_ai_memory_bridge_backfill'" ) );
+
+// 12b. Incremental backfill (2.104.0): a new run sends only what Hindsight lacks.
+mb_check( 'stored digests recorded with a fingerprint', 2 === count( $B::get_stored_digests() ) && 16 === strlen( (string) ( $B::get_stored_digests()[9] ?? '' ) ) );
+delete_option( $B::BACKFILL_OPTION );
+mb_check( 'a second press finds nothing to send', 0 === $B::start_backfill() && ! empty( $B::get_backfill()['finished_at'] ) );
+$changed = $digest;
+$changed['stories'][0]['development'] = 'Η Βουλή απέρριψε τον προϋπολογισμό.';
+$fake->digests[9]['content_json'] = json_encode( $changed );
+PressHub_AI_Daily_Dossier::save( '2026-12-01', mb_dossier( [ 'vasiliko' => 2 ] ) );
+mb_check( 'a changed digest and a changed dossier day are sent again', 2 === $B::start_backfill() && [ '2026-12-01', '2026-10-02' ] === array_column( $B::get_backfill()['items'], 'date' ) );
+$fake->digests[9]['content_json'] = json_encode( $digest );
+$B::queue_retain( '2026-12-01' );
+$B::complete( $B::claim_next()['id'], [], 1 );
+$B::queue_retain( '2026-10-01' );
+$q = $B::get_queue();
+$q['retain:digest:7'] = [ 'id' => 'retain:digest:7', 'kind' => 'retain', 'source' => 'digest', 'entry_id' => 7, 'date' => '2026-10-01', 'queued_at' => $B::get_queue()['retain:dossier:2026-10-01']['queued_at'] ?? 0, 'attempts' => 0 ];
+unset( $q['retain:dossier:2026-10-01'] );
+update_option( $B::QUEUE_OPTION, $q, false );
+mb_check( 'a digest Hindsight has as it stands is not sent again', null === $B::claim_next() && ! isset( $B::get_queue()['retain:digest:7'] ) );
+mb_check( 'uninstall removes the digest record', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' ), "'presshub_ai_memory_bridge_digests'" ) );
 
 // 13. Backfill review fixes
 mb_reset();

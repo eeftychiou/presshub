@@ -14,7 +14,9 @@ export interface MemoryTimeouts {
   requestMs: number;
   /**
    * Whole Hindsight retain, from the request until its operation completes
-   * (default 25 min, under WordPress's 30-minute claim).
+   * (default 55 min, under WordPress's 60-minute claim since plugin 2.104.0).
+   * A big dossier day on Flex took over 25 min; a retry while Hindsight
+   * still works on the first try pays for the day twice.
    */
   retainMs: number;
   /** Gap between checks of a retain operation (default 5 s). */
@@ -25,7 +27,7 @@ export interface MemoryTimeouts {
 
 export const DEFAULT_MEMORY_TIMEOUTS: MemoryTimeouts = {
   requestMs: 30_000,
-  retainMs: 1_500_000,
+  retainMs: 3_300_000,
   pollMs: 5_000,
   recallMs: 120_000
 };

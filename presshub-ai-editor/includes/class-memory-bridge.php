@@ -45,6 +45,12 @@ class PressHub_AI_Memory_Bridge {
     /** Runtime state: date => [ story key => revision Hindsight has ]. */
     public const RETAINED_OPTION = 'presshub_ai_memory_bridge_retained';
 
+    /** Runtime state: digest entry id => fingerprint of what Hindsight has. */
+    public const DIGESTS_OPTION = 'presshub_ai_memory_bridge_digests';
+
+    /** Days of retained revisions kept, so a later backfill skips days Hindsight already has. */
+    public const LEDGER_DAYS = 400;
+
     /** Runtime state: last retain, recall and error, counters. */
     public const STATUS_OPTION = 'presshub_ai_memory_bridge_status';
 
@@ -55,7 +61,7 @@ class PressHub_AI_Memory_Bridge {
     public const BANK = 'presshub';
 
     /** Protocol constant: a claimed job not reported within this time is handed out again (s). */
-    public const CLAIM_TIMEOUT = 1800;
+    public const CLAIM_TIMEOUT = 3600; // 2.104.0: was 1800; the worker waits up to 55 min for a retain.
 
     /** Protocol constant: tries per job before it is dropped. */
     public const MAX_ATTEMPTS = 3;
@@ -90,7 +96,7 @@ class PressHub_AI_Memory_Bridge {
     /** Characters of a story document sent to Hindsight. */
     public const DOCUMENT_CHARS = 8000;
 
-    /** Days of retained revisions and recall caches kept. */
+    /** Days of recall caches kept (retained revisions: LEDGER_DAYS). */
     public const KEEP_DAYS = 3;
 
     /** Jobs kept in the queue (oldest dropped first). */
@@ -312,8 +318,8 @@ class PressHub_AI_Memory_Bridge {
      *
      * @return array<string, array> key => story
      */
-    public static function pending_stories( string $date, array $dossier ): array {
-        $retained = self::get_retained();
+    public static function pending_stories( string $date, array $dossier, ?array $retained = null ): array {
+        $retained = $retained ?? self::get_retained();
         $seen     = (array) ( $retained[ $date ] ?? [] );
         $pending  = [];
         foreach ( (array) ( $dossier['stories'] ?? [] ) as $key => $story ) {
@@ -429,8 +435,9 @@ class PressHub_AI_Memory_Bridge {
             $job['claimed_at'] = $now;
             $job['attempts']   = (int) ( $job['attempts'] ?? 0 ) + 1;
             if ( 'retain' === $job['kind'] ) {
-                $job['sent'] = $payload['sent'] ?? [];
-                unset( $payload['sent'] );
+                $job['sent']        = $payload['sent'] ?? [];
+                $job['fingerprint'] = (string) ( $payload['fingerprint'] ?? '' );
+                unset( $payload['sent'], $payload['fingerprint'] );
             }
             $job['documents'] = count( (array) ( $payload['documents'] ?? [] ) );
             $queue[ $id ] = $job;
@@ -455,8 +462,17 @@ class PressHub_AI_Memory_Bridge {
             ];
         }
         if ( 'retain' === ( $job['kind'] ?? '' ) && 'digest' === ( $job['source'] ?? '' ) ) {
-            $documents = self::digest_documents( (int) ( $job['entry_id'] ?? 0 ) );
-            return empty( $documents ) ? null : [ 'documents' => $documents, 'sent' => [] ];
+            $entry_id  = (int) ( $job['entry_id'] ?? 0 );
+            $documents = self::digest_documents( $entry_id );
+            if ( empty( $documents ) ) {
+                return null;
+            }
+            $fingerprint = self::fingerprint( $documents );
+            // Hindsight already has this digest as it stands now.
+            if ( $fingerprint === ( self::get_stored_digests()[ $entry_id ] ?? '' ) ) {
+                return null;
+            }
+            return [ 'documents' => $documents, 'sent' => [], 'fingerprint' => $fingerprint ];
         }
         if ( 'retain' !== ( $job['kind'] ?? '' ) || ! class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
             return null;
@@ -501,6 +517,11 @@ class PressHub_AI_Memory_Bridge {
             $status['last_recall'] = self::now();
             $status['recalls']     = (int) ( $status['recalls'] ?? 0 ) + 1;
         } elseif ( 'digest' === ( $job['source'] ?? '' ) ) {
+            if ( '' !== (string) ( $job['fingerprint'] ?? '' ) ) {
+                $stored = self::get_stored_digests();
+                $stored[ (int) ( $job['entry_id'] ?? 0 ) ] = (string) $job['fingerprint'];
+                update_option( self::DIGESTS_OPTION, $stored, false );
+            }
             $status['last_retain'] = self::now();
             $status['retained']    = (int) ( $status['retained'] ?? 0 ) + (int) ( $job['documents'] ?? 0 );
         } else {
@@ -681,14 +702,26 @@ class PressHub_AI_Memory_Bridge {
                 }
             }
             rsort( $dates );
+            $retained = self::get_retained(); // read once, not per day
             foreach ( $dates as $date ) {
-                $items[] = [ 'source' => 'dossier', 'date' => $date ];
+                $dossier = PressHub_AI_Daily_Dossier::load( $date );
+                // Only days with stories Hindsight does not have yet (all of them before 2.104.0 kept a record).
+                if ( is_array( $dossier ) && ! empty( self::pending_stories( $date, $dossier, $retained ) ) ) {
+                    $items[] = [ 'source' => 'dossier', 'date' => $date ];
+                }
             }
         }
         if ( class_exists( 'PressHub_AI_Memory_Store' ) ) {
             $yesterday = gmdate( 'Y-m-d', (int) strtotime( $today . ' 00:00:00 UTC' ) - DAY_IN_SECONDS );
             $entries   = PressHub_AI_Memory_Store::get_entries_for_range( '2000-01-01', $yesterday, 'daily', 'active' );
+            $stored    = self::get_stored_digests();
             foreach ( array_reverse( (array) $entries ) as $e ) {
+                if ( ! empty( $e['id'] ) && isset( $stored[ (int) $e['id'] ] ) ) {
+                    $docs = self::digest_documents( (int) $e['id'] );
+                    if ( empty( $docs ) || self::fingerprint( $docs ) === $stored[ (int) $e['id'] ] ) {
+                        continue; // Hindsight has it as it stands.
+                    }
+                }
                 if ( ! empty( $e['id'] ) && self::valid_date( (string) ( $e['period_start'] ?? '' ) ) ) {
                     $items[] = [ 'source' => 'digest', 'date' => (string) $e['period_start'], 'edition' => (string) ( $e['edition'] ?? '' ), 'entry_id' => (int) $e['id'] ];
                 }
@@ -943,13 +976,30 @@ class PressHub_AI_Memory_Bridge {
         return $line;
     }
 
-    /** Drop retained revisions and recall caches older than KEEP_DAYS. */
+    /** @return array<int, string> digest entry id => fingerprint Hindsight has. */
+    public static function get_stored_digests(): array {
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( self::DIGESTS_OPTION, 'options' );
+        }
+        $d = get_option( self::DIGESTS_OPTION, [] );
+        return is_array( $d ) ? $d : [];
+    }
+
+    /** Short fingerprint of the documents a retain sends. */
+    private static function fingerprint( array $documents ): string {
+        return substr( md5( (string) wp_json_encode( array_map( static function ( $d ) {
+            return [ $d['document_id'] ?? '', $d['content'] ?? '' ];
+        }, $documents ) ) ), 0, 16 );
+    }
+
+    /** Drop recall caches older than KEEP_DAYS and retained revisions older than LEDGER_DAYS. */
     public static function prune(): int {
         $cutoff   = gmdate( 'Y-m-d', self::now() - self::KEEP_DAYS * DAY_IN_SECONDS );
+        $ledger   = gmdate( 'Y-m-d', self::now() - self::LEDGER_DAYS * DAY_IN_SECONDS );
         $done     = 0;
         $retained = self::get_retained();
         foreach ( array_keys( $retained ) as $date ) {
-            if ( (string) $date < $cutoff ) {
+            if ( (string) $date < $ledger ) {
                 unset( $retained[ $date ] );
                 $done++;
             }
