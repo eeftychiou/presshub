@@ -484,3 +484,30 @@ describe('retain wait', () => {
     expect(DEFAULT_MEMORY_TIMEOUTS.retainMs).toBeLessThan(3600 * 1000);
   });
 });
+
+describe('retain mission from PressHub Settings', () => {
+  test('sends the plugin\'s mission, again only when it changes', async () => {
+    let mission = 'Mission A';
+    let n = 0;
+    const fx = fakeFetch({
+      '/worker/memory/claim': () => {
+        n++;
+        return n % 2 === 1
+          ? json({ enabled: true, mission, job: { id: n, kind: 'retain', attempt: 1, bank: 'presshub', documents: [] } })
+          : json({ enabled: true, mission, job: null });
+      },
+      '/v1/default/banks/presshub/memories': () => json({ ok: true }),
+      '/v1/default/banks/presshub': () => json({ ok: true }),
+      '/worker/memory/complete': () => json({ ok: true })
+    });
+    const bridge = new MemoryBridge({ wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn });
+    await bridge.runOnce();
+    await bridge.runOnce();
+    mission = 'Mission B';
+    await bridge.runOnce();
+    const puts = fx.calls
+      .filter((c) => c.url === `${HS}/v1/default/banks/presshub` && c.init.method === 'PUT')
+      .map((c) => JSON.parse(c.init.body).retain_mission);
+    expect(puts).toEqual(['Mission A', 'Mission B']);
+  });
+});

@@ -240,6 +240,12 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 0,
         ] );
+        // 2.105.0: what Hindsight keeps from each document (the bank's retain mission; empty = default).
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_memory_bridge_mission', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_memory_bridge_mission' ],
+            'type'              => 'string',
+            'default'           => '',
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_dossier_update_minutes', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_dossier_update_minutes' ],
             'type'              => 'integer',
@@ -1790,6 +1796,17 @@ class PressHub_AI_Settings_Storage {
     }
 
     /** Long-term memory through Hindsight on (2.101.0, default off; needs the daily dossier). */
+    /** One paragraph, at most 1000 characters; the default text is stored as empty. */
+    public static function sanitize_memory_bridge_mission( $value ): string {
+        $text = function_exists( 'sanitize_textarea_field' ) ? sanitize_textarea_field( (string) $value ) : trim( strip_tags( (string) $value ) );
+        $text = trim( preg_replace( '/\s+/u', ' ', $text ) );
+        $text = function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 1000 ) : substr( $text, 0, 1000 );
+        if ( class_exists( 'PressHub_AI_Memory_Bridge' ) && PressHub_AI_Memory_Bridge::DEFAULT_MISSION === $text ) {
+            return '';
+        }
+        return $text;
+    }
+
     public static function get_memory_bridge_enabled(): bool {
         return self::get_dossier_enabled() && 1 === (int) get_option( 'presshub_ai_memory_bridge_enabled', 0 );
     }

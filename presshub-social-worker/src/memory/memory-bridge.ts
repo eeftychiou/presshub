@@ -46,6 +46,8 @@ export interface MemoryRetainJob {
   kind: 'retain';
   attempt?: number;
   bank?: string;
+  /** Retain mission from PressHub Settings (plugin 2.105.0+). */
+  mission?: string;
   documents: MemoryDocument[];
 }
 
@@ -54,6 +56,7 @@ export interface MemoryRecallJob {
   kind: 'recall';
   attempt?: number;
   bank?: string;
+  mission?: string;
   query: string;
   limit: number;
   date: string;
@@ -121,7 +124,8 @@ export class MemoryBridge {
   private readonly timeouts: MemoryTimeouts;
   private readonly maxJobsPerRun: number;
   private readonly sleepFn: (ms: number) => Promise<void>;
-  private readonly ensuredBanks = new Set<string>();
+  /** Bank => the retain mission Hindsight was last given by this process. */
+  private readonly ensuredBanks = new Map<string, string>();
   private running = false;
 
   constructor(options: MemoryBridgeOptions) {
@@ -186,17 +190,21 @@ export class MemoryBridge {
     if (job.id === undefined || job.id === null || (job.kind !== 'retain' && job.kind !== 'recall')) {
       return null;
     }
-    return job as MemoryJob;
+    // Plugin 2.105.0+: the mission set in PressHub Settings; older plugins send none.
+    const mission = typeof body.mission === 'string' ? body.mission.trim().slice(0, 1000) : '';
+    return { ...job, mission } as MemoryJob;
   }
 
-  private async ensureBank(bank: string): Promise<void> {
-    if (this.ensuredBanks.has(bank)) return;
+  /** Sets the bank's retain mission when this process has not yet given it this one. */
+  private async ensureBank(bank: string, wanted = ''): Promise<void> {
+    const mission = wanted || RETAIN_MISSION;
+    if (this.ensuredBanks.get(bank) === mission) return;
     const res = await this.timedFetch(
       this.bankBase(bank),
       {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ retain_mission: RETAIN_MISSION })
+        body: JSON.stringify({ retain_mission: mission })
       },
       this.timeouts.requestMs,
       'Ensuring Hindsight bank'
@@ -205,7 +213,8 @@ export class MemoryBridge {
       const bodyText = await res.text().catch(() => '');
       throw new Error(`Hindsight bank setup failed with HTTP ${res.status}: ${bodyText.slice(0, 200)}`);
     }
-    this.ensuredBanks.add(bank);
+    this.ensuredBanks.set(bank, mission);
+    WorkerLogger.info('Memory', `Bank "${bank}" retain mission set (${mission.length} characters).`);
   }
 
   private async handleRetain(job: MemoryRetainJob, bank: string): Promise<void> {
@@ -396,7 +405,7 @@ export class MemoryBridge {
 
         const bank = (typeof job.bank === 'string' && job.bank.trim()) || 'presshub';
         try {
-          await this.ensureBank(bank);
+          await this.ensureBank(bank, typeof job.mission === 'string' ? job.mission : '');
           if (job.kind === 'retain') {
             WorkerLogger.info('Memory', `Job #${job.id}: retaining ${Array.isArray(job.documents) ? job.documents.length : 0} document(s) into bank "${bank}"...`);
             await this.handleRetain(job, bank);
