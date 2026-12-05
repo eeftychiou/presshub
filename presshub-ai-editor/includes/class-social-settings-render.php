@@ -698,7 +698,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_light_story_enabled_present" value="1" />
         <label>
             <input type="checkbox" id="presshub_social_light_story_enabled" name="presshub_social_light_story_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Once a day, the AI picks the nicest feel-good Cyprus story from the day\'s harvested news (people, animals, achievements, culture, a quirky find), writes a short article about it in its own words with a link to the source, and publishes it in the light story category. Its short then goes out like any article\'s, where Article Shorts are on, with a playful hook and upbeat music. On a day with nothing light, nothing is posted. Default: off.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Once a day, the AI goes through the day\'s harvested news articles and picks a feel-good Cyprus story (people, animals, a quirky find) or, when there is none, good news about Cyprus (achievements, culture, nature, community). It writes a short article about it in its own words with a link to the source and publishes it in the light story category. Its short then goes out like any article\'s, where Article Shorts are on, with a playful hook and upbeat music. On a day with nothing light, nothing is posted. Default: off.', 'presshub-social-autopost' ); ?>
         </label>
         <?php
         if ( ! class_exists( 'PressHub_Social_Light_Story' ) ) {

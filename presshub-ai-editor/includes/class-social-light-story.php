@@ -5,13 +5,22 @@
  * The news shorts come from the Daily Briefing, which keeps only the day's most important
  * stories, so a light story never makes the cut. Once a day, from the hour set in Social
  * publishing → Shorts & Reels → Daily light story, tick() (hourly WP-Cron) reads the day's
- * harvested articles (morning and noon snapshots, PressHub_AI_News_Harvester), and one AI
- * call (copywriter provider and model, prompt `presshub_social_prompt_light_story`, seeded
- * from social_light_story.txt) picks the nicest one and writes a short article about it in
- * PressHub's own words. When nothing fits, the AI answers `"pick": 0` and the day is skipped.
+ * harvested news articles (morning and noon snapshots, PressHub_AI_News_Harvester; posts of
+ * monitored and trending social accounts are left out, 2.106.1) and makes two AI calls with
+ * the copywriter provider and model:
+ *
+ * 1. The pick (`presshub_social_prompt_light_story`, social_light_story.txt) reads every
+ *    article's title and opening and answers {pick, tier, reason}: tier A is a feel-good
+ *    story, tier B good news about Cyprus (achievements, culture, nature, community), used
+ *    only when there is no A. `"pick": 0` (nothing in either tier) skips the day.
+ * 2. The article (`presshub_social_prompt_light_story_write`, social_light_story_write.txt)
+ *    is written from the picked article's whole text, in PressHub's own words.
+ *
+ * Until 2.106.1 one call offered only the first 20 items of each harvest, which were mostly
+ * politicians' posts, and the AI rightly found nothing light (4/12).
  *
  * The article is published as an ordinary post in the light story category (default
- * «Χαμόγελο»), with a source link at the end and post meta META_SOURCE. It is inserted as
+ * «Καλά Νέα»), with a source link at the end and post meta META_SOURCE. It is inserted as
  * pending, gets its AI featured image (template of the `light_story` kind in Writing & QA →
  * Featured images → Automatic images, when Generate featured images is on), and is then
  * released through the QA publish gate in the `post` context. Publishing it hands it to the
@@ -54,10 +63,14 @@ class PressHub_Social_Light_Story {
     const RECENT_KEPT = 30;
     /** Earlier titles shown to the AI so it does not repeat a theme. */
     const RECENT_IN_PROMPT = 10;
-    /** Most articles offered to the AI in one call. */
-    const MAX_CANDIDATES = 40;
-    /** Characters of each article's text offered to the AI. */
-    const CANDIDATE_TEXT_CHARS = 1200;
+    /** Most articles offered to the AI in one call (2.106.1: every news item of a normal day). */
+    const MAX_CANDIDATES = 200;
+    /** Characters of each article's text in the pick list. */
+    const CANDIDATE_TEXT_CHARS = 300;
+    /** Characters of the picked article's text the article is written from. */
+    const WRITE_TEXT_CHARS = 5000;
+    /** Harvest items that are not news articles (posts of monitored accounts, trending posts). */
+    const SKIPPED_SOURCE_TYPES = [ 'social_post' ];
     /** Fewest and most words of the article the AI writes. */
     const MIN_WORDS = 60;
     const MAX_WORDS = 450;
@@ -221,6 +234,11 @@ class PressHub_Social_Light_Story {
                 if ( ! is_array( $a ) ) {
                     continue;
                 }
+                // Politicians' and parties' posts filled most of the list on 4/12; the light
+                // story is picked from news articles only.
+                if ( ! empty( $a['is_social_post'] ) || in_array( (string) ( $a['source_type'] ?? '' ), self::SKIPPED_SOURCE_TYPES, true ) || in_array( (string) ( $a['tier'] ?? '' ), self::SKIPPED_SOURCE_TYPES, true ) ) {
+                    continue;
+                }
                 $url   = trim( (string) ( $a['url'] ?? '' ) );
                 $title = trim( (string) ( $a['title'] ?? '' ) );
                 $text  = trim( (string) preg_replace( '/\s+/u', ' ', (string) ( $a['content'] ?? '' ) ) );
@@ -265,8 +283,8 @@ class PressHub_Social_Light_Story {
     public static function articles_block( array $candidates ): string {
         $lines = [];
         foreach ( $candidates as $i => $c ) {
-            // The opening of each article: enough to judge it and to write the short
-            // article from (the AI is told to add nothing that is not there).
+            // The opening of each article: enough to judge it. The article is then
+            // written from the picked one's whole text (build_write_prompt()).
             $text = (string) $c['content'];
             if ( mb_strlen( $text ) > self::CANDIDATE_TEXT_CHARS ) {
                 $text = mb_substr( $text, 0, self::CANDIDATE_TEXT_CHARS ) . '…';
@@ -288,11 +306,11 @@ class PressHub_Social_Light_Story {
     }
 
     /**
-     * Read the AI's answer.
+     * Read the pick.
      *
-     * @return array|WP_Error {pick:int, reason, title, excerpt, content}; pick 0 = none fitted.
+     * @return array|WP_Error {pick:int, tier, reason}; pick 0 = none fitted.
      */
-    public static function parse( string $raw, int $count ) {
+    public static function parse_pick( string $raw, int $count ) {
         $error   = null;
         $fixes   = [];
         $decoded = PressHub_Social_AI_Json::decode( $raw, $fixes, $error );
@@ -304,11 +322,27 @@ class PressHub_Social_Light_Story {
         }
         $pick   = (int) $decoded['pick'];
         $reason = trim( (string) ( is_scalar( $decoded['reason'] ?? null ) ? $decoded['reason'] : '' ) );
+        $tier   = strtoupper( trim( (string) ( is_scalar( $decoded['tier'] ?? null ) ? $decoded['tier'] : '' ) ) );
         if ( 0 === $pick ) {
-            return [ 'pick' => 0, 'reason' => $reason ];
+            return [ 'pick' => 0, 'tier' => '', 'reason' => $reason ];
         }
         if ( $pick < 1 || $pick > $count ) {
             return new WP_Error( 'light_story_bad_pick', sprintf( 'article %d is not in the list of %d.', $pick, $count ) );
+        }
+        return [ 'pick' => $pick, 'tier' => in_array( $tier, [ 'A', 'B' ], true ) ? $tier : '', 'reason' => $reason ];
+    }
+
+    /**
+     * Read the written article.
+     *
+     * @return array|WP_Error {title, excerpt, content}
+     */
+    public static function parse_article( string $raw ) {
+        $error   = null;
+        $fixes   = [];
+        $decoded = PressHub_Social_AI_Json::decode( $raw, $fixes, $error );
+        if ( null === $decoded ) {
+            return new WP_Error( 'light_story_invalid_json', (string) $error );
         }
         $title   = trim( (string) ( is_scalar( $decoded['title'] ?? null ) ? $decoded['title'] : '' ), " \t\n\r\0\x0B\"«»" );
         $excerpt = trim( (string) ( is_scalar( $decoded['excerpt'] ?? null ) ? $decoded['excerpt'] : '' ) );
@@ -323,7 +357,51 @@ class PressHub_Social_Light_Story {
         if ( mb_strlen( $title ) > self::MAX_TITLE_CHARS ) {
             $title = rtrim( mb_substr( $title, 0, self::MAX_TITLE_CHARS - 1 ) ) . '…';
         }
-        return [ 'pick' => $pick, 'reason' => $reason, 'title' => $title, 'excerpt' => $excerpt, 'content' => $content ];
+        return [ 'title' => $title, 'excerpt' => $excerpt, 'content' => $content ];
+    }
+
+    /** The writing prompt for the picked article. */
+    public static function build_write_prompt( string $template, string $date, array $source ): string {
+        $site = function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'name' ) : '';
+        $text = (string) $source['content'];
+        if ( mb_strlen( $text ) > self::WRITE_TEXT_CHARS ) {
+            $text = mb_substr( $text, 0, self::WRITE_TEXT_CHARS ) . '…';
+        }
+        return strtr( $template, [
+            '{site_name}' => '' !== $site ? $site : 'PressHub',
+            '{date}'      => $date,
+            '{title}'     => (string) $source['title'],
+            '{source}'    => (string) $source['source'],
+            '{content}'   => $text,
+        ] );
+    }
+
+    /**
+     * One AI call asked again once when its answer cannot be used.
+     *
+     * @param callable $parse fn( string $raw ): array|WP_Error
+     * @return array|WP_Error The parsed answer.
+     */
+    private static function ask( string $sys, string $user, string $prompt_key, string $template, callable $parse, array &$record_ids, string $what ) {
+        $parsed     = null;
+        $prompt_now = $user;
+        for ( $attempt = 1; $attempt <= 2; $attempt++ ) {
+            [ $raw, $record_id, $log_id ] = self::call_ai( $sys, $prompt_now, $prompt_key, $template );
+            if ( $record_id > 0 ) {
+                $record_ids[] = $record_id;
+            }
+            if ( is_wp_error( $raw ) && 'empty_ai_response' !== $raw->get_error_code() ) {
+                return $raw;
+            }
+            $parsed = is_wp_error( $raw ) ? $raw : $parse( (string) $raw );
+            if ( ! is_wp_error( $parsed ) ) {
+                return $parsed;
+            }
+            PressHub_Social_AI_Json::mark_unusable( $record_id, $log_id, $parsed );
+            PressHub_Social_Logger::warning( sprintf( 'Daily light story: the %s is not usable (attempt %d of 2): %s', $what, $attempt, $parsed->get_error_message() ) );
+            $prompt_now = PressHub_Social_AI_Json::retry_prompt( $user, $parsed );
+        }
+        return new WP_Error( $parsed->get_error_code(), $parsed->get_error_message() . PressHub_Social_AI_Json::records_suffix( $record_ids ) );
     }
 
     /**
@@ -336,46 +414,41 @@ class PressHub_Social_Light_Story {
         if ( '' === $template ) {
             return new WP_Error( 'missing_light_story_prompt', 'the Daily Light Story prompt (presshub_social_prompt_light_story) is empty. Restore it in Social publishing → Shorts & Reels → Prompts.' );
         }
+        $write_template = PressHub_Social_Settings_Storage::get_light_story_write_prompt();
+        if ( '' === $write_template ) {
+            return new WP_Error( 'missing_light_story_write_prompt', 'the Daily Light Story writing prompt (presshub_social_prompt_light_story_write) is empty. Restore it in Social publishing → Shorts & Reels → Prompts.' );
+        }
         $candidates = self::candidates( $date );
         if ( empty( $candidates ) ) {
             // Tried again at the next tick: the noon harvest may still come.
-            return new WP_Error( 'light_story_no_articles', sprintf( 'no harvested articles for %s that an earlier light story has not used.', $date ) );
+            return new WP_Error( 'light_story_no_articles', sprintf( 'no harvested news articles for %s that an earlier light story has not used.', $date ) );
         }
-        $user = self::build_prompt( $template, $date, $candidates );
-        $sys  = PressHub_Social_Settings_Storage::get_system_prompt();
-
-        $parsed     = null;
+        $sys        = PressHub_Social_Settings_Storage::get_system_prompt();
         $record_ids = [];
-        $prompt_now = $user;
-        for ( $attempt = 1; $attempt <= 2; $attempt++ ) {
-            [ $raw, $record_id, $log_id ] = self::call_ai( $sys, $prompt_now, $template );
-            if ( $record_id > 0 ) {
-                $record_ids[] = $record_id;
-            }
-            if ( is_wp_error( $raw ) && 'empty_ai_response' !== $raw->get_error_code() ) {
-                return $raw;
-            }
-            $parsed = is_wp_error( $raw ) ? $raw : self::parse( (string) $raw, count( $candidates ) );
-            if ( ! is_wp_error( $parsed ) ) {
-                break;
-            }
-            PressHub_Social_AI_Json::mark_unusable( $record_id, $log_id, $parsed );
-            PressHub_Social_Logger::warning( sprintf( 'Daily light story: the answer is not usable (attempt %d of 2): %s', $attempt, $parsed->get_error_message() ) );
-            $prompt_now = PressHub_Social_AI_Json::retry_prompt( $user, $parsed );
+        $count      = count( $candidates );
+
+        // 1. Pick one from the titles and openings of every news article of the day.
+        $pick = self::ask( $sys, self::build_prompt( $template, $date, $candidates ), 'presshub_social_prompt_light_story', $template, static fn( string $raw ) => self::parse_pick( $raw, $count ), $record_ids, 'pick' );
+        if ( is_wp_error( $pick ) ) {
+            return $pick;
         }
-        if ( is_wp_error( $parsed ) ) {
-            return new WP_Error( $parsed->get_error_code(), $parsed->get_error_message() . PressHub_Social_AI_Json::records_suffix( $record_ids ) );
+        if ( 0 === $pick['pick'] ) {
+            return [ 'reason' => $pick['reason'] ];
         }
-        if ( 0 === $parsed['pick'] ) {
-            return [ 'reason' => $parsed['reason'] ];
+        $source = $candidates[ $pick['pick'] - 1 ];
+        PressHub_Social_Logger::info( sprintf( 'Daily light story for %s: picked article %d of %d (tier %s), "%s" from %s (%s).', $date, $pick['pick'], $count, '' !== $pick['tier'] ? $pick['tier'] : '?', $source['title'], $source['url'], $pick['reason'] ) );
+
+        // 2. Write the article from the picked article's whole text.
+        $article = self::ask( $sys, self::build_write_prompt( $write_template, $date, $source ), 'presshub_social_prompt_light_story_write', $write_template, [ __CLASS__, 'parse_article' ], $record_ids, 'article' );
+        if ( is_wp_error( $article ) ) {
+            return $article;
         }
-        $source = $candidates[ $parsed['pick'] - 1 ];
-        $id     = self::insert_post( $parsed, $source, $date, $record_ids );
+        $id = self::insert_post( $article, $source, $date, $record_ids );
         if ( is_wp_error( $id ) ) {
             return $id;
         }
-        self::remember( [ 'url' => $source['url'], 'title' => $parsed['title'], 'date' => $date, 'post_id' => $id ] );
-        PressHub_Social_Logger::info( sprintf( 'Daily light story for %s: post #%d "%s" from %s (%s).', $date, $id, $parsed['title'], $source['url'], $parsed['reason'] ) );
+        self::remember( [ 'url' => $source['url'], 'title' => $article['title'], 'date' => $date, 'post_id' => $id, 'tier' => $pick['tier'] ] );
+        PressHub_Social_Logger::info( sprintf( 'Daily light story for %s: post #%d "%s".', $date, $id, $article['title'] ) );
         return $id;
     }
 
@@ -534,7 +607,7 @@ class PressHub_Social_Light_Story {
      *
      * @return array{0:string|WP_Error,1:int,2:int} Answer, record id, Usage & logs row id.
      */
-    private static function call_ai( string $sys, string $user, string $template ): array {
+    private static function call_ai( string $sys, string $user, string $prompt_key, string $template ): array {
         $record_id = 0;
         $log_id    = 0;
         if ( null !== self::$ai_caller ) {
@@ -560,7 +633,7 @@ class PressHub_Social_Light_Story {
                 $client->suppress_provider_prompt_log = false;
                 $log_id    = PressHub_Social_AI_Json::last_log_id();
                 $versions  = class_exists( 'PressHub_AI_Prompt_Versions' ) ? PressHub_AI_Prompt_Versions::clean_refs( [
-                    PressHub_AI_Prompt_Versions::ref( 'presshub_social_prompt_light_story', $template ),
+                    PressHub_AI_Prompt_Versions::ref( $prompt_key, $template ),
                     PressHub_AI_Prompt_Versions::ref( 'presshub_social_prompt_system', $sys ),
                 ] ) : [];
                 $record_id = (int) PressHub_AI_API_Client::finish_generation_record( $t0, self::RECORD_KIND, $client, $sys, $user, $result, [

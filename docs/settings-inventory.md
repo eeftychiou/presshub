@@ -15,10 +15,10 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Writing & QA (`writing-qa`) | 29 | 0 | 0 |
 | Daily Briefing (`daily-briefing`) | 89 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 17 | 0 | 0 |
-| Social publishing (`social-publishing`) | 93 | 0 | 0 |
+| Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 35 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **341** | | |
+| **Total** | **342** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 39 option(s); both lists are at the end.
 
@@ -245,7 +245,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_editorial_agenda_budgets` | Editorial agenda context per AI task (characters) | array | characters | ai / knowledge |  |
 | `presshub_ai_fact_checks_budgets` | Fact check context per AI task (characters) | array | characters | ai / knowledge |  |
 
-## Social publishing (`social-publishing`, 93)
+## Social publishing (`social-publishing`, 94)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -330,6 +330,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_prompt_tiktok_slides_sounds` | TikTok Photo Slides: Sound Searches | string |  | social / shorts | needs `presshub_social_tiktok_slides_enabled` on |
 | `presshub_social_prompt_tiktok_brief` | Daily Brief: Script Prompt | string |  | social / shorts |  |
 | `presshub_social_prompt_light_story` | Daily Light Story: Prompt | string |  | social / shorts |  |
+| `presshub_social_prompt_light_story_write` | Daily Light Story: Writing Prompt | string |  | social / shorts |  |
 | `presshub_social_prompt_tiktok_article_short` | Article Shorts: Script Prompt | string |  | social / shorts |  |
 | `presshub_social_prompt_tiktok_shorts` | TikTok Shorts: Script Prompt | string |  | social / shorts |  |
 | `presshub_social_prompt_twitter` | X/Twitter Caption Prompt | string |  | social / prompts |  |

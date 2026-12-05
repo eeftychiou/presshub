@@ -209,6 +209,7 @@ class PressHub_AI_Prompt_Versions {
         $tracked['presshub_social_prompt_tiktok_article_short'] = $entry( $social( 'social_tiktok_article_short.txt' ), false, true );
         $tracked['presshub_social_prompt_tiktok_brief']         = $entry( $social( 'social_tiktok_brief.txt' ), false, true );
         $tracked['presshub_social_prompt_light_story']          = $entry( $social( 'social_light_story.txt' ), false, true );
+        $tracked['presshub_social_prompt_light_story_write']    = $entry( $social( 'social_light_story_write.txt' ), false, true );
         $tracked['presshub_social_prompt_system']               = $entry( $social( 'social_system.txt' ), false, true );
         foreach ( array_keys( self::SOCIAL_PLATFORMS ) as $platform ) {
             $tracked[ 'presshub_social_prompt_' . $platform ] = $entry( $social( 'social_copy_' . $platform . '.txt' ), false, true );
@@ -236,7 +237,9 @@ class PressHub_AI_Prompt_Versions {
             case 'presshub_social_prompt_tiktok_brief':
                 return __( 'Shorts: daily brief script prompt', 'presshub-ai-editor' );
             case 'presshub_social_prompt_light_story':
-                return __( 'Daily light story: pick and article prompt', 'presshub-ai-editor' );
+                return __( 'Daily light story: pick prompt', 'presshub-ai-editor' );
+            case 'presshub_social_prompt_light_story_write':
+                return __( 'Daily light story: writing prompt', 'presshub-ai-editor' );
             case 'presshub_social_prompt_system':
                 return __( 'Social posts: system prompt', 'presshub-ai-editor' );
             case 'presshub_ai_qa_article_prompt':
