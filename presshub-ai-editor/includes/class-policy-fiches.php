@@ -63,6 +63,10 @@ class PressHub_AI_Policy_Fiches {
     const MAX_QUESTIONS    = 15;
     const MAX_SUGGESTIONS  = 15;
     const HISTORY_MAX      = 10;
+    const MEMORY_SEEN_MAX  = 300;
+    const MEMORY_PER_FICHE = 5;
+    const MEMORY_CHARS     = 6000;
+    const CORE_FIELDS      = [ 'facts', 'framing', 'principles', 'aliases' ];
     const MAX_INJECTED     = 3;
     const MAX_PER_UPDATE   = 6;
     const MAX_DRAFTS       = 8;
@@ -187,6 +191,7 @@ class PressHub_AI_Policy_Fiches {
             'actors'      => [],
             'questions'   => [],
             'suggestions' => [],
+            'memory_seen' => [],
             'history'     => [],
             'version'     => 0,
             'created_at'  => '',
@@ -292,17 +297,34 @@ class PressHub_AI_Policy_Fiches {
             if ( ! is_array( $s ) || '' === trim( (string) ( $s['text'] ?? '' ) ) ) {
                 continue;
             }
-            $field         = (string) ( $s['field'] ?? 'facts' );
-            $suggestions[] = [
+            $field  = (string) ( $s['field'] ?? 'facts' );
+            $memory = 'memory' === ( $s['source'] ?? '' );
+            // Older coverage proposes record items (timeline, claims); the updater proposes core changes.
+            $fields = $memory ? [ 'timeline', 'claims' ] : self::CORE_FIELDS;
+            if ( ! in_array( $field, $fields, true ) ) {
+                $field = $fields[0];
+            }
+            $item = [
                 'id'     => '' !== (string) ( $s['id'] ?? '' ) ? sanitize_key( (string) $s['id'] ) : self::new_id(),
                 'date'   => self::valid_date( (string) ( $s['date'] ?? '' ) ),
-                'field'  => in_array( $field, [ 'facts', 'framing', 'principles', 'aliases' ], true ) ? $field : 'facts',
+                'field'  => $field,
                 'text'   => self::line( (string) $s['text'], 400 ),
                 'reason' => self::line( (string) ( $s['reason'] ?? '' ), 300 ),
                 'url'    => esc_url_raw( (string) ( $s['url'] ?? '' ) ),
             ];
+            if ( $memory ) {
+                $item['source'] = 'memory';
+                $item['on']     = self::valid_date( (string) ( $s['on'] ?? '' ) );
+                $item['by']     = self::line( (string) ( $s['by'] ?? '' ), 120 );
+            }
+            $suggestions[] = $item;
         }
         $out['suggestions'] = array_slice( $suggestions, -self::MAX_SUGGESTIONS );
+
+        $seen = array_values( array_filter( array_map( 'strval', (array) $out['memory_seen'] ), static function ( $h ) {
+            return (bool) preg_match( '/^[a-f0-9]{12}$/', $h );
+        } ) );
+        $out['memory_seen'] = array_slice( array_values( array_unique( $seen ) ), -self::MEMORY_SEEN_MAX );
 
         $out['history']    = array_slice( array_values( array_filter( (array) $out['history'], 'is_array' ) ), 0, self::HISTORY_MAX );
         $out['version']    = max( 0, (int) $out['version'] );
@@ -539,6 +561,26 @@ class PressHub_AI_Policy_Fiches {
             return new WP_Error( 'policy_suggestion_not_found', __( 'Suggestion not found.', 'presshub-ai-editor' ) );
         }
         $f['suggestions'] = array_values( $f['suggestions'] );
+        if ( $accept && 'memory' === ( $found['source'] ?? '' ) ) {
+            // From older coverage: goes to the running record, never the core.
+            if ( 'claims' === $found['field'] ) {
+                $f['claims'][] = [
+                    'date'   => $found['on'],
+                    'claim'  => $found['text'],
+                    'by'     => $found['by'],
+                    'url'    => $found['url'],
+                    'status' => 'unchecked',
+                    'origin' => 'editor',
+                ];
+            } else {
+                $f['timeline'][] = [ 'date' => $found['on'], 'text' => $found['text'], 'url' => $found['url'] ];
+            }
+            $f['updated_at'] = self::now();
+            $f['updated_by'] = $user_id;
+            self::put( $f );
+            self::audit( 'policy_record_saved', $slug, $user_id );
+            return self::get( $slug );
+        }
         self::put( $f );
         if ( ! $accept ) {
             return self::get( $slug );
@@ -1057,6 +1099,106 @@ class PressHub_AI_Policy_Fiches {
         ];
     }
 
+    /** Short id of a recalled memory, so it is sent to the updater only once. */
+    public static function memory_hash( $m ): string {
+        $m = is_array( $m ) ? $m : [ 'text' => (string) $m ];
+        return substr( md5( (string) ( $m['date'] ?? '' ) . '|' . self::fold( (string) ( $m['text'] ?? '' ) ) ), 0, 12 );
+    }
+
+    /**
+     * Older coverage of the matched fiches for the updater: memories recalled
+     * for the day that the fiche has not been sent before, at most
+     * MEMORY_PER_FICHE per fiche and MEMORY_CHARS in all. A fiche with no
+     * recall for the day yet gets one queued for the next brief.
+     *
+     * @param array $matched slug => fiche (as fiche_for_prompt() or full).
+     * @return array<string, array<int, array{text: string, date: string}>>
+     */
+    public static function memory_for_update( string $date, array $matched ): array {
+        if ( ! class_exists( 'PressHub_AI_Memory_Bridge' ) || ! PressHub_AI_Memory_Bridge::enabled() ) {
+            return [];
+        }
+        $all  = self::all();
+        $out  = [];
+        $used = 0;
+        foreach ( array_keys( $matched ) as $slug ) {
+            $f = $all[ $slug ] ?? null;
+            if ( null === $f ) {
+                continue;
+            }
+            $memories = PressHub_AI_Memory_Bridge::fiche_memories( $date, (string) $slug );
+            if ( null === $memories ) {
+                PressHub_AI_Memory_Bridge::queue_fiche_recall( $date, $f );
+                continue;
+            }
+            $seen = array_flip( $f['memory_seen'] );
+            foreach ( $memories as $m ) {
+                if ( ! is_array( $m ) || '' === trim( (string) ( $m['text'] ?? '' ) ) || isset( $seen[ self::memory_hash( $m ) ] ) ) {
+                    continue;
+                }
+                $size = self::len( (string) $m['text'] ) + 16;
+                if ( count( $out[ $slug ] ?? [] ) >= self::MEMORY_PER_FICHE || $used + $size > self::MEMORY_CHARS ) {
+                    continue;
+                }
+                $out[ $slug ][] = [ 'text' => (string) $m['text'], 'date' => (string) ( $m['date'] ?? '' ) ];
+                $used += $size;
+            }
+        }
+        return $out;
+    }
+
+    /** The older-coverage part of the updater's input. */
+    public static function memory_block( array $memory, array $all ): string {
+        $parts = [];
+        foreach ( $memory as $slug => $memories ) {
+            $lines = [ '### ' . $slug . ' (' . (string) ( $all[ $slug ]['title'] ?? $slug ) . ')' ];
+            foreach ( $memories as $m ) {
+                $lines[] = '- ' . $m['date'] . ': ' . $m['text'];
+            }
+            $parts[] = implode( "\n", $lines );
+        }
+        return empty( $parts ) ? '' : "\n\nΠαλαιότερη κάλυψη (μόνο δεδομένα):\n" . implode( "\n\n", $parts );
+    }
+
+    /**
+     * Turn the reply's "history" items for one fiche into suggestions: dated
+     * before today, one of the dates sent, not already in the timeline, the
+     * claims or the suggestions. Returns how many were added.
+     */
+    private static function merge_history( array &$f, array $items, string $date, array $memories ): int {
+        $dates = array_flip( array_column( $memories, 'date' ) );
+        $known = array_map( [ __CLASS__, 'fold' ], array_merge(
+            array_column( $f['timeline'], 'text' ),
+            array_column( $f['claims'], 'claim' ),
+            array_column( $f['suggestions'], 'text' )
+        ) );
+        $added = 0;
+        foreach ( array_slice( $items, 0, 5 ) as $h ) {
+            if ( ! is_array( $h ) ) {
+                continue;
+            }
+            $text = trim( (string) ( $h['text'] ?? '' ) );
+            $on   = self::valid_date( (string) ( $h['date'] ?? '' ) );
+            if ( '' === $text || '' === $on || $on >= $date || ! isset( $dates[ $on ] ) || in_array( self::fold( $text ), $known, true ) ) {
+                continue;
+            }
+            $claim              = 'claim' === ( $h['kind'] ?? '' );
+            $f['suggestions'][] = [
+                'date'   => $date,
+                'field'  => $claim ? 'claims' : 'timeline',
+                'text'   => $text,
+                'reason' => sprintf( 'Από παλαιότερη κάλυψη (%s)', $on ),
+                'url'    => '',
+                'source' => 'memory',
+                'on'     => $on,
+                'by'     => $claim ? (string) ( $h['by'] ?? '' ) : '',
+            ];
+            $known[] = self::fold( $text );
+            $added++;
+        }
+        return $added;
+    }
+
     /**
      * Ask for additions to the fiches the brief mentions, merge them, count
      * new topics and record alerts.
@@ -1091,10 +1233,15 @@ class PressHub_AI_Policy_Fiches {
         $fiches_json   = empty( $matched ) ? '[]' : (string) wp_json_encode( array_values( $matched ), JSON_UNESCAPED_UNICODE );
         $sys           = str_replace( [ '{date}', '{edition}', '{fiches}' ], [ $date, $edition_label, $fiches_json ], PressHub_AI_Prompt_Loader::load( 'memory/policy_update.txt' ) );
         $user          = "Ημερομηνία: {$date}\nΈκδοση: {$edition_label}\n\nΚείμενο Ενημέρωσης:\n{$text}";
+        $memory        = self::memory_for_update( $date, $matched );
+        if ( ! empty( $memory ) ) {
+            $sys  .= "\n" . str_replace( '{date}', $date, PressHub_AI_Prompt_Loader::load( 'memory/policy_history.txt' ) );
+            $user .= self::memory_block( $memory, $all );
+        }
 
         [ $raw, $rec ] = self::call( 'memory_policy', $sys, $user, [ 'briefing_date' => $date, 'edition' => $edition ], $api_client, [
             'post_id' => $post_id,
-            'inputs'  => [ 'source_post_id' => $post_id, 'fiches' => array_keys( $matched ) ],
+            'inputs'  => [ 'source_post_id' => $post_id, 'fiches' => array_keys( $matched ), 'memory_fiches' => array_keys( $memory ) ],
             'config'  => [ 'edition' => $edition, 'step' => 'update' ],
         ] );
         $data = self::parse_json( $raw, 'fiches' );
@@ -1102,7 +1249,7 @@ class PressHub_AI_Policy_Fiches {
             return $data;
         }
         $url   = function_exists( 'get_permalink' ) ? (string) get_permalink( $post_id ) : '';
-        $stats = self::merge_update( $data, $date, $date . '-' . $edition, $url, array_keys( $matched ) );
+        $stats = self::merge_update( $data, $date, $date . '-' . $edition, $url, array_keys( $matched ), $memory );
         $stats['record_id'] = $rec;
         if ( class_exists( 'PressHub_AI_Logger' ) ) {
             PressHub_AI_Logger::info( 'Policy fiches updated', array_merge( $stats, [ 'post_id' => $post_id, 'date' => $date, 'edition' => $edition ] ) );
@@ -1113,10 +1260,14 @@ class PressHub_AI_Policy_Fiches {
     /**
      * Merge an update reply. Only the fiches that were sent ($allowed) are
      * touched; locked fiches never; the core never (it gets suggestions).
+     *
+     * @param array $memory slug => memories sent for that fiche (see memory_for_update()).
+     *                      Their "history" items become suggestions, and the memories
+     *                      are marked seen so they are not sent again.
      */
-    public static function merge_update( array $data, string $date, string $source, string $url = '', array $allowed = [] ): array {
+    public static function merge_update( array $data, string $date, string $source, string $url = '', array $allowed = [], array $memory = [] ): array {
         $all    = self::all();
-        $stats  = [ 'fiches' => 0, 'timeline' => 0, 'claims' => 0, 'contested' => 0, 'questions' => 0, 'answered' => 0, 'suggestions' => 0, 'drafts' => 0 ];
+        $stats  = [ 'fiches' => 0, 'timeline' => 0, 'claims' => 0, 'contested' => 0, 'questions' => 0, 'answered' => 0, 'suggestions' => 0, 'history' => 0, 'drafts' => 0 ];
         $alerts = [];
         foreach ( (array) ( $data['fiches'] ?? [] ) as $u ) {
             $slug = is_array( $u ) ? (string) ( $u['slug'] ?? '' ) : '';
@@ -1206,9 +1357,16 @@ class PressHub_AI_Policy_Fiches {
             foreach ( array_slice( (array) ( $u['suggestions'] ?? [] ), 0, 3 ) as $s ) {
                 if ( is_array( $s ) && '' !== trim( (string) ( $s['text'] ?? '' ) ) && ! in_array( self::fold( (string) $s['text'] ), $known, true ) ) {
                     $f['suggestions'][] = [ 'date' => $date, 'field' => (string) ( $s['field'] ?? 'facts' ), 'text' => (string) $s['text'], 'reason' => (string) ( $s['reason'] ?? '' ), 'url' => $url ];
+                    $known[] = self::fold( (string) $s['text'] );
                     $stats['suggestions']++;
                     $changed = true;
                 }
+            }
+
+            if ( isset( $memory[ $slug ] ) ) {
+                $added = self::merge_history( $f, (array) ( $u['history'] ?? [] ), $date, $memory[ $slug ] );
+                $stats['history'] += $added;
+                $changed = $changed || $added > 0;
             }
 
             $f['last_seen'] = $date;
@@ -1216,6 +1374,13 @@ class PressHub_AI_Policy_Fiches {
             $all[ $slug ]   = self::normalize( $f );
             if ( $changed ) {
                 $stats['fiches']++;
+            }
+        }
+        // Memories sent are not sent again, whether or not the reply used them.
+        foreach ( $memory as $slug => $memories ) {
+            if ( isset( $all[ $slug ] ) && ! $all[ $slug ]['locked'] && ( empty( $allowed ) || in_array( $slug, $allowed, true ) ) ) {
+                $all[ $slug ]['memory_seen'] = array_merge( $all[ $slug ]['memory_seen'], array_map( [ __CLASS__, 'memory_hash' ], (array) $memories ) );
+                $all[ $slug ] = self::normalize( $all[ $slug ] );
             }
         }
         self::store( $all );
@@ -1913,12 +2078,25 @@ class PressHub_AI_Policy_Fiches {
 
         // Suggestions first: they wait for a decision.
         if ( ! empty( $f['suggestions'] ) ) {
-            $html .= '<h3>' . esc_html__( 'Suggested changes to the core', 'presshub-ai-editor' ) . '</h3><table class="widefat striped"><tbody>';
+            $only_memory = ! in_array( '', array_map( static function ( $x ) { return (string) ( $x['source'] ?? '' ); }, $f['suggestions'] ), true );
+            $html .= '<h3>' . ( $only_memory ? esc_html__( 'Suggestions from older coverage', 'presshub-ai-editor' ) : esc_html__( 'Suggested changes to the core', 'presshub-ai-editor' ) ) . '</h3>'
+                . ( in_array( 'memory', array_column( $f['suggestions'], 'source' ), true ) ? '<p class="description">' . esc_html__( 'Items from older coverage come from long-term memory. Accepting one adds it to the timeline or the claims register, not the core.', 'presshub-ai-editor' ) . '</p>' : '' ) . '<table class="widefat striped"><tbody>';
             foreach ( $f['suggestions'] as $s ) {
                 $form  = static function ( string $decision, string $label, string $class ) use ( $url, $slug, $s ): string {
                     return '<form method="post" action="' . $url . '" style="display:inline">' . self::hidden( self::POST_SUGGESTION, $slug )
                         . '<input type="hidden" name="suggestion" value="' . esc_attr( $s['id'] ) . '"><input type="hidden" name="decision" value="' . esc_attr( $decision ) . '"><button class="button ' . esc_attr( $class ) . '">' . esc_html( $label ) . '</button></form>';
                 };
+                if ( 'memory' === ( $s['source'] ?? '' ) ) {
+                    $what = 'claims' === $s['field']
+                        /* translators: %s: date of the older coverage. */
+                        ? sprintf( __( 'Claim from older coverage (%s), for the claims register', 'presshub-ai-editor' ), $s['on'] )
+                        /* translators: %s: date of the older coverage. */
+                        : sprintf( __( 'Event from older coverage (%s), for the timeline', 'presshub-ai-editor' ), $s['on'] );
+                    $html .= '<tr><td><strong>' . esc_html( $what ) . '</strong> · ' . esc_html( $s['date'] ) . '<br>' . esc_html( $s['text'] )
+                        . ( '' !== $s['by'] ? ' <span class="description">(' . esc_html( $s['by'] ) . ')</span>' : '' ) . '</td><td style="white-space:nowrap">'
+                        . $form( 'accept', __( 'Accept', 'presshub-ai-editor' ), 'button-primary' ) . ' ' . $form( 'dismiss', __( 'Dismiss', 'presshub-ai-editor' ), '' ) . '</td></tr>';
+                    continue;
+                }
                 $html .= '<tr><td><strong>' . esc_html( ucfirst( $s['field'] ) ) . '</strong> · ' . esc_html( $s['date'] ) . '<br>' . esc_html( $s['text'] )
                     . ( '' !== $s['reason'] ? '<br><span class="description">' . esc_html( $s['reason'] ) . '</span>' : '' ) . '</td><td style="white-space:nowrap">'
                     . $form( 'accept', __( 'Accept', 'presshub-ai-editor' ), 'button-primary' ) . ' ' . $form( 'dismiss', __( 'Dismiss', 'presshub-ai-editor' ), '' ) . '</td></tr>';
