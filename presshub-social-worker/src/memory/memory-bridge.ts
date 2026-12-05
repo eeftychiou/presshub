@@ -87,7 +87,7 @@ export interface MemoryRunResult {
 }
 
 const RETAIN_MISSION =
-  'Greek-language news coverage of Cyprus by PressHub: who did what, when, and what was claimed.';
+  'PressHub\'s Greek-language news coverage: Cyprus and the Turkish Cypriot community, Greece, Turkey, the EU and Europe, and international news. Who did what, when, and what was claimed.';
 
 /** Turns an aborted fetch into a readable error. */
 function timeoutError(err: any, what: string, ms: number): Error {
