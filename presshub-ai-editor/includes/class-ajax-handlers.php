@@ -2031,6 +2031,13 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $out['field_errors'] = $model_check['errors'];
                 return $out;
             }
+            // 2.105.2: a prompt over the limit is refused, never stored shortened.
+            $prompt_errors = PressHub_AI_Settings_Storage::briefing_prompt_length_errors( $post_data );
+            if ( $prompt_errors ) {
+                $out['message']      = __( 'Not saved. A prompt is longer than the limit; see the fields listed above.', 'presshub-ai-editor' );
+                $out['field_errors'] = $prompt_errors;
+                return $out;
+            }
             foreach ( $model_check['warnings'] as $opt => $msg ) {
                 $out['model_warnings'][] = PressHub_Model_Tasks::label_of( (string) $opt ) . ': ' . $msg;
             }
