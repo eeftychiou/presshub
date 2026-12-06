@@ -102,6 +102,16 @@ class PressHub_AI_Gemini_Batch_Probe {
     }
 
     /**
+     * The API key of the provider a task actually uses (2.107.1), falling back
+     * to the first Gemini key in Connections.
+     */
+    private static function client_key( PressHub_AI_API_Client $client ): string {
+        $cfg = $client->get_provider_config();
+        $key = is_array( $cfg ) ? (string) ( $cfg['api_key'] ?? '' ) : '';
+        return '' !== $key ? $key : (string) PressHub_AI_API_Client::lookup_provider_key_by_type( 'gemini' );
+    }
+
+    /**
      * The three requests of a run: kind => [ model, key, request body ] or a
      * reason the kind is skipped (string).
      *
@@ -117,7 +127,7 @@ class PressHub_AI_Gemini_Batch_Probe {
         } else {
             $out['text'] = [
                 'model'   => self::model_id( $text_client->get_model() ),
-                'key'     => PressHub_AI_API_Client::lookup_provider_key_by_type( 'gemini' ),
+                'key'     => self::client_key( $text_client ),
                 'prompt'  => self::TEXT_PROMPT,
                 'request' => [
                     'contents' => [ [ 'role' => 'user', 'parts' => [ [ 'text' => self::TEXT_PROMPT ] ] ] ],
@@ -133,7 +143,7 @@ class PressHub_AI_Gemini_Batch_Probe {
             $model        = self::model_id( $image_client->get_model() );
             $out['image'] = [
                 'model'   => '' !== $model ? $model : 'gemini-3.1-flash-image',
-                'key'     => PressHub_AI_API_Client::lookup_provider_key_by_type( 'gemini' ),
+                'key'     => self::client_key( $image_client ),
                 'prompt'  => self::IMAGE_PROMPT,
                 'request' => [
                     'contents'         => [ [ 'role' => 'user', 'parts' => [ [ 'text' => self::IMAGE_PROMPT ] ] ] ],
@@ -146,13 +156,15 @@ class PressHub_AI_Gemini_Batch_Probe {
         }
 
         // Speech: the Speech model with the first presenter's voice, built like a podcast turn.
-        $tts_model = self::model_id( PressHub_AI_Settings_Storage::get_briefing_tts_model() );
+        // 2.107.1: resolved like the podcast's own voice: the Speech model setting, or
+        // else the default model of the Speech provider (the setting is often empty).
+        $tts_client = new PressHub_AI_API_Client( 'tts' );
+        $tts_model  = self::model_id( $tts_client->get_model() );
         if ( '' === $tts_model ) {
             $out['speech'] = __( 'No Speech model is chosen.', 'presshub-ai-editor' );
         } elseif ( 0 !== strpos( strtolower( $tts_model ), 'gemini' ) ) {
             $out['speech'] = __( 'The Speech model is not a Gemini model.', 'presshub-ai-editor' );
         } else {
-            $tts_client    = new PressHub_AI_API_Client( 'tts' );
             $out['speech'] = [
                 'model'   => $tts_model,
                 'key'     => $tts_client->resolve_gemini_api_key(),

@@ -61,6 +61,15 @@ bp_check( ! is_array( $reqs['image'] ) || '9:16' === $reqs['image']['request']['
 update_option( 'presshub_ai_briefing_tts_model', 'tts-1' );
 $other = PressHub_AI_Gemini_Batch_Probe::build_requests();
 bp_check( 'The Speech model is not a Gemini model.' === $other['speech'], 'a non-Gemini speech model is skipped' );
+// 2.107.1: an empty Speech model setting uses the Speech provider's default model and key.
+$speech_id = PressHub_AI_Provider_Store::save_provider( [ 'type' => 'gemini', 'name' => 'Gemini Speech', 'api_key' => 'speech-key', 'default_model' => 'gemini-3.1-flash-tts-preview', 'enabled' => true ] );
+$speech_id = is_array( $speech_id ) ? (string) ( $speech_id['id'] ?? '' ) : (string) $speech_id;
+update_option( 'presshub_ai_briefing_podcast_tts_provider', $speech_id );
+update_option( 'presshub_ai_briefing_tts_model', '' );
+$prov = PressHub_AI_Gemini_Batch_Probe::build_requests();
+bp_check( is_array( $prov['speech'] ) && 'gemini-3.1-flash-tts-preview' === $prov['speech']['model'] && 'speech-key' === $prov['speech']['key'], 'empty Speech setting uses the Speech provider default: ' . json_encode( $prov['speech'] ) );
+bp_check( is_array( $prov['text'] ) && 'test-key' === $prov['text']['key'], 'text uses its own provider key' );
+delete_option( 'presshub_ai_briefing_podcast_tts_provider' );
 update_option( 'presshub_ai_briefing_tts_model', 'gemini-3.8-flash-tts' );
 global $wpdb;
 $wpdb->tables = [];
