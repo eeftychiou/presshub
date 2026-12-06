@@ -146,13 +146,14 @@ class PressHub_AI_Gemini_Batch_Probe {
         }
 
         // Speech: the Speech model with the first presenter's voice, built like a podcast turn.
-        $tts_model = self::model_id( PressHub_AI_Settings_Storage::get_briefing_tts_model() );
-        if ( '' === $tts_model ) {
+        // The podcast's own cascade (client model, Speech row, provider default), 2.107.1.
+        $tts_client = new PressHub_AI_API_Client( 'tts' );
+        $tts_model  = self::model_id( $tts_client->resolve_gemini_tts_model() );
+        if ( '' === $tts_model || 'journey' === $tts_model ) {
             $out['speech'] = __( 'No Speech model is chosen.', 'presshub-ai-editor' );
         } elseif ( 0 !== strpos( strtolower( $tts_model ), 'gemini' ) ) {
             $out['speech'] = __( 'The Speech model is not a Gemini model.', 'presshub-ai-editor' );
         } else {
-            $tts_client    = new PressHub_AI_API_Client( 'tts' );
             $out['speech'] = [
                 'model'   => $tts_model,
                 'key'     => $tts_client->resolve_gemini_api_key(),
