@@ -3056,6 +3056,7 @@ jQuery(document).ready(function($) {
         if (totalCount === 0) {
             $tbody.append('<tr class="presshub-sources-empty-row"><td colspan="6" style="text-align: center; color: #646970; padding: 20px;">No news sources configured yet. Click "+ Add News Source" to add one.</td></tr>');
             $('#presshub-sources-count-badge').text('0 Sources (0 Active)');
+            applySourcesTypeFilter();
             return;
         }
 
@@ -3083,7 +3084,7 @@ jQuery(document).ready(function($) {
             var maxArticles = src.max_articles ? Math.max(1, Math.min(30, parseInt(src.max_articles, 10))) : 5;
             var priority = presshubSourcePriority(src.priority);
 
-            var rowHtml = '<tr class="presshub-source-row ' + (isEnabled ? '' : 'is-disabled') + '" data-id="' + presshubEsc(src.id) + '">' +
+            var rowHtml = '<tr class="presshub-source-row ' + (isEnabled ? '' : 'is-disabled') + '" data-id="' + presshubEsc(src.id) + '" data-type="' + presshubEsc(typeKey) + '">' +
                 '<td style="text-align: center; vertical-align: middle;">' +
                     '<button type="button" class="presshub-source-toggle-status presshub-status-pill ' + statusPill + '" title="' + presshubEsc(toggleTitle) + '" data-id="' + presshubEsc(src.id) + '">' +
                         presshubEsc(statusText) +
@@ -3125,7 +3126,78 @@ jQuery(document).ready(function($) {
         });
 
         $('#presshub-sources-count-badge').text(totalCount + ' Sources (' + activeCount + ' Active)');
+        applySourcesTypeFilter();
     }
+
+    // 2.108.0: filter the sources list by type or type group (web, social, media).
+    function presshubSourceTypeGroup(type) {
+        if (type === 'text_news' || type === 'rss_feed') {
+            return 'web';
+        }
+        if (String(type).indexOf('social_') === 0) {
+            return 'social';
+        }
+        return 'media';
+    }
+
+    function presshubSourceMatchesFilter(type, filter) {
+        if (!filter) {
+            return true;
+        }
+        if (filter.indexOf('group:') === 0) {
+            return presshubSourceTypeGroup(type) === filter.slice(6);
+        }
+        return type === filter;
+    }
+
+    function applySourcesTypeFilter() {
+        var $select = $('#presshub-sources-type-filter');
+        var $tbody = $('#presshub-sources-tbody');
+        if (!$select.length || !$tbody.length) {
+            return;
+        }
+        var filter = String($select.val() || '');
+        var types = presshubSourcesState.map(function(src) { return src.type || 'text_news'; });
+
+        // Keep each option's count current.
+        $select.find('option').each(function() {
+            var $opt = $(this);
+            if ($opt.data('baseLabel') === undefined) {
+                $opt.data('baseLabel', $opt.text().replace(/\s*\(\d+\)\s*$/, ''));
+            }
+            var value = String($opt.val() || '');
+            var n = types.filter(function(t) { return presshubSourceMatchesFilter(t, value); }).length;
+            $opt.text($opt.data('baseLabel') + ' (' + n + ')');
+        });
+
+        $tbody.find('.presshub-sources-filter-empty-row').remove();
+        var shown = 0;
+        $tbody.find('tr.presshub-source-row').each(function() {
+            var match = presshubSourceMatchesFilter(String($(this).attr('data-type') || 'text_news'), filter);
+            $(this).toggle(match);
+            if (match) {
+                shown++;
+            }
+        });
+
+        var total = types.length;
+        var activeCount = presshubSourcesState.filter(function(src) {
+            return src.enabled !== false && src.enabled !== 0 && src.enabled !== '0' && src.enabled !== 'false';
+        }).length;
+        var badge = total + ' Sources (' + activeCount + ' Active)';
+        if (filter && total > 0) {
+            badge += ' \u00b7 showing ' + shown;
+            if (shown === 0) {
+                $tbody.append('<tr class="presshub-sources-filter-empty-row"><td colspan="6" style="text-align: center; color: #646970; padding: 20px;">No sources of this type. Choose "All types" to see every source.</td></tr>');
+            }
+        }
+        $('#presshub-sources-count-badge').text(badge);
+    }
+
+    $(document).on('change', '#presshub-sources-type-filter', applySourcesTypeFilter);
+    $(function() {
+        applySourcesTypeFilter();
+    });
 
     $(document).on('click', '#presshub-add-source-btn', function(e) {
         e.preventDefault();
