@@ -1,6 +1,6 @@
 <?php
 /**
- * BriefMemoryTest — long-term memory in Daily Briefing curation (2.107.1).
+ * BriefMemoryTest — long-term memory in Daily Briefing curation (2.107.2).
  *
  *   a. block present when the memory bridge is on and a recall cache exists;
  *   b. absent when the memory bridge is off;

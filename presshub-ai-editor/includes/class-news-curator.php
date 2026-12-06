@@ -1594,7 +1594,7 @@ class PressHub_AI_News_Curator {
         // 2. Build prompts (with selected_article_ids filter)
         $prompts = $this->build_prompt( $articles, $preset_id, $date, $selected_article_ids, $edition );
 
-        // 2.107.1: long-term memory ("ΤΙ ΕΧΟΥΜΕ ΓΡΑΨΕΙ ΠΡΙΝ") for dossier stories.
+        // 2.107.2: long-term memory ("ΤΙ ΕΧΟΥΜΕ ΓΡΑΨΕΙ ΠΡΙΝ") for dossier stories.
         $long_term_memory = self::memory_block_for( $date, $dossier );
         if ( '' !== $long_term_memory ) {
             $prompts['user_prompt'] .= "\n\n" . $long_term_memory;
