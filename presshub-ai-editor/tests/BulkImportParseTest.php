@@ -53,6 +53,10 @@ bip_check( 'bullet dropped', [ 'name' => 'CNN', 'url' => 'https://www.cnn.com' ]
 bip_check( 'dash dropped', [ 'name' => '', 'url' => 'https://www.cnn.com' ] === bip_one( '- https://www.cnn.com' ) );
 bip_check( 'number dropped', [ 'name' => '', 'url' => 'https://www.cnn.com' ] === bip_one( '3. https://www.cnn.com' ) );
 
+bip_check( 'domain starting with digits kept', [ 'name' => '', 'url' => 'https://24.com.cy' ] === bip_one( '24.com.cy' ) );
+bip_check( 'short digit domain kept', [ 'name' => '', 'url' => 'https://365.gr' ] === bip_one( '365.gr' ) );
+bip_check( 'numbered domain', [ 'name' => '', 'url' => 'https://24.com.cy' ] === bip_one( '1. 24.com.cy' ) );
+
 // 3. Name: URL.
 bip_check( 'colon with URL', [ 'name' => 'CNN', 'url' => 'https://edition.cnn.com/world' ] === bip_one( 'CNN: https://edition.cnn.com/world' ) );
 bip_check( 'dash with URL', [ 'name' => 'CNN', 'url' => 'https://www.cnn.com' ] === bip_one( 'CNN - https://www.cnn.com' ) );
