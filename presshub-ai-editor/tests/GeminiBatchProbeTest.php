@@ -58,6 +58,13 @@ $reqs = PressHub_AI_Gemini_Batch_Probe::build_requests();
 bp_check( is_array( $reqs['text'] ) && 'gemini-3.8-flash' === $reqs['text']['model'], 'text uses the curator model: ' . json_encode( $reqs['text'] ) );
 bp_check( is_array( $reqs['speech'] ) && 'gemini-3.8-flash-tts' === $reqs['speech']['model'] && isset( $reqs['speech']['request']['generationConfig'] ), 'speech request built like a podcast turn: ' . json_encode( $reqs['speech'] ) );
 bp_check( ! is_array( $reqs['image'] ) || '9:16' === $reqs['image']['request']['generationConfig']['imageConfig']['aspectRatio'], 'image is 9:16' );
+// 2.107.1: no Speech model option, the speech provider's default model (as podcasts resolve it).
+delete_option( 'presshub_ai_briefing_tts_model' );
+$tts_pid = PressHub_AI_Provider_Store::save_provider( [ 'type' => 'gemini', 'name' => 'Gemini speech', 'api_key' => 'test-key', 'default_model' => 'gemini-3.8-flash-tts', 'enabled' => true ] );
+update_option( 'presshub_ai_briefing_podcast_tts_provider', $tts_pid );
+$cascade = PressHub_AI_Gemini_Batch_Probe::build_requests();
+bp_check( is_array( $cascade['speech'] ) && 'gemini-3.8-flash-tts' === $cascade['speech']['model'], 'speech model from the provider default: ' . json_encode( $cascade['speech'] ) );
+bp_check( 'gemini-3.8-flash-tts' === ( new PressHub_AI_API_Client( 'tts' ) )->resolve_gemini_tts_model(), 'same cascade as podcasts' );
 update_option( 'presshub_ai_briefing_tts_model', 'tts-1' );
 $other = PressHub_AI_Gemini_Batch_Probe::build_requests();
 bp_check( 'The Speech model is not a Gemini model.' === $other['speech'], 'a non-Gemini speech model is skipped' );

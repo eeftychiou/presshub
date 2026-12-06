@@ -2297,6 +2297,30 @@ class PressHub_AI_API_Client {
         return [ 'bytes' => 0, 'seconds' => null ];
     }
 
+    /**
+     * The speech model a Gemini TTS call uses (2.107.1, shared with the Batch
+     * speed test): this client's model when it is a Gemini speech client, else
+     * the Speech row's model option, else the speech provider's default model.
+     * '' when none is set.
+     */
+    public function resolve_gemini_tts_model(): string {
+        $provider_record = null;
+        $tts_provider_id = class_exists( 'PressHub_AI_Settings_Storage' )
+            ? PressHub_AI_Settings_Storage::get_briefing_podcast_tts_provider()
+            : '';
+        if ( ! empty( $tts_provider_id ) && class_exists( 'PressHub_AI_Provider_Store' ) ) {
+            $provider_record = PressHub_AI_Provider_Store::get( $tts_provider_id );
+        }
+
+        $configured_model = ! empty( $this->model ) && 'gemini' === $this->provider && ( 'tts' === $this->module || false !== strpos( (string) $this->model, 'tts' ) )
+            ? $this->model
+            : ( class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_model() : '' );
+        if ( empty( $configured_model ) && ! empty( $provider_record['default_model'] ) && ( 'gemini' !== ( $provider_record['type'] ?? '' ) || false !== strpos( (string) $provider_record['default_model'], 'tts' ) ) ) {
+            $configured_model = $provider_record['default_model'];
+        }
+        return (string) $configured_model;
+    }
+
     public function synthesize_speech_via_gemini(
         string $text,
         string $voice_name = '',
@@ -2370,20 +2394,7 @@ class PressHub_AI_API_Client {
         );
 
         // Resolve Model cascade
-        $provider_record = null;
-        $tts_provider_id = class_exists( 'PressHub_AI_Settings_Storage' )
-            ? PressHub_AI_Settings_Storage::get_briefing_podcast_tts_provider()
-            : '';
-        if ( ! empty( $tts_provider_id ) && class_exists( 'PressHub_AI_Provider_Store' ) ) {
-            $provider_record = PressHub_AI_Provider_Store::get( $tts_provider_id );
-        }
-
-        $configured_model = ! empty( $this->model ) && 'gemini' === $this->provider && ( 'tts' === $this->module || false !== strpos( (string) $this->model, 'tts' ) )
-            ? $this->model
-            : ( class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_briefing_tts_model() : '' );
-        if ( empty( $configured_model ) && ! empty( $provider_record['default_model'] ) && ( 'gemini' !== ( $provider_record['type'] ?? '' ) || false !== strpos( (string) $provider_record['default_model'], 'tts' ) ) ) {
-            $configured_model = $provider_record['default_model'];
-        }
+        $configured_model = $this->resolve_gemini_tts_model();
         if ( empty( $configured_model ) || 'journey' === $configured_model ) {
             $err_msg = __( 'No Speech AI model configured. Please specify a TTS model in Daily Briefing Settings or configure a default model on your Gemini provider.', 'presshub-ai-editor' );
             if ( class_exists( 'PressHub_AI_Logger' ) ) {
