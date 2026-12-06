@@ -1695,7 +1695,7 @@ class PressHub_AI_Settings_Storage {
             $trimmed = trim( strip_tags( $line ) );
             // 2.108.0: drop a list marker pasted from a document or chat
             // ("• ", "- ", "* ", "1. ", "2) ").
-            $trimmed = trim( (string) preg_replace( '/^(?:[\x{2022}\x{00B7}\x{25AA}\x{25CF}\x{2023}\x{2043}\x{2013}\x{2014}*+\-]+|\d{1,3}[.)])\s*/u', '', $trimmed ) );
+            $trimmed = trim( (string) preg_replace( '/^(?:[\x{2022}\x{00B7}\x{25AA}\x{25CF}\x{2023}\x{2043}\x{2013}\x{2014}*+\-]+\s*|\d{1,3}[.)]\s+)/u', '', $trimmed ) );
             if ( '' === $trimmed ) {
                 continue;
             }

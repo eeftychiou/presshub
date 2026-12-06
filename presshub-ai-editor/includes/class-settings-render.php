@@ -2231,7 +2231,7 @@ class PressHub_AI_Settings_Render {
                         <?php echo sprintf( esc_html__( '%d Sources (%d Active)', 'presshub-ai-editor' ), $total_count, $active_count ); ?>
                     </span>
                     <label for="presshub-sources-type-filter" class="screen-reader-text"><?php echo esc_html__( 'Show sources of type', 'presshub-ai-editor' ); ?></label>
-                    <select id="presshub-sources-type-filter" class="presshub-sources-type-filter">
+                    <select id="presshub-sources-type-filter" class="presshub-sources-type-filter presshub-no-dirty">
                         <?php foreach ( self::source_type_filter_options( $sources ) as $group_label => $options ) : ?>
                             <?php if ( '' !== $group_label ) : ?><optgroup label="<?php echo esc_attr( $group_label ); ?>"><?php endif; ?>
                             <?php foreach ( $options as $value => $label ) : ?>

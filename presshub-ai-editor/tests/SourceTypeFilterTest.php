@@ -76,6 +76,12 @@ $render = new PressHub_AI_Settings_Render();
 $row    = $render->render_source_row( [ 'id' => 'src_x', 'name' => 'X', 'url' => 'https://x.com/someone', 'type' => 'social_x', 'enabled' => true ] );
 stf_check( 'row carries data-type', false !== strpos( $row, 'data-type="social_x"' ) );
 
+// The filter is a view choice, not a setting: it must not mark the section unsaved.
+ob_start();
+$render->render_briefing_sources_field();
+$field = (string) ob_get_clean();
+stf_check( 'filter select is skipped by the dirty tracker', 1 === preg_match( '/<select id="presshub-sources-type-filter" class="[^"]*\\bpresshub-no-dirty\\b/', $field ) );
+
 // 4. Page script.
 $js = (string) file_get_contents( dirname( __DIR__ ) . '/assets/admin.js' );
 stf_check( 'JS rows carry data-type', false !== strpos( $js, "'\" data-type=\"' + presshubEsc(typeKey)" ) );
