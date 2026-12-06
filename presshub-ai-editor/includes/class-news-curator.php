@@ -1517,6 +1517,33 @@ class PressHub_AI_News_Curator {
     }
 
     /**
+     * Long-term memory ("ΤΙ ΕΧΟΥΜΕ ΓΡΑΨΕΙ ΠΡΙΝ") for the day's dossier stories,
+     * clipped to a quarter of the dossier prompt budget. Empty when the brief
+     * does not read the dossier, the memory bridge is off, or nothing was recalled.
+     */
+    public static function memory_block_for( string $date, ?array $dossier ): string {
+        if ( null === $dossier || ! class_exists( 'PressHub_AI_Memory_Bridge' ) || ! method_exists( 'PressHub_AI_Memory_Bridge', 'recall_block' ) ) {
+            return '';
+        }
+        $history = PressHub_AI_Memory_Bridge::recall_block( $date, (array) ( $dossier['stories'] ?? [] ) );
+        if ( '' === $history ) {
+            return '';
+        }
+        $dossier_chars = ( class_exists( 'PressHub_AI_Settings_Storage' ) && method_exists( 'PressHub_AI_Settings_Storage', 'get_dossier_prompt_chars' ) )
+            ? (int) PressHub_AI_Settings_Storage::get_dossier_prompt_chars()
+            : 40000;
+        $limit = max( 2000, (int) ( $dossier_chars / 4 ) );
+        if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) && method_exists( 'PressHub_AI_Knowledge_Cuts', 'clip_material' ) ) {
+            return PressHub_AI_Knowledge_Cuts::clip_material( 'briefing_curation', $history, $limit, 'long-term memory', '…' );
+        }
+        $len = function_exists( 'mb_strlen' ) ? mb_strlen( $history, 'UTF-8' ) : strlen( $history );
+        if ( $len > $limit ) {
+            return ( function_exists( 'mb_substr' ) ? mb_substr( $history, 0, $limit, 'UTF-8' ) : substr( $history, 0, $limit ) ) . '…';
+        }
+        return $history;
+    }
+
+    /**
      * Generate daily briefing story from harvested snapshot, format to HTML, and create post.
      *
      * @param string                       $date                 Target date (YYYY-MM-DD).
@@ -1566,6 +1593,12 @@ class PressHub_AI_News_Curator {
 
         // 2. Build prompts (with selected_article_ids filter)
         $prompts = $this->build_prompt( $articles, $preset_id, $date, $selected_article_ids, $edition );
+
+        // 2.107.1: long-term memory ("ΤΙ ΕΧΟΥΜΕ ΓΡΑΨΕΙ ΠΡΙΝ") for dossier stories.
+        $long_term_memory = self::memory_block_for( $date, $dossier );
+        if ( '' !== $long_term_memory ) {
+            $prompts['user_prompt'] .= "\n\n" . $long_term_memory;
+        }
 
         // 3. Call AI provider
         if ( null === $api_client ) {
@@ -1689,6 +1722,9 @@ class PressHub_AI_News_Curator {
                         'prompt_versions'    => $this->last_prompt_versions(),
                         'material'           => null !== $dossier ? 'daily_dossier' : 'harvested_pool',
                         'dossier_revision'   => null !== $dossier ? (int) $dossier['revision'] : 0,
+                        'long_term_memory'   => '' !== $long_term_memory
+                            ? ( function_exists( 'mb_strlen' ) ? mb_strlen( $long_term_memory, 'UTF-8' ) : strlen( $long_term_memory ) )
+                            : 0,
                     ]
                 ), $gen_injected[1] ),
                 'inputs'        => [
