@@ -53,8 +53,8 @@ class PressHub_AI_Cost_Estimator {
     /** Prompt size above which models with long-context prices cost more. */
     const LONG_CONTEXT_TOKENS = 200000;
 
-    /** Price of a Gemini serving tier against Standard (2.92.0). Flex is half price. */
-    const TIER_FACTORS = [ 'flex' => 0.5 ];
+    /** Price of a Gemini serving tier against Standard (2.92.0). Flex and Batch (2.107.0) are half price; Batch also covers images and speech. */
+    const TIER_FACTORS = [ 'flex' => 0.5, 'batch' => 0.5 ];
 
     /** Greek text in Gemini's tokenizer, about three characters per token. */
     const CHARS_PER_TEXT_TOKEN = 3.0;
@@ -201,7 +201,10 @@ class PressHub_AI_Cost_Estimator {
                 $price = self::match( self::prices()['image'] ?? [], $family );
                 $guess = null !== $price;
             }
-            return null === $price ? self::result( 0.0, false, false, 'unpriced' ) : self::result( (float) $price, true, $guess, 'image' );
+            if ( null === $price ) {
+                return self::result( 0.0, false, false, 'unpriced' );
+            }
+            return self::tiered( self::result( (float) $price, true, $guess, 'image' ), $provider, $meta );
         }
 
         // Text-to-speech: rows with characters and no tokens, or a TTS model.
@@ -223,7 +226,7 @@ class PressHub_AI_Cost_Estimator {
                 return self::cloud_tts( $model, $units );
             }
             if ( in_array( $provider, [ '', 'gemini', 'gemini_tts' ], true ) ) {
-                return self::gemini_tts( $model, $units, $meta );
+                return self::tiered( self::gemini_tts( $model, $units, $meta ), $provider, $meta );
             }
             // TTS from another provider (e.g. OpenAI tts-1): no price known.
             return self::result( 0.0, false, false, 'unpriced' );
@@ -261,6 +264,20 @@ class PressHub_AI_Cost_Estimator {
             return self::result( $tiered, true, $guess, 'text', $thoughts, $tier, $usd - $tiered );
         }
         return self::result( $usd, true, $guess, 'text', $thoughts );
+    }
+
+    /**
+     * An image or speech estimate at its Gemini tier's price (2.107.0: Batch). Flex
+     * serves text only, so only a tier in TIER_FACTORS logged on a Gemini row counts.
+     */
+    private static function tiered( array $result, string $provider, array $meta ): array {
+        $tier = 'gemini' === $provider ? strtolower( (string) ( $meta['service_tier'] ?? '' ) ) : '';
+        if ( ! isset( self::TIER_FACTORS[ $tier ] ) || empty( $result['priced'] ) ) {
+            return $result;
+        }
+        $full = (float) $result['usd'];
+        $paid = $full * self::TIER_FACTORS[ $tier ];
+        return self::result( $paid, true, (bool) $result['estimated'], (string) $result['basis'], 0, $tier, $full - $paid );
     }
 
     /**

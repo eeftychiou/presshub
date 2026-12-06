@@ -196,6 +196,7 @@ class PressHub_AI_Token_Logger {
             'generate_featured_image' => function_exists( '__' ) ? __( 'Image generation', 'presshub-ai-editor' ) : 'Image generation',
             'generate_image_metadata' => function_exists( '__' ) ? __( 'Image metadata (SEO)', 'presshub-ai-editor' ) : 'Image metadata (SEO)',
             'custom_test'             => function_exists( '__' ) ? __( 'Test connection', 'presshub-ai-editor' ) : 'Test connection',
+            'batch_probe'             => function_exists( '__' ) ? __( 'Batch speed test', 'presshub-ai-editor' ) : 'Batch speed test',
         ];
     }
 

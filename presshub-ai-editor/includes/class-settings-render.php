@@ -321,6 +321,8 @@ class PressHub_AI_Settings_Render {
 
         $this->group_start( 'flex', $groups['flex'], __( 'Google answers Flex calls at half the price when it has spare capacity. An answer can take minutes, so use it for work that runs in the background. It applies only to tasks whose model is a Gemini text model. Usage & logs shows what Flex saved.', 'presshub-ai-editor' ) );
         $this->render_gemini_flex_fields();
+        require_once __DIR__ . '/class-gemini-batch-probe.php';
+        echo PressHub_AI_Gemini_Batch_Probe::render_panel(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in render_panel().
         $this->group_end();
     }
 
