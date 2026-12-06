@@ -102,6 +102,16 @@ class PressHub_AI_Gemini_Batch_Probe {
     }
 
     /**
+     * The API key of the provider a task actually uses (2.107.1), falling back
+     * to the first Gemini key in Connections.
+     */
+    private static function client_key( PressHub_AI_API_Client $client ): string {
+        $cfg = $client->get_provider_config();
+        $key = is_array( $cfg ) ? (string) ( $cfg['api_key'] ?? '' ) : '';
+        return '' !== $key ? $key : (string) PressHub_AI_API_Client::lookup_provider_key_by_type( 'gemini' );
+    }
+
+    /**
      * The three requests of a run: kind => [ model, key, request body ] or a
      * reason the kind is skipped (string).
      *
@@ -117,7 +127,7 @@ class PressHub_AI_Gemini_Batch_Probe {
         } else {
             $out['text'] = [
                 'model'   => self::model_id( $text_client->get_model() ),
-                'key'     => PressHub_AI_API_Client::lookup_provider_key_by_type( 'gemini' ),
+                'key'     => self::client_key( $text_client ),
                 'prompt'  => self::TEXT_PROMPT,
                 'request' => [
                     'contents' => [ [ 'role' => 'user', 'parts' => [ [ 'text' => self::TEXT_PROMPT ] ] ] ],
@@ -133,7 +143,7 @@ class PressHub_AI_Gemini_Batch_Probe {
             $model        = self::model_id( $image_client->get_model() );
             $out['image'] = [
                 'model'   => '' !== $model ? $model : 'gemini-3.1-flash-image',
-                'key'     => PressHub_AI_API_Client::lookup_provider_key_by_type( 'gemini' ),
+                'key'     => self::client_key( $image_client ),
                 'prompt'  => self::IMAGE_PROMPT,
                 'request' => [
                     'contents'         => [ [ 'role' => 'user', 'parts' => [ [ 'text' => self::IMAGE_PROMPT ] ] ] ],
