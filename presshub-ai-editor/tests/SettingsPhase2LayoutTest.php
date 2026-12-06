@@ -120,8 +120,8 @@ class SettingsPhase2LayoutTest {
                 $failures[] = "{$key} should be on Shorts & Reels.";
             }
         }
-        if ( 9 !== count( $ids( 'presshub_social_shorts_prompts', 'presshub_social_shorts_prompts_sec' ) ) ) {
-            $failures[] = 'All nine Shorts prompts (with the photo slide sound searches, the daily brief prompt and the daily light story prompt) should be in the collapsed Shorts prompts block.';
+        if ( 10 !== count( $ids( 'presshub_social_shorts_prompts', 'presshub_social_shorts_prompts_sec' ) ) ) {
+            $failures[] = 'All ten Shorts prompts (with the photo slide sound searches, the daily brief prompt and the two daily light story prompts) should be in the collapsed Shorts prompts block.';
         }
         foreach ( PressHub_Settings_Registry::for_page( 'social' ) as $key => $e ) {
             if ( 0 === strpos( $key, 'presshub_social_tiktok_shorts_' ) && 'shorts' !== $e['tab'] ) {

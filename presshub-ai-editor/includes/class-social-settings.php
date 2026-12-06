@@ -592,7 +592,7 @@ class PressHub_Social_Settings {
             [
                 'option'  => 'presshub_social_light_story_category',
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_LIGHT_STORY_CATEGORY,
-                'desc'    => __( 'Category of the light story posts, made when it does not exist. Its name, in capitals, is also the badge on the short. Default: Χαμόγελο.', 'presshub-social-autopost' ),
+                'desc'    => __( 'Category of the light story posts, made when it does not exist. Its name, in capitals, is also the badge on the short. Default: Καλά Νέα.', 'presshub-social-autopost' ),
             ]
         );
 
@@ -1403,7 +1403,20 @@ class PressHub_Social_Settings {
             [
                 'option' => 'presshub_social_prompt_light_story',
                 'rows'   => 10,
-                'desc'   => __( 'Used once a day when Daily Light Story is on. One call reads the day\'s harvested articles and answers as JSON {"pick","reason","title","excerpt","content"}: the number of the article it picked (0 when none is light enough, and nothing is posted) and the article it wrote. Placeholders: {articles} (the day\'s articles, numbered, with their source), {recent} (titles of the last light stories, so a theme is not repeated), {date}. {site_name} is the site title. The short is then written by the Article Shorts: Script Prompt. Emptied, the light story fails instead of being posted.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Used once a day when Daily Light Story is on. One call reads the titles and openings of the day\'s harvested news articles (posts of monitored and trending social accounts are left out) and answers as JSON {"pick","tier","reason"}: the number of the article it picked, A for a feel-good story or B for good news about Cyprus, or 0 when nothing fits (nothing is posted). Placeholders: {articles} (the articles, numbered, with their source), {recent} (titles of the last light stories, so a theme is not repeated), {date}. {site_name} is the site title. Daily Light Story: Writing Prompt then writes the article. Emptied, the light story fails instead of being posted.', 'presshub-social-autopost' ),
+            ]
+        );
+
+        add_settings_field(
+            'presshub_social_prompt_light_story_write',
+            __( 'Daily Light Story: Writing Prompt', 'presshub-social-autopost' ),
+            [ $render, 'render_textarea_field' ],
+            'presshub_social_shorts_prompts',
+            'presshub_social_shorts_prompts_sec',
+            [
+                'option' => 'presshub_social_prompt_light_story_write',
+                'rows'   => 10,
+                'desc'   => __( 'Writes the light story article from the whole text of the picked article, as JSON {"title","excerpt","content"}. Placeholders: {title}, {source} and {content} of the picked article, {date}. {site_name} is the site title. The short is then written by the Article Shorts: Script Prompt. Emptied, the light story fails instead of being posted.', 'presshub-social-autopost' ),
             ]
         );
 

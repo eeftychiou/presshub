@@ -216,6 +216,7 @@ $presshub_ai_options = array_merge( $presshub_ai_options, [
     'presshub_social_upgraded_prompts_v269',
     'presshub_social_repaired_v263',
     'presshub_social_migrated_prompt_newlines',
+    'presshub_social_migrated_light_story_category',
 ] );
 $presshub_ai_options = array_values( array_unique( $presshub_ai_options ) );
 
