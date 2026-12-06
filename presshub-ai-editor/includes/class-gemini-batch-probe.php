@@ -149,6 +149,8 @@ class PressHub_AI_Gemini_Batch_Probe {
         $tts_model = self::model_id( PressHub_AI_Settings_Storage::get_briefing_tts_model() );
         if ( '' === $tts_model ) {
             $out['speech'] = __( 'No Speech model is chosen.', 'presshub-ai-editor' );
+        } elseif ( 0 !== strpos( strtolower( $tts_model ), 'gemini' ) ) {
+            $out['speech'] = __( 'The Speech model is not a Gemini model.', 'presshub-ai-editor' );
         } else {
             $tts_client    = new PressHub_AI_API_Client( 'tts' );
             $out['speech'] = [
@@ -339,7 +341,7 @@ class PressHub_AI_Gemini_Batch_Probe {
         $ended             = self::parse_time( $meta['endTime'] ?? ( $meta['end_time'] ?? ( $meta['updateTime'] ?? '' ) ) );
         $job['created_at'] = $created ?: (int) $job['submitted_at'];
         $job['ended_at']   = $ended ?: self::now();
-        $job['exact']      = $ended > 0;
+        $job['exact']      = $ended > 0 && $created > 0;
         $job['seconds']    = max( 0, (int) $job['ended_at'] - (int) $job['created_at'] );
 
         if ( 'JOB_STATE_SUCCEEDED' !== $state ) {
