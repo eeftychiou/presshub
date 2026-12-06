@@ -2230,6 +2230,16 @@ class PressHub_AI_Settings_Render {
                     <span id="presshub-sources-count-badge" class="presshub-badge">
                         <?php echo sprintf( esc_html__( '%d Sources (%d Active)', 'presshub-ai-editor' ), $total_count, $active_count ); ?>
                     </span>
+                    <label for="presshub-sources-type-filter" class="screen-reader-text"><?php echo esc_html__( 'Show sources of type', 'presshub-ai-editor' ); ?></label>
+                    <select id="presshub-sources-type-filter" class="presshub-sources-type-filter">
+                        <?php foreach ( self::source_type_filter_options( $sources ) as $group_label => $options ) : ?>
+                            <?php if ( '' !== $group_label ) : ?><optgroup label="<?php echo esc_attr( $group_label ); ?>"><?php endif; ?>
+                            <?php foreach ( $options as $value => $label ) : ?>
+                                <option value="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( $label ); ?></option>
+                            <?php endforeach; ?>
+                            <?php if ( '' !== $group_label ) : ?></optgroup><?php endif; ?>
+                        <?php endforeach; ?>
+                    </select>
                     <span class="ph-color-646970 ph-font-size-12px">
                         <?php echo esc_html__( 'Configure editorial outlets, RSS feeds, and multi-modal streams for daily morning harvesting.', 'presshub-ai-editor' ); ?>
                     </span>
@@ -2278,6 +2288,59 @@ class PressHub_AI_Settings_Render {
     }
 
     /**
+     * Source type groups for the sources list filter (2.108.0): web (news
+     * websites and RSS), social (X, TikTok, Facebook) and media (video and
+     * audio). A type not listed here counts as media.
+     */
+    public static function source_type_group( string $type ): string {
+        if ( in_array( $type, [ 'text_news', 'rss_feed' ], true ) ) {
+            return 'web';
+        }
+        if ( 0 === strpos( $type, 'social_' ) ) {
+            return 'social';
+        }
+        return 'media';
+    }
+
+    /**
+     * Options of the sources list type filter, grouped for <optgroup>, with
+     * how many sources each matches. Values: '' (all), 'group:<group>' or a
+     * single type key. The page script keeps the counts current.
+     *
+     * @param array $sources Normalized sources.
+     * @return array<string, array<string, string>> Group label => [ value => label ].
+     */
+    public static function source_type_filter_options( array $sources ): array {
+        $types       = PressHub_AI_Settings_Storage::get_supported_media_types();
+        $type_counts = [];
+        $grp_counts  = [ 'web' => 0, 'social' => 0, 'media' => 0 ];
+        foreach ( $sources as $src ) {
+            $t = (string) ( $src['type'] ?? 'text_news' );
+            $type_counts[ $t ] = ( $type_counts[ $t ] ?? 0 ) + 1;
+            $grp_counts[ self::source_type_group( $t ) ]++;
+        }
+        /* translators: 1: filter label, 2: number of sources. */
+        $fmt    = __( '%1$s (%2$d)', 'presshub-ai-editor' );
+        $groups = [
+            'web'    => __( 'News websites & RSS', 'presshub-ai-editor' ),
+            'social' => __( 'Social media', 'presshub-ai-editor' ),
+            'media'  => __( 'Video & audio', 'presshub-ai-editor' ),
+        ];
+        $top = [ '' => sprintf( $fmt, __( 'All types', 'presshub-ai-editor' ), count( $sources ) ) ];
+        foreach ( $groups as $g => $label ) {
+            $top[ 'group:' . $g ] = sprintf( $fmt, $label, $grp_counts[ $g ] );
+        }
+        $single = [];
+        foreach ( $types as $key => $meta ) {
+            $single[ $key ] = sprintf( $fmt, (string) ( $meta['label'] ?? $key ), $type_counts[ $key ] ?? 0 );
+        }
+        return [
+            ''                                     => $top,
+            __( 'One type', 'presshub-ai-editor' ) => $single,
+        ];
+    }
+
+    /**
      * Render a single row of the News Sources table.
      *
      * @param array $source Source configuration array.
@@ -2306,7 +2369,7 @@ class PressHub_AI_Settings_Render {
 
         $json_data = esc_attr( wp_json_encode( $source ) );
 
-        $html  = '<tr class="presshub-source-row ' . ( $enabled ? '' : 'is-disabled' ) . '" data-id="' . $id . '" data-source="' . $json_data . '">';
+        $html  = '<tr class="presshub-source-row ' . ( $enabled ? '' : 'is-disabled' ) . '" data-id="' . $id . '" data-type="' . $type . '" data-source="' . $json_data . '">';
         $html .= '<td class="ph-text-align-center ph-vertical-align-middle">';
         $html .= '<button type="button" class="presshub-source-toggle-status presshub-status-pill ' . $status_class . '" title="' . esc_attr( $toggle_title ) . '" data-id="' . $id . '">';
         $html .= esc_html( $status_text );
@@ -2483,13 +2546,13 @@ class PressHub_AI_Settings_Render {
                 </div>
                 <div class="ph-padding-20px ph-max-height-70vh ph-overflow-y-auto presshub-modal-body">
                     <p class="ph-margin-top-0 description">
-                        <?php echo esc_html__( 'Paste up to 100 news source URLs (one per line). Each line may use "Name | URL", "Name,URL", or a bare URL. Names are optional; if omitted, the source hostname is used.', 'presshub-ai-editor' ); ?>
+                        <?php echo esc_html__( 'Paste up to 100 news sources, one per line. Each line may use "Name | URL", "Name, URL", "Name: URL" or just the URL, and may start with a bullet or number. https:// is added when a line gives only the site address (e.g. "Yenidüzen: yeniduzen.com"). Names are optional; if omitted, the source hostname is used.', 'presshub-ai-editor' ); ?>
                     </p>
 
                     <form id="presshub-bulk-import-form">
                         <div class="ph-margin-bottom-15px presshub-form-group">
                             <label for="presshub-bulk-import-urls"><strong><?php echo esc_html__( 'URLs:', 'presshub-ai-editor' ); ?></strong></label>
-                            <textarea id="presshub-bulk-import-urls" name="urls" rows="10" class="ph-margin-top-4px ph-font-family-monospace widefat code" placeholder="Η Καθημερινή | https://www.kathimerini.gr&#10;https://www.naftemporiki.gr&#10;CNN,https://www.cnn.com"></textarea>
+                            <textarea id="presshub-bulk-import-urls" name="urls" rows="10" class="ph-margin-top-4px ph-font-family-monospace widefat code" placeholder="Η Καθημερινή | https://www.kathimerini.gr&#10;https://www.naftemporiki.gr&#10;CNN,https://www.cnn.com&#10;Yenidüzen: yeniduzen.com"></textarea>
                         </div>
 
                         <fieldset class="ph-border-1px-solid-dcdcde ph-padding-12px-14px ph-margin-bottom-12px ph-border-radius-4px">

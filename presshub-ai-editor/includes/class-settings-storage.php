@@ -1510,10 +1510,14 @@ class PressHub_AI_Settings_Storage {
     /**
      * Bulk-import a newline-separated list of news source URLs.
      *
-     * Accepts three text formats per line (auto-detected):
+     * Accepts these text formats per line (auto-detected), with or without
+     * a leading list marker ("• ", "- ", "1. "):
      *   1. "Name | URL"  (pipe-delimited; URL may contain additional pipes)
      *   2. "Name,URL"    (CSV-style)
      *   3. Bare URL      (https?://...)
+     *   4. "Name: URL" or "Name - URL" (2.108.0)
+     *   5. A site address without https://, alone or after a name
+     *      ("Name: example.com"); https:// is added (2.108.0)
      *
      * Lines containing non-http(s) schemes, malformed URLs, or empty
      * content are silently skipped and counted as invalid. Existing
@@ -1689,6 +1693,9 @@ class PressHub_AI_Settings_Storage {
         foreach ( $lines as $line ) {
             $line = (string) $line;
             $trimmed = trim( strip_tags( $line ) );
+            // 2.108.0: drop a list marker pasted from a document or chat
+            // ("• ", "- ", "* ", "1. ", "2) ").
+            $trimmed = trim( (string) preg_replace( '/^(?:[\x{2022}\x{00B7}\x{25AA}\x{25CF}\x{2023}\x{2043}\x{2013}\x{2014}*+\-]+|\d{1,3}[.)])\s*/u', '', $trimmed ) );
             if ( '' === $trimmed ) {
                 continue;
             }
@@ -1756,6 +1763,28 @@ class PressHub_AI_Settings_Storage {
                 }
             }
 
+            // Format 4 (2.108.0): "Name: URL", "Name - URL" or "Name URL",
+            // a URL anywhere after the name.
+            if ( preg_match( '/^(.*?)\s*(https?:\/\/\S+)\s*$/iu', $trimmed, $m ) && '' !== trim( $m[1] ) ) {
+                $candidates[] = [
+                    'name' => self::bulk_source_name( $m[1] ),
+                    'url'  => $m[2],
+                ];
+                continue;
+            }
+
+            // Format 5 (2.108.0): a site address without http(s)://, alone or
+            // after a name ("Yenidüzen: yeniduzen.com", "starkibris.net").
+            // https:// is added.
+            if ( ! preg_match( '/https?:\/\//i', $trimmed )
+                && preg_match( '/^(?:(.*?)[\s:|,;\x{2013}\x{2014}\-]+)?((?:www\.)?[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?)*\.[a-z]{2,}(?:\/\S*)?)$/iu', $trimmed, $m ) ) {
+                $candidates[] = [
+                    'name' => self::bulk_source_name( (string) $m[1] ),
+                    'url'  => 'https://' . $m[2],
+                ];
+                continue;
+            }
+
             // Format 3: bare URL.
             $candidates[] = [
                 'name' => '',
@@ -1764,6 +1793,11 @@ class PressHub_AI_Settings_Storage {
         }
 
         return $candidates;
+    }
+
+    /** A bulk-import name without the separator that came before its URL. */
+    private static function bulk_source_name( string $name ): string {
+        return trim( (string) preg_replace( '/[\s:|,;\x{2013}\x{2014}\-]+$/u', '', $name ) );
     }
 
     public static function sanitize_harvest_time( $value ) {
