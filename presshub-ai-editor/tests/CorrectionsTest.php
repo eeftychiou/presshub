@@ -159,12 +159,29 @@ update_option( $B::CACHE_PREFIX . '2026-12-08', [ 's1' => [ 'at' => $now, 'memor
 $block = $B::recall_block( '2026-12-08', [ 's1' => [ 'title' => 'Βουλή' ] ] );
 co_check( 'recall block: correction labelled as overriding', false !== strpos( $block, 'ΔΙΟΡΘΩΣΗ ΤΗΣ ΣΥΝΤΑΞΗΣ (2026-05-24, υπερισχύει)' ) );
 
+// Review fixes: error cleared after success; switched-off correction left out of recall;
+// a retain finishing after switch-off does not mark it stored; TTL expiry shows; error codes.
+$C::job_failed( $id, 'search', 'temporary', false );
+co_check( 'error: noted on a retryable failure', 'temporary' === $C::get( $id )['hindsight']['error'] );
+$C::search_done( $id, [] );
+co_check( 'error: cleared after a later success', '' === $C::get( $id )['hindsight']['error'] );
+co_check( 'error codes: message from the code, no free text', 'Write the correct fact.' === $C::error_text( 'no_fact' ) && false === strpos( $C::error_text( '<script>' ), 'script' ) );
+delete_option( $B::QUEUE_OPTION );
+$C::find( $id );
+$B::set_now( $now + $B::RETAIN_TTL + 10 );
+$B::claim_next( $all_kinds );
+co_check( 'ttl: expired search shows failed', 'failed' === $C::get( $id )['hindsight']['search']['status'] );
+$B::set_now( $now );
+
 // Switch off and remove
 delete_option( $B::QUEUE_OPTION );
 $C::save( [ 'fact' => $C::get( $id )['fact'], 'match' => $c['match'], 'active' => false ], $id );
 $kinds = array_column( $B::get_queue(), 'kind' );
 co_check( 'switch off: forget queued, no retain', in_array( 'forget', $kinds, true ) && ! in_array( 'retain', $kinds, true ) );
 co_check( 'switch off: document is null', null === $C::document( $id ) );
+co_check( 'switch off: recall leaves its memory out', [] === $B::clean_memories( [ [ 'id' => 'f1', 'text' => 'x', 'document_id' => 'correction:' . $id ] ], '2026-12-08', 's1' ) );
+$C::retained( $id );
+co_check( 'switch off: a late retain does not mark it stored', 'removed' === $C::get( $id )['hindsight']['retain'] );
 co_check( 'remove', true === $C::delete( $id ) && null === $C::get( $id ) );
 co_check( 'remove: invalidated ids still left out of recall', isset( $C::invalidated_ids()['m-wrong'] ) );
 

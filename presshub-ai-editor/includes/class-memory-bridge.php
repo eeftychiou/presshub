@@ -568,6 +568,7 @@ class PressHub_AI_Memory_Bridge {
                 unset( $queue[ $id ] );
                 $dirty = true;
                 self::log( 'info', sprintf( 'Memory job %s expired before the worker took it.', $id ) );
+                self::correction_failed( $job, 'The worker did not take the job in time.', true );
                 if ( ! empty( $job['backfill'] ) ) {
                     self::save_queue( $queue );
                     self::backfill_step_done( false );
@@ -813,6 +814,10 @@ class PressHub_AI_Memory_Bridge {
             }
             // An editor's correction: kept however recent, ahead of the rest.
             if ( class_exists( 'PressHub_AI_Corrections' ) && PressHub_AI_Corrections::is_correction_document( $doc ) ) {
+                // Switched off or removed: Hindsight may still have it until the forget job runs.
+                if ( ! PressHub_AI_Corrections::is_active( substr( $doc, strlen( PressHub_AI_Corrections::DOCUMENT_PREFIX ) ) ) ) {
+                    continue;
+                }
                 $norm = mb_strtolower( $text );
                 if ( ! isset( $seen[ $norm ] ) ) {
                     $seen[ $norm ] = true;

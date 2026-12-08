@@ -333,7 +333,22 @@ class PressHub_AI_Corrections {
 
     /** The worker stored a correction's document. */
     public static function retained( string $id ): void {
-        self::update_hindsight( $id, [ 'retain' => 'done', 'retained_at' => self::now() ] );
+        $c = self::get( $id );
+        if ( null === $c || empty( $c['active'] ) ) {
+            return; // Switched off while the retain was out: the queued forget deletes the document.
+        }
+        self::update_hindsight( $id, [ 'retain' => 'done', 'retained_at' => self::now() ] + self::no_error() );
+    }
+
+    /** Clears the last error once a job of the correction has worked. */
+    private static function no_error(): array {
+        return [ 'error' => '', 'error_at' => 0, 'error_kind' => '' ];
+    }
+
+    /** True when the correction exists and is in use (recall keeps only those). */
+    public static function is_active( string $id ): bool {
+        $c = self::get( $id );
+        return null !== $c && ! empty( $c['active'] );
     }
 
     // ---------------------------------------------------------------------
@@ -419,7 +434,7 @@ class PressHub_AI_Corrections {
             'status'   => 'done',
             'at'       => self::now(),
             'memories' => array_map( static function ( $s ) { return $s[2]; }, $scored ),
-        ] ] );
+        ] ] + self::no_error() );
     }
 
     /** Hindsight memory ids are UUIDs; anything else is refused. */
@@ -495,7 +510,7 @@ class PressHub_AI_Corrections {
                 $invalidated[ $mid ]['at']     = self::now();
             }
         }
-        self::update_hindsight( $id, [ 'invalidated' => $invalidated ] );
+        self::update_hindsight( $id, [ 'invalidated' => $invalidated ] + self::no_error() );
     }
 
     /** A Hindsight job of a correction failed (kind: retain, search, invalidate). */
@@ -575,6 +590,19 @@ class PressHub_AI_Corrections {
         return '';
     }
 
+    /** The message of an error code passed back to the page. */
+    public static function error_text( string $code ): string {
+        $texts = [
+            'no_fact'   => __( 'Write the correct fact.', 'presshub-ai-editor' ),
+            'no_match'  => __( 'Add at least one name or term the correction is about (one word needs 4 letters or more).', 'presshub-ai-editor' ),
+            'not_found' => __( 'That correction no longer exists.', 'presshub-ai-editor' ),
+            'full'      => sprintf( /* translators: %d: number of corrections */ __( 'There are already %d corrections. Remove ones that no longer matter first.', 'presshub-ai-editor' ), self::MAX_CORRECTIONS ),
+            'off'       => __( 'Long-term memory (Hindsight) is off.', 'presshub-ai-editor' ),
+            'none'      => __( 'Tick the memories that state the wrong fact first.', 'presshub-ai-editor' ),
+        ];
+        return $texts[ $code ] ?? __( 'The correction could not be saved.', 'presshub-ai-editor' );
+    }
+
     /** The "Corrections" section of the Memory page. */
     public static function build_section( array $query = [] ): string {
         $all     = self::all();
@@ -591,7 +619,7 @@ class PressHub_AI_Corrections {
             $html .= self::notice( (string) $query['correction'] );
         }
         if ( isset( $query['correction_error'] ) ) {
-            $html .= '<div class="notice notice-error inline"><p>' . esc_html( self::clip( (string) $query['correction_error'], 200 ) ) . '</p></div>';
+            $html .= '<div class="notice notice-error inline"><p>' . esc_html( self::error_text( (string) $query['correction_error'] ) ) . '</p></div>';
         }
 
         $html .= self::build_form( $editing );
@@ -746,7 +774,8 @@ class PressHub_AI_Corrections {
 
     private static function back_with( $res, string $ok, array $extra = [] ): void {
         if ( is_wp_error( $res ) ) {
-            self::back( $extra + [ 'correction_error' => rawurlencode( $res->get_error_message() ) ] );
+            // The code, not the message: no free text in the URL, and nothing to double-encode.
+            self::back( $extra + [ 'correction_error' => sanitize_key( (string) $res->get_error_code() ) ] );
         }
         self::back( [ 'correction' => $ok ] );
     }
