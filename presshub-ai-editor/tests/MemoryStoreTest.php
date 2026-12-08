@@ -347,10 +347,7 @@ function test_memory_store(): void {
     $old_id = $old_res['id'];
     PressHub_AI_Memory_Store::link_rollup( $rollup_id, [ $old_id ] );
 
-    // A window that ends in 2021 whatever today is: only the 2020 entry is old enough
-    // (a fixed 30 days started pruning the 2026-11 fixtures once December came).
-    $window       = (int) floor( ( time() - strtotime( '2021-01-01 00:00:00 UTC' ) ) / 86400 );
-    $pruned_count = PressHub_AI_Memory_Store::prune_old_entries( $window );
+    $pruned_count = PressHub_AI_Memory_Store::prune_old_entries( 30 );
     expect_same( 1, $pruned_count, '1 old entry pruned' );
     $pruned_check = PressHub_AI_Memory_Store::get_entry( $old_id );
     expect_true( null === $pruned_check, 'Old entry is deleted' );
