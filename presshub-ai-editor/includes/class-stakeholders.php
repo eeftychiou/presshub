@@ -763,19 +763,23 @@ class PressHub_AI_Stakeholders {
     }
 
     /**
-     * What Hindsight recalled today about the people found (at most
-     * MAX_INJECTED). A person with no recall for the day yet gets one queued,
-     * so the next call has it.
+     * What Hindsight recalled today about the people found. Every person is
+     * looked up, since render_memory_report() skips people with nothing to
+     * show and may reach past the first MAX_INJECTED; at most MAX_INJECTED
+     * missing recalls are queued per call, so the next call has them.
      *
      * @return array<string, array<int, array{text: string, date: string}>>
      */
     public static function recalled_for( array $hits ): array {
         $date = PressHub_AI_Memory_Bridge::today();
         $out  = [];
-        foreach ( array_slice( $hits, 0, self::MAX_INJECTED, true ) as $slug => $hit ) {
+        $queued = 0;
+        foreach ( $hits as $slug => $hit ) {
             $memories = PressHub_AI_Memory_Bridge::person_memories( $date, (string) $slug );
             if ( null === $memories ) {
-                PressHub_AI_Memory_Bridge::queue_person_recall( $date, (string) $slug, $hit['fiche'] );
+                if ( $queued++ < self::MAX_INJECTED ) {
+                    PressHub_AI_Memory_Bridge::queue_person_recall( $date, (string) $slug, $hit['fiche'] );
+                }
                 continue;
             }
             $out[ (string) $slug ] = $memories;

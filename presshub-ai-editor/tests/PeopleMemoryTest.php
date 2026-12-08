@@ -163,6 +163,8 @@ $mem   = $B::person_memories( $date, 'αλεξανδρα-ατταλιδου' );
 $texts = array_column( (array) $mem, 'text' );
 pm_check( 'the day itself is left out, yesterday kept', ! in_array( 'Δήλωση της Ατταλίδου σήμερα.', $texts, true ) && in_array( 'Χθεσινή δήλωση για το κλίμα.', $texts, true ) );
 pm_check( 'the profile is kept without a date', in_array( 'Ιδιότητα: πρώην βουλευτής.', $texts, true ) );
+$other = $B::clean_memories( [ [ 'text' => 'Άλλο πρόσωπο σήμερα.', 'date' => '2026-12-04', 'document_id' => 'person:νικοσ-χριστοδουλιδησ' ] ], $date, 'person:αλεξανδρα-ατταλιδου' );
+pm_check( "another person's profile gets no date pass", [] === $other );
 pm_check( 'older coverage kept', 4 === count( $mem ) );
 pm_check( 'not recalled yet: null', null === $B::person_memories( $date, 'νικοσ-χριστοδουλιδησ' ) );
 
@@ -189,5 +191,5 @@ pm_check( 'bridge off: no people retain queued', ( function () use ( $S, $B ) {
     return [] === $B::get_queue();
 } )() );
 
-echo "PeopleMemoryTest: {$checks} checks, {$failures} failures\n";
+echo "PeopleMemoryTest: {$checks} checks, {$failures} failures" . ( 0 === $failures ? " OK" : "" ) . "\n";
 exit( $failures > 0 ? 1 : 0 );

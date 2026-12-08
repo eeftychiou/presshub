@@ -900,8 +900,8 @@ class PressHub_AI_Memory_Bridge {
             if ( ! self::valid_date( $when ) && preg_match( '/^dossier:(\d{4}-\d{2}-\d{2}):/', (string) ( $m['document_id'] ?? '' ), $mm ) ) {
                 $when = $mm[1];
             }
-            // A person's own profile is kept whatever its date: it is the profile as it stands.
-            $profile = $person && 0 === strpos( (string) ( $m['document_id'] ?? '' ), self::PERSON_PREFIX );
+            // This person's own profile (not another's) is kept whatever its date: it is the profile as it stands.
+            $profile = $person && (string) ( $m['document_id'] ?? '' ) === $key;
             if ( $profile ) {
                 $when = self::valid_date( $when ) ? min( $when, $date ) : $date;
             } elseif ( ! self::valid_date( $when ) || $when >= $cutoff ) {
