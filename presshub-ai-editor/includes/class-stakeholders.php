@@ -11,6 +11,13 @@
  *  - Use: for the curation and podcast-script calls, the fiches of people who
  *    appear in that call's material are added to the system prompt within a
  *    budget, so titles stay right and changes of position can be noted.
+ *  - Long-term memory (2.110.0): with the Hindsight bridge on, the fiches are
+ *    stored in Hindsight as person profiles (PressHub_AI_Memory_Bridge), and
+ *    each call gets what Hindsight recalled about the people in its material
+ *    instead of the stored fiche. A role is taken from the fiche only when an
+ *    editor checked it; otherwise it comes from what Hindsight knows. These
+ *    fiches stay the index: the names that find people in the material, and
+ *    the editor's edits, locks and exclusions.
  *  - Editor: Memory → Stakeholders tab to edit, lock, exclude and merge.
  *    Edited fiches keep their name, role, party and bio on rebuild (new
  *    positions and sightings are still added); locked fiches are never changed
@@ -215,6 +222,10 @@ class PressHub_AI_Stakeholders {
             }
         }
         update_option( self::OPTION, $fiches, false );
+        // 2.110.0: long-term memory keeps the profiles; it sends the changed ones.
+        if ( function_exists( 'do_action' ) ) {
+            do_action( 'presshub_ai_stakeholders_changed' );
+        }
     }
 
     public static function normalize( array $f ): array {
@@ -596,37 +607,95 @@ class PressHub_AI_Stakeholders {
      * @return array{text:string,people:string[],left_out:array}
      */
     public static function render_report( array $hits, int $budget ): array {
-        if ( $budget <= 0 || empty( $hits ) ) {
+        $entries = [];
+        foreach ( $hits as $key => $hit ) {
+            $f      = $hit['fiche'];
+            $detail = [];
+            if ( '' !== $f['bio'] ) {
+                $detail[] = '  ' . $f['bio'];
+            }
+            foreach ( array_slice( $f['positions'], 0, self::POSITIONS_PER_INJECT ) as $p ) {
+                $detail[] = '  [' . $p['date'] . '] ' . ( '' !== $p['topic'] ? $p['topic'] . ': ' : '' ) . $p['position'];
+            }
+            $entries[ (string) $key ] = [
+                'head'   => self::head_line( $f, true ),
+                'detail' => $detail,
+                'parts'  => array_values( array_filter( [ '' !== $f['bio'] ? 'bio' : '', ! empty( $f['positions'] ) ? 'positions' : '' ] ) ),
+            ];
+        }
+        $header = "=== ΦΑΚΕΛΟΙ ΠΡΟΣΩΠΩΝ (από τη συντακτική μνήμη) ===\n"
+            . "Πρόσωπα που εμφανίζονται στο σημερινό υλικό, με την ιδιότητά τους και τις τελευταίες καταγεγραμμένες θέσεις τους. Χρησιμοποίησέ τα για σωστούς τίτλους και ιδιότητες και για να επισημαίνεις όταν κάποιος αλλάζει θέση. Οι παλαιότερες θέσεις δεν είναι σημερινές ειδήσεις.\n";
+        return self::pack( $entries, $budget, $header, '=== ΤΕΛΟΣ ΦΑΚΕΛΩΝ ===' );
+    }
+
+    /** "- Name / English name — role, party" ($with_role false: the names only). */
+    private static function head_line( array $f, bool $with_role, string $note = '' ): string {
+        $head = '- ' . $f['name'] . ( '' !== $f['name_en'] ? ' / ' . $f['name_en'] : '' );
+        $meta = $with_role ? array_filter( [ $f['role'], $f['party'] ] ) : [];
+        if ( ! empty( $meta ) ) {
+            $head .= ' — ' . implode( ', ', $meta ) . $note;
+        }
+        return $head;
+    }
+
+    /**
+     * The block for the people Hindsight was asked about (2.110.0): what it
+     * recalled about each person in the material, dated. The role is shown only
+     * when an editor checked the fiche. A person with nothing recalled and no
+     * checked role is left out.
+     *
+     * @param array $hits     slug => { count, fiche } (as find_in_text()).
+     * @param array $memories slug => [ { text, date } ].
+     * @return array{text:string,people:string[],left_out:array}
+     */
+    public static function render_memory_report( array $hits, array $memories, int $budget ): array {
+        $entries = [];
+        foreach ( $hits as $key => $hit ) {
+            $f        = $hit['fiche'];
+            $verified = 'edited' === $f['origin'] && ( '' !== $f['role'] || '' !== $f['party'] );
+            $found    = (array) ( $memories[ (string) $key ] ?? [] );
+            if ( empty( $found ) && ! $verified ) {
+                continue;
+            }
+            $detail = [];
+            foreach ( $found as $m ) {
+                $detail[] = '  [' . (string) ( $m['date'] ?? '' ) . '] ' . (string) ( $m['text'] ?? '' );
+            }
+            $entries[ (string) $key ] = [
+                'head'   => self::head_line( $f, $verified, ' (επιβεβαιωμένο από τη σύνταξη)' ),
+                'detail' => $detail,
+                'parts'  => empty( $detail ) ? [] : [ 'long_term_memory' ],
+            ];
+        }
+        $header = "=== ΤΙ ΞΕΡΟΥΜΕ ΓΙΑ ΤΑ ΠΡΟΣΩΠΑ (από τη μακροπρόθεσμη μνήμη) ===\n"
+            . "Πρόσωπα που εμφανίζονται στο υλικό, με ό,τι έχει καταγράψει η μακροπρόθεσμη μνήμη του PressHub γι' αυτά, με ημερομηνίες. Μια ιδιότητα ισχύει από την ημερομηνία της και μπορεί να έχει αλλάξει από τότε· όπου η ιδιότητα σημειώνεται ως επιβεβαιωμένη από τη σύνταξη, αυτή ισχύει. Μην αποδίδεις σε κανέναν ιδιότητα (π.χ. βουλευτής, υπουργός) που δεν στηρίζεται εδώ ή στο σημερινό υλικό. Οι παλαιότερες θέσεις δεν είναι σημερινές ειδήσεις.\n";
+        return self::pack( $entries, $budget, $header, '=== ΤΕΛΟΣ ===' );
+    }
+
+    /**
+     * Fit people entries ({ head, detail[], parts[] }, most mentioned first) in
+     * a budget. The budget counts the entries' own lines; the fixed header and
+     * footer are not charged to it.
+     *
+     * @return array{text:string,people:string[],left_out:array}
+     */
+    private static function pack( array $entries, int $budget, string $header, string $footer ): array {
+        if ( $budget <= 0 || empty( $entries ) ) {
             return [ 'text' => '', 'people' => [], 'left_out' => [] ];
         }
-        $header   = "=== ΦΑΚΕΛΟΙ ΠΡΟΣΩΠΩΝ (από τη συντακτική μνήμη) ===\n"
-            . "Πρόσωπα που εμφανίζονται στο σημερινό υλικό, με την ιδιότητά τους και τις τελευταίες καταγεγραμμένες θέσεις τους. Χρησιμοποίησέ τα για σωστούς τίτλους και ιδιότητες και για να επισημαίνεις όταν κάποιος αλλάζει θέση. Οι παλαιότερες θέσεις δεν είναι σημερινές ειδήσεις.\n";
-        $footer   = '=== ΤΕΛΟΣ ΦΑΚΕΛΩΝ ===';
         $body     = '';
         $people   = [];
         $left_out = [];
         $position = 0;
         $full     = false;
-        foreach ( $hits as $key => $hit ) {
+        foreach ( $entries as $key => $e ) {
             $key = (string) $key;
             if ( $position++ >= self::MAX_INJECTED ) {
                 $left_out[] = [ 'item' => $key, 'reason' => 'max_items', 'limit' => self::MAX_INJECTED ];
                 continue;
             }
-            $f    = $hit['fiche'];
-            $head = '- ' . $f['name'] . ( '' !== $f['name_en'] ? ' / ' . $f['name_en'] : '' );
-            $meta = array_filter( [ $f['role'], $f['party'] ] );
-            if ( ! empty( $meta ) ) {
-                $head .= ' — ' . implode( ', ', $meta );
-            }
-            $lines = [ $head ];
-            if ( '' !== $f['bio'] ) {
-                $lines[] = '  ' . $f['bio'];
-            }
-            foreach ( array_slice( $f['positions'], 0, self::POSITIONS_PER_INJECT ) as $p ) {
-                $lines[] = '  [' . $p['date'] . '] ' . ( '' !== $p['topic'] ? $p['topic'] . ': ' : '' ) . $p['position'];
-            }
-            $block = implode( "\n", $lines ) . "\n";
+            $head  = $e['head'];
+            $block = implode( "\n", array_merge( [ $head ], $e['detail'] ) ) . "\n";
             $need  = self::len( $block );
             if ( $full ) {
                 // Once one person did not fit, the rest are left out too (the
@@ -642,7 +711,7 @@ class PressHub_AI_Stakeholders {
                     continue;
                 }
                 $block      = $head . "\n";
-                $left_out[] = [ 'item' => $key, 'reason' => 'shortened', 'parts' => array_values( array_filter( [ '' !== $f['bio'] ? 'bio' : '', ! empty( $f['positions'] ) ? 'positions' : '' ] ) ), 'limit' => $budget, 'needed' => $need ];
+                $left_out[] = [ 'item' => $key, 'reason' => 'shortened', 'parts' => $e['parts'], 'limit' => $budget, 'needed' => $need ];
             }
             $body    .= $block;
             $people[] = $key;
@@ -665,7 +734,9 @@ class PressHub_AI_Stakeholders {
                 return $sys_prompt;
             }
             $hits   = self::find_in_text( $user_prompt );
-            $report = self::render_report( $hits, $budget );
+            $report = self::uses_long_term_memory()
+                ? self::render_memory_report( $hits, self::recalled_for( $hits ), $budget )
+                : self::render_report( $hits, $budget );
             $block  = $report['text'];
             if ( '' === $block && empty( $report['left_out'] ) ) {
                 return $sys_prompt;
@@ -684,6 +755,36 @@ class PressHub_AI_Stakeholders {
         } catch ( \Throwable $e ) {
             return $sys_prompt;
         }
+    }
+
+    /** True when the people come from long-term memory (Hindsight bridge on) instead of the stored fiches. */
+    public static function uses_long_term_memory(): bool {
+        return class_exists( 'PressHub_AI_Memory_Bridge' ) && method_exists( 'PressHub_AI_Memory_Bridge', 'person_memories' ) && PressHub_AI_Memory_Bridge::enabled();
+    }
+
+    /**
+     * What Hindsight recalled today about the people found. Every person is
+     * looked up, since render_memory_report() skips people with nothing to
+     * show and may reach past the first MAX_INJECTED; at most MAX_INJECTED
+     * missing recalls are queued per call, so the next call has them.
+     *
+     * @return array<string, array<int, array{text: string, date: string}>>
+     */
+    public static function recalled_for( array $hits ): array {
+        $date = PressHub_AI_Memory_Bridge::today();
+        $out  = [];
+        $queued = 0;
+        foreach ( $hits as $slug => $hit ) {
+            $memories = PressHub_AI_Memory_Bridge::person_memories( $date, (string) $slug );
+            if ( null === $memories ) {
+                if ( $queued++ < self::MAX_INJECTED ) {
+                    PressHub_AI_Memory_Bridge::queue_person_recall( $date, (string) $slug, $hit['fiche'] );
+                }
+                continue;
+            }
+            $out[ (string) $slug ] = $memories;
+        }
+        return $out;
     }
 
     public static function last_applied(): ?array {
@@ -765,6 +866,9 @@ class PressHub_AI_Stakeholders {
             $html .= '<div class="notice ' . ( $ok ? 'notice-success' : 'notice-error' ) . ' inline"><p>' . esc_html( $notices[ $notice ] ) . '</p></div>';
         }
         $html .= '<p class="description">' . esc_html__( 'Fiches for the people in the news, built from each published brief. The fiches of people who appear in the day\'s material are added to the curation and podcast-script prompts (role and latest positions). Edited fiches keep your changes; locked fiches are never changed automatically; excluded fiches are never used.', 'presshub-ai-editor' ) . '</p>';
+        if ( self::uses_long_term_memory() ) {
+            $html .= '<p class="description">' . esc_html__( 'Long-term memory is on: every fiche is stored in Hindsight as a person profile (sent again when it changes), and the prompts get what Hindsight recalls about the people in the material instead of the fiche. A role reaches the prompts from a fiche only once you edit it (marked as checked by the editors); otherwise it comes from what Hindsight knows, with its date.', 'presshub-ai-editor' ) . '</p>';
+        }
 
         $open = isset( $query['fiche'] ) ? sanitize_text_field( (string) $query['fiche'] ) : '';
         if ( '' !== $open && isset( $fiches[ $open ] ) ) {

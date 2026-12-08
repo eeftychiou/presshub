@@ -90,6 +90,21 @@ class PressHub_AI_Memory_Bridge {
     /** Policy fiches recalled per day (the ones the dossier mentions most). */
     public const MAX_FICHE_RECALLS = 6;
 
+    /** Cache key and document id prefix of a person (2.110.0). */
+    public const PERSON_PREFIX = 'person:';
+
+    /** Runtime state: person slug => { fp, name } of the profile Hindsight has (2.110.0). */
+    public const PEOPLE_OPTION = 'presshub_ai_memory_bridge_people';
+
+    /** Person profiles sent per retain job; the rest go in the next one. */
+    public const PEOPLE_PER_JOB = 25;
+
+    /** People recalled per dossier refresh (the ones the day's stories name most). */
+    public const MAX_PERSON_RECALLS = 10;
+
+    /** Memories per person kept for the prompts. */
+    public const MAX_PER_PERSON = 6;
+
     /** Memories newer than this many days before the day are left out (the editorial memory's 7 days cover them). */
     public const SKIP_RECENT_DAYS = 7;
 
@@ -134,6 +149,7 @@ class PressHub_AI_Memory_Bridge {
         }
         add_action( 'rest_api_init', [ __CLASS__, 'register_routes' ] );
         add_action( 'presshub_ai_dossier_refreshed', [ __CLASS__, 'on_dossier_refreshed' ], 10, 2 );
+        add_action( 'presshub_ai_stakeholders_changed', [ __CLASS__, 'on_stakeholders_changed' ], 10, 0 );
         add_action( 'presshub_ai_prune_memory_entries', [ __CLASS__, 'prune' ], 30, 0 );
         add_action( 'admin_post_' . self::POST_BACKFILL, [ __CLASS__, 'handle_admin_backfill' ] );
     }
@@ -388,6 +404,11 @@ class PressHub_AI_Memory_Bridge {
             self::queue_recall( $date, (string) $key, self::recall_query( $story ) );
         }
         self::queue_fiche_recalls( $date, $dossier, $cache );
+        self::queue_person_recalls( $date, $dossier, $cache );
+        // Profiles Hindsight does not have yet (first run, or a change it missed).
+        if ( ! empty( self::pending_people()['documents'] ) ) {
+            self::queue_people_retain();
+        }
     }
 
     /**
@@ -450,6 +471,248 @@ class PressHub_AI_Memory_Bridge {
         }
         $cache = self::get_cache( $date );
         $entry = $cache[ self::FICHE_PREFIX . $slug ] ?? null;
+        return is_array( $entry ) ? (array) ( $entry['memories'] ?? [] ) : null;
+    }
+
+    /* ------------------------------------------------------------------
+     * People (2.110.0): the person profiles live in Hindsight, and what it
+     * knows about a person is recalled before the briefs and podcasts run.
+     * ---------------------------------------------------------------- */
+
+    /** The people fiches changed: send the changed profiles to Hindsight. */
+    public static function on_stakeholders_changed(): void {
+        if ( self::enabled() ) {
+            self::queue_people_retain();
+        }
+    }
+
+    /** Queue the retain of the changed person profiles (one job; it is built at claim time). */
+    public static function queue_people_retain(): bool {
+        $id    = 'retain:people';
+        $queue = self::get_queue();
+        if ( isset( $queue[ $id ] ) ) {
+            // A waiting job covers it; one out with the worker is queued again by complete().
+            return true;
+        }
+        $queue[ $id ] = [
+            'id'        => $id,
+            'kind'      => 'retain',
+            'source'    => 'people',
+            'queued_at' => self::now(),
+            'attempts'  => 0,
+        ];
+        self::save_queue( $queue );
+        return true;
+    }
+
+    /** @return array<string, array{fp: string, name: string}> slug => profile Hindsight has. */
+    public static function get_stored_people(): array {
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( self::PEOPLE_OPTION, 'options' );
+        }
+        $p = get_option( self::PEOPLE_OPTION, [] );
+        return is_array( $p ) ? $p : [];
+    }
+
+    /**
+     * One person profile as a Hindsight document. An edited fiche is marked as
+     * checked by the editors, so it outranks what older coverage said. How many
+     * editions named the person and when it was last seen are left out of the
+     * text, so a mere sighting does not send the profile again.
+     *
+     * @return array{document_id: string, content: string, timestamp: string, context: string, metadata: array}
+     */
+    public static function person_document( string $slug, array $f ): array {
+        $verified = 'edited' === ( $f['origin'] ?? '' );
+        $name     = (string) ( $f['name'] ?? $slug );
+        $lines    = [ 'Φάκελος προσώπου: ' . $name . ( '' !== (string) ( $f['name_en'] ?? '' ) ? ' (' . $f['name_en'] . ')' : '' ) ];
+        if ( ! empty( $f['aliases'] ) ) {
+            $lines[] = 'Αναφέρεται και ως: ' . implode( ', ', array_map( 'strval', (array) $f['aliases'] ) );
+        }
+        if ( $verified ) {
+            $when    = substr( (string) ( $f['updated_at'] ?? '' ), 0, 10 );
+            $lines[] = 'Τα στοιχεία ταυτότητας επιβεβαιώθηκαν από τη σύνταξη του PressHub' . ( self::valid_date( $when ) ? ' στις ' . $when : '' ) . ' και υπερισχύουν της παλαιότερης κάλυψης.';
+        }
+        $label = $verified ? 'Ιδιότητα (επιβεβαιωμένη)' : 'Ιδιότητα όπως αναφέρθηκε στην κάλυψη';
+        if ( '' !== (string) ( $f['role'] ?? '' ) ) {
+            $lines[] = $label . ': ' . $f['role'];
+        }
+        if ( '' !== (string) ( $f['party'] ?? '' ) ) {
+            $lines[] = 'Κόμμα / παράταξη: ' . $f['party'];
+        }
+        if ( '' !== (string) ( $f['bio'] ?? '' ) ) {
+            $lines[] = 'Σύντομο βιογραφικό: ' . $f['bio'];
+        }
+        $positions = (array) ( $f['positions'] ?? [] );
+        if ( ! empty( $positions ) ) {
+            $lines[] = 'Δηλωμένες θέσεις:';
+            foreach ( $positions as $p ) {
+                if ( ! is_array( $p ) ) {
+                    continue;
+                }
+                $lines[] = '- ' . ( '' !== (string) ( $p['date'] ?? '' ) ? $p['date'] . ', ' : '' )
+                    . ( '' !== (string) ( $p['topic'] ?? '' ) ? $p['topic'] . ': ' : '' )
+                    . (string) ( $p['position'] ?? '' )
+                    . ( '' !== (string) ( $p['url'] ?? '' ) ? ' (' . $p['url'] . ')' : '' );
+            }
+        }
+        if ( '' !== (string) ( $f['first_seen'] ?? '' ) ) {
+            $lines[] = 'Πρώτη αναφορά στις ενημερώσεις του PressHub: ' . $f['first_seen'];
+        }
+        $text = implode( "\n", $lines );
+        if ( mb_strlen( $text ) > self::DOCUMENT_CHARS ) {
+            $text = mb_substr( $text, 0, self::DOCUMENT_CHARS ) . '…';
+        }
+        $when = (string) ( $f['last_seen'] ?? '' );
+        if ( $verified && self::valid_date( substr( (string) ( $f['updated_at'] ?? '' ), 0, 10 ) ) ) {
+            $when = max( $when, substr( (string) $f['updated_at'], 0, 10 ) );
+        }
+        if ( ! self::valid_date( $when ) ) {
+            $when = self::today();
+        }
+        return [
+            'document_id' => self::PERSON_PREFIX . $slug,
+            'content'     => $text,
+            'timestamp'   => $when . 'T12:00:00Z',
+            'context'     => $verified ? 'PressHub person profile, checked by the editors' : 'PressHub person profile',
+            'metadata'    => [
+                'source'   => 'person',
+                'slug'     => $slug,
+                'verified' => $verified ? '1' : '0',
+                'date'     => $when,
+            ],
+        ];
+    }
+
+    /** The document that replaces the profile of a person merged into another one. */
+    public static function merged_person_document( string $slug, string $old_name, array $into ): array {
+        $name = (string) ( $into['name'] ?? '' );
+        $en   = (string) ( $into['name_en'] ?? '' );
+        return [
+            'document_id' => self::PERSON_PREFIX . $slug,
+            'content'     => sprintf( 'Το πρόσωπο «%s» είναι το ίδιο με «%s»%s. Ο χωριστός φάκελος συγχωνεύτηκε από τη σύνταξη του PressHub.', $old_name, $name, '' !== $en ? ' (' . $en . ')' : '' ),
+            'timestamp'   => self::today() . 'T12:00:00Z',
+            'context'     => 'PressHub person profile, checked by the editors',
+            'metadata'    => [ 'source' => 'person', 'slug' => $slug, 'verified' => '1', 'merged' => '1', 'date' => self::today() ],
+        ];
+    }
+
+    /**
+     * Person profiles Hindsight does not have as they stand now, at most
+     * PEOPLE_PER_JOB. Excluded fiches are not sent. A stored profile whose fiche
+     * was merged into another (its name is now that fiche's alias) is replaced by
+     * a note naming the other person; one that is simply gone (the oldest fiches
+     * are dropped past the cap) stays in Hindsight and is forgotten here.
+     *
+     * @return array{documents: array, sent: array<string, array{fp: string, name: string}>, forget: string[], more: bool}
+     */
+    public static function pending_people(): array {
+        $out = [ 'documents' => [], 'sent' => [], 'forget' => [], 'more' => false ];
+        if ( ! class_exists( 'PressHub_AI_Stakeholders' ) || ! PressHub_AI_Stakeholders::is_enabled() ) {
+            return $out;
+        }
+        $fiches = PressHub_AI_Stakeholders::all();
+        $stored = self::get_stored_people();
+        $add    = static function ( string $slug, array $doc, string $name ) use ( &$out, $stored ): bool {
+            $fp = substr( md5( $doc['content'] ), 0, 16 );
+            if ( $fp === (string) ( $stored[ $slug ]['fp'] ?? '' ) ) {
+                return true;
+            }
+            if ( count( $out['documents'] ) >= self::PEOPLE_PER_JOB ) {
+                $out['more'] = true;
+                return false;
+            }
+            $out['documents'][]   = $doc;
+            $out['sent'][ $slug ] = [ 'fp' => $fp, 'name' => $name ];
+            return true;
+        };
+        // Most mentioned first, so the people in the news are stored first.
+        uasort( $fiches, static function ( $a, $b ) {
+            return [ (string) $b['last_seen'], (int) $b['mentions'] ] <=> [ (string) $a['last_seen'], (int) $a['mentions'] ];
+        } );
+        foreach ( $fiches as $slug => $f ) {
+            if ( ! empty( $f['excluded'] ) ) {
+                continue;
+            }
+            if ( ! $add( (string) $slug, self::person_document( (string) $slug, $f ), (string) $f['name'] ) ) {
+                break;
+            }
+        }
+        foreach ( $stored as $slug => $info ) {
+            $slug = (string) $slug;
+            if ( isset( $fiches[ $slug ] ) || ! empty( $info['merged'] ) ) {
+                continue;
+            }
+            $old  = (string) ( $info['name'] ?? '' );
+            $into = '' !== $old ? PressHub_AI_Stakeholders::find_slug( $fiches, $old ) : '';
+            if ( '' === $into ) {
+                $out['forget'][] = $slug;
+                continue;
+            }
+            if ( ! $add( $slug, self::merged_person_document( $slug, $old, $fiches[ $into ] ), $old ) ) {
+                break;
+            }
+            if ( isset( $out['sent'][ $slug ] ) ) {
+                $out['sent'][ $slug ]['merged'] = true;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Queue a recall for each person the day's stories name (not excluded, at
+     * most MAX_PERSON_RECALLS, none already cached for the day).
+     */
+    private static function queue_person_recalls( string $date, array $dossier, array $cache ): void {
+        if ( ! class_exists( 'PressHub_AI_Stakeholders' ) || ! PressHub_AI_Stakeholders::is_enabled() ) {
+            return;
+        }
+        $text = '';
+        foreach ( (array) ( $dossier['stories'] ?? [] ) as $story ) {
+            if ( is_array( $story ) ) {
+                $text .= (string) ( $story['title'] ?? '' ) . "\n" . (string) ( $story['summary'] ?? '' ) . "\n";
+            }
+        }
+        if ( '' === trim( $text ) ) {
+            return;
+        }
+        $n = 0;
+        foreach ( PressHub_AI_Stakeholders::find_in_text( $text ) as $slug => $hit ) {
+            if ( ++$n > self::MAX_PERSON_RECALLS ) {
+                break;
+            }
+            if ( ! isset( $cache[ self::PERSON_PREFIX . $slug ] ) ) {
+                self::queue_person_recall( $date, (string) $slug, $hit['fiche'] );
+            }
+        }
+    }
+
+    /** Queue the recall of one person for a day (a job already waiting for it is kept). */
+    public static function queue_person_recall( string $date, string $slug, array $fiche ): bool {
+        if ( '' === $slug || ! self::enabled() ) {
+            return false;
+        }
+        return self::queue_recall( $date, self::PERSON_PREFIX . $slug, self::person_recall_query( $fiche ) );
+    }
+
+    /** What a person's recall asks: the name, the English name and the aliases. */
+    public static function person_recall_query( array $fiche ): string {
+        $names = array_merge( [ (string) ( $fiche['name'] ?? '' ), (string) ( $fiche['name_en'] ?? '' ) ], array_map( 'strval', (array) ( $fiche['aliases'] ?? [] ) ) );
+        $names = array_values( array_unique( array_filter( array_map( 'trim', $names ), 'strlen' ) ) );
+        return implode( ', ', $names );
+    }
+
+    /**
+     * What Hindsight knows about a person on a day, or null when the switch is
+     * off or no recall has come back yet ([] when it found nothing).
+     *
+     * @return array<int, array{text: string, date: string}>|null
+     */
+    public static function person_memories( string $date, string $slug ): ?array {
+        if ( ! self::enabled() ) {
+            return null;
+        }
+        $entry = self::get_cache( $date )[ self::PERSON_PREFIX . $slug ] ?? null;
         return is_array( $entry ) ? (array) ( $entry['memories'] ?? [] ) : null;
     }
 
@@ -642,9 +905,24 @@ class PressHub_AI_Memory_Bridge {
             return [
                 'query' => (string) ( $job['query'] ?? '' ),
                 // A fiche spans weeks of coverage and its last 7 days are left out: ask for more.
-                'limit' => 0 === strpos( (string) ( $job['key'] ?? '' ), self::FICHE_PREFIX ) ? 2 * self::RECALL_LIMIT : self::RECALL_LIMIT,
+                // A person is asked for more too: a profile spans every story that named them.
+                'limit' => self::is_wide_key( (string) ( $job['key'] ?? '' ) ) ? 2 * self::RECALL_LIMIT : self::RECALL_LIMIT,
                 'date'  => (string) ( $job['date'] ?? '' ),
             ];
+        }
+        if ( 'retain' === ( $job['kind'] ?? '' ) && 'people' === ( $job['source'] ?? '' ) ) {
+            $pending = self::pending_people();
+            if ( ! empty( $pending['forget'] ) ) {
+                $stored = self::get_stored_people();
+                foreach ( $pending['forget'] as $slug ) {
+                    unset( $stored[ $slug ] );
+                }
+                update_option( self::PEOPLE_OPTION, $stored, false );
+            }
+            if ( empty( $pending['documents'] ) ) {
+                return null;
+            }
+            return [ 'documents' => $pending['documents'], 'sent' => $pending['sent'] ];
         }
         if ( 'retain' === ( $job['kind'] ?? '' ) && 'digest' === ( $job['source'] ?? '' ) ) {
             $entry_id  = (int) ( $job['entry_id'] ?? 0 );
@@ -719,6 +997,19 @@ class PressHub_AI_Memory_Bridge {
             update_option( self::CACHE_PREFIX . $job['date'], $cache, false );
             $status['last_recall'] = self::now();
             $status['recalls']     = (int) ( $status['recalls'] ?? 0 ) + 1;
+        } elseif ( 'people' === ( $job['source'] ?? '' ) ) {
+            $stored = self::get_stored_people();
+            foreach ( (array) ( $job['sent'] ?? [] ) as $slug => $info ) {
+                $stored[ (string) $slug ] = is_array( $info ) ? $info : [];
+            }
+            update_option( self::PEOPLE_OPTION, $stored, false );
+            $status['last_retain'] = self::now();
+            $status['retained']    = (int) ( $status['retained'] ?? 0 ) + count( (array) ( $job['sent'] ?? [] ) );
+            $status['people']      = count( $stored );
+            // More than one job's worth, or fiches changed while the job was out.
+            if ( ! empty( self::pending_people()['documents'] ) ) {
+                self::queue_people_retain();
+            }
         } elseif ( 'digest' === ( $job['source'] ?? '' ) ) {
             if ( '' !== (string) ( $job['fingerprint'] ?? '' ) ) {
                 $stored = self::get_stored_digests();
@@ -796,7 +1087,10 @@ class PressHub_AI_Memory_Bridge {
      * @return array<int, array{text: string, date: string}>
      */
     public static function clean_memories( array $raw, string $date, string $key ): array {
-        $cutoff  = gmdate( 'Y-m-d', (int) strtotime( $date . ' 00:00:00 UTC' ) - self::SKIP_RECENT_DAYS * DAY_IN_SECONDS );
+        $person  = 0 === strpos( $key, self::PERSON_PREFIX );
+        // A person's latest positions matter as much as old ones: only the day itself
+        // (already in the material) is left out.
+        $cutoff  = $person ? $date : gmdate( 'Y-m-d', (int) strtotime( $date . ' 00:00:00 UTC' ) - self::SKIP_RECENT_DAYS * DAY_IN_SECONDS );
         $own     = 'dossier:' . $date . ':' . $key;
         $out     = [];
         $seen    = [];
@@ -830,7 +1124,11 @@ class PressHub_AI_Memory_Bridge {
             if ( ! self::valid_date( $when ) && preg_match( '/^dossier:(\d{4}-\d{2}-\d{2}):/', (string) ( $m['document_id'] ?? '' ), $mm ) ) {
                 $when = $mm[1];
             }
-            if ( ! self::valid_date( $when ) || $when >= $cutoff ) {
+            // This person's own profile (not another's) is kept whatever its date: it is the profile as it stands.
+            $profile = $person && (string) ( $m['document_id'] ?? '' ) === $key;
+            if ( $profile ) {
+                $when = self::valid_date( $when ) ? min( $when, $date ) : $date;
+            } elseif ( ! self::valid_date( $when ) || $when >= $cutoff ) {
                 continue;
             }
             $norm = mb_strtolower( $text );
@@ -847,7 +1145,13 @@ class PressHub_AI_Memory_Bridge {
         usort( $out, static function ( $a, $b ) {
             return strcmp( $b['date'], $a['date'] );
         } );
-        return array_slice( array_merge( $fixes, $out ), 0, 0 === strpos( $key, self::FICHE_PREFIX ) ? self::MAX_PER_FICHE : self::MAX_PER_STORY );
+        $max = $person ? self::MAX_PER_PERSON : ( 0 === strpos( $key, self::FICHE_PREFIX ) ? self::MAX_PER_FICHE : self::MAX_PER_STORY );
+        return array_slice( array_merge( $fixes, $out ), 0, $max );
+    }
+
+    /** Recall keys that span weeks of coverage (a policy fiche, a person). */
+    private static function is_wide_key( string $key ): bool {
+        return 0 === strpos( $key, self::FICHE_PREFIX ) || 0 === strpos( $key, self::PERSON_PREFIX );
     }
 
     /* ------------------------------------------------------------------
@@ -1151,7 +1455,7 @@ class PressHub_AI_Memory_Bridge {
     }
 
     /** The day in the site's time zone, as the dossier counts it. */
-    private static function today(): string {
+    public static function today(): string {
         if ( null !== self::$now ) {
             // Clock override (tests): the day of the overridden time, in the site's time zone when known.
             return function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', self::$now ) : gmdate( 'Y-m-d', self::$now );
@@ -1202,6 +1506,9 @@ class PressHub_AI_Memory_Bridge {
             $fmt( (int) ( $s['last_recall'] ?? 0 ) ),
             count( $queue )
         );
+        if ( ! empty( $s['people'] ) ) {
+            $line .= sprintf( ' %d person profile(s) stored.', (int) $s['people'] );
+        }
         $b = self::get_backfill();
         if ( ! empty( $b['total'] ) ) {
             $line .= empty( $b['finished_at'] )

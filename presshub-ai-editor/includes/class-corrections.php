@@ -1,6 +1,6 @@
 <?php
 /**
- * PressHub_AI_Corrections — facts the editor corrects in Hindsight (2.109.0).
+ * PressHub_AI_Corrections — facts the editor corrects in Hindsight (2.111.0).
  *
  * The AI sometimes repeats something that used to be true: a former MP called
  * a current one, a party said to sit in a parliament it left. The long-term

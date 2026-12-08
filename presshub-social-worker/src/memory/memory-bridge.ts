@@ -62,7 +62,7 @@ export interface MemoryRecallJob {
   date: string;
 }
 
-/** Editor correction (plugin 2.109.0+): find memories about a corrected fact. */
+/** Editor correction (plugin 2.111.0+): find memories about a corrected fact. */
 export interface MemorySearchJob {
   id: number | string;
   kind: 'search';

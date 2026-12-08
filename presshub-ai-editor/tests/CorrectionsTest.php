@@ -1,6 +1,6 @@
 <?php
 /**
- * CorrectionsTest — editor corrections in Hindsight (2.109.0).
+ * CorrectionsTest — editor corrections in Hindsight (2.111.0).
  *
  *   1. Save: needs a fact and a usable term; a new correction queues its retain.
  *   2. Claim: editor jobs go first and only to a worker that names their kind;
