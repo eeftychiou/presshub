@@ -226,6 +226,148 @@ class PressHub_AI_Memory_Bridge {
         return true;
     }
 
+    /** Job kinds a worker handles when it does not say (workers before 1.18.0). */
+    public const DEFAULT_KINDS = [ 'retain', 'recall' ];
+
+    /** Job kinds that carry an editor's correction (handed out before everything else). */
+    public const EDITOR_KINDS = [ 'search', 'invalidate', 'forget' ];
+
+    /** Memories asked for per query of a correction search. */
+    public const SEARCH_LIMIT = 20;
+
+    /** Queue the retain of an editor's correction (a job already waiting covers it). */
+    public static function queue_correction_retain( string $correction_id ): bool {
+        if ( '' === $correction_id ) {
+            return false;
+        }
+        $id    = 'retain:correction:' . $correction_id;
+        $queue = self::get_queue();
+        if ( isset( $queue[ $id ] ) && empty( $queue[ $id ]['claimed_at'] ) ) {
+            return true;
+        }
+        if ( isset( $queue[ $id ] ) ) {
+            $queue[ $id ]['requeue'] = true; // Out with the worker: complete() queues it again.
+            self::save_queue( $queue );
+            return true;
+        }
+        $queue[ $id ] = [
+            'id'         => $id,
+            'kind'       => 'retain',
+            'source'     => 'correction',
+            'correction' => $correction_id,
+            'queued_at'  => self::now(),
+            'attempts'   => 0,
+        ];
+        self::save_queue( $queue );
+        return true;
+    }
+
+    /** Queue a search of the bank for an editor's correction (replaces one still waiting). */
+    public static function queue_search( string $correction_id, array $queries ): bool {
+        $queries = array_values( array_filter( array_map( static function ( $q ) {
+            return mb_substr( trim( (string) $q ), 0, 500 );
+        }, $queries ), 'strlen' ) );
+        if ( '' === $correction_id || empty( $queries ) ) {
+            return false;
+        }
+        $id    = 'search:' . $correction_id;
+        $queue = self::get_queue();
+        $queue[ $id ] = [
+            'id'         => $id,
+            'kind'       => 'search',
+            'correction' => $correction_id,
+            'queries'    => array_slice( $queries, 0, 10 ),
+            'queued_at'  => self::now(),
+            'attempts'   => 0,
+        ];
+        self::save_queue( $queue );
+        return true;
+    }
+
+    /** Queue the invalidation of memories an editor marked wrong. */
+    public static function queue_invalidate( string $correction_id, array $memory_ids, string $reason ): bool {
+        $memory_ids = array_values( array_unique( array_filter( array_map( 'strval', $memory_ids ), 'strlen' ) ) );
+        if ( '' === $correction_id || empty( $memory_ids ) ) {
+            return false;
+        }
+        $id    = 'invalidate:' . $correction_id . ':' . substr( md5( implode( ',', $memory_ids ) ), 0, 8 );
+        $queue = self::get_queue();
+        $queue[ $id ] = [
+            'id'         => $id,
+            'kind'       => 'invalidate',
+            'correction' => $correction_id,
+            'memory_ids' => $memory_ids,
+            'reason'     => mb_substr( $reason, 0, 300 ),
+            'queued_at'  => self::now(),
+            'attempts'   => 0,
+        ];
+        self::save_queue( $queue );
+        return true;
+    }
+
+    /** Queue the deletion of documents from the bank (a removed correction's own document). */
+    public static function queue_forget( array $document_ids ): bool {
+        $document_ids = array_values( array_unique( array_filter( array_map( 'strval', $document_ids ), 'strlen' ) ) );
+        if ( empty( $document_ids ) ) {
+            return false;
+        }
+        $id    = 'forget:' . substr( md5( implode( ',', $document_ids ) ), 0, 12 );
+        $queue = self::get_queue();
+        // A retain of the same correction still waiting has nothing left to send.
+        foreach ( $document_ids as $doc ) {
+            if ( class_exists( 'PressHub_AI_Corrections' ) && PressHub_AI_Corrections::is_correction_document( $doc ) ) {
+                $rid = 'retain:correction:' . substr( $doc, strlen( PressHub_AI_Corrections::DOCUMENT_PREFIX ) );
+                if ( isset( $queue[ $rid ] ) && empty( $queue[ $rid ]['claimed_at'] ) ) {
+                    unset( $queue[ $rid ] );
+                }
+            }
+        }
+        $queue[ $id ] = [
+            'id'           => $id,
+            'kind'         => 'forget',
+            'document_ids' => $document_ids,
+            'queued_at'    => self::now(),
+            'attempts'     => 0,
+        ];
+        self::save_queue( $queue );
+        return true;
+    }
+
+    /**
+     * Drop memories from the recall caches still kept, so today's outputs stop
+     * using them before the worker has reached Hindsight.
+     *
+     * @param string[] $memory_ids
+     * @return int Memories dropped.
+     */
+    public static function forget_cached( array $memory_ids ): int {
+        $drop = array_fill_keys( array_map( 'strval', $memory_ids ), true );
+        if ( empty( $drop ) ) {
+            return 0;
+        }
+        $n = 0;
+        for ( $i = 0; $i < self::KEEP_DAYS; $i++ ) {
+            $date  = gmdate( 'Y-m-d', strtotime( self::today() . ' 00:00:00 UTC' ) - $i * DAY_IN_SECONDS );
+            $cache = self::get_cache( $date );
+            $dirty = false;
+            foreach ( $cache as $key => $entry ) {
+                $memories = (array) ( $entry['memories'] ?? [] );
+                $kept     = array_values( array_filter( $memories, static function ( $m ) use ( $drop ) {
+                    return ! isset( $drop[ (string) ( $m['id'] ?? '' ) ] );
+                } ) );
+                if ( count( $kept ) !== count( $memories ) ) {
+                    $n                         += count( $memories ) - count( $kept );
+                    $cache[ $key ]['memories'] = $kept;
+                    $dirty                     = true;
+                }
+            }
+            if ( $dirty ) {
+                update_option( self::CACHE_PREFIX . $date, $cache, false );
+            }
+        }
+        return $n;
+    }
+
     /**
      * A dossier refresh saved new or changed stories: queue their retain and a
      * recall for each story that has none cached for the day.
@@ -375,10 +517,11 @@ class PressHub_AI_Memory_Bridge {
      *
      * @return array|null The job as the worker sees it.
      */
-    public static function claim_next(): ?array {
+    public static function claim_next( ?array $kinds = null ): ?array {
+        $kinds = self::kinds( $kinds );
         // A backfill day with nothing to send is skipped; try the next ones.
         for ( $i = 0; $i < 50; $i++ ) {
-            $job = self::claim_once();
+            $job = self::claim_once( $kinds );
             if ( null !== $job ) {
                 return $job;
             }
@@ -390,18 +533,36 @@ class PressHub_AI_Memory_Bridge {
         return null;
     }
 
-    private static function claim_once(): ?array {
+    /** The job kinds a worker named, limited to known ones; DEFAULT_KINDS when it named none. */
+    public static function kinds( ?array $kinds ): array {
+        $known = array_merge( self::DEFAULT_KINDS, self::EDITOR_KINDS );
+        $kinds = array_values( array_intersect( $known, array_map( 'strval', (array) $kinds ) ) );
+        return empty( $kinds ) ? self::DEFAULT_KINDS : $kinds;
+    }
+
+    /** Order of hand-out: editor corrections, recalls, live retains, the backfill. */
+    private static function priority( array $job ): int {
+        if ( in_array( $job['kind'] ?? '', self::EDITOR_KINDS, true ) || 'correction' === ( $job['source'] ?? '' ) ) {
+            return 0;
+        }
+        if ( 'recall' === ( $job['kind'] ?? '' ) ) {
+            return 1;
+        }
+        return empty( $job['backfill'] ) ? 2 : 3;
+    }
+
+    private static function claim_once( array $kinds = self::DEFAULT_KINDS ): ?array {
         $queue = self::get_queue();
         $now   = self::now();
         $dirty = self::feed_backfill( $queue );
         uasort( $queue, static function ( $a, $b ) {
-            // Recalls, then live retains, then the backfill.
-            $ka = 'recall' === ( $a['kind'] ?? '' ) ? 0 : ( empty( $a['backfill'] ) ? 1 : 2 );
-            $kb = 'recall' === ( $b['kind'] ?? '' ) ? 0 : ( empty( $b['backfill'] ) ? 1 : 2 );
-            return ( $ka <=> $kb ) ?: ( (int) ( $a['queued_at'] ?? 0 ) <=> (int) ( $b['queued_at'] ?? 0 ) );
+            return ( self::priority( $a ) <=> self::priority( $b ) ) ?: ( (int) ( $a['queued_at'] ?? 0 ) <=> (int) ( $b['queued_at'] ?? 0 ) );
         } );
         $picked = null;
         foreach ( $queue as $id => $job ) {
+            if ( ! in_array( (string) ( $job['kind'] ?? '' ), $kinds, true ) ) {
+                continue; // This worker cannot run it; an updated one will.
+            }
             $ttl = 'recall' === ( $job['kind'] ?? '' ) ? self::RECALL_TTL : self::RETAIN_TTL;
             if ( (int) ( $job['queued_at'] ?? 0 ) + $ttl < $now ) {
                 unset( $queue[ $id ] );
@@ -424,6 +585,7 @@ class PressHub_AI_Memory_Bridge {
                 unset( $queue[ $id ] );
                 $dirty = true;
                 self::note_error( sprintf( 'Memory job %s dropped after %d attempts.', $id, self::MAX_ATTEMPTS ) );
+                self::correction_failed( $job, (string) ( $job['last_error'] ?? 'dropped after ' . self::MAX_ATTEMPTS . ' attempts' ), true );
                 if ( ! empty( $job['backfill'] ) && ! self::backfill_requeue( $job ) ) {
                     self::save_queue( $queue );
                     self::backfill_step_done( false );
@@ -461,6 +623,20 @@ class PressHub_AI_Memory_Bridge {
 
     /** The work a job carries, built now; null when there is nothing to do. */
     private static function job_payload( array $job ): ?array {
+        $kind = (string) ( $job['kind'] ?? '' );
+        if ( 'search' === $kind ) {
+            return [ 'queries' => array_values( (array) ( $job['queries'] ?? [] ) ), 'limit' => self::SEARCH_LIMIT ];
+        }
+        if ( 'invalidate' === $kind ) {
+            return [ 'memory_ids' => array_values( (array) ( $job['memory_ids'] ?? [] ) ), 'reason' => (string) ( $job['reason'] ?? '' ) ];
+        }
+        if ( 'forget' === $kind ) {
+            return [ 'document_ids' => array_values( (array) ( $job['document_ids'] ?? [] ) ) ];
+        }
+        if ( 'retain' === $kind && 'correction' === ( $job['source'] ?? '' ) ) {
+            $doc = class_exists( 'PressHub_AI_Corrections' ) ? PressHub_AI_Corrections::document( (string) ( $job['correction'] ?? '' ) ) : null;
+            return null === $doc ? null : [ 'documents' => [ $doc ], 'sent' => [] ];
+        }
         if ( 'recall' === ( $job['kind'] ?? '' ) ) {
             return [
                 'query' => (string) ( $job['query'] ?? '' ),
@@ -505,7 +681,8 @@ class PressHub_AI_Memory_Bridge {
     /**
      * The worker finished a job.
      *
-     * @param array $result recall: { memories: [ { text, date?, document_id?, metadata? } ] }.
+     * @param array $result recall and search: { memories: [ { id?, text, date?, document_id?, metadata? } ] };
+     *                      invalidate: { invalidated: [ id ], missing: [ id ] }.
      */
     public static function complete( string $id, array $result, int $attempt = 0 ): bool {
         $queue = self::get_queue();
@@ -517,7 +694,24 @@ class PressHub_AI_Memory_Bridge {
         self::save_queue( $queue );
 
         $status = self::get_status();
-        if ( 'recall' === $job['kind'] ) {
+        $cid    = (string) ( $job['correction'] ?? '' );
+        if ( 'search' === $job['kind'] ) {
+            class_exists( 'PressHub_AI_Corrections' ) && PressHub_AI_Corrections::search_done( $cid, (array) ( $result['memories'] ?? [] ) );
+        } elseif ( 'invalidate' === $job['kind'] ) {
+            $done    = array_values( array_intersect( (array) $job['memory_ids'], array_map( 'strval', (array) ( $result['invalidated'] ?? [] ) ) ) );
+            $missing = array_values( array_intersect( (array) $job['memory_ids'], array_map( 'strval', (array) ( $result['missing'] ?? [] ) ) ) );
+            class_exists( 'PressHub_AI_Corrections' ) && PressHub_AI_Corrections::invalidate_done( $cid, $done, $missing );
+            self::log( 'info', sprintf( 'Memory job %s: %d memories invalidated in Hindsight, %d already gone.', $id, count( $done ), count( $missing ) ) );
+        } elseif ( 'forget' === $job['kind'] ) {
+            self::log( 'info', sprintf( 'Memory job %s: %d documents deleted from Hindsight.', $id, count( (array) ( $job['document_ids'] ?? [] ) ) ) );
+        } elseif ( 'correction' === ( $job['source'] ?? '' ) ) {
+            class_exists( 'PressHub_AI_Corrections' ) && PressHub_AI_Corrections::retained( $cid );
+            $status['last_retain'] = self::now();
+            $status['retained']    = (int) ( $status['retained'] ?? 0 ) + 1;
+            if ( ! empty( $job['requeue'] ) ) {
+                self::queue_correction_retain( $cid ); // Edited while the job was out.
+            }
+        } elseif ( 'recall' === $job['kind'] ) {
             $memories = self::clean_memories( (array) ( $result['memories'] ?? [] ), (string) $job['date'], (string) $job['key'] );
             $cache    = self::get_cache( (string) $job['date'] );
             $cache[ (string) $job['key'] ] = [ 'at' => self::now(), 'memories' => $memories ];
@@ -579,7 +773,18 @@ class PressHub_AI_Memory_Bridge {
         $queue[ $id ]['last_error'] = mb_substr( $error, 0, 300 );
         self::save_queue( $queue );
         self::note_error( sprintf( 'Memory job %s failed (attempt %d of %d): %s', $id, (int) ( $queue[ $id ]['attempts'] ?? 0 ), self::MAX_ATTEMPTS, mb_substr( $error, 0, 300 ) ) );
+        self::correction_failed( $queue[ $id ], $error, false );
         return true;
+    }
+
+    /** Tell the correction a job of it failed, so the Memory page shows why. */
+    private static function correction_failed( array $job, string $error, bool $final ): void {
+        $cid = (string) ( $job['correction'] ?? '' );
+        if ( '' === $cid || ! class_exists( 'PressHub_AI_Corrections' ) ) {
+            return;
+        }
+        $kind = 'retain' === ( $job['kind'] ?? '' ) ? 'retain' : (string) ( $job['kind'] ?? '' );
+        PressHub_AI_Corrections::job_failed( $cid, $kind, $error, $final );
     }
 
     /**
@@ -590,16 +795,30 @@ class PressHub_AI_Memory_Bridge {
      * @return array<int, array{text: string, date: string}>
      */
     public static function clean_memories( array $raw, string $date, string $key ): array {
-        $cutoff = gmdate( 'Y-m-d', (int) strtotime( $date . ' 00:00:00 UTC' ) - self::SKIP_RECENT_DAYS * DAY_IN_SECONDS );
-        $own    = 'dossier:' . $date . ':' . $key;
-        $out    = [];
-        $seen   = [];
+        $cutoff  = gmdate( 'Y-m-d', (int) strtotime( $date . ' 00:00:00 UTC' ) - self::SKIP_RECENT_DAYS * DAY_IN_SECONDS );
+        $own     = 'dossier:' . $date . ':' . $key;
+        $out     = [];
+        $seen    = [];
+        $fixes   = [];
+        $dropped = class_exists( 'PressHub_AI_Corrections' ) ? PressHub_AI_Corrections::invalidated_ids() : [];
         foreach ( $raw as $m ) {
             if ( ! is_array( $m ) ) {
                 continue;
             }
             $text = trim( preg_replace( '/\s+/u', ' ', wp_strip_all_tags( (string) ( $m['text'] ?? '' ) ) ) );
-            if ( '' === $text || (string) ( $m['document_id'] ?? '' ) === $own ) {
+            $doc  = (string) ( $m['document_id'] ?? '' );
+            $mid  = is_scalar( $m['id'] ?? null ) ? (string) $m['id'] : '';
+            if ( '' === $text || $doc === $own || ( '' !== $mid && isset( $dropped[ $mid ] ) ) ) {
+                continue;
+            }
+            // An editor's correction: kept however recent, ahead of the rest.
+            if ( class_exists( 'PressHub_AI_Corrections' ) && PressHub_AI_Corrections::is_correction_document( $doc ) ) {
+                $norm = mb_strtolower( $text );
+                if ( ! isset( $seen[ $norm ] ) ) {
+                    $seen[ $norm ] = true;
+                    $when          = substr( (string) ( $m['metadata']['date'] ?? '' ), 0, 10 );
+                    $fixes[]       = array_filter( [ 'text' => mb_substr( $text, 0, self::MEMORY_CHARS ), 'date' => self::valid_date( $when ) ? $when : $date, 'correction' => true, 'id' => $mid ] );
+                }
                 continue;
             }
             $when = substr( (string) ( $m['date'] ?? ( $m['metadata']['date'] ?? '' ) ), 0, 10 );
@@ -614,12 +833,16 @@ class PressHub_AI_Memory_Bridge {
                 continue;
             }
             $seen[ $norm ] = true;
-            $out[]         = [ 'text' => mb_substr( $text, 0, self::MEMORY_CHARS ), 'date' => $when ];
+            $item          = [ 'text' => mb_substr( $text, 0, self::MEMORY_CHARS ), 'date' => $when ];
+            if ( '' !== $mid ) {
+                $item['id'] = $mid; // So an editor's invalidation can drop it from the cache.
+            }
+            $out[] = $item;
         }
         usort( $out, static function ( $a, $b ) {
             return strcmp( $b['date'], $a['date'] );
         } );
-        return array_slice( $out, 0, 0 === strpos( $key, self::FICHE_PREFIX ) ? self::MAX_PER_FICHE : self::MAX_PER_STORY );
+        return array_slice( array_merge( $fixes, $out ), 0, 0 === strpos( $key, self::FICHE_PREFIX ) ? self::MAX_PER_FICHE : self::MAX_PER_STORY );
     }
 
     /* ------------------------------------------------------------------
@@ -658,7 +881,9 @@ class PressHub_AI_Memory_Bridge {
             }
             $lines = [ '### ' . (string) ( $story['title'] ?? $key ) ];
             foreach ( $memories as $m ) {
-                $lines[] = sprintf( '- %s: %s', (string) ( $m['date'] ?? '' ), (string) ( $m['text'] ?? '' ) );
+                $lines[] = ! empty( $m['correction'] )
+                    ? sprintf( '- ΔΙΟΡΘΩΣΗ ΤΗΣ ΣΥΝΤΑΞΗΣ (%s, υπερισχύει): %s', (string) ( $m['date'] ?? '' ), (string) ( $m['text'] ?? '' ) )
+                    : sprintf( '- %s: %s', (string) ( $m['date'] ?? '' ), (string) ( $m['text'] ?? '' ) );
             }
             $part = implode( "\n", $lines );
             if ( ! empty( $parts ) && $used + mb_strlen( $part ) > self::BLOCK_CHARS ) {
@@ -1083,20 +1308,27 @@ class PressHub_AI_Memory_Bridge {
 
     /**
      * POST /worker/memory/claim → { enabled, job: null | job }.
-     * Job: { id, kind: retain|recall, attempt, bank, documents? [ {id, content, timestamp, metadata} ], query?, limit?, date? }.
+     * Body: { kinds?: [ retain, recall, search, invalidate, forget ] } (worker 1.18.0+; older workers
+     * send none and get retain and recall only).
+     * Job: { id, kind, attempt, bank, documents? [ {document_id, content, timestamp, context?, metadata} ],
+     * query?, limit?, date? (recall), queries? (search), memory_ids?, reason? (invalidate), document_ids? (forget) }.
      */
     public static function rest_claim( $request ): array {
         if ( ! self::enabled() ) {
             return [ 'enabled' => false, 'job' => null ];
         }
-        return [ 'enabled' => true, 'mission' => self::mission(), 'job' => self::claim_next() ];
+        $kinds = self::param( $request, 'kinds' );
+        return [ 'enabled' => true, 'mission' => self::mission(), 'job' => self::claim_next( is_array( $kinds ) ? $kinds : null ) ];
     }
 
-    /** POST /worker/memory/complete { id, attempt?, memories? } */
+    /** POST /worker/memory/complete { id, attempt?, memories?, invalidated?, missing? } */
     public static function rest_complete( $request ): array {
-        $memories = self::param( $request, 'memories' );
-        $ok       = self::complete( (string) self::param( $request, 'id' ), [ 'memories' => is_array( $memories ) ? $memories : [] ], (int) self::param( $request, 'attempt' ) );
-        return [ 'ok' => $ok ];
+        $result = [];
+        foreach ( [ 'memories', 'invalidated', 'missing' ] as $key ) {
+            $val            = self::param( $request, $key );
+            $result[ $key ] = is_array( $val ) ? $val : [];
+        }
+        return [ 'ok' => self::complete( (string) self::param( $request, 'id' ), $result, (int) self::param( $request, 'attempt' ) ) ];
     }
 
     /** POST /worker/memory/fail { id, attempt?, error } */

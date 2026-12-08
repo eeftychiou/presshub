@@ -584,6 +584,9 @@ class PressHub_AI_Memory_Editor {
         }
 
         $html .= self::build_preview( $today );
+        if ( class_exists( 'PressHub_AI_Corrections' ) ) {
+            $html .= PressHub_AI_Corrections::build_section( $query );
+        }
         if ( class_exists( 'PressHub_AI_Fact_Checks' ) ) {
             if ( isset( $query['fact_check_removed'] ) ) {
                 $html .= '1' === (string) $query['fact_check_removed']

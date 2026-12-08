@@ -3,8 +3,8 @@
  * forwards them to the local Hindsight 0.8.5 instance.
  *
  * Routes (presshub-social/v1, worker secret):
- *   POST /worker/memory/claim     -> { enabled: boolean, job: null | MemoryJob }
- *   POST /worker/memory/complete  { id, attempt?, memories? }
+ *   POST /worker/memory/claim     { kinds } -> { enabled: boolean, job: null | MemoryJob }
+ *   POST /worker/memory/complete  { id, attempt?, memories?, invalidated?, missing? }
  *   POST /worker/memory/fail      { id, attempt?, error }
  */
 import { WorkerLogger } from '../logger';
@@ -62,9 +62,46 @@ export interface MemoryRecallJob {
   date: string;
 }
 
-export type MemoryJob = MemoryRetainJob | MemoryRecallJob;
+/** Editor correction (plugin 2.109.0+): find memories about a corrected fact. */
+export interface MemorySearchJob {
+  id: number | string;
+  kind: 'search';
+  attempt?: number;
+  bank?: string;
+  mission?: string;
+  queries: string[];
+  limit: number;
+}
+
+/** Editor correction: mark memories that state a wrong fact as invalidated. */
+export interface MemoryInvalidateJob {
+  id: number | string;
+  kind: 'invalidate';
+  attempt?: number;
+  bank?: string;
+  mission?: string;
+  memory_ids: string[];
+  reason?: string;
+}
+
+/** Editor correction removed: delete its document (and the memories made from it). */
+export interface MemoryForgetJob {
+  id: number | string;
+  kind: 'forget';
+  attempt?: number;
+  bank?: string;
+  mission?: string;
+  document_ids: string[];
+}
+
+export type MemoryJob = MemoryRetainJob | MemoryRecallJob | MemorySearchJob | MemoryInvalidateJob | MemoryForgetJob;
+
+/** Job kinds this worker runs; WordPress hands out only these. */
+export const MEMORY_JOB_KINDS = ['retain', 'recall', 'search', 'invalidate', 'forget'] as const;
 
 export interface RecalledMemory {
+  /** Hindsight memory id (lets WordPress drop an invalidated memory from its caches). */
+  id: string;
   text: string;
   date: string;
   document_id: string;
@@ -171,7 +208,7 @@ export class MemoryBridge {
   private async claim(): Promise<MemoryJob | null> {
     const res = await this.timedFetch(
       this.wpEndpoint('claim'),
-      { method: 'POST', headers: this.wpHeaders(), body: '{}' },
+      { method: 'POST', headers: this.wpHeaders(), body: JSON.stringify({ kinds: MEMORY_JOB_KINDS }) },
       this.timeouts.requestMs,
       'Claiming a memory job'
     );
@@ -187,7 +224,7 @@ export class MemoryBridge {
       return null;
     }
     const job = body.job;
-    if (job.id === undefined || job.id === null || (job.kind !== 'retain' && job.kind !== 'recall')) {
+    if (job.id === undefined || job.id === null || !(MEMORY_JOB_KINDS as readonly string[]).includes(job.kind)) {
       return null;
     }
     // Plugin 2.105.0+: the mission set in PressHub Settings; older plugins send none.
@@ -320,6 +357,7 @@ export class MemoryBridge {
       : [];
 
     const mapped: RecalledMemory[] = list.map((item: any) => ({
+      id: String(item?.id ?? ''),
       text: String(item?.text ?? ''),
       date: String(item?.occurred_start || item?.mentioned_at || ''),
       document_id: String(item?.document_id || ''),
@@ -330,11 +368,139 @@ export class MemoryBridge {
     return limit > 0 ? mapped.slice(0, limit * 3) : mapped;
   }
 
+  /** Maps a Hindsight memory (recall result or list item) for WordPress. */
+  private static toMemory(item: any): RecalledMemory {
+    return {
+      id: String(item?.id ?? ''),
+      text: String(item?.text ?? ''),
+      date: String(item?.occurred_start || item?.mentioned_at || item?.date || ''),
+      document_id: String(item?.document_id || ''),
+      metadata: item?.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata) ? item.metadata : {}
+    };
+  }
+
+  private static listOf(raw: any): any[] {
+    if (Array.isArray(raw)) return raw;
+    for (const key of ['items', 'results', 'memories', 'data']) {
+      if (Array.isArray(raw?.[key])) return raw[key];
+    }
+    return [];
+  }
+
+  /**
+   * Searches the bank for an editor's correction: a recall per query (meaning)
+   * and, where Hindsight supports it, the memory list's text search (wording).
+   * Merged by memory id, recall results first.
+   */
+  private async handleSearch(job: MemorySearchJob, bank: string): Promise<RecalledMemory[]> {
+    const queries = (Array.isArray(job.queries) ? job.queries : []).map((q) => String(q).trim()).filter(Boolean).slice(0, 10);
+    const limit = Number(job.limit) > 0 ? Math.min(100, Math.floor(Number(job.limit))) : 20;
+    const found = new Map<string, RecalledMemory>();
+    const add = (items: any[]) => {
+      for (const item of items) {
+        const m = MemoryBridge.toMemory(item);
+        if (m.id && m.text && !found.has(m.id)) found.set(m.id, m);
+      }
+    };
+    let answered = 0;
+    let lastError = '';
+    for (const query of queries) {
+      const res = await this.timedFetch(
+        `${this.bankBase(bank)}/memories/recall`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, budget: 'high', max_tokens: 8192 })
+        },
+        this.timeouts.recallMs,
+        'Hindsight search (recall)'
+      );
+      if (res.ok) {
+        answered++;
+        add(MemoryBridge.listOf(await res.json().catch(() => null)).slice(0, limit));
+      } else {
+        lastError = `recall HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`;
+      }
+    }
+    for (const query of queries) {
+      const url = `${this.bankBase(bank)}/memories/list?q=${encodeURIComponent(query)}&limit=${limit}`;
+      const res = await this.timedFetch(url, { method: 'GET' }, this.timeouts.recallMs, 'Hindsight search (list)');
+      if (res.ok) {
+        answered++;
+        add(MemoryBridge.listOf(await res.json().catch(() => null)).slice(0, limit));
+      } else if (res.status === 404 || res.status === 405 || res.status === 422) {
+        break; // This Hindsight has no text search on the list; recall alone.
+      }
+    }
+    if (answered === 0) {
+      throw new Error(`Hindsight search failed: ${lastError || 'no answer'}`);
+    }
+    return [...found.values()];
+  }
+
+  /**
+   * Invalidates memories (PATCH /memories/{id} { state: invalidated }); a
+   * memory Hindsight no longer has is reported as missing. Throws when this
+   * Hindsight cannot invalidate memories at all.
+   */
+  private async handleInvalidate(job: MemoryInvalidateJob, bank: string): Promise<{ invalidated: string[]; missing: string[] }> {
+    const ids = (Array.isArray(job.memory_ids) ? job.memory_ids : []).map(String).filter((id) => /^[A-Za-z0-9_-]{1,64}$/.test(id));
+    const invalidated: string[] = [];
+    const missing: string[] = [];
+    for (const id of ids) {
+      const res = await this.timedFetch(
+        `${this.bankBase(bank)}/memories/${encodeURIComponent(id)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ state: 'invalidated', reason: String(job.reason || 'PressHub editor correction').slice(0, 300) })
+        },
+        this.timeouts.requestMs,
+        'Hindsight invalidate'
+      );
+      if (res.ok) {
+        invalidated.push(id);
+        continue;
+      }
+      if (res.status === 405 || res.status === 501) {
+        throw new Error(`This Hindsight cannot invalidate memories (PATCH /memories/{id} answered HTTP ${res.status}); update Hindsight`);
+      }
+      if (res.status === 404) {
+        missing.push(id);
+        continue;
+      }
+      const bodyText = await res.text().catch(() => '');
+      throw new Error(`Hindsight invalidate failed with HTTP ${res.status}: ${bodyText.slice(0, 200)}`);
+    }
+    // Every id "missing": more likely the route does not exist than every memory gone.
+    if (ids.length > 1 && missing.length === ids.length) {
+      throw new Error('Hindsight answered 404 for every memory: this version may not support PATCH /memories/{id}; update Hindsight');
+    }
+    return { invalidated, missing };
+  }
+
+  /** Deletes documents and the memories made from them; one already gone is fine. */
+  private async handleForget(job: MemoryForgetJob, bank: string): Promise<void> {
+    for (const doc of Array.isArray(job.document_ids) ? job.document_ids : []) {
+      const res = await this.timedFetch(
+        `${this.bankBase(bank)}/documents/${encodeURIComponent(String(doc))}`,
+        { method: 'DELETE' },
+        this.timeouts.requestMs,
+        'Hindsight document delete'
+      );
+      if (!res.ok && res.status !== 404) {
+        const bodyText = await res.text().catch(() => '');
+        throw new Error(`Hindsight document delete failed with HTTP ${res.status}: ${bodyText.slice(0, 200)}`);
+      }
+    }
+  }
+
   private async reportComplete(
     job: MemoryJob,
-    memories?: RecalledMemory[]
+    memories?: RecalledMemory[],
+    extra: Record<string, unknown> = {}
   ): Promise<'ok' | 'conflict' | 'error'> {
-    const payload: Record<string, unknown> = { id: job.id, ...attemptField(job) };
+    const payload: Record<string, unknown> = { id: job.id, ...attemptField(job), ...extra };
     if (memories !== undefined) {
       payload.memories = memories;
     }
@@ -409,6 +575,21 @@ export class MemoryBridge {
           if (job.kind === 'retain') {
             WorkerLogger.info('Memory', `Job #${job.id}: retaining ${Array.isArray(job.documents) ? job.documents.length : 0} document(s) into bank "${bank}"...`);
             await this.handleRetain(job, bank);
+            const status = await this.reportComplete(job);
+            if (status === 'ok') retained++;
+          } else if (job.kind === 'search') {
+            WorkerLogger.info('Memory', `Job #${job.id}: searching bank "${bank}" for an editor correction...`);
+            const memories = await this.handleSearch(job, bank);
+            const status = await this.reportComplete(job, memories);
+            if (status === 'ok') recalled++;
+          } else if (job.kind === 'invalidate') {
+            WorkerLogger.info('Memory', `Job #${job.id}: invalidating ${Array.isArray(job.memory_ids) ? job.memory_ids.length : 0} memory(ies) in bank "${bank}"...`);
+            const result = await this.handleInvalidate(job, bank);
+            const status = await this.reportComplete(job, undefined, result);
+            if (status === 'ok') retained++;
+          } else if (job.kind === 'forget') {
+            WorkerLogger.info('Memory', `Job #${job.id}: deleting ${Array.isArray(job.document_ids) ? job.document_ids.length : 0} document(s) from bank "${bank}"...`);
+            await this.handleForget(job, bank);
             const status = await this.reportComplete(job);
             if (status === 'ok') retained++;
           } else {

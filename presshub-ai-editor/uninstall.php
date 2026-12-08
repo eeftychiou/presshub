@@ -151,6 +151,8 @@ $presshub_ai_options = [
     'presshub_ai_editorial_agenda_history',
     'presshub_ai_editorial_agenda_suggestion',
     'presshub_ai_stakeholders',
+    'presshub_ai_corrections',
+    'presshub_ai_corrections_invalidated',
     'presshub_ai_policy_fiches',
     'presshub_ai_discovered_models',
     'presshub_ai_policy_candidates',

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.108.0
+ * Version: 2.109.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.108.0' );
+define( 'PRESSHUB_AI_VERSION', '2.109.0' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -264,6 +264,7 @@ require_once PRESSHUB_AI_DIR . 'includes/class-gemini-batch-probe.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-memory-bridge.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-policy-fiches.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-fact-checks.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-corrections.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-fiches-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-help-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-update-backup.php';
@@ -498,6 +499,7 @@ function presshub_ai_init() {
     PressHub_AI_Stakeholders::register_hooks();
     PressHub_AI_Policy_Fiches::register_hooks();
     PressHub_AI_Fact_Checks::register_hooks();
+    PressHub_AI_Corrections::register_hooks();
     PressHub_AI_Daily_Dossier::register_hooks();
     PressHub_AI_Gemini_Batch_Probe::register_hooks();
     PressHub_AI_Memory_Bridge::register_hooks();
