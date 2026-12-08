@@ -203,7 +203,7 @@ describe('MemoryBridge', () => {
       '/v1/default/banks/presshub/memories/recall': () =>
         json({
           results: [
-            { text: 'm1', occurred_start: '2026-12-01', document_id: 'd1', metadata: { topic: 'energy' } },
+            { id: 'u1', text: 'm1', occurred_start: '2026-12-01', document_id: 'd1', metadata: { topic: 'energy' } },
             { text: 'm2', mentioned_at: '2026-12-02', document_id: 'd2' },
             { text: 'm3', occurred_start: '2026-12-03', mentioned_at: '2026-11-30' },
             { text: 'm4-over-limit', occurred_start: '2026-12-04', document_id: 'd4' }
@@ -230,9 +230,9 @@ describe('MemoryBridge', () => {
       id: 99,
       attempt: 1,
       memories: [
-        { text: 'm1', date: '2026-12-01', document_id: 'd1', metadata: { topic: 'energy' } },
-        { text: 'm2', date: '2026-12-02', document_id: 'd2', metadata: {} },
-        { text: 'm3', date: '2026-12-03', document_id: '', metadata: {} }
+        { id: 'u1', text: 'm1', date: '2026-12-01', document_id: 'd1', metadata: { topic: 'energy' } },
+        { id: '', text: 'm2', date: '2026-12-02', document_id: 'd2', metadata: {} },
+        { id: '', text: 'm3', date: '2026-12-03', document_id: '', metadata: {} }
       ]
     });
   });
@@ -509,5 +509,102 @@ describe('retain mission from PressHub Settings', () => {
       .filter((c) => c.url === `${HS}/v1/default/banks/presshub` && c.init.method === 'PUT')
       .map((c) => JSON.parse(c.init.body).retain_mission);
     expect(puts).toEqual(['Mission A', 'Mission B']);
+  });
+
+  /** One job, then an empty queue. */
+  function oneJob(job: any) {
+    let claimed = false;
+    return () => {
+      if (claimed) return json({ enabled: true, job: null });
+      claimed = true;
+      return json({ enabled: true, job: { attempt: 1, bank: 'presshub', ...job } });
+    };
+  }
+
+  test('claim names the job kinds this worker runs', async () => {
+    const fx = fakeFetch({ '/worker/memory/claim': () => json({ enabled: true, job: null }) });
+    const bridge = new MemoryBridge({ wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn });
+    await bridge.runOnce();
+    expect(JSON.parse(fx.calls[0].init.body)).toEqual({ kinds: ['retain', 'recall', 'search', 'invalidate', 'forget'] });
+  });
+
+  test('search: recall and list text search per query, merged by id, reported with ids', async () => {
+    const fx = fakeFetch({
+      '/worker/memory/claim': oneJob({ id: 'search:c1', kind: 'search', queries: ['Ατταλίδου βουλευτής Volt', 'Volt'], limit: 20 }),
+      '/memories/recall': () => json({ results: [{ id: 'a', text: 'Η Ατταλίδου είναι βουλευτής του Volt', document_id: 'dossier:2026-11-02:x', occurred_start: '2026-11-02' }] }),
+      '/memories/list': () => json({ items: [{ id: 'a', text: 'dup' }, { id: 'b', text: 'Volt MP Attalidou', mentioned_at: '2026-10-01' }] }),
+      '/v1/default/banks/presshub': () => json({}, 200),
+      '/worker/memory/complete': () => json({ ok: true })
+    });
+    const bridge = new MemoryBridge({ wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn });
+    expect(await bridge.runOnce()).toEqual({ ran: true, retained: 0, recalled: 1, failed: 0 });
+    expect(fx.calls.filter((c) => c.url.includes('/memories/recall'))).toHaveLength(2);
+    const list = fx.calls.filter((c) => c.url.includes('/memories/list'));
+    expect(list).toHaveLength(2);
+    expect(list[0].url).toBe(`${HS}/v1/default/banks/presshub/memories/list?q=${encodeURIComponent('Ατταλίδου βουλευτής Volt')}&limit=20`);
+    const body = JSON.parse(fx.calls.find((c) => c.url.endsWith('/worker/memory/complete'))!.init.body);
+    expect(body.id).toBe('search:c1');
+    expect(body.memories.map((m: any) => [m.id, m.text])).toEqual([
+      ['a', 'Η Ατταλίδου είναι βουλευτής του Volt'],
+      ['b', 'Volt MP Attalidou']
+    ]);
+  });
+
+  test('search: a Hindsight without list text search falls back to recall alone', async () => {
+    const fx = fakeFetch({
+      '/worker/memory/claim': oneJob({ id: 'search:c1', kind: 'search', queries: ['q1', 'q2'], limit: 5 }),
+      '/memories/recall': () => json([{ id: 'a', text: 'x' }]),
+      '/memories/list': () => json({ detail: 'Not Found' }, 404),
+      '/v1/default/banks/presshub': () => json({}, 200),
+      '/worker/memory/complete': () => json({ ok: true })
+    });
+    const bridge = new MemoryBridge({ wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn });
+    expect((await bridge.runOnce()).recalled).toBe(1);
+    expect(fx.calls.filter((c) => c.url.includes('/memories/list'))).toHaveLength(1);
+  });
+
+  test('invalidate: PATCH state invalidated per memory, 404 reported as missing', async () => {
+    const fx = fakeFetch({
+      '/worker/memory/claim': oneJob({ id: 'invalidate:c1:x', kind: 'invalidate', memory_ids: ['a', 'b', 'bad id!'], reason: 'PressHub correction c1' }),
+      '/memories/a': () => json({ id: 'a', state: 'invalidated' }),
+      '/memories/b': () => json({ detail: 'Memory not found' }, 404),
+      '/v1/default/banks/presshub': () => json({}, 200),
+      '/worker/memory/complete': () => json({ ok: true })
+    });
+    const bridge = new MemoryBridge({ wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn });
+    expect(await bridge.runOnce()).toEqual({ ran: true, retained: 1, recalled: 0, failed: 0 });
+    const patch = fx.calls.find((c) => c.url === `${HS}/v1/default/banks/presshub/memories/a`)!;
+    expect(patch.init.method).toBe('PATCH');
+    expect(JSON.parse(patch.init.body)).toEqual({ state: 'invalidated', reason: 'PressHub correction c1' });
+    expect(fx.calls.some((c) => c.url.includes('bad'))).toBe(false);
+    const body = JSON.parse(fx.calls.find((c) => c.url.endsWith('/worker/memory/complete'))!.init.body);
+    expect(body).toEqual({ id: 'invalidate:c1:x', attempt: 1, invalidated: ['a'], missing: ['b'] });
+  });
+
+  test('invalidate: a Hindsight without PATCH reports a failure that says so', async () => {
+    const fx = fakeFetch({
+      '/worker/memory/claim': oneJob({ id: 'invalidate:c1:x', kind: 'invalidate', memory_ids: ['a'] }),
+      '/memories/a': () => json({ detail: 'Method Not Allowed' }, 405),
+      '/v1/default/banks/presshub': () => json({}, 200),
+      '/worker/memory/fail': () => json({ ok: true })
+    });
+    const bridge = new MemoryBridge({ wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn });
+    expect((await bridge.runOnce()).failed).toBe(1);
+    const fail = JSON.parse(fx.calls.find((c) => c.url.endsWith('/worker/memory/fail'))!.init.body);
+    expect(fail.error).toContain('cannot invalidate memories');
+  });
+
+  test('forget: DELETE each document; one already gone is fine', async () => {
+    const fx = fakeFetch({
+      '/worker/memory/claim': oneJob({ id: 'forget:x', kind: 'forget', document_ids: ['correction:c1', 'correction:c2'] }),
+      '/documents/correction%3Ac1': () => json({ deleted: true }),
+      '/documents/correction%3Ac2': () => json({ detail: 'Not Found' }, 404),
+      '/v1/default/banks/presshub': () => json({}, 200),
+      '/worker/memory/complete': () => json({ ok: true })
+    });
+    const bridge = new MemoryBridge({ wpUrl: WP, workerSecret: 's', hindsightUrl: HS, fetchFn: fx.fetchFn });
+    expect(await bridge.runOnce()).toEqual({ ran: true, retained: 1, recalled: 0, failed: 0 });
+    const del = fx.calls.filter((c) => c.url.includes('/documents/'));
+    expect(del.map((c) => c.init.method)).toEqual(['DELETE', 'DELETE']);
   });
 });
