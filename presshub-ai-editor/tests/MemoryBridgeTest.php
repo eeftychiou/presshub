@@ -195,6 +195,7 @@ $B::set_now( $now );
 $block = $B::recall_block( $date, $dos2['stories'] );
 mb_check( 'recall block lists the story and dated memories', false !== strpos( $block, '### Τίτλος vasiliko' ) && false !== strpos( $block, '- 2026-10-12: Η ΕΕ εξετάζει το τερματικό' ) );
 mb_check( 'recall block says background, never news', false !== strpos( $block, 'ποτέ ως είδηση' ) );
+mb_check( 'recall block says titles are dated', false !== strpos( $block, 'πρώην βουλευτής' ) );
 mb_check( 'story without memories left out of the block', false === strpos( $block, 'Τίτλος schengen' ) );
 $podcast = PressHub_AI_Daily_Dossier::prompt_block( $dos2, 'podcast', 'podcast_script' );
 mb_check( 'podcast prompt block carries the memory', false !== strpos( $podcast, 'ΤΙ ΕΧΟΥΜΕ ΓΡΑΨΕΙ ΠΡΙΝ' ) );
