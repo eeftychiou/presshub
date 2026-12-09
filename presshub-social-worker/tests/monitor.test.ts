@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { extractXRelayResults, parseXGraphql, parseXHtml, parseXTweet, parseTikTokItemList, rankXVideoVariants, toWirePost, ScannedPost } from '../src/monitor/parsers';
 import { SocialMonitor } from '../src/monitor/monitor-client';
-import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, resolveReaderProfileDir, resolveReaderSession, ScanPlan, ScanSession, ScanTarget, X_SSR_QUERY_RE, X_TIMELINE_RE } from '../src/monitor/scanner';
+import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, isProfileInUseError, resolveReaderProfileDir, resolveReaderSession, ScanPlan, ScanSession, ScanTarget, X_SSR_QUERY_RE, X_TIMELINE_RE } from '../src/monitor/scanner';
 import { parseFacebookStories } from '../src/trending/facebook-parser';
 
 const MB = 1024 * 1024;
@@ -244,6 +244,16 @@ describe('Reader session resolution', () => {
     fs.writeFileSync(path.join(dir, 'sessions-reader', 'twitter-session.json'), '{}');
     expect(resolveReaderSession('x', posting())).toBe(path.join(dir, 'sessions-reader', 'twitter-session.json'));
     expect(resolveReaderSession('tiktok', posting())).toBeUndefined();
+
+    // Posting fallback uses a separate -posting-fallback profile so posting cookies stay out of the reader profile.
+    expect(resolveReaderProfileDir('x', posting(), path.join(dir, 'sessions', 'twitter-session.json'))).toBe(
+      path.join(dir, 'sessions-reader', 'chrome-profile-x-posting-fallback')
+    );
+    expect(resolveReaderProfileDir('x', posting(), path.join(dir, 'sessions-reader', 'twitter-session.json'))).toBe(
+      path.join(dir, 'sessions-reader', 'chrome-profile-x')
+    );
+    expect(isProfileInUseError('browserType.launchPersistentContext: ProcessSingleton: profile is already in use')).toBe(true);
+    expect(isProfileInUseError('net::ERR_TIMED_OUT')).toBe(false);
   });
 });
 
@@ -321,6 +331,28 @@ describe('SocialMonitor client', () => {
     const result = await monitor.runOnce();
     expect(result.media_uploaded).toBe(0);
     expect(calls[2].url).toBe('https://site.test/wp-json/presshub-social/v1/monitor/media?id=tiktok_7300000000000000001&failed=download');
+  });
+
+  it('runs a list-only plan when targets is empty and x_list_url is set', async () => {
+    const listPlan: ScanPlan = { ...plan, targets: [], x_list_url: 'https://x.com/i/lists/1' };
+    const xPost: ScannedPost = {
+      platform: 'x',
+      id: '1880000000000000001',
+      handle: 'listmember',
+      author_name: 'List Member',
+      url: 'https://x.com/listmember/status/1880000000000000001',
+      text: 'List post',
+      created_at: '2026-11-11T08:00:00.000Z',
+      media: { type: 'none', duration_sec: 0 }
+    };
+    const { fn, calls } = makeFetch(listPlan, { accepted: 1, wants_media: [] });
+    const scanFn = jest.fn(async () => ({ posts: [xPost], errors: [], download: async () => null, close: async () => {} }));
+    const monitor = new SocialMonitor({ wpUrl: 'https://site.test', workerSecret: 's', fetchFn: fn as any, scanFn: scanFn as any });
+    const result = await monitor.runOnce();
+    expect(result.ran).toBe(true);
+    expect(result.accepted).toBe(1);
+    expect(scanFn).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(2);
   });
 
   it('does not open a browser when no scan is due', async () => {

@@ -11,7 +11,7 @@ import { connectOrLaunchChrome, ChromeConnection } from '../automation/browser-h
 import { WorkerLogger } from '../logger';
 import { challengeBackoffUntil, clearChallenge, isChallengeError, recordChallenge } from '../automation/challenge-backoff';
 import { parseTikTokItemList, parseXGraphql, parseXHtml, PostMetrics, ScannedPost } from '../monitor/parsers';
-import { resolveReaderProfileDir, resolveReaderSession, withTimeout } from '../monitor/scanner';
+import { isProfileInUseError, resolveReaderProfileDir, resolveReaderSession, withTimeout } from '../monitor/scanner';
 import { parseFacebookStories, splitFacebookPayload } from './facebook-parser';
 import { warmUp, warmUpUrl } from '../automation/warm-up';
 import type { Response } from 'playwright';
@@ -332,10 +332,11 @@ export const browserTrendingScan: TrendingScanFn = async (plan: TrendingPlan) =>
       }
       try {
         if (!connections[target.platform]) {
+          const storageState = resolveReaderSession(target.platform);
           connections[target.platform] = await connectOrLaunchChrome({
             skipCdp: true,
-            userDataDir: resolveReaderProfileDir(target.platform),
-            storageState: resolveReaderSession(target.platform)
+            userDataDir: resolveReaderProfileDir(target.platform, undefined, storageState),
+            storageState
           });
           if (await warmUp(connections[target.platform] as ChromeConnection, target.platform)) {
             WorkerLogger.info('Trending', `${target.platform} home page opened before the searches.`);
@@ -347,7 +348,10 @@ export const browserTrendingScan: TrendingScanFn = async (plan: TrendingPlan) =>
         WorkerLogger.info('Trending', `${target.label || target.url}: ${got.length} post(s).`);
       } catch (err: any) {
         errors.push({ platform: target.platform, url: target.url, error: err.message });
-        if (isChallengeError(err.message)) {
+        if (isProfileInUseError(err.message)) {
+          WorkerLogger.warn('Trending', `${target.platform} reader profile is in use (e.g. login CLI open); skipping ${target.platform} for this cycle.`);
+          blocked.add(target.platform);
+        } else if (isChallengeError(err.message)) {
           recordChallenge(target.platform, 'Trending');
         } else {
           WorkerLogger.warn('Trending', `${target.label || target.url} failed: ${err.message}`);

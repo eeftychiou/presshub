@@ -599,9 +599,13 @@ class PressHub_AI_Social_Monitor {
         $floor      = $now - PressHub_AI_Settings_Storage::get_social_monitor_max_age_hours() * 3600;
         $transcribe = PressHub_AI_Settings_Storage::get_social_monitor_transcribe_videos();
         $max_secs   = PressHub_AI_Settings_Storage::get_social_monitor_max_video_seconds();
+        $x_list_on  = '' !== PressHub_AI_Settings_Storage::get_social_monitor_x_list_url();
         $candidates = [];
         foreach ( $store as $id => $p ) {
-            if ( ( ! $include_used && '' !== (string) $p['used_in'] ) || (int) $p['created_ts'] < $floor || ! isset( $targets[ $p['platform'] . ':' . $p['handle'] ] ) ) {
+            $platform   = (string) ( $p['platform'] ?? '' );
+            $handle     = (string) ( $p['handle'] ?? '' );
+            $is_source  = isset( $targets[ $platform . ':' . $handle ] ) || ( $x_list_on && 'x' === $platform && preg_match( '/^[a-z0-9_]{1,15}$/', $handle ) );
+            if ( ( ! $include_used && '' !== (string) $p['used_in'] ) || (int) $p['created_ts'] < $floor || ! $is_source ) {
                 continue;
             }
             if ( '' === trim( (string) $p['text'] ) && '' === trim( (string) $p['transcript'] ) ) {

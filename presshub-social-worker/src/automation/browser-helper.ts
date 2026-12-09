@@ -254,7 +254,9 @@ export async function connectOrLaunchChrome(
           }
           fs.writeFileSync(marker, String(Date.now()));
         }
-      } catch {}
+      } catch (err: any) {
+        WorkerLogger.warn('Browser', `Failed to seed storageState cookies into ${options.userDataDir}: ${err?.message || err}`);
+      }
     }
 
     return {

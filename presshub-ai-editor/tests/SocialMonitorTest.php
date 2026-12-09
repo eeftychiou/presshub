@@ -362,6 +362,8 @@ $list_res = PressHub_AI_Social_Monitor::ingest_posts( [
 sm_check( 'x list: accepts any valid x handle when x_list_url is set', 1 === $list_res['accepted'] );
 $list_store = PressHub_AI_Social_Monitor::load();
 sm_check( 'x list: stores author_name as source_name fallback', 'Any List Member' === ( $list_store['x_1880000000000000001']['source_name'] ?? '' ) );
+$list_harvest = PressHub_AI_Social_Monitor::take_for_harvest( '2026-11-16', 'morning', $now + 60 );
+sm_check( 'x list: take_for_harvest returns list-only posts', 1 === count( $list_harvest ) && 'sm_x_1880000000000000001' === ( $list_harvest[0]['id'] ?? '' ) );
 
 if ( $failures > 0 ) {
     fwrite( STDERR, "SocialMonitorTest: {$failures} failure(s)\n" );
