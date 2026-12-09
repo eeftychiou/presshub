@@ -248,19 +248,22 @@ class PressHub_AI_Social_Monitor {
      * What the worker should scan now.
      */
     public static function get_scan_plan( bool $force = false, ?int $now = null ): array {
-        $now     = $now ?? time();
-        $enabled = PressHub_AI_Settings_Storage::get_social_monitor_enabled();
-        $targets = $enabled ? self::get_targets() : [];
-        $last    = (int) get_option( self::OPTION_LAST_SCAN, 0 );
-        $started = (int) get_option( self::OPTION_SCAN_STARTED, 0 );
-        $running = $started > $last && ( $now - $started ) < self::SCAN_LOCK_SEC;
-        $due     = $enabled && ! empty( $targets ) && ( $force || ( ! $running && self::is_scan_due( $now, $last ) ) );
+        $now        = $now ?? time();
+        $enabled    = PressHub_AI_Settings_Storage::get_social_monitor_enabled();
+        $targets    = $enabled ? self::get_targets() : [];
+        $x_list_url = PressHub_AI_Settings_Storage::get_social_monitor_x_list_url();
+        $last       = (int) get_option( self::OPTION_LAST_SCAN, 0 );
+        $started    = (int) get_option( self::OPTION_SCAN_STARTED, 0 );
+        $running    = $started > $last && ( $now - $started ) < self::SCAN_LOCK_SEC;
+        $has_source = ! empty( $targets ) || '' !== $x_list_url;
+        $due        = $enabled && $has_source && ( $force || ( ! $running && self::is_scan_due( $now, $last ) ) );
 
         $plan = [
             'enabled'               => $enabled,
             'due'                   => $due,
             'targets'               => [],
-            'x_list_url'            => PressHub_AI_Settings_Storage::get_social_monitor_x_list_url(),
+            'x_list_url'            => $x_list_url,
+            'x_list_since'          => null,
             'max_posts_per_account' => PressHub_AI_Settings_Storage::get_social_monitor_max_posts_per_account(),
             'max_age_hours'         => PressHub_AI_Settings_Storage::get_social_monitor_max_age_hours(),
             'transcribe_videos'     => PressHub_AI_Settings_Storage::get_social_monitor_transcribe_videos(),
@@ -279,6 +282,15 @@ class PressHub_AI_Social_Monitor {
             $since      = max( $floor, (int) ( $newest[ $key ] ?? 0 ) );
             $t['since'] = gmdate( 'c', $since );
             $plan['targets'][] = $t;
+        }
+        if ( '' !== $x_list_url ) {
+            $newest_x = 0;
+            foreach ( $newest as $k => $ts ) {
+                if ( 0 === strpos( $k, 'x:' ) && $ts > $newest_x ) {
+                    $newest_x = $ts;
+                }
+            }
+            $plan['x_list_since'] = gmdate( 'c', max( $floor, $newest_x ) );
         }
         // last_scan is stamped when the worker reports back (rest_posts), so a
         // scan that never reports is retried once the lock expires.
@@ -338,6 +350,7 @@ class PressHub_AI_Social_Monitor {
     public static function ingest_posts( array $posts, ?int $now = null, int $local_max_sec = 0 ): array {
         $now        = $now ?? time();
         $targets    = self::target_index();
+        $x_list_on  = '' !== PressHub_AI_Settings_Storage::get_social_monitor_x_list_url();
         $store      = self::load();
         $max_age    = PressHub_AI_Settings_Storage::get_social_monitor_max_age_hours() * 3600;
         $per_acct   = PressHub_AI_Settings_Storage::get_social_monitor_max_posts_per_account();
@@ -373,7 +386,8 @@ class PressHub_AI_Social_Monitor {
                 $result['rejected'][] = [ 'id' => $post_id, 'reason' => 'invalid' ];
                 continue;
             }
-            if ( ! isset( $targets[ $key ] ) ) {
+            $allow_x_list = $x_list_on && 'x' === $platform && preg_match( '/^[a-z0-9_]{1,15}$/', $handle );
+            if ( ! isset( $targets[ $key ] ) && ! $allow_x_list ) {
                 $result['rejected'][] = [ 'id' => $post_id, 'reason' => 'not_a_source' ];
                 continue;
             }
@@ -417,13 +431,16 @@ class PressHub_AI_Social_Monitor {
                 $url = 'https://www.tiktok.com/@' . $handle . '/video/' . $post_id;
             }
 
+            $author_name = self::clean_text( $raw['author_name'] ?? ( $targets[ $key ]['name'] ?? ( '@' . $handle ) ), 120 );
+            $source_name = isset( $targets[ $key ]['name'] ) ? $targets[ $key ]['name'] : ( '' !== $author_name ? $author_name : ( '@' . $handle ) );
+
             $store[ $store_id ] = [
                 'id'           => $store_id,
                 'platform'     => $platform,
                 'post_id'      => $post_id,
                 'handle'       => $handle,
-                'author_name'  => self::clean_text( $raw['author_name'] ?? $targets[ $key ]['name'], 120 ),
-                'source_name'  => $targets[ $key ]['name'],
+                'author_name'  => $author_name,
+                'source_name'  => $source_name,
                 'url'          => $url,
                 'text'         => self::clean_text( $raw['text'] ?? '', 5000 ),
                 'created_ts'   => $created_ts,

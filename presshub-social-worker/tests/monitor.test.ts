@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { extractXRelayResults, parseXGraphql, parseXHtml, parseXTweet, parseTikTokItemList, rankXVideoVariants, toWirePost, ScannedPost } from '../src/monitor/parsers';
 import { SocialMonitor } from '../src/monitor/monitor-client';
-import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, resolveReaderSession, ScanPlan, ScanSession, ScanTarget, X_SSR_QUERY_RE, X_TIMELINE_RE } from '../src/monitor/scanner';
+import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, resolveReaderProfileDir, resolveReaderSession, ScanPlan, ScanSession, ScanTarget, X_SSR_QUERY_RE, X_TIMELINE_RE } from '../src/monitor/scanner';
 import { parseFacebookStories } from '../src/trending/facebook-parser';
 
 const MB = 1024 * 1024;
@@ -167,6 +167,13 @@ describe('Timeline order, pinned posts and scroll stop', () => {
     const stop = buildScrollStop(targets);
     expect(stop([post('quiet', '2024-01-01T00:00:00Z', true), post('quiet', '2026-11-11T08:00:00Z')], 'quiet')).toBe(false);
     expect(stop([post('quiet', '2026-11-10T12:00:00Z')], 'quiet')).toBe(true);
+  });
+
+  it('uses fallbackXSinceMs when no individual X targets exist', () => {
+    const fallback = Date.parse('2026-11-10T12:00:00Z');
+    const stop = buildScrollStop([], fallback);
+    expect(stop([post('anyone', '2026-11-10T13:00:00Z')])).toBe(false);
+    expect(stop([post('anyone', '2026-11-10T11:00:00Z')])).toBe(true);
   });
 });
 
@@ -411,6 +418,7 @@ describe('Facebook Pages', () => {
     try {
       fs.writeFileSync(path.join(reader, 'facebook-session.json'), '{}');
       expect(resolveReaderSession('facebook', posting)).toBe(path.join(reader, 'facebook-session.json'));
+      expect(resolveReaderProfileDir('tiktok', posting)).toBe(path.join(reader, 'chrome-profile-tiktok'));
     } finally {
       if (prev === undefined) delete process.env.PRESSHUB_MONITOR_SESSIONS_DIR;
       else process.env.PRESSHUB_MONITOR_SESSIONS_DIR = prev;

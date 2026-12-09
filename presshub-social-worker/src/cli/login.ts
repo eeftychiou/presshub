@@ -179,7 +179,10 @@ export async function handleBrowserLogin(
   loginUrl: string,
   sessionPath: string
 ): Promise<boolean> {
-  const profileDir = path.resolve(getSessionsDir(), 'chrome-profile');
+  const profileName = loginMode === 'reader'
+    ? `chrome-profile-${platform === 'twitter' ? 'x' : platform}`
+    : 'chrome-profile';
+  const profileDir = path.resolve(getSessionsDir(), profileName);
   if (!fs.existsSync(profileDir)) {
     fs.mkdirSync(profileDir, { recursive: true });
   }

@@ -11,7 +11,7 @@ import { connectOrLaunchChrome, ChromeConnection } from '../automation/browser-h
 import { WorkerLogger } from '../logger';
 import { challengeBackoffUntil, clearChallenge, isChallengeError, recordChallenge } from '../automation/challenge-backoff';
 import { parseTikTokItemList, parseXGraphql, parseXHtml, PostMetrics, ScannedPost } from '../monitor/parsers';
-import { resolveReaderSession, withTimeout } from '../monitor/scanner';
+import { resolveReaderProfileDir, resolveReaderSession, withTimeout } from '../monitor/scanner';
 import { parseFacebookStories, splitFacebookPayload } from './facebook-parser';
 import { warmUp, warmUpUrl } from '../automation/warm-up';
 import type { Response } from 'playwright';
@@ -334,6 +334,7 @@ export const browserTrendingScan: TrendingScanFn = async (plan: TrendingPlan) =>
         if (!connections[target.platform]) {
           connections[target.platform] = await connectOrLaunchChrome({
             skipCdp: true,
+            userDataDir: resolveReaderProfileDir(target.platform),
             storageState: resolveReaderSession(target.platform)
           });
           if (await warmUp(connections[target.platform] as ChromeConnection, target.platform)) {

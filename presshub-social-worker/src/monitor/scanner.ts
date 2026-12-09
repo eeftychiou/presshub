@@ -30,6 +30,7 @@ export interface ScanPlan {
   due: boolean;
   targets: ScanTarget[];
   x_list_url?: string;
+  x_list_since?: string | null;
   max_posts_per_account: number;
   max_age_hours: number;
   transcribe_videos: boolean;
@@ -114,6 +115,18 @@ export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
       }
     );
   });
+}
+
+/**
+ * Persistent Chrome user-data directory for a reader platform so cookies,
+ * IndexedDB, and device fingerprint survive across scans.
+ */
+export function resolveReaderProfileDir(platform: 'x' | 'tiktok' | 'facebook', postingSessionsDir?: string): string {
+  const dir = path.join(getReaderSessionsDir(postingSessionsDir), `chrome-profile-${platform}`);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  return dir;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -318,10 +331,11 @@ async function scanPage(
  * accounts on a List (one busy account must not stop the List early).
  * Pinned posts are often old and sit at the top, so they never count.
  */
-export function buildScrollStop(targets: ScanTarget[]): (list: ScannedPost[], handle?: string) => boolean {
+export function buildScrollStop(targets: ScanTarget[], fallbackXSinceMs?: number): (list: ScannedPost[], handle?: string) => boolean {
   const sinceOf = new Map<string, number>();
   for (const t of targets) sinceOf.set(`${t.platform}:${t.handle}`, Date.parse(t.since) || 0);
-  const xFloor = Math.min(Infinity, ...targets.filter((t) => t.platform === 'x').map((t) => Date.parse(t.since) || 0));
+  const xSinces = targets.filter((t) => t.platform === 'x').map((t) => Date.parse(t.since) || 0);
+  const xFloor = xSinces.length ? Math.min(...xSinces) : (fallbackXSinceMs ?? 0);
   return (list, handle) =>
     list.some((p) => {
       if (p.pinned) return false;
@@ -359,6 +373,7 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
     if (!connections[platform]) {
       connections[platform] = await connectOrLaunchChrome({
         skipCdp: true,
+        userDataDir: resolveReaderProfileDir(platform),
         storageState: resolveReaderSession(platform)
       });
       // Start on the home page, like a person, before the monitored profiles (TikTok).
@@ -369,20 +384,24 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
     return connections[platform] as ChromeConnection;
   };
 
+  const maxAgeFloor = Date.now() - Math.max(1, plan.max_age_hours) * 3600 * 1000;
+  const xListFloor = plan.x_list_since ? (Date.parse(plan.x_list_since) || maxAgeFloor) : maxAgeFloor;
   const sinceOf = new Map<string, number>();
   for (const t of plan.targets) sinceOf.set(`${t.platform}:${t.handle}`, Date.parse(t.since) || 0);
   const keep = (p: ScannedPost) => {
     const since = sinceOf.get(`${p.platform}:${p.handle}`);
-    return since !== undefined && Date.parse(p.created_at) > since;
+    if (since !== undefined) return Date.parse(p.created_at) > since;
+    // When an X List is configured, accept posts from any list member newer than the list floor.
+    return p.platform === 'x' && Boolean(plan.x_list_url) && Date.parse(p.created_at) > xListFloor;
   };
-  const oldestReached = buildScrollStop(plan.targets);
+  const oldestReached = buildScrollStop(plan.targets, xListFloor);
 
   const xTargets = plan.targets.filter((t) => t.platform === 'x');
   const tiktokTargets = plan.targets.filter((t) => t.platform === 'tiktok');
   const facebookTargets = plan.targets.filter((t) => t.platform === 'facebook');
 
-  // X: one List page when configured, else each profile.
-  if (xTargets.length) {
+  // X: one List page when configured (works with or without individual X targets), else each profile.
+  if (plan.x_list_url || xTargets.length) {
     const pages = plan.x_list_url ? [{ url: plan.x_list_url, handle: undefined as string | undefined }] : xTargets.map((t) => ({ url: t.url, handle: t.handle }));
     for (const pg of pages) {
       try {

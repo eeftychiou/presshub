@@ -347,6 +347,22 @@ sm_check( 'fb harvest: untagged source has no alignment', ! isset( $by['sm_faceb
 sm_check( 'fb harvest: source label names the Page', 'Facebook · ΑΚΕΛ (facebook.com/akelcy)' === $by['sm_facebook_1234567890123']['source'] );
 sm_check( 'fb harvest: numeric Page referenced by id', false !== strpos( $by['sm_facebook_9876543210987']['content'], 'facebook.com/profile.php?id=100064123456789' ) );
 
+// =========================================================================
+// 9. Standalone X List (no individual social_x targets required)
+// =========================================================================
+sm_reset( [
+    'presshub_ai_briefing_sources'             => [],
+    'presshub_ai_social_monitor_x_list_url'    => 'https://x.com/i/lists/99887766',
+] );
+$list_plan = PressHub_AI_Social_Monitor::get_scan_plan( true, $now );
+sm_check( 'x list: plan due even with zero individual targets', true === $list_plan['due'] && 'https://x.com/i/lists/99887766' === $list_plan['x_list_url'] && ! empty( $list_plan['x_list_since'] ) );
+$list_res = PressHub_AI_Social_Monitor::ingest_posts( [
+    [ 'platform' => 'x', 'id' => '1880000000000000001', 'handle' => 'anylistmember', 'author_name' => 'Any List Member', 'text' => 'Standalone X list post', 'created_at' => gmdate( 'c', $now - 300 ), 'media' => [ 'type' => 'none', 'duration_sec' => 0 ] ],
+], $now );
+sm_check( 'x list: accepts any valid x handle when x_list_url is set', 1 === $list_res['accepted'] );
+$list_store = PressHub_AI_Social_Monitor::load();
+sm_check( 'x list: stores author_name as source_name fallback', 'Any List Member' === ( $list_store['x_1880000000000000001']['source_name'] ?? '' ) );
+
 if ( $failures > 0 ) {
     fwrite( STDERR, "SocialMonitorTest: {$failures} failure(s)\n" );
     exit( 1 );
