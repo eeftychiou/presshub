@@ -240,6 +240,25 @@ export async function connectOrLaunchChrome(
 
     await context.addInitScript(STEALTH_INIT_SCRIPT);
 
+    // Seed cookies from storageState when the profile is new or storageState was updated (e.g. via login CLI).
+    if (options.storageState && fs.existsSync(options.storageState)) {
+      try {
+        const marker = path.join(options.userDataDir, '.storage-seeded');
+        const stateMtime = fs.statSync(options.storageState).mtimeMs;
+        const markerMtime = fs.existsSync(marker) ? fs.statSync(marker).mtimeMs : 0;
+        if (stateMtime > markerMtime) {
+          const raw = JSON.parse(fs.readFileSync(options.storageState, 'utf-8'));
+          if (Array.isArray(raw?.cookies) && raw.cookies.length > 0) {
+            await context.addCookies(raw.cookies);
+            WorkerLogger.debug('Browser', `Seeded ${raw.cookies.length} storageState cookies into persistent profile`);
+          }
+          fs.writeFileSync(marker, String(Date.now()));
+        }
+      } catch (err: any) {
+        WorkerLogger.warn('Browser', `Failed to seed storageState cookies into ${options.userDataDir}: ${err?.message || err}`);
+      }
+    }
+
     return {
       browser: context.browser(),
       context,

@@ -179,13 +179,19 @@ export async function handleBrowserLogin(
   loginUrl: string,
   sessionPath: string
 ): Promise<boolean> {
-  const profileDir = path.resolve(getSessionsDir(), 'chrome-profile');
+  const profileName = loginMode === 'reader'
+    ? `chrome-profile-${platform === 'twitter' ? 'x' : platform}`
+    : 'chrome-profile';
+  const profileDir = path.resolve(getSessionsDir(), profileName);
   if (!fs.existsSync(profileDir)) {
-    fs.mkdirSync(profileDir, { recursive: true });
+    fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
   }
 
   console.log(`\n🌐 Mode 3: Launching Real Google Chrome (Persistent Profile & Stealth Flags)`);
   console.log(`Profile Directory: ${profileDir}`);
+  if (loginMode === 'reader') {
+    console.log(`Note: If the worker is running on this machine, stop it first (e.g. sudo systemctl stop presshub-worker) so Chrome doesn't hit a profile lock.`);
+  }
   console.log(`Target URL:        ${loginUrl}`);
 
   let context: any;

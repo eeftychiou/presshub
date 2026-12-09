@@ -137,7 +137,7 @@ npm run login -- twitter --reader
 npm run login -- tiktok --reader
 npm run login -- facebook --reader
 ```
-The Facebook reader session is the same one the Trending roundup uses. Sessions are saved in `sessions-reader/` (or `PRESSHUB_MONITOR_SESSIONS_DIR`). For many X accounts, create a private List on the reader account with all of them and paste its URL into the **X List** setting: the worker then reads one page instead of one per account. `PRESSHUB_MONITOR_DISABLED=true` turns the monitor off on this worker.
+The Facebook reader session is the same one the Trending roundup uses. Sessions and persistent per-platform Chrome profiles (`chrome-profile-<platform>`) are saved in `sessions-reader/` (or `PRESSHUB_MONITOR_SESSIONS_DIR`); if `presshub-worker` is running on the server, stop it (`sudo systemctl stop presshub-worker`) before running `npm run login -- <platform> --reader` so Chrome does not hit a profile lock. For X, you can create a private List on the reader account and paste its URL into the **X List** setting: the worker then reads that one page and harvests **every member of the list** (even accounts not added individually in the News Source Manager, though those accounts get no `source_alignment`). `PRESSHUB_MONITOR_DISABLED=true` turns the monitor off on this worker.
 
 #### Long videos: local transcription with whisper.cpp
 Gemini only gets videos up to the "Skip videos longer than" setting (at most 10 minutes / 20 MB). For longer ones the worker can make the transcript itself, offline, with [whisper.cpp](https://github.com/ggml-org/whisper.cpp):

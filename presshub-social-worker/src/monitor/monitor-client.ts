@@ -124,10 +124,10 @@ export class SocialMonitor {
     this.running = true;
     try {
       const plan = await this.fetchPlan(force);
-      if (!plan || !plan.enabled || !plan.due || plan.targets.length === 0) {
+      if (!plan || !plan.enabled || !plan.due || (plan.targets.length === 0 && !plan.x_list_url)) {
         return IDLE;
       }
-      WorkerLogger.info('Social Monitor', `Scanning ${plan.targets.length} account(s)...`);
+      WorkerLogger.info('Social Monitor', `Scanning ${plan.targets.length} account(s)${plan.x_list_url ? ' + X list' : ''}...`);
       if (this.transcriber && plan.transcribe_videos) {
         plan.local_max_mb = this.transcriber.config.maxMb;
       }

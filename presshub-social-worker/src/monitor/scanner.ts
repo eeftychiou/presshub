@@ -30,6 +30,7 @@ export interface ScanPlan {
   due: boolean;
   targets: ScanTarget[];
   x_list_url?: string;
+  x_list_since?: string | null;
   max_posts_per_account: number;
   max_age_hours: number;
   transcribe_videos: boolean;
@@ -114,6 +115,29 @@ export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
       }
     );
   });
+}
+
+/**
+ * Persistent Chrome user-data directory for a reader platform so cookies,
+ * IndexedDB, and device fingerprint survive across scans.
+ * If `sessionPath` fell back to the posting sessions directory (via
+ * PRESSHUB_MONITOR_ALLOW_POSTING_SESSION), use a separate `-posting-fallback`
+ * profile so posting cookies never pollute the dedicated reader profile.
+ */
+export function resolveReaderProfileDir(platform: 'x' | 'tiktok' | 'facebook', postingSessionsDir?: string, sessionPath?: string): string {
+  const readerDir = path.resolve(getReaderSessionsDir(postingSessionsDir));
+  const isPostingFallback = Boolean(sessionPath && !path.resolve(sessionPath).startsWith(readerDir + path.sep));
+  const suffix = isPostingFallback ? '-posting-fallback' : '';
+  const dir = path.join(readerDir, `chrome-profile-${platform}${suffix}`);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  return dir;
+}
+
+/** True when Chrome refused to launch because another process (e.g. login CLI) holds the profile lock. */
+export function isProfileInUseError(message: string): boolean {
+  return /profile.*in use|ProcessSingleton|SingletonLock|user data directory is already in use/i.test(message || '');
 }
 
 function sleep(ms: number): Promise<void> {
@@ -318,10 +342,11 @@ async function scanPage(
  * accounts on a List (one busy account must not stop the List early).
  * Pinned posts are often old and sit at the top, so they never count.
  */
-export function buildScrollStop(targets: ScanTarget[]): (list: ScannedPost[], handle?: string) => boolean {
+export function buildScrollStop(targets: ScanTarget[], fallbackXSinceMs?: number): (list: ScannedPost[], handle?: string) => boolean {
   const sinceOf = new Map<string, number>();
   for (const t of targets) sinceOf.set(`${t.platform}:${t.handle}`, Date.parse(t.since) || 0);
-  const xFloor = Math.min(Infinity, ...targets.filter((t) => t.platform === 'x').map((t) => Date.parse(t.since) || 0));
+  const xSinces = targets.filter((t) => t.platform === 'x').map((t) => Date.parse(t.since) || 0);
+  const xFloor = xSinces.length ? Math.min(...xSinces) : (fallbackXSinceMs ?? 0);
   return (list, handle) =>
     list.some((p) => {
       if (p.pinned) return false;
@@ -357,9 +382,11 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
 
   const getConn = async (platform: MonitorPlatform): Promise<ChromeConnection> => {
     if (!connections[platform]) {
+      const storageState = resolveReaderSession(platform);
       connections[platform] = await connectOrLaunchChrome({
         skipCdp: true,
-        storageState: resolveReaderSession(platform)
+        userDataDir: resolveReaderProfileDir(platform, undefined, storageState),
+        storageState
       });
       // Start on the home page, like a person, before the monitored profiles (TikTok).
       if (await warmUp(connections[platform] as ChromeConnection, platform)) {
@@ -369,20 +396,24 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
     return connections[platform] as ChromeConnection;
   };
 
+  const maxAgeFloor = Date.now() - Math.max(1, plan.max_age_hours) * 3600 * 1000;
+  const xListFloor = plan.x_list_since ? (Date.parse(plan.x_list_since) || maxAgeFloor) : maxAgeFloor;
   const sinceOf = new Map<string, number>();
   for (const t of plan.targets) sinceOf.set(`${t.platform}:${t.handle}`, Date.parse(t.since) || 0);
   const keep = (p: ScannedPost) => {
     const since = sinceOf.get(`${p.platform}:${p.handle}`);
-    return since !== undefined && Date.parse(p.created_at) > since;
+    if (since !== undefined) return Date.parse(p.created_at) > since;
+    // When an X List is configured, accept posts from any list member newer than the list floor.
+    return p.platform === 'x' && Boolean(plan.x_list_url) && Date.parse(p.created_at) > xListFloor;
   };
-  const oldestReached = buildScrollStop(plan.targets);
+  const oldestReached = buildScrollStop(plan.targets, xListFloor);
 
   const xTargets = plan.targets.filter((t) => t.platform === 'x');
   const tiktokTargets = plan.targets.filter((t) => t.platform === 'tiktok');
   const facebookTargets = plan.targets.filter((t) => t.platform === 'facebook');
 
-  // X: one List page when configured, else each profile.
-  if (xTargets.length) {
+  // X: one List page when configured (works with or without individual X targets), else each profile.
+  if (plan.x_list_url || xTargets.length) {
     const pages = plan.x_list_url ? [{ url: plan.x_list_url, handle: undefined as string | undefined }] : xTargets.map((t) => ({ url: t.url, handle: t.handle }));
     for (const pg of pages) {
       try {
@@ -392,6 +423,10 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
         WorkerLogger.info('Social Monitor', `X ${pg.handle ? '@' + pg.handle : 'list'}: ${got.filter(keep).length} new post(s).`);
       } catch (err: any) {
         errors.push({ platform: 'x', handle: pg.handle, url: pg.url, error: err.message });
+        if (isProfileInUseError(err.message)) {
+          WorkerLogger.warn('Social Monitor', `X reader profile is in use (e.g. login CLI open); skipping x for this cycle.`);
+          break;
+        }
         WorkerLogger.warn('Social Monitor', `X scan failed for ${pg.url}: ${err.message}`);
         if (/login/i.test(err.message)) break;
       }
@@ -413,6 +448,10 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
       WorkerLogger.info('Social Monitor', `TikTok @${t.handle}: ${got.filter(keep).length} new post(s).`);
     } catch (err: any) {
       errors.push({ platform: 'tiktok', handle: t.handle, url: t.url, error: err.message });
+      if (isProfileInUseError(err.message)) {
+        WorkerLogger.warn('Social Monitor', `TikTok reader profile is in use (e.g. login CLI open); skipping tiktok for this cycle.`);
+        break;
+      }
       if (isChallengeError(err.message)) {
         tiktokCursor = tiktokTargets.indexOf(t);
         recordChallenge('tiktok', 'Social Monitor');
@@ -437,6 +476,10 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
       WorkerLogger.info('Social Monitor', `Facebook ${t.handle}: ${got.filter(keep).length} new post(s).`);
     } catch (err: any) {
       errors.push({ platform: 'facebook', handle: t.handle, url: t.url, error: err.message });
+      if (isProfileInUseError(err.message)) {
+        WorkerLogger.warn('Social Monitor', `Facebook reader profile is in use (e.g. login CLI open); skipping facebook for this cycle.`);
+        break;
+      }
       if (isChallengeError(err.message)) {
         facebookCursor = facebookTargets.indexOf(t);
         recordChallenge('facebook', 'Social Monitor');
