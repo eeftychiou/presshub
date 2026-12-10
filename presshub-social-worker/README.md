@@ -137,7 +137,28 @@ npm run login -- twitter --reader
 npm run login -- tiktok --reader
 npm run login -- facebook --reader
 ```
-The Facebook reader session is the same one the Trending roundup uses. Sessions and persistent per-platform Chrome profiles (`chrome-profile-<platform>`) are saved in `sessions-reader/` (or `PRESSHUB_MONITOR_SESSIONS_DIR`); if `presshub-worker` is running on the server, stop it (`sudo systemctl stop presshub-worker`) before running `npm run login -- <platform> --reader` so Chrome does not hit a profile lock. To keep a dedicated reader Chrome running 24/7 (for example on Xvfb `:99` so challenges can be solved live without restarting), set `PRESSHUB_READER_CDP_URL_TIKTOK=http://127.0.0.1:9223` (or `PRESSHUB_READER_CDP_URL` for all platforms). For X, you can create a private List on the reader account and paste its URL into the **X List** setting: the worker then reads that one page and harvests **every member of the list** (even accounts not added individually in the News Source Manager, though those accounts get no `source_alignment`). `PRESSHUB_MONITOR_DISABLED=true` turns the monitor off on this worker.
+The Facebook reader session is the same one the Trending roundup uses. Sessions and persistent per-platform Chrome profiles (`chrome-profile-<platform>`) are saved in `sessions-reader/` (or `PRESSHUB_MONITOR_SESSIONS_DIR`); if `presshub-worker` is running on the server, stop it (`sudo systemctl stop presshub-worker`) before running `npm run login -- <platform> --reader` so Chrome does not hit a profile lock.
+
+To keep a dedicated TikTok reader Chrome running 24/7 on Xvfb `:99` (so challenges can be solved live over VNC and the session stays open), set `PRESSHUB_READER_CDP_URL_TIKTOK=http://127.0.0.1:9223` (or `PRESSHUB_READER_CDP_URL` for all platforms) and run Chrome under a `Restart=always` systemd service on `DISPLAY=:99` (depending on `presshub-xvfb.service`):
+```ini
+[Unit]
+Description=PressHub TikTok Reader Chrome (CDP :9223 on :99)
+After=presshub-xvfb.service presshub-fluxbox.service
+Wants=presshub-xvfb.service presshub-fluxbox.service
+
+[Service]
+User=presshub
+Environment=DISPLAY=:99
+ExecStart=/usr/bin/google-chrome --remote-debugging-port=9223 --user-data-dir=/home/presshub/presshub-social-worker/sessions-reader/chrome-profile-tiktok --no-first-run --no-default-browser-check --no-sandbox --disable-dev-shm-usage --window-size=1280,900 https://www.tiktok.com/
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+(`--no-sandbox` is only needed inside unprivileged LXC containers where user namespaces are restricted; omit it on hosts where Chrome's sandbox works.) Omit `--remote-allow-origins=*` and do not bind `--remote-debugging-address` to `0.0.0.0` (keep port `9223` on localhost only). To reach `:99` and solve a challenge live, connect via noVNC (`http://<server>:6080/vnc.html`) or tunnel `x11vnc -display :99 -localhost` over SSH (`ssh -L 5900:127.0.0.1:5900 <user>@<server>`). While this live Chrome is running, **do not** run `npm run login -- tiktok --reader` (it uses the same profile and will hit a lock); solve challenges directly in the live Chrome window over VNC instead. If the CDP port is unreachable, the worker logs a warning and skips that platform for the cycle rather than launching a conflicting browser.
+
+For X, you can create a private List on the reader account and paste its URL into the **X List** setting: the worker then reads that one page and harvests **every member of the list** (even accounts not added individually in the News Source Manager, though those accounts get no `source_alignment`). `PRESSHUB_MONITOR_DISABLED=true` turns the monitor off on this worker.
 
 #### Long videos: local transcription with whisper.cpp
 Gemini only gets videos up to the "Skip videos longer than" setting (at most 10 minutes / 20 MB). For longer ones the worker can make the transcript itself, offline, with [whisper.cpp](https://github.com/ggml-org/whisper.cpp):

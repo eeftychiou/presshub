@@ -7,11 +7,11 @@
  * posts are returned with their engagement counts. Pages are visited slowly,
  * one at a time, exactly like the Social Monitor.
  */
-import { connectOrLaunchChrome, ChromeConnection } from '../automation/browser-helper';
+import { connectOrLaunchChrome, ChromeConnection, ensureKeeperTab } from '../automation/browser-helper';
 import { WorkerLogger } from '../logger';
 import { challengeBackoffUntil, clearChallenge, isChallengeError, recordChallenge } from '../automation/challenge-backoff';
 import { parseTikTokItemList, parseXGraphql, parseXHtml, PostMetrics, ScannedPost } from '../monitor/parsers';
-import { isProfileInUseError, resolveReaderCdpUrl, resolveReaderProfileDir, resolveReaderSession, withTimeout } from '../monitor/scanner';
+import { isProfileInUseError, isReaderCdpUnreachableError, resolveReaderCdpUrl, resolveReaderProfileDir, resolveReaderSession, withTimeout } from '../monitor/scanner';
 import { parseFacebookStories, splitFacebookPayload } from './facebook-parser';
 import { warmUp, warmUpUrl } from '../automation/warm-up';
 import type { Response } from 'playwright';
@@ -306,6 +306,7 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
     }
   } finally {
     conn.context.off('response', onResponse);
+    await ensureKeeperTab(conn);
     await page.close().catch(() => {});
   }
   return Array.from(found.values());
@@ -336,6 +337,7 @@ export const browserTrendingScan: TrendingScanFn = async (plan: TrendingPlan) =>
           const cdpUrl = resolveReaderCdpUrl(target.platform);
           connections[target.platform] = await connectOrLaunchChrome({
             skipCdp: !cdpUrl,
+            requireCdp: Boolean(cdpUrl),
             cdpUrl,
             userDataDir: resolveReaderProfileDir(target.platform, undefined, storageState),
             storageState
@@ -350,7 +352,10 @@ export const browserTrendingScan: TrendingScanFn = async (plan: TrendingPlan) =>
         WorkerLogger.info('Trending', `${target.label || target.url}: ${got.length} post(s).`);
       } catch (err: any) {
         errors.push({ platform: target.platform, url: target.url, error: err.message });
-        if (isProfileInUseError(err.message)) {
+        if (isReaderCdpUnreachableError(err.message)) {
+          WorkerLogger.warn('Trending', `${err.message}; skipping ${target.platform} for this cycle.`);
+          blocked.add(target.platform);
+        } else if (isProfileInUseError(err.message)) {
           WorkerLogger.warn('Trending', `${target.platform} reader profile is in use (e.g. login CLI open); skipping ${target.platform} for this cycle.`);
           blocked.add(target.platform);
         } else if (isChallengeError(err.message)) {

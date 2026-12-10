@@ -6,6 +6,7 @@ import {
   REAL_CHROME_USER_AGENT,
   buildLaunchContextOptions,
   stripHeadlessFromUserAgent,
+  ensureKeeperTab,
   isCdpAvailable,
   findChromeExecutable,
   connectOrLaunchChrome,
@@ -115,6 +116,36 @@ describe('Browser Helper, Stealth & Session Builders Suite', () => {
 
       expect(available).toBe(false);
       expect(duration).toBeLessThan(1500);
+    });
+
+    test('connectOrLaunchChrome throws when requireCdp is true and CDP is unreachable', async () => {
+      await expect(
+        connectOrLaunchChrome({
+          cdpUrl: 'http://127.0.0.1:54321',
+          skipCdp: false,
+          requireCdp: true
+        })
+      ).rejects.toThrow(/Reader Chrome at http:\/\/127\.0\.0\.1:54321 is unreachable/);
+    });
+
+    test('ensureKeeperTab opens a tab when external CDP has <= 1 tab and skips non-CDP', async () => {
+      const newPage = jest.fn(async () => ({}));
+      await ensureKeeperTab({
+        browser: null,
+        context: { pages: () => [{}], newPage } as any,
+        isExternalCdp: true,
+        close: async () => {}
+      });
+      expect(newPage).toHaveBeenCalledTimes(1);
+
+      const newPageNonCdp = jest.fn(async () => ({}));
+      await ensureKeeperTab({
+        browser: null,
+        context: { pages: () => [{}], newPage: newPageNonCdp } as any,
+        isExternalCdp: false,
+        close: async () => {}
+      });
+      expect(newPageNonCdp).not.toHaveBeenCalled();
     });
   });
 

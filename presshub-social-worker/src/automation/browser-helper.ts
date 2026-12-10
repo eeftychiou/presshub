@@ -97,6 +97,11 @@ export interface ChromeConnectionOptions {
    * end up in the user's own Chrome profile.
    */
   skipCdp?: boolean;
+  /**
+   * When true, throw if the CDP endpoint is unreachable or fails instead of
+   * falling back to launching a local Chrome (prevents conflicting profile locks).
+   */
+  requireCdp?: boolean;
 }
 
 /**
@@ -216,6 +221,29 @@ export async function isCdpAvailable(
   });
 }
 
+const cdpConnectionCache = new Map<string, ChromeConnection>();
+
+/**
+ * Ensure an external CDP Chrome always has at least one open tab so closing a
+ * scanner tab does not close the last window and exit Chrome on Linux.
+ */
+export async function ensureKeeperTab(conn: ChromeConnection): Promise<void> {
+  if (!conn.isExternalCdp) return;
+  try {
+    if (conn.context.pages().length <= 1) {
+      await conn.context.newPage();
+    }
+  } catch (err: any) {
+    WorkerLogger.debug('Browser', `ensureKeeperTab failed: ${err?.message || err}`);
+  }
+}
+
+const SESSION_COOKIE_BY_FILE: Record<string, { url: string; name: string }> = {
+  'tiktok-session.json': { url: 'https://www.tiktok.com', name: 'sessionid' },
+  'twitter-session.json': { url: 'https://x.com', name: 'auth_token' },
+  'facebook-session.json': { url: 'https://www.facebook.com', name: 'c_user' }
+};
+
 /**
  * Seed cookies from `storageState` into a Chrome context. When `userDataDir` is
  * given, records `.storage-seeded` so cookies are only seeded when the JSON file
@@ -224,7 +252,8 @@ export async function isCdpAvailable(
 async function seedCookiesFromStorageState(
   context: BrowserContext,
   storageState?: string,
-  userDataDir?: string
+  userDataDir?: string,
+  isExternalCdp = false
 ): Promise<void> {
   if (!storageState || !fs.existsSync(storageState)) return;
   try {
@@ -233,6 +262,19 @@ async function seedCookiesFromStorageState(
       const stateMtime = fs.statSync(storageState).mtimeMs;
       const markerMtime = fs.statSync(marker).mtimeMs;
       if (stateMtime <= markerMtime) return;
+    } else if (isExternalCdp && marker) {
+      // First CDP attach without a marker: check this platform's own domain/cookie so
+      // a shared CDP Chrome doesn't mistake another platform's cookie for this one.
+      const check = SESSION_COOKIE_BY_FILE[path.basename(storageState)];
+      const existing = check ? await context.cookies(check.url).catch(() => []) : [];
+      const hasLiveSession = check ? existing.some((c) => c.name === check.name && Boolean(c.value)) : false;
+      if (hasLiveSession) {
+        if (fs.existsSync(userDataDir!)) {
+          fs.writeFileSync(marker, String(Date.now()));
+        }
+        WorkerLogger.debug('Browser', 'Live CDP Chrome already has session cookies; skipping initial storageState seed');
+        return;
+      }
     }
     const raw = JSON.parse(fs.readFileSync(storageState, 'utf-8'));
     if (Array.isArray(raw?.cookies) && raw.cookies.length > 0) {
@@ -259,8 +301,19 @@ export async function connectOrLaunchChrome(
     options.cdpUrl || process.env.PRESSHUB_CHROME_CDP_URL || 'http://127.0.0.1:9222';
 
   // 1. First probe if Chrome CDP endpoint is running
-  const hasCdp = options.skipCdp ? false : await isCdpAvailable(cdpTarget, 500);
+  const hasCdp = options.skipCdp ? false : await isCdpAvailable(cdpTarget, options.requireCdp ? 2000 : 500);
+  if (!hasCdp && options.requireCdp) {
+    cdpConnectionCache.delete(cdpTarget);
+    throw new Error(`Reader Chrome at ${cdpTarget} is unreachable`);
+  }
   if (hasCdp) {
+    const cached = cdpConnectionCache.get(cdpTarget);
+    if (cached && cached.browser?.isConnected()) {
+      await seedCookiesFromStorageState(cached.context, options.storageState, options.userDataDir, true);
+      return cached;
+    }
+    cdpConnectionCache.delete(cdpTarget);
+
     try {
       WorkerLogger.info('Browser', `Connected to existing Chrome instance over CDP: ${cdpTarget}`);
       const browser = await chromium.connectOverCDP(cdpTarget);
@@ -277,18 +330,27 @@ export async function connectOrLaunchChrome(
       await context.addInitScript(STEALTH_INIT_SCRIPT);
       WorkerLogger.debug('Browser', 'Applied stealth initialization script to CDP context');
 
-      await seedCookiesFromStorageState(context, options.storageState, options.userDataDir);
+      await seedCookiesFromStorageState(context, options.storageState, options.userDataDir, true);
 
-      return {
+      const conn: ChromeConnection = {
         browser,
         context,
         isExternalCdp: true,
         close: async () => {
-          // When connected to external running Chrome via CDP,
-          // do NOT kill the user's browser process!
+          // Keep the external CDP Chrome and cached connection alive across scans.
         }
       };
+      browser.on('disconnected', () => {
+        if (cdpConnectionCache.get(cdpTarget) === conn) {
+          cdpConnectionCache.delete(cdpTarget);
+        }
+      });
+      cdpConnectionCache.set(cdpTarget, conn);
+      return conn;
     } catch (err: any) {
+      if (options.requireCdp) {
+        throw new Error(`Reader Chrome at ${cdpTarget} is unreachable (${err.message})`);
+      }
       WorkerLogger.warn(
         'Browser',
         `CDP connection failed (${err.message}). Launching local Chrome...`

@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { extractXRelayResults, parseXGraphql, parseXHtml, parseXTweet, parseTikTokItemList, rankXVideoVariants, toWirePost, ScannedPost } from '../src/monitor/parsers';
 import { SocialMonitor } from '../src/monitor/monitor-client';
-import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, isProfileInUseError, resolveReaderCdpUrl, resolveReaderProfileDir, resolveReaderSession, ScanPlan, ScanSession, ScanTarget, X_SSR_QUERY_RE, X_TIMELINE_RE } from '../src/monitor/scanner';
+import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, isProfileInUseError, isReaderCdpUnreachableError, resolveReaderCdpUrl, resolveReaderProfileDir, resolveReaderSession, ScanPlan, ScanSession, ScanTarget, X_SSR_QUERY_RE, X_TIMELINE_RE } from '../src/monitor/scanner';
 import { parseFacebookStories } from '../src/trending/facebook-parser';
 
 const MB = 1024 * 1024;
@@ -254,6 +254,8 @@ describe('Reader session resolution', () => {
     );
     expect(isProfileInUseError('browserType.launchPersistentContext: ProcessSingleton: profile is already in use')).toBe(true);
     expect(isProfileInUseError('net::ERR_TIMED_OUT')).toBe(false);
+    expect(isReaderCdpUnreachableError('Reader Chrome at http://127.0.0.1:9223 is unreachable')).toBe(true);
+    expect(isReaderCdpUnreachableError('timeout')).toBe(false);
 
     const prevShared = process.env.PRESSHUB_READER_CDP_URL;
     const prevTiktok = process.env.PRESSHUB_READER_CDP_URL_TIKTOK;
