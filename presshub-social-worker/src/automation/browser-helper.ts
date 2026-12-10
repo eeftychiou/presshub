@@ -33,15 +33,51 @@ export const STEALTH_INIT_SCRIPT = `Object.defineProperty(navigator, 'webdriver'
 export const REAL_CHROME_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
 
+/** Replace `HeadlessChrome/` with `Chrome/` so headless requests keep the real OS & version. */
+export function stripHeadlessFromUserAgent(userAgent: string): string {
+  return userAgent.replace(/HeadlessChrome\//g, 'Chrome/');
+}
+
+let cachedHeadlessUserAgent: string | null = null;
+
+/**
+ * Probe the installed Chrome/Chromium once for its real User-Agent string and
+ * strip `HeadlessChrome/` so headless mode matches the host OS and Chrome version.
+ */
+export async function resolveHeadlessUserAgent(): Promise<string> {
+  if (cachedHeadlessUserAgent) return cachedHeadlessUserAgent;
+  let browser: Browser | null = null;
+  try {
+    try {
+      browser = await chromium.launch({ channel: 'chrome', headless: true, args: STEALTH_ARGS });
+    } catch {
+      browser = await chromium.launch({ headless: true, args: STEALTH_ARGS });
+    }
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    const rawUa = (await page.evaluate('navigator.userAgent')) as string;
+    await ctx.close();
+    cachedHeadlessUserAgent = stripHeadlessFromUserAgent(rawUa || REAL_CHROME_USER_AGENT);
+  } catch {
+    cachedHeadlessUserAgent = REAL_CHROME_USER_AGENT;
+  } finally {
+    await browser?.close().catch(() => {});
+  }
+  return cachedHeadlessUserAgent;
+}
+
 /**
  * Context options for launching Chrome: in headed mode, omit `userAgent` so the
  * installed Chrome sends its genuine OS/version User-Agent (matching
  * `navigator.platform`, `userAgentData`, TLS, and `login.ts`); in headless mode,
- * override with `REAL_CHROME_USER_AGENT` to strip `HeadlessChrome`.
+ * use `headlessUserAgent` (with `HeadlessChrome` stripped).
  */
-export function buildLaunchContextOptions(headless: boolean): { userAgent?: string; viewport: { width: number; height: number } | null } {
+export function buildLaunchContextOptions(
+  headless: boolean,
+  headlessUserAgent: string = REAL_CHROME_USER_AGENT
+): { userAgent?: string; viewport: { width: number; height: number } | null } {
   return headless
-    ? { userAgent: REAL_CHROME_USER_AGENT, viewport: { width: 1280, height: 800 } }
+    ? { userAgent: stripHeadlessFromUserAgent(headlessUserAgent), viewport: { width: 1280, height: 800 } }
     : { viewport: null };
 }
 
@@ -182,6 +218,7 @@ export async function isCdpAvailable(
 export async function connectOrLaunchChrome(
   options: ChromeConnectionOptions = {}
 ): Promise<ChromeConnection> {
+  const headless = resolveHeadless(options.headless);
   const cdpTarget =
     options.cdpUrl || process.env.PRESSHUB_CHROME_CDP_URL || 'http://127.0.0.1:9222';
 
@@ -192,7 +229,11 @@ export async function connectOrLaunchChrome(
       WorkerLogger.info('Browser', `Connected to existing Chrome instance over CDP: ${cdpTarget}`);
       const browser = await chromium.connectOverCDP(cdpTarget);
       const contexts = browser.contexts();
-      const context = contexts[0] || (await browser.newContext({ userAgent: REAL_CHROME_USER_AGENT }));
+      const cdpContextOpts = buildLaunchContextOptions(
+        headless,
+        headless ? await resolveHeadlessUserAgent() : undefined
+      );
+      const context = contexts[0] || (await browser.newContext(cdpContextOpts));
 
       await context.addInitScript(STEALTH_INIT_SCRIPT);
       WorkerLogger.debug('Browser', 'Applied stealth initialization script to CDP context');
@@ -225,11 +266,11 @@ export async function connectOrLaunchChrome(
   }
 
   // 2. Otherwise launch real installed Google Chrome with stealth flags
-  const headless = resolveHeadless(options.headless);
+  const headlessUa = headless ? await resolveHeadlessUserAgent() : undefined;
+  const launchContextOpts = buildLaunchContextOptions(headless, headlessUa);
 
   if (options.userDataDir) {
     WorkerLogger.info('Browser', `Launching persistent Chrome context (userDataDir: ${options.userDataDir}, headless: ${headless})...`);
-    const launchContextOpts = buildLaunchContextOptions(headless);
     let context: BrowserContext;
     try {
       context = await chromium.launchPersistentContext(options.userDataDir, {
@@ -302,7 +343,7 @@ export async function connectOrLaunchChrome(
   }
 
   const contextOptions: any = {
-    ...buildLaunchContextOptions(headless)
+    ...launchContextOpts
   };
   if (options.storageState && fs.existsSync(options.storageState)) {
     contextOptions.storageState = options.storageState;
