@@ -11,7 +11,7 @@ import { connectOrLaunchChrome, ChromeConnection } from '../automation/browser-h
 import { WorkerLogger } from '../logger';
 import { challengeBackoffUntil, clearChallenge, isChallengeError, recordChallenge } from '../automation/challenge-backoff';
 import { parseTikTokItemList, parseXGraphql, parseXHtml, PostMetrics, ScannedPost } from '../monitor/parsers';
-import { isProfileInUseError, resolveReaderProfileDir, resolveReaderSession, withTimeout } from '../monitor/scanner';
+import { isProfileInUseError, resolveReaderCdpUrl, resolveReaderProfileDir, resolveReaderSession, withTimeout } from '../monitor/scanner';
 import { parseFacebookStories, splitFacebookPayload } from './facebook-parser';
 import { warmUp, warmUpUrl } from '../automation/warm-up';
 import type { Response } from 'playwright';
@@ -333,8 +333,10 @@ export const browserTrendingScan: TrendingScanFn = async (plan: TrendingPlan) =>
       try {
         if (!connections[target.platform]) {
           const storageState = resolveReaderSession(target.platform);
+          const cdpUrl = resolveReaderCdpUrl(target.platform);
           connections[target.platform] = await connectOrLaunchChrome({
-            skipCdp: true,
+            skipCdp: !cdpUrl,
+            cdpUrl,
             userDataDir: resolveReaderProfileDir(target.platform, undefined, storageState),
             storageState
           });
