@@ -57,13 +57,18 @@ export async function resolveHeadlessUserAgent(): Promise<string> {
     const page = await ctx.newPage();
     const rawUa = (await page.evaluate('navigator.userAgent')) as string;
     await ctx.close();
-    cachedHeadlessUserAgent = stripHeadlessFromUserAgent(rawUa || REAL_CHROME_USER_AGENT);
-  } catch {
-    cachedHeadlessUserAgent = REAL_CHROME_USER_AGENT;
+    if (rawUa) {
+      cachedHeadlessUserAgent = stripHeadlessFromUserAgent(rawUa);
+      return cachedHeadlessUserAgent;
+    }
+    WorkerLogger.warn('Browser', 'Headless User-Agent probe returned empty string; using fallback without caching.');
+    return REAL_CHROME_USER_AGENT;
+  } catch (err: any) {
+    WorkerLogger.warn('Browser', `Failed to probe headless User-Agent; using fallback without caching: ${err?.message || err}`);
+    return REAL_CHROME_USER_AGENT;
   } finally {
     await browser?.close().catch(() => {});
   }
-  return cachedHeadlessUserAgent;
 }
 
 /**
@@ -229,11 +234,14 @@ export async function connectOrLaunchChrome(
       WorkerLogger.info('Browser', `Connected to existing Chrome instance over CDP: ${cdpTarget}`);
       const browser = await chromium.connectOverCDP(cdpTarget);
       const contexts = browser.contexts();
-      const cdpContextOpts = buildLaunchContextOptions(
-        headless,
-        headless ? await resolveHeadlessUserAgent() : undefined
-      );
-      const context = contexts[0] || (await browser.newContext(cdpContextOpts));
+      let context = contexts[0];
+      if (!context) {
+        const cdpContextOpts = buildLaunchContextOptions(
+          headless,
+          headless ? await resolveHeadlessUserAgent() : undefined
+        );
+        context = await browser.newContext(cdpContextOpts);
+      }
 
       await context.addInitScript(STEALTH_INIT_SCRIPT);
       WorkerLogger.debug('Browser', 'Applied stealth initialization script to CDP context');
