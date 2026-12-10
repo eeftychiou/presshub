@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { extractXRelayResults, parseXGraphql, parseXHtml, parseXTweet, parseTikTokItemList, rankXVideoVariants, toWirePost, ScannedPost } from '../src/monitor/parsers';
 import { SocialMonitor } from '../src/monitor/monitor-client';
-import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, isProfileInUseError, resolveReaderProfileDir, resolveReaderSession, ScanPlan, ScanSession, ScanTarget, X_SSR_QUERY_RE, X_TIMELINE_RE } from '../src/monitor/scanner';
+import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, isProfileInUseError, resolveReaderCdpUrl, resolveReaderProfileDir, resolveReaderSession, ScanPlan, ScanSession, ScanTarget, X_SSR_QUERY_RE, X_TIMELINE_RE } from '../src/monitor/scanner';
 import { parseFacebookStories } from '../src/trending/facebook-parser';
 
 const MB = 1024 * 1024;
@@ -254,6 +254,27 @@ describe('Reader session resolution', () => {
     );
     expect(isProfileInUseError('browserType.launchPersistentContext: ProcessSingleton: profile is already in use')).toBe(true);
     expect(isProfileInUseError('net::ERR_TIMED_OUT')).toBe(false);
+
+    const prevShared = process.env.PRESSHUB_READER_CDP_URL;
+    const prevTiktok = process.env.PRESSHUB_READER_CDP_URL_TIKTOK;
+    try {
+      delete process.env.PRESSHUB_READER_CDP_URL;
+      delete process.env.PRESSHUB_READER_CDP_URL_TIKTOK;
+      expect(resolveReaderCdpUrl('tiktok')).toBeUndefined();
+
+      process.env.PRESSHUB_READER_CDP_URL = 'http://127.0.0.1:9223';
+      expect(resolveReaderCdpUrl('tiktok')).toBe('http://127.0.0.1:9223');
+      expect(resolveReaderCdpUrl('facebook')).toBe('http://127.0.0.1:9223');
+
+      process.env.PRESSHUB_READER_CDP_URL_TIKTOK = 'http://127.0.0.1:9224';
+      expect(resolveReaderCdpUrl('tiktok')).toBe('http://127.0.0.1:9224');
+      expect(resolveReaderCdpUrl('facebook')).toBe('http://127.0.0.1:9223');
+    } finally {
+      if (prevShared === undefined) delete process.env.PRESSHUB_READER_CDP_URL;
+      else process.env.PRESSHUB_READER_CDP_URL = prevShared;
+      if (prevTiktok === undefined) delete process.env.PRESSHUB_READER_CDP_URL_TIKTOK;
+      else process.env.PRESSHUB_READER_CDP_URL_TIKTOK = prevTiktok;
+    }
   });
 });
 

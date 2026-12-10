@@ -217,6 +217,37 @@ export async function isCdpAvailable(
 }
 
 /**
+ * Seed cookies from `storageState` into a Chrome context. When `userDataDir` is
+ * given, records `.storage-seeded` so cookies are only seeded when the JSON file
+ * is newer (preserving live cookies/challenges solved in the persistent Chrome).
+ */
+async function seedCookiesFromStorageState(
+  context: BrowserContext,
+  storageState?: string,
+  userDataDir?: string
+): Promise<void> {
+  if (!storageState || !fs.existsSync(storageState)) return;
+  try {
+    const marker = userDataDir ? path.join(userDataDir, '.storage-seeded') : null;
+    if (marker && fs.existsSync(marker)) {
+      const stateMtime = fs.statSync(storageState).mtimeMs;
+      const markerMtime = fs.statSync(marker).mtimeMs;
+      if (stateMtime <= markerMtime) return;
+    }
+    const raw = JSON.parse(fs.readFileSync(storageState, 'utf-8'));
+    if (Array.isArray(raw?.cookies) && raw.cookies.length > 0) {
+      await context.addCookies(raw.cookies);
+      WorkerLogger.debug('Browser', `Seeded ${raw.cookies.length} storageState cookies into Chrome context`);
+    }
+    if (marker && fs.existsSync(userDataDir!)) {
+      fs.writeFileSync(marker, String(Date.now()));
+    }
+  } catch (err: any) {
+    WorkerLogger.warn('Browser', `Failed to seed storageState cookies from ${storageState}: ${err?.message || err}`);
+  }
+}
+
+/**
  * Connects to a running Google Chrome instance via CDP, or launches the system's real
  * installed Google Chrome with stealth flags (falling back to bundled Chromium in CI).
  */
@@ -246,15 +277,7 @@ export async function connectOrLaunchChrome(
       await context.addInitScript(STEALTH_INIT_SCRIPT);
       WorkerLogger.debug('Browser', 'Applied stealth initialization script to CDP context');
 
-      if (options.storageState && fs.existsSync(options.storageState)) {
-        try {
-          const raw = JSON.parse(fs.readFileSync(options.storageState, 'utf-8'));
-          if (Array.isArray(raw?.cookies) && raw.cookies.length > 0) {
-            await context.addCookies(raw.cookies);
-            WorkerLogger.debug('Browser', `Added ${raw.cookies.length} storageState cookies to CDP context`);
-          }
-        } catch {}
-      }
+      await seedCookiesFromStorageState(context, options.storageState, options.userDataDir);
 
       return {
         browser,
@@ -300,24 +323,7 @@ export async function connectOrLaunchChrome(
 
     await context.addInitScript(STEALTH_INIT_SCRIPT);
 
-    // Seed cookies from storageState when the profile is new or storageState was updated (e.g. via login CLI).
-    if (options.storageState && fs.existsSync(options.storageState)) {
-      try {
-        const marker = path.join(options.userDataDir, '.storage-seeded');
-        const stateMtime = fs.statSync(options.storageState).mtimeMs;
-        const markerMtime = fs.existsSync(marker) ? fs.statSync(marker).mtimeMs : 0;
-        if (stateMtime > markerMtime) {
-          const raw = JSON.parse(fs.readFileSync(options.storageState, 'utf-8'));
-          if (Array.isArray(raw?.cookies) && raw.cookies.length > 0) {
-            await context.addCookies(raw.cookies);
-            WorkerLogger.debug('Browser', `Seeded ${raw.cookies.length} storageState cookies into persistent profile`);
-          }
-          fs.writeFileSync(marker, String(Date.now()));
-        }
-      } catch (err: any) {
-        WorkerLogger.warn('Browser', `Failed to seed storageState cookies into ${options.userDataDir}: ${err?.message || err}`);
-      }
-    }
+    await seedCookiesFromStorageState(context, options.storageState, options.userDataDir);
 
     return {
       browser: context.browser(),

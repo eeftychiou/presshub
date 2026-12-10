@@ -140,6 +140,17 @@ export function isProfileInUseError(message: string): boolean {
   return /profile.*in use|ProcessSingleton|SingletonLock|user data directory is already in use/i.test(message || '');
 }
 
+/**
+ * Optional CDP URL for a dedicated always-open reader Chrome (e.g. on Xvfb :99),
+ * checked per-platform (`PRESSHUB_READER_CDP_URL_TIKTOK`) then shared (`PRESSHUB_READER_CDP_URL`).
+ */
+export function resolveReaderCdpUrl(platform: 'x' | 'tiktok' | 'facebook'): string | undefined {
+  const specific = (process.env[`PRESSHUB_READER_CDP_URL_${platform.toUpperCase()}`] || '').trim();
+  if (specific) return specific;
+  const shared = (process.env.PRESSHUB_READER_CDP_URL || '').trim();
+  return shared || undefined;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -383,8 +394,10 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
   const getConn = async (platform: MonitorPlatform): Promise<ChromeConnection> => {
     if (!connections[platform]) {
       const storageState = resolveReaderSession(platform);
+      const cdpUrl = resolveReaderCdpUrl(platform);
       connections[platform] = await connectOrLaunchChrome({
-        skipCdp: true,
+        skipCdp: !cdpUrl,
+        cdpUrl,
         userDataDir: resolveReaderProfileDir(platform, undefined, storageState),
         storageState
       });
