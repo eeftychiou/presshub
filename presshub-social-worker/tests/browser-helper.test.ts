@@ -4,6 +4,8 @@ import {
   STEALTH_ARGS,
   STEALTH_INIT_SCRIPT,
   REAL_CHROME_USER_AGENT,
+  buildLaunchContextOptions,
+  stripHeadlessFromUserAgent,
   isCdpAvailable,
   findChromeExecutable,
   connectOrLaunchChrome,
@@ -49,6 +51,23 @@ describe('Browser Helper, Stealth & Session Builders Suite', () => {
     test('REAL_CHROME_USER_AGENT matches genuine Chrome user-agent without Headless', () => {
       expect(REAL_CHROME_USER_AGENT).toMatch(/Chrome\/\d+/);
       expect(REAL_CHROME_USER_AGENT).not.toContain('HeadlessChrome');
+    });
+
+    test('buildLaunchContextOptions omits userAgent when headed and strips HeadlessChrome when headless', () => {
+      const headed = buildLaunchContextOptions(false);
+      expect(headed.userAgent).toBeUndefined();
+      expect(headed.viewport).toBeNull();
+
+      const customUa = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36';
+      expect(stripHeadlessFromUserAgent(customUa)).toBe(
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
+      );
+
+      const headlessOpts = buildLaunchContextOptions(true, customUa);
+      expect(headlessOpts.userAgent).toBe(
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
+      );
+      expect(headlessOpts.viewport).toEqual({ width: 1280, height: 800 });
     });
 
     test('resolveHeadless prioritizes explicit option over env and defaults to false', () => {
