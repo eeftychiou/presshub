@@ -4,6 +4,7 @@ import {
   STEALTH_ARGS,
   STEALTH_INIT_SCRIPT,
   REAL_CHROME_USER_AGENT,
+  buildLaunchContextOptions,
   isCdpAvailable,
   findChromeExecutable,
   connectOrLaunchChrome,
@@ -49,6 +50,16 @@ describe('Browser Helper, Stealth & Session Builders Suite', () => {
     test('REAL_CHROME_USER_AGENT matches genuine Chrome user-agent without Headless', () => {
       expect(REAL_CHROME_USER_AGENT).toMatch(/Chrome\/\d+/);
       expect(REAL_CHROME_USER_AGENT).not.toContain('HeadlessChrome');
+    });
+
+    test('buildLaunchContextOptions omits userAgent when headed and sets it when headless', () => {
+      const headed = buildLaunchContextOptions(false);
+      expect(headed.userAgent).toBeUndefined();
+      expect(headed.viewport).toBeNull();
+
+      const headlessOpts = buildLaunchContextOptions(true);
+      expect(headlessOpts.userAgent).toBe(REAL_CHROME_USER_AGENT);
+      expect(headlessOpts.viewport).toEqual({ width: 1280, height: 800 });
     });
 
     test('resolveHeadless prioritizes explicit option over env and defaults to false', () => {

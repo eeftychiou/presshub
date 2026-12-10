@@ -33,6 +33,18 @@ export const STEALTH_INIT_SCRIPT = `Object.defineProperty(navigator, 'webdriver'
 export const REAL_CHROME_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
 
+/**
+ * Context options for launching Chrome: in headed mode, omit `userAgent` so the
+ * installed Chrome sends its genuine OS/version User-Agent (matching
+ * `navigator.platform`, `userAgentData`, TLS, and `login.ts`); in headless mode,
+ * override with `REAL_CHROME_USER_AGENT` to strip `HeadlessChrome`.
+ */
+export function buildLaunchContextOptions(headless: boolean): { userAgent?: string; viewport: { width: number; height: number } | null } {
+  return headless
+    ? { userAgent: REAL_CHROME_USER_AGENT, viewport: { width: 1280, height: 800 } }
+    : { viewport: null };
+}
+
 export interface ChromeConnectionOptions {
   headless?: boolean;
   cdpUrl?: string;
@@ -217,6 +229,7 @@ export async function connectOrLaunchChrome(
 
   if (options.userDataDir) {
     WorkerLogger.info('Browser', `Launching persistent Chrome context (userDataDir: ${options.userDataDir}, headless: ${headless})...`);
+    const launchContextOpts = buildLaunchContextOptions(headless);
     let context: BrowserContext;
     try {
       context = await chromium.launchPersistentContext(options.userDataDir, {
@@ -224,8 +237,7 @@ export async function connectOrLaunchChrome(
         headless,
         ignoreDefaultArgs: ['--enable-automation'],
         args: STEALTH_ARGS,
-        userAgent: REAL_CHROME_USER_AGENT,
-        viewport: headless ? { width: 1280, height: 800 } : null
+        ...launchContextOpts
       });
     } catch {
       // Fallback to default Chromium if channel 'chrome' is absent (e.g. CI)
@@ -233,8 +245,7 @@ export async function connectOrLaunchChrome(
         headless,
         ignoreDefaultArgs: ['--enable-automation'],
         args: STEALTH_ARGS,
-        userAgent: REAL_CHROME_USER_AGENT,
-        viewport: headless ? { width: 1280, height: 800 } : null
+        ...launchContextOpts
       });
     }
 
@@ -291,8 +302,7 @@ export async function connectOrLaunchChrome(
   }
 
   const contextOptions: any = {
-    userAgent: REAL_CHROME_USER_AGENT,
-    viewport: headless ? { width: 1280, height: 800 } : null
+    ...buildLaunchContextOptions(headless)
   };
   if (options.storageState && fs.existsSync(options.storageState)) {
     contextOptions.storageState = options.storageState;
