@@ -347,6 +347,7 @@ async function scanPage(
     }
   } finally {
     conn.context.off('response', onResponse);
+    await ensureKeeperTab(conn);
     await page.close().catch(() => {});
   }
   return Array.from(found.values()).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));

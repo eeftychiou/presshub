@@ -233,8 +233,16 @@ export async function ensureKeeperTab(conn: ChromeConnection): Promise<void> {
     if (conn.context.pages().length <= 1) {
       await conn.context.newPage();
     }
-  } catch {}
+  } catch (err: any) {
+    WorkerLogger.debug('Browser', `ensureKeeperTab failed: ${err?.message || err}`);
+  }
 }
+
+const SESSION_COOKIE_BY_FILE: Record<string, { url: string; name: string }> = {
+  'tiktok-session.json': { url: 'https://www.tiktok.com', name: 'sessionid' },
+  'twitter-session.json': { url: 'https://x.com', name: 'auth_token' },
+  'facebook-session.json': { url: 'https://www.facebook.com', name: 'c_user' }
+};
 
 /**
  * Seed cookies from `storageState` into a Chrome context. When `userDataDir` is
@@ -255,12 +263,11 @@ async function seedCookiesFromStorageState(
       const markerMtime = fs.statSync(marker).mtimeMs;
       if (stateMtime <= markerMtime) return;
     } else if (isExternalCdp && marker) {
-      // First CDP attach without a marker: if the live Chrome already has an active
-      // session cookie (e.g. solved in VNC), mark seeded and keep the live cookies.
-      const existing = await context.cookies().catch(() => []);
-      const hasLiveSession = existing.some(
-        (c) => (c.name === 'sessionid' || c.name === 'auth_token' || c.name === 'c_user') && Boolean(c.value)
-      );
+      // First CDP attach without a marker: check this platform's own domain/cookie so
+      // a shared CDP Chrome doesn't mistake another platform's cookie for this one.
+      const check = SESSION_COOKIE_BY_FILE[path.basename(storageState)];
+      const existing = check ? await context.cookies(check.url).catch(() => []) : [];
+      const hasLiveSession = check ? existing.some((c) => c.name === check.name && Boolean(c.value)) : false;
       if (hasLiveSession) {
         if (fs.existsSync(userDataDir!)) {
           fs.writeFileSync(marker, String(Date.now()));
@@ -294,7 +301,7 @@ export async function connectOrLaunchChrome(
     options.cdpUrl || process.env.PRESSHUB_CHROME_CDP_URL || 'http://127.0.0.1:9222';
 
   // 1. First probe if Chrome CDP endpoint is running
-  const hasCdp = options.skipCdp ? false : await isCdpAvailable(cdpTarget, 500);
+  const hasCdp = options.skipCdp ? false : await isCdpAvailable(cdpTarget, options.requireCdp ? 2000 : 500);
   if (!hasCdp && options.requireCdp) {
     cdpConnectionCache.delete(cdpTarget);
     throw new Error(`Reader Chrome at ${cdpTarget} is unreachable`);
