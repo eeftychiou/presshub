@@ -7,7 +7,7 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { connectOrLaunchChrome, ChromeConnection } from '../automation/browser-helper';
+import { connectOrLaunchChrome, ChromeConnection, ensureKeeperTab } from '../automation/browser-helper';
 import { getReaderSessionsDir, getSessionsDir } from '../automation/session-manager';
 import { WorkerLogger } from '../logger';
 import { challengeBackoffUntil, clearChallenge, isChallengeError, recordChallenge } from '../automation/challenge-backoff';
@@ -151,6 +151,10 @@ export function resolveReaderCdpUrl(platform: 'x' | 'tiktok' | 'facebook'): stri
   return shared || undefined;
 }
 
+export function isReaderCdpUnreachableError(message: string): boolean {
+  return /Reader Chrome at .* is unreachable/i.test(message || '');
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -276,6 +280,7 @@ async function scanFacebookPage(conn: ChromeConnection, target: ScanTarget, scro
       }
     }
   } finally {
+    await ensureKeeperTab(conn);
     await page.close().catch(() => {});
   }
   return own().sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
@@ -397,6 +402,7 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
       const cdpUrl = resolveReaderCdpUrl(platform);
       connections[platform] = await connectOrLaunchChrome({
         skipCdp: !cdpUrl,
+        requireCdp: Boolean(cdpUrl),
         cdpUrl,
         userDataDir: resolveReaderProfileDir(platform, undefined, storageState),
         storageState
@@ -436,6 +442,10 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
         WorkerLogger.info('Social Monitor', `X ${pg.handle ? '@' + pg.handle : 'list'}: ${got.filter(keep).length} new post(s).`);
       } catch (err: any) {
         errors.push({ platform: 'x', handle: pg.handle, url: pg.url, error: err.message });
+        if (isReaderCdpUnreachableError(err.message)) {
+          WorkerLogger.warn('Social Monitor', `${err.message}; skipping x for this cycle.`);
+          break;
+        }
         if (isProfileInUseError(err.message)) {
           WorkerLogger.warn('Social Monitor', `X reader profile is in use (e.g. login CLI open); skipping x for this cycle.`);
           break;
@@ -461,6 +471,10 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
       WorkerLogger.info('Social Monitor', `TikTok @${t.handle}: ${got.filter(keep).length} new post(s).`);
     } catch (err: any) {
       errors.push({ platform: 'tiktok', handle: t.handle, url: t.url, error: err.message });
+      if (isReaderCdpUnreachableError(err.message)) {
+        WorkerLogger.warn('Social Monitor', `${err.message}; skipping tiktok for this cycle.`);
+        break;
+      }
       if (isProfileInUseError(err.message)) {
         WorkerLogger.warn('Social Monitor', `TikTok reader profile is in use (e.g. login CLI open); skipping tiktok for this cycle.`);
         break;
@@ -489,6 +503,10 @@ export const browserScan: ScanFn = async (plan: ScanPlan) => {
       WorkerLogger.info('Social Monitor', `Facebook ${t.handle}: ${got.filter(keep).length} new post(s).`);
     } catch (err: any) {
       errors.push({ platform: 'facebook', handle: t.handle, url: t.url, error: err.message });
+      if (isReaderCdpUnreachableError(err.message)) {
+        WorkerLogger.warn('Social Monitor', `${err.message}; skipping facebook for this cycle.`);
+        break;
+      }
       if (isProfileInUseError(err.message)) {
         WorkerLogger.warn('Social Monitor', `Facebook reader profile is in use (e.g. login CLI open); skipping facebook for this cycle.`);
         break;

@@ -3,7 +3,7 @@
  * platform's home page for a few seconds, the way a person starts on the
  * feed. Nothing is read from it (the home feed is personalised). TikTok only.
  */
-import type { ChromeConnection } from './browser-helper';
+import { ensureKeeperTab, type ChromeConnection } from './browser-helper';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -39,6 +39,7 @@ export async function warmUp(conn: ChromeConnection, platform: string): Promise<
       await sleep(jitter(2500, 5000));
     }
   } finally {
+    await ensureKeeperTab(conn);
     await page.close().catch(() => {});
   }
   await sleep(jitter(3000, 7000));
