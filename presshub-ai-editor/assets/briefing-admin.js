@@ -88,6 +88,16 @@
             return selected;
         }
 
+        // 2.111.3: every article ticked (the default) is no selection, so the
+        // server writes from the daily dossier. Only a narrowed list is sent.
+        function getArticleSelectionForRequest() {
+            var $boxes = $('.presshub-article-checkbox');
+            if ($boxes.length && $boxes.filter(':checked').length === $boxes.length) {
+                return [];
+            }
+            return getSelectedArticleIndices();
+        }
+
         function jsStripHtml(html) {
             if (!html) return '';
             // Use a detached DOM node to strip tags safely (avoids regex pitfalls).
@@ -963,7 +973,7 @@
             var $btn = $(this);
             setButtonLoading($btn, true, null, i18n.curating || 'Curating story...');
 
-            var selectedArticles = getSelectedArticleIndices();
+            var selectedArticles = getArticleSelectionForRequest();
 
             $.ajax({
                 url: ajaxUrl,
@@ -999,7 +1009,7 @@
             var $btn = $(this);
             setButtonLoading($btn, true, null, i18n.generating_script || 'Generating script...');
 
-            var selectedArticles = getSelectedArticleIndices();
+            var selectedArticles = getArticleSelectionForRequest();
             var contextMode = $('input[name="presshub_podcast_context_mode"]:checked').val() || 'curated_briefing';
 
             $.ajax({
@@ -1199,7 +1209,7 @@
             setButtonLoading($btn, true, null, 'Running full pipeline...');
             showNotice('info', 'Starting end-to-end briefing pipeline execution...');
 
-            var selectedArticles = getSelectedArticleIndices();
+            var selectedArticles = getArticleSelectionForRequest();
 
             // Step 1: Harvest
             $.ajax({

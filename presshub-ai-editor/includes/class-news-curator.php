@@ -1544,6 +1544,32 @@ class PressHub_AI_News_Curator {
     }
 
     /**
+     * True when a selection names every article of the pool (by index, id or
+     * URL). The Briefing Hub ticks all harvested articles by default, so such a
+     * selection means "no choice made" and the daily dossier is used (2.111.3).
+     */
+    public static function selection_is_whole_pool( array $selected_article_ids, array $articles ): bool {
+        if ( empty( $selected_article_ids ) || empty( $articles ) ) {
+            return false;
+        }
+        $targets = [];
+        foreach ( $selected_article_ids as $target ) {
+            if ( is_scalar( $target ) ) {
+                $targets[ (string) $target ] = true;
+            }
+        }
+        foreach ( $articles as $idx => $article ) {
+            $id  = is_array( $article ) && isset( $article['id'] ) ? (string) $article['id'] : null;
+            $url = is_array( $article ) && isset( $article['url'] ) ? (string) $article['url'] : null;
+            if ( isset( $targets[ (string) $idx ] ) || ( null !== $id && isset( $targets[ $id ] ) ) || ( null !== $url && '' !== $url && isset( $targets[ $url ] ) ) ) {
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /**
      * Generate daily briefing story from harvested snapshot, format to HTML, and create post.
      *
      * @param string                       $date                 Target date (YYYY-MM-DD).
@@ -1570,6 +1596,12 @@ class PressHub_AI_News_Curator {
         }
 
         $articles = $snapshot['articles'];
+
+        // 2.111.3: the Hub ticks every harvested article by default, so a
+        // selection of the whole pool is no selection: the dossier is used.
+        if ( self::selection_is_whole_pool( $selected_article_ids, $articles ) ) {
+            $selected_article_ids = [];
+        }
 
         // 2.93.0: the daily dossier, brought up to date with what arrived since,
         // replaces the raw pool. An editor's own article selection, or no
