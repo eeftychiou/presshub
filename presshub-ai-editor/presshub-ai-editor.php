@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.112.0
+ * Version: 2.113.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.112.0' );
+define( 'PRESSHUB_AI_VERSION', '2.113.0' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -261,6 +261,8 @@ require_once PRESSHUB_AI_DIR . 'includes/class-stakeholders.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-knowledge-cuts.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-daily-dossier.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-gemini-batch.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-tts-batch.php';
+PressHub_AI_TTS_Batch::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-gemini-batch-probe.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-memory-bridge.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-policy-fiches.php';
@@ -1696,6 +1698,22 @@ function presshub_ai_run_podcast_audio_step( $date, $edition, $part = 0, $budget
             PressHub_AI_Logger::info( 'Podcast audio step skipped: another audio job is already voicing this edition.', [ 'date' => $date, 'edition' => $edition, 'part' => $part ] );
         }
         return null;
+    }
+
+    // 2.113.0 - Speech on Gemini Batch: the edition's voice turns go out as one
+    // Batch job first; the step is queued again when it ends (turn cache filled).
+    if ( class_exists( 'PressHub_AI_TTS_Batch' ) ) {
+        $gate = PressHub_AI_TTS_Batch::gate(
+            'podcast:' . $date . ':' . $edition,
+            static function () use ( $date, $edition ) {
+                ( new PressHub_AI_Audio_Synthesizer() )->collect_podcast_requests( (string) $date, (string) $edition );
+            },
+            [ 'type' => 'podcast', 'date' => (string) $date, 'edition' => (string) $edition, 'part' => $part ]
+        );
+        if ( 'wait' === $gate ) {
+            PressHub_AI_Audio_Synthesizer::release_run_lock( (string) $date, (string) $edition );
+            return 'batch_waiting';
+        }
     }
 
     presshub_ai_arm_synthesis_watchdog( $date, $edition );

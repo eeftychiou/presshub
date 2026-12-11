@@ -5336,7 +5336,7 @@ escort
     'group' => 'flex',
     'section' => '',
     'label' => 'Tasks on Gemini Batch',
-    'help' => 'Gemini calls of these tasks run as Batch jobs: half the price, usually answered in a few minutes. When no answer comes within the Batch wait, the job is cancelled and the call is sent again at the normal price. A task on Batch does not also try Flex. Calls made while you wait on screen always use the normal price. Default: none.',
+    'help' => 'Gemini calls of these tasks run as Batch jobs: half the price, usually answered in a few minutes. Speech sends the voice lines of a podcast edition, or of a short, together as one job, and that step resumes when the job ends. When no answer comes within the Batch wait, the job is cancelled and the call is sent again at the normal price. A task on Batch does not also try Flex. Calls made while you wait on screen always use the normal price. Default: none.',
     'aliases' => [ 'Batch', 'batch mode', 'service tier', 'cheaper Gemini', 'lower cost' ],
     'checkbox' => false,
     'secret' => false,

@@ -350,7 +350,7 @@ class PressHub_AI_Settings_Render {
                                                 </label><br />
                                             <?php endforeach; ?>
                                         </fieldset>
-                                        <p class="description"><?php echo esc_html__( 'Gemini calls of these tasks run as Batch jobs: half the price, usually answered in a few minutes, and it covers images too. When no answer comes within the Batch wait, the job is cancelled and the call is sent again at the normal price. A task on Batch does not also try Flex. Calls made while you wait on screen always use the normal price. Default: none.', 'presshub-ai-editor' ); ?></p>
+                                        <p class="description"><?php echo esc_html__( 'Gemini calls of these tasks run as Batch jobs: half the price, usually answered in a few minutes, and it covers images too. Speech sends the voice lines of a podcast edition, or of a short, together as one job, and that step resumes when the job ends. When no answer comes within the Batch wait, the job is cancelled and the call is sent again at the normal price. A task on Batch does not also try Flex. Calls made while you wait on screen always use the normal price. Default: none.', 'presshub-ai-editor' ); ?></p>
                                     </td>
                                 </tr>
                                 <tr>

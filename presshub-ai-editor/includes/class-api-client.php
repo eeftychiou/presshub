@@ -2425,6 +2425,19 @@ class PressHub_AI_API_Client {
         $tts_usage     = []; // 2.90.0: the response's token counts, for the cost estimate.
         $start_time    = microtime( true );
 
+        // 2.113.0: voice in Batch. A collecting pass records the request (with the
+        // turn-cache file the synthesizer will read) and returns a silent stand-in.
+        if ( null !== self::$tts_collecting ) {
+            self::$tts_collecting[ self::tts_request_hash( (string) $configured_model, $gen_body ) ] = [
+                'model'      => (string) $configured_model,
+                'body'       => $gen_body,
+                'chars'      => mb_strlen( $clean_text ),
+                'cache_file' => self::$tts_collect_target,
+                'action'     => ( '' !== (string) $this->get_action() && 'coauthor_draft' !== $this->get_action() ) ? (string) $this->get_action() : 'podcast_audio',
+            ];
+            return self::silent_wav( mb_strlen( $clean_text ) );
+        }
+
         if ( class_exists( 'PressHub_AI_Logger' ) ) {
             if ( $is_multi_speaker ) {
                 $sp_desc = implode( ', ', array_map( function( $s ) {
@@ -2909,6 +2922,45 @@ class PressHub_AI_API_Client {
         }
         $task = PressHub_Model_Tasks::task_of_call( $this->module, $this->get_action() );
         return '' !== $task && in_array( $task, $tasks, true );
+    }
+
+    /** @var array|null 2.113.0: voice requests recorded by a collecting pass (hash => model, body, chars, cache_file); null when not collecting. */
+    private static $tts_collecting = null;
+    /** @var string 2.113.0: turn-cache file of the request being collected ('' = not cached). */
+    private static $tts_collect_target = '';
+
+    /** Start recording voice requests instead of sending them (synthesize_speech_via_gemini() returns silence). */
+    public static function begin_tts_collect(): void {
+        self::$tts_collecting     = [];
+        self::$tts_collect_target = '';
+    }
+
+    /** Stop recording; returns what was recorded: hash => [ model, body, chars, cache_file ]. */
+    public static function end_tts_collect(): array {
+        $out                      = (array) self::$tts_collecting;
+        self::$tts_collecting     = null;
+        self::$tts_collect_target = '';
+        return $out;
+    }
+
+    public static function is_collecting_tts(): bool {
+        return null !== self::$tts_collecting;
+    }
+
+    /** The turn-cache file the next collected request fills (set by the synthesizer). */
+    public static function set_tts_collect_target( string $cache_file ): void {
+        self::$tts_collect_target = $cache_file;
+    }
+
+    /** Identity of a voice request: its model and exact body. */
+    public static function tts_request_hash( string $model, array $body ): string {
+        return hash( 'sha256', $model . '|' . (string) wp_json_encode( $body ) );
+    }
+
+    /** A silent 24 kHz mono WAV long enough for $chars characters (0.1 s each), for the collecting pass. */
+    public static function silent_wav( int $chars ): string {
+        $samples = (int) max( 2400, $chars * 2400 );
+        return self::pcm_to_wav( str_repeat( "\0", $samples * 2 ), 24000 );
     }
 
     /**

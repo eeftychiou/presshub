@@ -233,10 +233,14 @@ class PressHub_Model_Tasks {
     /** The Batch choice of Image generation (its calls use module image_generation). */
     const BATCH_IMAGES = 'image_generation';
 
+    /** The Batch choice of Speech (2.113.0): podcast and shorts voice, one job per edition or short. */
+    const BATCH_SPEECH = 'speech';
+
     /**
-     * Tasks that may run as Gemini Batch jobs (2.112.0): id => label. The
-     * text tasks, plus Image generation (Batch also serves image models; Flex
-     * does not). Speech is grouped per post instead and is not listed here.
+     * Tasks that may run as Gemini Batch jobs: id => label. The text tasks,
+     * Image generation (2.112.0; Batch also serves image models, Flex does
+     * not) and Speech (2.113.0; the voice turns of a podcast edition or of a
+     * short go out together as one job, see PressHub_AI_TTS_Batch).
      *
      * @return array<string,string>
      */
@@ -245,6 +249,8 @@ class PressHub_Model_Tasks {
         foreach ( self::rows() as $id => $row ) {
             if ( PressHub_Model_Catalog::TEXT === $row['kind'] || self::BATCH_IMAGES === $id ) {
                 $out[ $id ] = (string) $row['label'];
+            } elseif ( self::BATCH_SPEECH === $id ) {
+                $out[ $id ] = (string) $row['label'] . ' (podcast and shorts voice)';
             }
         }
         return $out;

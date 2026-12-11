@@ -616,6 +616,9 @@ class PressHub_Social_TikTok_Shorts {
         return ! empty( self::decode_metadata( $job['metadata'] ?? null )[ self::JOB_META_KEY ]['test'] );
     }
 
+    /** Error code of a short whose voice is out as a Gemini Batch job (2.113.0): not a failure. */
+    const BATCH_WAITING = 'tiktok_short_batch_waiting';
+
     /**
      * Schedule the background preparation of a post's shorts (once at a time).
      */
@@ -1455,6 +1458,16 @@ class PressHub_Social_TikTok_Shorts {
      * @param array<int, array{0: array, 1: WP_Error}> $failures Job and its error.
      */
     private static function handle_failures( int $post_id, array $failures ): void {
+        // 2.113.0 - a short waiting on its voice Batch job has not failed: the job's
+        // end queues the preparation again, and the retry budget is not used.
+        $waiting  = array_filter( $failures, fn( $f ) => self::BATCH_WAITING === $f[1]->get_error_code() );
+        $failures = array_values( array_filter( $failures, fn( $f ) => self::BATCH_WAITING !== $f[1]->get_error_code() ) );
+        if ( ! empty( $waiting ) ) {
+            PressHub_Social_Logger::info( sprintf( 'TikTok shorts of post #%d: %d short(s) wait for their voice from Gemini Batch; preparation resumes when the job ends. Posting times are unchanged.', $post_id, count( $waiting ) ) );
+            if ( empty( $failures ) ) {
+                return;
+            }
+        }
         if ( empty( $failures ) ) {
             delete_post_meta( $post_id, self::PREP_ATTEMPTS_META );
             return;
@@ -2378,6 +2391,22 @@ class PressHub_Social_TikTok_Shorts {
             return $cached;
         }
 
+        // 2.113.0 - Speech on Gemini Batch: the short's voice turns go out as a
+        // Batch job; preparation is queued again when it ends (turn cache filled).
+        if ( null === self::$synthesizer && class_exists( 'PressHub_AI_TTS_Batch' ) ) {
+            $post_id = (int) ( $job['post_id'] ?? 0 );
+            $gate    = PressHub_AI_TTS_Batch::gate(
+                'short:' . $post_id . ':' . $hash,
+                static function () use ( $short, $job, $date ) {
+                    self::voice_turns( $short, $job, $date );
+                },
+                [ 'type' => 'shorts', 'post_id' => $post_id ]
+            );
+            if ( 'wait' === $gate ) {
+                return new WP_Error( self::BATCH_WAITING, 'the voice is being made as a Gemini Batch job; preparation resumes when it ends.' );
+            }
+        }
+
         $record_id    = self::begin_record( $job, $short, $hash );
         $owns_session = false;
         if ( $record_id > 0 && class_exists( 'PressHub_AI_TTS_Call_Recorder' ) && ! PressHub_AI_TTS_Call_Recorder::is_active() ) {
@@ -2416,13 +2445,12 @@ class PressHub_Social_TikTok_Shorts {
     }
 
     /**
-     * Synthesize a short turn by turn with the Daily Briefing voices and sideload it.
-     * Turns are cached on disk under the briefing date, so a retry after a failed turn
-     * only re-synthesizes the turns that did not finish.
+     * Voice a short's turns (turn cache first). Also the collecting pass of a
+     * voice Batch job (2.113.0), which records the requests and saves nothing.
      *
-     * @return array|WP_Error
+     * @return array{synth:PressHub_AI_Audio_Synthesizer,turns:array,chunks:array,voices:array,lang:string}|WP_Error
      */
-    private static function synthesize( array $short, array $job, string $hash, string $date ) {
+    private static function voice_turns( array $short, array $job, string $date ) {
         if ( ! class_exists( 'PressHub_AI_Audio_Synthesizer' ) || ! class_exists( 'PressHub_AI_Podcast_Producer' ) ) {
             return new WP_Error( 'tts_unavailable', 'PressHub_AI_Audio_Synthesizer is not loaded.' );
         }
@@ -2453,6 +2481,23 @@ class PressHub_Social_TikTok_Shorts {
             }
             $chunks[] = $audio;
         }
+
+        return [ 'synth' => $synth, 'turns' => $turns, 'chunks' => $chunks, 'voices' => $voices, 'lang' => $lang ];
+    }
+
+    /**
+     * Synthesize a short turn by turn with the Daily Briefing voices and sideload it.
+     * Turns are cached on disk under the briefing date, so a retry after a failed turn
+     * only re-synthesizes the turns that did not finish.
+     *
+     * @return array|WP_Error
+     */
+    private static function synthesize( array $short, array $job, string $hash, string $date ) {
+        $voiced = self::voice_turns( $short, $job, $date );
+        if ( is_wp_error( $voiced ) ) {
+            return $voiced;
+        }
+        [ 'synth' => $synth, 'turns' => $turns, 'chunks' => $chunks, 'voices' => $voices, 'lang' => $lang ] = $voiced;
 
         $pause    = PressHub_AI_Settings_Storage::get_briefing_tts_turn_pause_ms();
         $stitched = $synth->stitch_wav_chunks( $chunks, $pause, 24000 );

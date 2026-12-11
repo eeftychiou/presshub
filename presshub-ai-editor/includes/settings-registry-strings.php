@@ -750,7 +750,7 @@ __( 'lower cost', 'presshub-ai-editor' );
 __( 'Flex wait (s)', 'presshub-ai-editor' );
 __( 'Seconds a Flex call waits for an answer before it is sent again at the normal price (30 to 1,800). A call given up on may still be billed by Google at the Flex price. Default: 960 (16 minutes).', 'presshub-ai-editor' );
 __( 'Tasks on Gemini Batch', 'presshub-ai-editor' );
-__( 'Gemini calls of these tasks run as Batch jobs: half the price, usually answered in a few minutes. When no answer comes within the Batch wait, the job is cancelled and the call is sent again at the normal price. A task on Batch does not also try Flex. Calls made while you wait on screen always use the normal price. Default: none.', 'presshub-ai-editor' );
+__( 'Gemini calls of these tasks run as Batch jobs: half the price, usually answered in a few minutes. Speech sends the voice lines of a podcast edition, or of a short, together as one job, and that step resumes when the job ends. When no answer comes within the Batch wait, the job is cancelled and the call is sent again at the normal price. A task on Batch does not also try Flex. Calls made while you wait on screen always use the normal price. Default: none.', 'presshub-ai-editor' );
 __( 'Batch', 'presshub-ai-editor' );
 __( 'batch mode', 'presshub-ai-editor' );
 __( 'Batch wait (s)', 'presshub-ai-editor' );

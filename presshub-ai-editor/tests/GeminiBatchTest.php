@@ -109,8 +109,9 @@ gb_check( [] === PressHub_AI_Settings_Storage::get_gemini_batch_tasks(), 'defaul
 gb_check( 900 === PressHub_AI_Settings_Storage::get_gemini_batch_wait(), 'default wait 900 s' );
 gb_check( 60 === PressHub_AI_Settings_Storage::sanitize_gemini_batch_wait( 5 ) && 3600 === PressHub_AI_Settings_Storage::sanitize_gemini_batch_wait( 99999 ), 'wait clamped to 60..3600' );
 $batch_tasks = PressHub_Model_Tasks::batch_tasks();
-gb_check( isset( $batch_tasks['image_generation'] ) && isset( $batch_tasks['social_copy'] ) && ! isset( $batch_tasks['speech'] ), 'text tasks and images, not speech' );
-gb_check( [ 'image_generation', 'social_copy' ] === PressHub_AI_Settings_Storage::sanitize_gemini_batch_tasks( [ 'social_copy', 'speech', 'nope', 'image_generation' ] ), 'known ids only, table order' );
+gb_check( isset( $batch_tasks['image_generation'] ) && isset( $batch_tasks['social_copy'] ) && isset( $batch_tasks['speech'] ), 'text tasks, images and speech (2.113.0)' );
+$want = array_values( array_intersect( array_keys( $batch_tasks ), [ 'image_generation', 'social_copy', 'speech' ] ) );
+gb_check( $want === PressHub_AI_Settings_Storage::sanitize_gemini_batch_tasks( [ 'social_copy', 'speech', 'nope', 'image_generation' ] ), 'known ids only, table order' );
 echo '  [1] Settings: OK' . PHP_EOL;
 
 // 2. Not ticked: a plain Standard call, no batch.
