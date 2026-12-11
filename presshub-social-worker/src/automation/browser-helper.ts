@@ -1,4 +1,4 @@
-import { chromium, Browser, BrowserContext } from 'playwright';
+import { chromium, Browser, BrowserContext, Page } from 'playwright';
 import http from 'http';
 import https from 'https';
 import fs from 'fs';
@@ -236,6 +236,16 @@ export async function ensureKeeperTab(conn: ChromeConnection): Promise<void> {
   } catch (err: any) {
     WorkerLogger.debug('Browser', `ensureKeeperTab failed: ${err?.message || err}`);
   }
+}
+
+/**
+ * Check visible rendered text (`innerText`, not `textContent`) for a challenge
+ * prompt so `<script>` JSON blobs (e.g. TikTok's `"captcha-ie"` chunk list) do
+ * not false-trigger verification detection.
+ */
+export async function hasVisibleChallenge(page: Pick<Page, 'innerText'>, pattern: RegExp): Promise<boolean> {
+  const body = (await page.innerText('body').catch(() => '')) || '';
+  return pattern.test(body);
 }
 
 const SESSION_COOKIE_BY_FILE: Record<string, { url: string; name: string }> = {

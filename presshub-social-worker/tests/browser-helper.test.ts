@@ -7,6 +7,7 @@ import {
   buildLaunchContextOptions,
   stripHeadlessFromUserAgent,
   ensureKeeperTab,
+  hasVisibleChallenge,
   isCdpAvailable,
   findChromeExecutable,
   connectOrLaunchChrome,
@@ -146,6 +147,21 @@ describe('Browser Helper, Stealth & Session Builders Suite', () => {
         close: async () => {}
       });
       expect(newPageNonCdp).not.toHaveBeenCalled();
+    });
+
+    test('hasVisibleChallenge checks innerText (ignoring script/textContent blobs)', async () => {
+      const cleanPage = {
+        innerText: jest.fn(async () => 'For You Following Profile'),
+        textContent: jest.fn(async () => '{"chunks":{"captcha-ie":["static/js/async/captcha-ie.js"]}}')
+      };
+      expect(await hasVisibleChallenge(cleanPage, /verify to continue|drag the slider|captcha/i)).toBe(false);
+      expect(cleanPage.innerText).toHaveBeenCalledWith('body');
+      expect(cleanPage.textContent).not.toHaveBeenCalled();
+
+      const blockedPage = {
+        innerText: jest.fn(async () => 'Drag the slider to fit the puzzle')
+      };
+      expect(await hasVisibleChallenge(blockedPage, /verify to continue|drag the slider|captcha/i)).toBe(true);
     });
   });
 
