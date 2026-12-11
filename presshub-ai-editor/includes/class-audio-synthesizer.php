@@ -2660,12 +2660,15 @@ class PressHub_AI_Audio_Synthesizer {
 
                     $duration_ms    = (int) round( ( microtime( true ) - $overall_start ) * 1000 );
 
-                    if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
+                    // 2.113.0: a Batch collecting pass stitched silent stand-ins; nothing to log.
+                    $collecting_topics = PressHub_AI_API_Client::is_collecting_tts();
+                    if ( ! $collecting_topics && class_exists( 'PressHub_AI_Token_Logger' ) ) {
                         PressHub_AI_Token_Logger::log_tts_request( 'podcast_audio', $engine, 'topic_stitched', $total_chars, $duration_ms, 'success', count( $topic_wavs ) . '_topics' );
                     }
 
                     // Structured "stitched" payload log entry
-                    if ( class_exists( 'PressHub_AI_Settings_Storage' )
+                    if ( ! $collecting_topics
+                        && class_exists( 'PressHub_AI_Settings_Storage' )
                         && class_exists( 'PressHub_AI_API_Client' )
                     ) {
                         $stitched_metrics_payload = [
