@@ -136,6 +136,21 @@ class PressHub_AI_Audio_Synthesizer {
     }
 
     /**
+     * Run the edition's podcast synthesis as a collecting pass (2.113.0): every
+     * voice request that is not in the turn cache is recorded instead of sent,
+     * and the run stops before it saves anything. For PressHub_AI_TTS_Batch.
+     */
+    public function collect_podcast_requests( string $date, string $edition ): void {
+        try {
+            $this->synthesize_podcast_run( $date, '', 'noon' === $edition ? 'noon' : 'morning', null, 0 );
+        } catch ( \Throwable $t ) {
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Collecting the podcast voice requests for Batch failed: ' . $t->getMessage(), [ 'date' => $date, 'edition' => $edition ] );
+            }
+        }
+    }
+
+    /**
      * Delivery style text for another language: the style's instruction with "Greek"
      * replaced by $language, or the custom instruction with the language added.
      */
@@ -965,7 +980,7 @@ class PressHub_AI_Audio_Synthesizer {
                         PressHub_AI_Logger::info( sprintf( '[LogosAI Synthesizer] Turn cache hit for hash %s (voice: %s, date: %s)', substr( $cache_key, 0, 8 ), $voice_model, $date ) );
                     }
                     // Issue #140 - cache hits are part of the per-call TTS details on the parent record.
-                    if ( class_exists( 'PressHub_AI_TTS_Call_Recorder' ) ) {
+                    if ( class_exists( 'PressHub_AI_TTS_Call_Recorder' ) && ! PressHub_AI_API_Client::is_collecting_tts() ) {
                         PressHub_AI_TTS_Call_Recorder::log_cache_hit( [
                             'engine'      => $engine,
                             'model'       => $model_id,
@@ -990,7 +1005,12 @@ class PressHub_AI_Audio_Synthesizer {
 
         $this->last_turn_was_cache_hit = false;
 
-        if ( $this->live_call_deadline > 0 && microtime( true ) >= $this->live_call_deadline ) {
+        $collecting = PressHub_AI_API_Client::is_collecting_tts();
+        if ( $collecting ) {
+            // 2.113.0: the Batch job fills this turn's cache file.
+            PressHub_AI_API_Client::set_tts_collect_target( (string) $cache_file );
+        }
+        if ( ! $collecting && $this->live_call_deadline > 0 && microtime( true ) >= $this->live_call_deadline ) {
             return new WP_Error(
                 'synthesis_time_budget',
                 __( 'Stopped before the request time limit; the next step resumes from the turn cache.', 'presshub-ai-editor' )
@@ -1024,7 +1044,8 @@ class PressHub_AI_Audio_Synthesizer {
             }
         }
 
-        if ( ! is_wp_error( $result ) && '' !== $cache_file ) {
+        // 2.113.0: a collecting pass returns silence; it is never cached.
+        if ( ! is_wp_error( $result ) && '' !== $cache_file && ! PressHub_AI_API_Client::is_collecting_tts() ) {
             $dir = dirname( $cache_file );
             if ( ! is_dir( $dir ) && function_exists( 'wp_mkdir_p' ) ) {
                 wp_mkdir_p( $dir );
@@ -1259,7 +1280,7 @@ class PressHub_AI_Audio_Synthesizer {
         $tl_turns = [];
         $live     = 0;
         $delay    = function ( bool $more ) use ( $ctx ) {
-            if ( ! $this->last_turn_was_cache_hit && (int) $ctx['request_delay_ms'] > 0 && empty( $ctx['is_test_env'] ) && $more ) {
+            if ( ! $this->last_turn_was_cache_hit && (int) $ctx['request_delay_ms'] > 0 && empty( $ctx['is_test_env'] ) && $more && ! PressHub_AI_API_Client::is_collecting_tts() ) {
                 usleep( (int) $ctx['request_delay_ms'] * 1000 );
             }
         };
@@ -2409,7 +2430,7 @@ class PressHub_AI_Audio_Synthesizer {
 
         // Issue #140 - every TTS call below is appended to the podcast_script record that
         // produced this script (tts_calls_json). Without one, the calls go to a tts_test record.
-        if ( class_exists( 'PressHub_AI_TTS_Call_Recorder' ) ) {
+        if ( class_exists( 'PressHub_AI_TTS_Call_Recorder' ) && ! PressHub_AI_API_Client::is_collecting_tts() ) {
             // A translation's calls go to a record of their own (a tts_test record carrying
             // the origin and language), never over the Greek podcast's calls.
             $tts_parent_id = null !== $this->audio_only ? 0 : (int) ( $producer->get_script_meta( $date, $edition )['generation_record_id'] ?? 0 );
@@ -2566,7 +2587,7 @@ class PressHub_AI_Audio_Synthesizer {
                         if ( class_exists( 'PressHub_AI_TTS_Call_Recorder' ) ) {
                             PressHub_AI_TTS_Call_Recorder::log_summary( 'topic', $topic_log_payload );
                         }
-                        if ( PressHub_AI_Settings_Storage::get_log_tts_payloads() ) {
+                        if ( PressHub_AI_Settings_Storage::get_log_tts_payloads() && ! PressHub_AI_API_Client::is_collecting_tts() ) {
                             $topic_log_entry = PressHub_AI_API_Client::build_tts_payload_log_entry(
                                 'topic',
                                 $topic_log_payload
@@ -2639,12 +2660,15 @@ class PressHub_AI_Audio_Synthesizer {
 
                     $duration_ms    = (int) round( ( microtime( true ) - $overall_start ) * 1000 );
 
-                    if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
+                    // 2.113.0: a Batch collecting pass stitched silent stand-ins; nothing to log.
+                    $collecting_topics = PressHub_AI_API_Client::is_collecting_tts();
+                    if ( ! $collecting_topics && class_exists( 'PressHub_AI_Token_Logger' ) ) {
                         PressHub_AI_Token_Logger::log_tts_request( 'podcast_audio', $engine, 'topic_stitched', $total_chars, $duration_ms, 'success', count( $topic_wavs ) . '_topics' );
                     }
 
                     // Structured "stitched" payload log entry
-                    if ( class_exists( 'PressHub_AI_Settings_Storage' )
+                    if ( ! $collecting_topics
+                        && class_exists( 'PressHub_AI_Settings_Storage' )
                         && class_exists( 'PressHub_AI_API_Client' )
                     ) {
                         $stitched_metrics_payload = [
@@ -2717,12 +2741,15 @@ class PressHub_AI_Audio_Synthesizer {
                 );
             }
 
-            if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
+            // 2.113.0: a Batch collecting pass stitched silent stand-ins; nothing to log.
+            $collecting_tts = PressHub_AI_API_Client::is_collecting_tts();
+            if ( ! $collecting_tts && class_exists( 'PressHub_AI_Token_Logger' ) ) {
                 $label = ( 1 === $host_count ) ? $presenter_1_voice : ( ( 2 === $host_count ) ? $presenter_1_voice . '+' . $presenter_2_voice : $presenter_1_voice . '+' . $presenter_2_voice . '+' . $presenter_3_voice );
                 PressHub_AI_Token_Logger::log_tts_request( 'podcast_audio', $engine, $label, $char_count, $duration_ms, 'success', 'whole_script_stitched' );
             }
 
-            if ( class_exists( 'PressHub_AI_Settings_Storage' )
+            if ( ! $collecting_tts
+                && class_exists( 'PressHub_AI_Settings_Storage' )
                 && class_exists( 'PressHub_AI_API_Client' )
             ) {
                 $stitched_metrics_payload = [
@@ -2764,6 +2791,11 @@ class PressHub_AI_Audio_Synthesizer {
                 'stitching_failed',
                 __( 'Failed to generate synthesized audio stream.', 'presshub-ai-editor' )
             );
+        }
+
+        // 2.113.0: a collecting pass stops here, before anything is saved.
+        if ( PressHub_AI_API_Client::is_collecting_tts() ) {
+            return new WP_Error( 'tts_collected', 'Voice requests collected for a Batch job; nothing was saved.' );
         }
 
         // A translation: hand back the audio and its timeline; the caller stores them.
