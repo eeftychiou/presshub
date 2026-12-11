@@ -391,7 +391,7 @@ dd_check( 'knowledge: prompts tell the AI the fiches are not material', false !=
 $D::set_ai_caller( null );
 $D::set_now( null );
 
-// 2.111.3: the Hub ticks every harvested article; that is no selection.
+// 2.113.1: the Hub ticks every harvested article; that is no selection.
 $pool = [
     [ 'id' => 'a1', 'url' => 'https://x.test/1' ],
     [ 'url' => 'https://x.test/2' ],

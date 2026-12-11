@@ -376,32 +376,16 @@ class PressHub_AI_Gemini_Batch_Probe {
         return $job;
     }
 
-    /** The job state wherever Google puts it (operation metadata or the batch itself). */
+    /** The job state wherever Google puts it (2.112.0: shared with PressHub_AI_Gemini_Batch). */
     public static function state_of( array $json ): string {
-        foreach ( [ $json['metadata']['state'] ?? null, $json['state'] ?? null, $json['metadata']['batchState'] ?? null ] as $s ) {
-            if ( is_string( $s ) && '' !== $s ) {
-                $s = strtoupper( $s );
-                return 0 === strpos( $s, 'JOB_STATE_' ) ? $s : ( 0 === strpos( $s, 'BATCH_STATE_' ) ? 'JOB_STATE_' . substr( $s, 12 ) : $s );
-            }
-        }
-        return '';
+        require_once __DIR__ . '/class-gemini-batch.php';
+        return PressHub_AI_Gemini_Batch::state_of( $json );
     }
 
     /** The first inline answer of a finished batch, in either shape the docs show. */
     public static function first_response( array $json ): ?array {
-        foreach ( [ $json['response'] ?? null, $json['dest'] ?? null, $json['metadata']['output'] ?? null ] as $holder ) {
-            if ( ! is_array( $holder ) ) {
-                continue;
-            }
-            $list = $holder['inlinedResponses'] ?? ( $holder['inlined_responses'] ?? null );
-            if ( is_array( $list ) && isset( $list['inlinedResponses'] ) ) {
-                $list = $list['inlinedResponses'];
-            }
-            if ( is_array( $list ) && isset( $list[0] ) && is_array( $list[0] ) ) {
-                return $list[0];
-            }
-        }
-        return null;
+        require_once __DIR__ . '/class-gemini-batch.php';
+        return PressHub_AI_Gemini_Batch::first_response( $json );
     }
 
     /** "text, 212 chars" / "image/png, 1.2 MB" / "audio/L16, 180 KB"; '' when nothing came back. */

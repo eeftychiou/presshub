@@ -88,7 +88,7 @@
             return selected;
         }
 
-        // 2.111.3: every article ticked (the default) is no selection, so the
+        // 2.113.1: every article ticked (the default) is no selection, so the
         // server writes from the daily dossier. Only a narrowed list is sent.
         function getArticleSelectionForRequest() {
             var $boxes = $('.presshub-article-checkbox');

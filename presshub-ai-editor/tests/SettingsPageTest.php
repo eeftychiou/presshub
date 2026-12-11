@@ -236,6 +236,8 @@ class SettingsPageTest
             'presshub_ai_coauthor_max_source_chars',
             'presshub_ai_gemini_flex_tasks',
             'presshub_ai_gemini_flex_wait',
+            'presshub_ai_gemini_batch_tasks',
+            'presshub_ai_gemini_batch_wait',
             'presshub_ai_copilot_provider',
             'presshub_ai_copilot_model',
             'presshub_ai_copilot_temperature',

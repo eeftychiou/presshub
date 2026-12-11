@@ -1546,7 +1546,7 @@ class PressHub_AI_News_Curator {
     /**
      * True when a selection names every article of the pool (by index, id or
      * URL). The Briefing Hub ticks all harvested articles by default, so such a
-     * selection means "no choice made" and the daily dossier is used (2.111.3).
+     * selection means "no choice made" and the daily dossier is used (2.113.1).
      */
     public static function selection_is_whole_pool( array $selected_article_ids, array $articles ): bool {
         if ( empty( $selected_article_ids ) || empty( $articles ) ) {
@@ -1597,7 +1597,7 @@ class PressHub_AI_News_Curator {
 
         $articles = $snapshot['articles'];
 
-        // 2.111.3: the Hub ticks every harvested article by default, so a
+        // 2.113.1: the Hub ticks every harvested article by default, so a
         // selection of the whole pool is no selection: the dossier is used.
         if ( self::selection_is_whole_pool( $selected_article_ids, $articles ) ) {
             $selected_article_ids = [];
