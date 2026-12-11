@@ -606,6 +606,17 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => self::GEMINI_FLEX_WAIT_DEFAULT,
         ] );
+        // Gemini Batch (2.112.0): which tasks run as Batch jobs, and how long they wait.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_gemini_batch_tasks', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_gemini_batch_tasks' ],
+            'type'              => 'array',
+            'default'           => [],
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_gemini_batch_wait', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_gemini_batch_wait' ],
+            'type'              => 'integer',
+            'default'           => self::GEMINI_BATCH_WAIT_DEFAULT,
+        ] );
 
         // Automated AI Editorial QA Review System (v2.3.9)
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_qa_enabled', [
@@ -2276,6 +2287,47 @@ class PressHub_AI_Settings_Storage {
             return self::GEMINI_FLEX_WAIT_DEFAULT;
         }
         return max( self::GEMINI_FLEX_WAIT_MIN, min( self::GEMINI_FLEX_WAIT_MAX, (int) $value ) );
+    }
+
+    /** Seconds a Batch call waits for Gemini before its job is cancelled and the call sent on Standard (2.112.0). */
+    const GEMINI_BATCH_WAIT_DEFAULT = 900;
+    const GEMINI_BATCH_WAIT_MIN     = 60;
+    const GEMINI_BATCH_WAIT_MAX     = 3600;
+
+    /**
+     * Tasks (ids of PressHub_Model_Tasks::batch_tasks(): the text tasks and
+     * Image generation) whose Gemini calls run as Batch jobs (2.112.0): half
+     * price, answered in minutes, and sent on Standard when no answer comes
+     * within the Batch wait. A task on Batch does not also try Flex. Default: none.
+     *
+     * @return string[]
+     */
+    public static function get_gemini_batch_tasks(): array {
+        return self::sanitize_gemini_batch_tasks( get_option( 'presshub_ai_gemini_batch_tasks', [] ) );
+    }
+
+    /** Known Batch task ids only, in table order, each once. */
+    public static function sanitize_gemini_batch_tasks( $value ): array {
+        if ( null === $value ) {
+            $value = get_option( 'presshub_ai_gemini_batch_tasks', [] );
+        }
+        $value = is_array( $value ) ? array_map( 'strval', $value ) : [];
+        if ( ! class_exists( 'PressHub_Model_Tasks' ) ) {
+            require_once __DIR__ . '/class-model-tasks.php';
+        }
+        return array_values( array_intersect( array_keys( PressHub_Model_Tasks::batch_tasks() ), $value ) );
+    }
+
+    /** Seconds a Batch call waits (60 to 3,600). Default 900 (15 minutes). */
+    public static function get_gemini_batch_wait(): int {
+        return self::sanitize_gemini_batch_wait( get_option( 'presshub_ai_gemini_batch_wait', self::GEMINI_BATCH_WAIT_DEFAULT ) );
+    }
+
+    public static function sanitize_gemini_batch_wait( $value ): int {
+        if ( null === $value || '' === $value || ! is_numeric( $value ) ) {
+            return self::GEMINI_BATCH_WAIT_DEFAULT;
+        }
+        return max( self::GEMINI_BATCH_WAIT_MIN, min( self::GEMINI_BATCH_WAIT_MAX, (int) $value ) );
     }
 
     /**

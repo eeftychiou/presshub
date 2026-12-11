@@ -654,6 +654,9 @@ class PressHub_AI_Token_Logger {
                 'flex_saved_usd'       => 0.0,
                 'flex_fallbacks'       => 0,
                 'flex_timeouts'        => 0,
+                'batch_calls'          => 0,
+                'batch_saved_usd'      => 0.0,
+                'batch_fallbacks'      => 0,
                 'prices_as_of'         => PressHub_AI_Cost_Estimator::PRICES_AS_OF,
             ];
         }
@@ -711,6 +714,9 @@ class PressHub_AI_Token_Logger {
         $flex_saved           = 0.0;
         $flex_fallbacks       = 0;
         $flex_timeouts        = 0;
+        $batch_calls          = 0;
+        $batch_saved          = 0.0;
+        $batch_fallbacks      = 0;
         $first_ts             = null;
 
         foreach ( $rows as $row ) {
@@ -785,6 +791,13 @@ class PressHub_AI_Token_Logger {
             }
             $thoughts_total += (int) $cost['thoughts_tokens'];
             // 2.92.0: Gemini Flex calls, what they saved, and the ones sent again on Standard.
+            // 2.112.0: Gemini Batch calls, what they saved, and the ones sent again on Standard.
+            if ( 'batch' === ( $cost['tier'] ?? '' ) ) {
+                $batch_calls++;
+                $batch_saved += (float) ( $cost['saved_usd'] ?? 0 );
+            } elseif ( 0 === strpos( (string) ( $row['error_message'] ?? '' ), 'Batch not available' ) ) {
+                $batch_fallbacks++;
+            }
             if ( 'flex' === ( $cost['tier'] ?? '' ) ) {
                 $flex_calls++;
                 $flex_saved += (float) ( $cost['saved_usd'] ?? 0 );
@@ -847,6 +860,9 @@ class PressHub_AI_Token_Logger {
             'flex_saved_usd'       => round( $flex_saved, 4 ),
             'flex_fallbacks'       => $flex_fallbacks,
             'flex_timeouts'        => $flex_timeouts,
+            'batch_calls'          => $batch_calls,
+            'batch_saved_usd'      => round( $batch_saved, 4 ),
+            'batch_fallbacks'      => $batch_fallbacks,
             'prices_as_of'         => PressHub_AI_Cost_Estimator::PRICES_AS_OF,
         ];
     }

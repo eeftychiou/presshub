@@ -3671,6 +3671,9 @@ jQuery(document).ready(function($) {
                 if (summary.cost_unpriced > 0) {
                     notes.push(sprintf(__('%d calls use a model with no known price and count as $0.', 'presshub-ai-editor'), summary.cost_unpriced));
                 }
+                if (summary.batch_calls > 0 || summary.batch_fallbacks > 0) {
+                    notes.push(sprintf(__('Gemini Batch: %1$d calls at half price saved ≈ %2$s; %3$d were sent again at the normal price.', 'presshub-ai-editor'), summary.batch_calls || 0, formatUsd(summary.batch_saved_usd || 0), summary.batch_fallbacks || 0));
+                }
                 if (summary.flex_calls > 0 || summary.flex_fallbacks > 0) {
                     notes.push(sprintf(__('Gemini Flex: %1$d calls at half price saved ≈ %2$s; %3$d were sent again at the normal price, %4$d of them after the Flex wait ran out (Google may have billed those Flex calls too).', 'presshub-ai-editor'), summary.flex_calls || 0, formatUsd(summary.flex_saved_usd || 0), summary.flex_fallbacks || 0, summary.flex_timeouts || 0));
                 }

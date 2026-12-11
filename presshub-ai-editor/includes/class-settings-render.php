@@ -319,7 +319,7 @@ class PressHub_AI_Settings_Render {
         echo PressHub_Model_Tasks::render_table(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in render_table().
         $this->group_end();
 
-        $this->group_start( 'flex', $groups['flex'], __( 'Google answers Flex calls at half the price when it has spare capacity. An answer can take minutes, so use it for work that runs in the background. It applies only to tasks whose model is a Gemini text model. Usage & logs shows what Flex saved.', 'presshub-ai-editor' ) );
+        $this->group_start( 'flex', $groups['flex'], __( 'Batch and Flex both cost half the Standard price. Batch jobs are usually answered within a few minutes and cover images too. Flex covers only Gemini text models and is often refused when Google is busy. Use either for work that runs in the background. Usage & logs shows what they saved.', 'presshub-ai-editor' ) );
         $this->render_gemini_flex_fields();
         require_once __DIR__ . '/class-gemini-batch-probe.php';
         echo PressHub_AI_Gemini_Batch_Probe::render_panel(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in render_panel().
@@ -328,12 +328,38 @@ class PressHub_AI_Settings_Render {
 
     /** Settings → AI models → Lower-cost Gemini (Flex), 2.92.0. */
     private function render_gemini_flex_fields() {
-        $tasks   = PressHub_Model_Tasks::flex_tasks();
-        $enabled = PressHub_AI_Settings_Storage::get_gemini_flex_tasks();
-        $wait    = PressHub_AI_Settings_Storage::get_gemini_flex_wait();
+        $tasks         = PressHub_Model_Tasks::flex_tasks();
+        $enabled       = PressHub_AI_Settings_Storage::get_gemini_flex_tasks();
+        $wait          = PressHub_AI_Settings_Storage::get_gemini_flex_wait();
+        $batch_tasks   = PressHub_Model_Tasks::batch_tasks();
+        $batch_enabled = PressHub_AI_Settings_Storage::get_gemini_batch_tasks();
+        $batch_wait    = PressHub_AI_Settings_Storage::get_gemini_batch_wait();
         ?>
                         <table class="form-table" role="presentation">
                             <tbody>
+                                <tr>
+                                    <th scope="row"><?php echo esc_html__( 'Tasks on Gemini Batch', 'presshub-ai-editor' ); ?></th>
+                                    <td>
+                                        <input type="hidden" name="presshub_ai_gemini_batch_tasks[]" value="" />
+                                        <fieldset>
+                                            <legend class="screen-reader-text"><?php echo esc_html__( 'Tasks on Gemini Batch', 'presshub-ai-editor' ); ?></legend>
+                                            <?php foreach ( $batch_tasks as $id => $label ) : ?>
+                                                <label>
+                                                    <input type="checkbox" name="presshub_ai_gemini_batch_tasks[]" id="<?php echo esc_attr( 'presshub_ai_gemini_batch_tasks_' . $id ); ?>" value="<?php echo esc_attr( $id ); ?>" <?php checked( in_array( $id, $batch_enabled, true ) ); ?> />
+                                                    <?php echo esc_html( $label ); ?>
+                                                </label><br />
+                                            <?php endforeach; ?>
+                                        </fieldset>
+                                        <p class="description"><?php echo esc_html__( 'Gemini calls of these tasks run as Batch jobs: half the price, usually answered in a few minutes, and it covers images too. When no answer comes within the Batch wait, the job is cancelled and the call is sent again at the normal price. A task on Batch does not also try Flex. Calls made while you wait on screen always use the normal price. Default: none.', 'presshub-ai-editor' ); ?></p>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row"><label for="presshub_ai_gemini_batch_wait"><?php echo esc_html__( 'Batch wait (s)', 'presshub-ai-editor' ); ?></label></th>
+                                    <td>
+                                        <input type="number" min="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GEMINI_BATCH_WAIT_MIN ); ?>" max="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GEMINI_BATCH_WAIT_MAX ); ?>" step="1" name="presshub_ai_gemini_batch_wait" id="presshub_ai_gemini_batch_wait" value="<?php echo esc_attr( (string) $batch_wait ); ?>" class="small-text" />
+                                        <p class="description"><?php echo esc_html__( 'Seconds a Batch call waits for its answer before the job is cancelled and the call is sent again at the normal price (60 to 3,600). Default: 900 (15 minutes).', 'presshub-ai-editor' ); ?></p>
+                                    </td>
+                                </tr>
                                 <tr>
                                     <th scope="row"><?php echo esc_html__( 'Tasks on Gemini Flex', 'presshub-ai-editor' ); ?></th>
                                     <td>

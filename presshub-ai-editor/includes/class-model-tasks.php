@@ -230,6 +230,26 @@ class PressHub_Model_Tasks {
         return $out;
     }
 
+    /** The Batch choice of Image generation (its calls use module image_generation). */
+    const BATCH_IMAGES = 'image_generation';
+
+    /**
+     * Tasks that may run as Gemini Batch jobs (2.112.0): id => label. The
+     * text tasks, plus Image generation (Batch also serves image models; Flex
+     * does not). Speech is grouped per post instead and is not listed here.
+     *
+     * @return array<string,string>
+     */
+    public static function batch_tasks(): array {
+        $out = [];
+        foreach ( self::rows() as $id => $row ) {
+            if ( PressHub_Model_Catalog::TEXT === $row['kind'] || self::BATCH_IMAGES === $id ) {
+                $out[ $id ] = (string) $row['label'];
+            }
+        }
+        return $out;
+    }
+
     /**
      * The text task a call belongs to, for the Flex choice: the row of the
      * client's module, or Social copy for the Social calls (built from the

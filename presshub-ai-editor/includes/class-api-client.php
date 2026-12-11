@@ -1312,14 +1312,27 @@ class PressHub_AI_API_Client {
                 ],
             ];
 
-            $response = wp_remote_post( $url, [
-                'headers' => [
-                    'Content-Type'   => 'application/json',
-                    'x-goog-api-key' => $client->api_key,
-                ],
-                'body'    => wp_json_encode( $body ),
-                'timeout' => max( 60, (int) $client->timeout ),
-            ] );
+            // Gemini Batch (2.112.0): Image generation ticked under Lower-cost Gemini.
+            $image_tier = '';
+            $response   = null;
+            if ( $this->allow_flex && $client->wants_gemini_batch( 'image_generation' ) ) {
+                $batch_ms = 0;
+                $response = $client->gemini_batch_call( (string) $model_name, $body, $action, $batch_ms );
+                if ( null !== $response ) {
+                    $image_tier = 'batch';
+                }
+            }
+            if ( null === $response ) {
+                $start_time = microtime( true );
+                $response   = wp_remote_post( $url, [
+                    'headers' => [
+                        'Content-Type'   => 'application/json',
+                        'x-goog-api-key' => $client->api_key,
+                    ],
+                    'body'    => wp_json_encode( $body ),
+                    'timeout' => max( 60, (int) $client->timeout ),
+                ] );
+            }
 
             $duration_ms = (int) round( ( microtime( true ) - $start_time ) * 1000 );
 
@@ -1365,7 +1378,7 @@ class PressHub_AI_API_Client {
             $ext        = ( false !== strpos( $mime_type, 'png' ) ) ? 'png' : 'jpg';
 
             if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
-                PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $model_name, 0, 0, $duration_ms, 'success', '' );
+                PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $model_name, 0, 0, $duration_ms, 'success', '', 'batch' === $image_tier ? [ 'service_tier' => 'batch' ] : [] );
             }
         } elseif ( 'openai' === $type ) {
             $model_name = ! empty( $model ) ? $model : 'dall-e-3';
@@ -2899,6 +2912,64 @@ class PressHub_AI_API_Client {
     }
 
     /**
+     * Whether this Gemini call runs as a Batch job (2.112.0): its task is ticked
+     * under AI models → Lower-cost Gemini → Tasks on Gemini Batch. Never for a
+     * call someone waits on: a client with allow_flex off, or an admin-ajax request.
+     *
+     * @param string $task Task id; '' maps the call with task_of_call().
+     */
+    private function wants_gemini_batch( string $task = '' ): bool {
+        if ( ! $this->allow_flex || 'gemini' !== $this->provider || ! class_exists( 'PressHub_AI_Settings_Storage' ) ) {
+            return false;
+        }
+        if ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) {
+            return false;
+        }
+        $tasks = PressHub_AI_Settings_Storage::get_gemini_batch_tasks();
+        if ( empty( $tasks ) ) {
+            return false;
+        }
+        if ( ! class_exists( 'PressHub_Model_Tasks' ) ) {
+            require_once __DIR__ . '/class-model-tasks.php';
+        }
+        if ( '' === $task ) {
+            $task = PressHub_Model_Tasks::task_of_call( $this->module, $this->get_action() );
+        }
+        return '' !== $task && in_array( $task, $tasks, true );
+    }
+
+    /**
+     * Send one Gemini request as a Batch job and wait up to the Batch wait.
+     * Returns a WP HTTP response holding the answer, or null when Batch did not
+     * serve it (an error row "Batch not available (…); sent again on Standard."
+     * is logged, and the caller sends the call on Standard).
+     *
+     * @param int $duration_ms Set to the time the Batch attempt took.
+     */
+    private function gemini_batch_call( string $model, array $body, string $action, ?int &$duration_ms ): ?array {
+        require_once __DIR__ . '/class-gemini-batch.php';
+        $wait = PressHub_AI_Settings_Storage::get_gemini_batch_wait();
+        if ( function_exists( 'set_time_limit' ) ) {
+            // Room for the Batch wait plus a Standard retry.
+            @set_time_limit( $wait + max( 60, (int) $this->timeout ) + 120 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+        }
+        $info   = [];
+        $start  = microtime( true );
+        $answer = PressHub_AI_Gemini_Batch::run_sync( $model, (string) $this->api_key, $body, $wait, $action, $info );
+        $duration_ms = (int) round( ( microtime( true ) - $start ) * 1000 );
+        if ( null !== $answer ) {
+            return PressHub_AI_Gemini_Batch::as_http_response( $answer );
+        }
+        if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
+            PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $model, 0, 0, $duration_ms, 'error', sprintf( 'Batch not available (%s); sent again on Standard.', $info['reason'] ), [ 'service_tier' => 'batch', 'batch_fallback' => $info['kind'], 'batch_job' => $info['name'] ] );
+        }
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::info( sprintf( '[Gemini Batch] %s on model "%s" not served by Batch (%s); retrying on Standard.', $action, $model, $info['reason'] ) );
+        }
+        return null;
+    }
+
+    /**
      * Why a Flex call was not served, or null when it was answered.
      * busy: 429 / 503 / 504, refused before it ran, so not billed (Google sheds
      * Flex work and never moves it to Standard on its own). timeout: no answer
@@ -2935,6 +3006,9 @@ class PressHub_AI_API_Client {
      * not say. Nothing for Standard, so old and new Standard rows look alike.
      */
     public static function gemini_tier_meta( $body, string $requested ): array {
+        if ( 'batch' === $requested ) {
+            return [ 'service_tier' => 'batch' ];
+        }
         $served = is_array( $body ) ? strtolower( (string) ( $body['usageMetadata']['serviceTier'] ?? '' ) ) : '';
         $served = str_replace( 'service_tier_', '', $served );
         $tier   = ( '' === $served || 'unspecified' === $served ) ? $requested : $served;
@@ -3358,7 +3432,17 @@ class PressHub_AI_API_Client {
         // A Flex call that is turned away or not answered within the Flex wait is
         // sent again on Standard, so a task never fails because of Flex.
         $tier = '';
-        if ( $this->wants_gemini_flex( $is_tts_model ) ) {
+        // Gemini Batch (2.112.0): half price as a Batch job; not served within the
+        // Batch wait, the call goes on Standard (a Batch task never tries Flex).
+        if ( ! $is_tts_model && $this->wants_gemini_batch() ) {
+            $batched = $this->gemini_batch_call( (string) $this->model, $body, $action, $duration_ms );
+            if ( null !== $batched ) {
+                $response = $batched;
+                $tier     = 'batch';
+            } else {
+                $tier = 'batch_fallback';
+            }
+        } elseif ( $this->wants_gemini_flex( $is_tts_model ) ) {
             $flex_body                = $body;
             $flex_body['serviceTier'] = 'flex';
             $flex_wait                = PressHub_AI_Settings_Storage::get_gemini_flex_wait();
@@ -3385,7 +3469,10 @@ class PressHub_AI_API_Client {
                 }
             }
         }
-        if ( 'flex' !== $tier ) {
+        if ( 'batch_fallback' === $tier ) {
+            $tier = '';
+        }
+        if ( 'flex' !== $tier && 'batch' !== $tier ) {
             $start_time  = microtime( true );
             $response    = wp_remote_post( $url, [ 'body' => wp_json_encode( $body ) ] + $request );
             $duration_ms = (int) round( ( microtime( true ) - $start_time ) * 1000 );
