@@ -250,7 +250,7 @@ class PressHub_Model_Tasks {
             if ( PressHub_Model_Catalog::TEXT === $row['kind'] || self::BATCH_IMAGES === $id ) {
                 $out[ $id ] = (string) $row['label'];
             } elseif ( self::BATCH_SPEECH === $id ) {
-                $out[ $id ] = (string) $row['label'] . ' (podcast and shorts voice)';
+                $out[ $id ] = sprintf( /* translators: %s: the Speech task label. */ __( '%s (podcast and shorts voice)', 'presshub-ai-editor' ), (string) $row['label'] );
             }
         }
         return $out;

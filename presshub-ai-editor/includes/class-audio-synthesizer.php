@@ -2587,7 +2587,7 @@ class PressHub_AI_Audio_Synthesizer {
                         if ( class_exists( 'PressHub_AI_TTS_Call_Recorder' ) ) {
                             PressHub_AI_TTS_Call_Recorder::log_summary( 'topic', $topic_log_payload );
                         }
-                        if ( PressHub_AI_Settings_Storage::get_log_tts_payloads() ) {
+                        if ( PressHub_AI_Settings_Storage::get_log_tts_payloads() && ! PressHub_AI_API_Client::is_collecting_tts() ) {
                             $topic_log_entry = PressHub_AI_API_Client::build_tts_payload_log_entry(
                                 'topic',
                                 $topic_log_payload
@@ -2738,12 +2738,15 @@ class PressHub_AI_Audio_Synthesizer {
                 );
             }
 
-            if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
+            // 2.113.0: a Batch collecting pass stitched silent stand-ins; nothing to log.
+            $collecting_tts = PressHub_AI_API_Client::is_collecting_tts();
+            if ( ! $collecting_tts && class_exists( 'PressHub_AI_Token_Logger' ) ) {
                 $label = ( 1 === $host_count ) ? $presenter_1_voice : ( ( 2 === $host_count ) ? $presenter_1_voice . '+' . $presenter_2_voice : $presenter_1_voice . '+' . $presenter_2_voice . '+' . $presenter_3_voice );
                 PressHub_AI_Token_Logger::log_tts_request( 'podcast_audio', $engine, $label, $char_count, $duration_ms, 'success', 'whole_script_stitched' );
             }
 
-            if ( class_exists( 'PressHub_AI_Settings_Storage' )
+            if ( ! $collecting_tts
+                && class_exists( 'PressHub_AI_Settings_Storage' )
                 && class_exists( 'PressHub_AI_API_Client' )
             ) {
                 $stitched_metrics_payload = [

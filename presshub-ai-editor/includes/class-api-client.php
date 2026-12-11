@@ -1316,8 +1316,7 @@ class PressHub_AI_API_Client {
             $image_tier = '';
             $response   = null;
             if ( $this->allow_flex && $client->wants_gemini_batch( 'image_generation' ) ) {
-                $batch_ms = 0;
-                $response = $client->gemini_batch_call( (string) $model_name, $body, $action, $batch_ms );
+                $response = $client->gemini_batch_call( (string) $model_name, $body, $action );
                 if ( null !== $response ) {
                     $image_tier = 'batch';
                 }
@@ -2998,7 +2997,7 @@ class PressHub_AI_API_Client {
      *
      * @param int $duration_ms Set to the time the Batch attempt took.
      */
-    private function gemini_batch_call( string $model, array $body, string $action, ?int &$duration_ms ): ?array {
+    private function gemini_batch_call( string $model, array $body, string $action, ?int &$duration_ms = null ): ?array {
         require_once __DIR__ . '/class-gemini-batch.php';
         $wait = PressHub_AI_Settings_Storage::get_gemini_batch_wait();
         if ( function_exists( 'set_time_limit' ) ) {

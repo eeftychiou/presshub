@@ -335,12 +335,12 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     wp_clear_scheduled_hook( 'presshub_ai_do_research' );
     wp_clear_scheduled_hook( 'presshub_ai_social_trending_tick' );
     wp_clear_scheduled_hook( 'presshub_social_light_story_tick' );
-    wp_clear_scheduled_hook( 'presshub_ai_tts_batch_poll' );
     if ( function_exists( 'wp_unschedule_hook' ) ) {
         wp_unschedule_hook( 'presshub_ai_social_trending_ai_image' );
         wp_unschedule_hook( 'presshub_ai_podcast_mp3_delete_wav' );
         wp_unschedule_hook( 'presshub_ai_dossier_refresh' );
         wp_unschedule_hook( 'presshub_ai_batch_probe_poll' );
+        wp_unschedule_hook( 'presshub_ai_tts_batch_poll' );
         wp_unschedule_hook( 'presshub_ai_refresh_model_lists' );
         wp_unschedule_hook( 'presshub_social_enqueue_post' );
     }
