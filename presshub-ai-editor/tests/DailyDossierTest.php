@@ -391,6 +391,20 @@ dd_check( 'knowledge: prompts tell the AI the fiches are not material', false !=
 $D::set_ai_caller( null );
 $D::set_now( null );
 
+// 2.113.1: the Hub ticks every harvested article; that is no selection.
+$pool = [
+    [ 'id' => 'a1', 'url' => 'https://x.test/1' ],
+    [ 'url' => 'https://x.test/2' ],
+    [ 'title' => 'no id or url' ],
+];
+$C = 'PressHub_AI_News_Curator';
+dd_check( 'whole pool by index is no selection', $C::selection_is_whole_pool( [ 0, 1, 2 ], $pool ) );
+dd_check( 'whole pool by index as strings', $C::selection_is_whole_pool( [ '0', '1', '2' ], $pool ) );
+dd_check( 'whole pool by id, url and index', $C::selection_is_whole_pool( [ 'a1', 'https://x.test/2', 2 ], $pool ) );
+dd_check( 'a narrowed selection is kept', ! $C::selection_is_whole_pool( [ 0, 2 ], $pool ) );
+dd_check( 'an empty selection is not a whole-pool selection', ! $C::selection_is_whole_pool( [], $pool ) );
+dd_check( 'an empty pool is not covered', ! $C::selection_is_whole_pool( [ 0 ], [] ) );
+
 // Clean up the snapshot folder.
 $dir = $harvester->get_snapshot_dir( $date );
 foreach ( (array) glob( $dir . '/*' ) as $f ) {

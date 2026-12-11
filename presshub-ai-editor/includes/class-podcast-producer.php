@@ -1180,6 +1180,12 @@ class PressHub_AI_Podcast_Producer {
         $snapshot  = $harvester->load_snapshot( $date, $edition );
         $articles  = ( ! empty( $snapshot ) && ! empty( $snapshot['articles'] ) && is_array( $snapshot['articles'] ) ) ? $snapshot['articles'] : [];
 
+        // 2.113.1: every harvested article ticked in the Hub is no selection,
+        // so the daily dossier is used.
+        if ( PressHub_AI_News_Curator::selection_is_whole_pool( $selected_article_ids, $articles ) ) {
+            $selected_article_ids = [];
+        }
+
         if ( empty( $articles ) ) {
             $briefing_content = null;
             if ( 'curated_briefing' === $context_mode ) {
