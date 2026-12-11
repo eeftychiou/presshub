@@ -7,7 +7,7 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { connectOrLaunchChrome, ChromeConnection, ensureKeeperTab } from '../automation/browser-helper';
+import { connectOrLaunchChrome, ChromeConnection, ensureKeeperTab, hasVisibleChallenge } from '../automation/browser-helper';
 import { getReaderSessionsDir, getSessionsDir } from '../automation/session-manager';
 import { WorkerLogger } from '../logger';
 import { challengeBackoffUntil, clearChallenge, isChallengeError, recordChallenge } from '../automation/challenge-backoff';
@@ -274,8 +274,7 @@ async function scanFacebookPage(conn: ChromeConnection, target: ScanTarget, scro
     }
     await Promise.all(pending.splice(0));
     if (found.size === 0) {
-      const body = (await page.textContent('body').catch(() => '')) || '';
-      if (/security check|captcha|confirm (that )?you.?re human/i.test(body)) {
+      if (await hasVisibleChallenge(page, /security check|captcha|confirm (that )?you.?re human/i)) {
         throw new Error('Facebook showed a verification challenge');
       }
     }
@@ -340,8 +339,7 @@ async function scanPage(
     }
     await Promise.all(pending.splice(0));
     if (platform === 'tiktok' && found.size === 0) {
-      const body = (await page.textContent('body').catch(() => '')) || '';
-      if (/verify to continue|drag the slider|captcha/i.test(body)) {
+      if (await hasVisibleChallenge(page, /verify to continue|drag the slider|captcha/i)) {
         throw new Error('TikTok showed a verification challenge');
       }
     }

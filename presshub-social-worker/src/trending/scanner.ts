@@ -7,7 +7,7 @@
  * posts are returned with their engagement counts. Pages are visited slowly,
  * one at a time, exactly like the Social Monitor.
  */
-import { connectOrLaunchChrome, ChromeConnection, ensureKeeperTab } from '../automation/browser-helper';
+import { connectOrLaunchChrome, ChromeConnection, ensureKeeperTab, hasVisibleChallenge } from '../automation/browser-helper';
 import { WorkerLogger } from '../logger';
 import { challengeBackoffUntil, clearChallenge, isChallengeError, recordChallenge } from '../automation/challenge-backoff';
 import { parseTikTokItemList, parseXGraphql, parseXHtml, PostMetrics, ScannedPost } from '../monitor/parsers';
@@ -299,8 +299,7 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
       }
     }
     if (found.size === 0) {
-      const body = (await page.textContent('body').catch(() => '')) || '';
-      if (/verify to continue|drag the slider|captcha/i.test(body)) {
+      if (await hasVisibleChallenge(page, /verify to continue|drag the slider|captcha/i)) {
         throw new Error(`${target.platform} showed a verification challenge`);
       }
     }

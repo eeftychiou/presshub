@@ -3,7 +3,7 @@
  * platform's home page for a few seconds, the way a person starts on the
  * feed. Nothing is read from it (the home feed is personalised). TikTok only.
  */
-import { ensureKeeperTab, type ChromeConnection } from './browser-helper';
+import { ensureKeeperTab, hasVisibleChallenge, type ChromeConnection } from './browser-helper';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -30,8 +30,7 @@ export async function warmUp(conn: ChromeConnection, platform: string): Promise<
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await sleep(jitter(4000, 8000));
-    const body = (await page.textContent('body').catch(() => '')) || '';
-    if (/verify to continue|drag the slider|captcha/i.test(body)) {
+    if (await hasVisibleChallenge(page, /verify to continue|drag the slider|captcha/i)) {
       throw new Error(`${platform} showed a verification challenge`);
     }
     for (let i = 0; i < 2; i++) {
