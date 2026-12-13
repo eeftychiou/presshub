@@ -94,6 +94,10 @@ $presshub_ai_options = [
     'presshub_ai_social_monitor_posts',
     'presshub_ai_social_monitor_last_scan',
     'presshub_ai_social_monitor_scan_started',
+    // Document portal ingestion store.
+    'presshub_ai_document_portal_docs',
+    'presshub_ai_document_portal_last_scan',
+    'presshub_ai_document_portal_scan_started',
     'presshub_ai_social_trending_enabled',
     'presshub_ai_social_trending_interval_hours',
     'presshub_ai_social_trending_platform_x',

@@ -1811,7 +1811,15 @@ class PressHub_AI_News_Harvester {
                 PressHub_AI_Logger::error( 'Social trending merge failed: ' . $e->getMessage(), [ 'exception' => $e ] );
             }
         }
-        if ( empty( $posts ) && ! class_exists( 'PressHub_AI_Social_Monitor' ) ) {
+        // Document portal items (e.g. Parliament agendas) arrive as first-class harvest items.
+        if ( class_exists( 'PressHub_AI_Document_Portal' ) ) {
+            try {
+                $posts = array_merge( $posts, $this->take_document_portal_items( $date, $edition ) );
+            } catch ( \Throwable $e ) {
+                PressHub_AI_Logger::error( 'Document portal merge failed: ' . $e->getMessage(), [ 'exception' => $e ] );
+            }
+        }
+        if ( empty( $posts ) && ! class_exists( 'PressHub_AI_Social_Monitor' ) && ! class_exists( 'PressHub_AI_Document_Portal' ) ) {
             return;
         }
         $known = [];
@@ -1852,6 +1860,13 @@ class PressHub_AI_News_Harvester {
      */
     protected function take_trending_posts( string $date, string $edition ): array {
         return PressHub_AI_Social_Trending::take_for_briefing( $date, $edition );
+    }
+
+    /**
+     * Seam for tests: document portal items for this edition.
+     */
+    protected function take_document_portal_items( string $date, string $edition ): array {
+        return PressHub_AI_Document_Portal::take_for_harvest( $date, $edition );
     }
 
     /**

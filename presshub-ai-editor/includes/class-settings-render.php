@@ -2333,7 +2333,7 @@ class PressHub_AI_Settings_Render {
      * audio). A type not listed here counts as media.
      */
     public static function source_type_group( string $type ): string {
-        if ( in_array( $type, [ 'text_news', 'rss_feed' ], true ) ) {
+        if ( in_array( $type, [ 'text_news', 'rss_feed', 'document_portal' ], true ) ) {
             return 'web';
         }
         if ( 0 === strpos( $type, 'social_' ) ) {

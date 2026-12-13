@@ -1191,6 +1191,14 @@ class PressHub_AI_Settings_Storage {
                 'badge_class' => 'badge-active',
                 'icon'        => 'dashicons-rss',
             ],
+            'document_portal' => [
+                'label'       => __( 'Document Portal (PDF / DOCX)', 'presshub-ai-editor' ),
+                'description' => __( 'Web page publishing PDF or Word documents (e.g. Parliament agendas), fetched via the worker browser.', 'presshub-ai-editor' ),
+                'active'      => true,
+                'badge_label' => __( 'Document Portal', 'presshub-ai-editor' ),
+                'badge_class' => 'badge-active',
+                'icon'        => 'dashicons-media-document',
+            ],
             'social_x'      => [
                 'label'       => __( 'X (Twitter) Account', 'presshub-ai-editor' ),
                 'description' => __( 'Posts from one X account (e.g. https://x.com/handle), read by the social worker. Videos are transcribed by Gemini.', 'presshub-ai-editor' ),

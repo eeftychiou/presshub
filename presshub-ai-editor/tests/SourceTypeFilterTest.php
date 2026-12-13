@@ -43,6 +43,7 @@ $r = 'PressHub_AI_Settings_Render';
 // 1. Groups.
 stf_check( 'text_news is web', 'web' === $r::source_type_group( 'text_news' ) );
 stf_check( 'rss_feed is web', 'web' === $r::source_type_group( 'rss_feed' ) );
+stf_check( 'document_portal is web', 'web' === $r::source_type_group( 'document_portal' ) );
 stf_check( 'social_x is social', 'social' === $r::source_type_group( 'social_x' ) );
 stf_check( 'social_tiktok is social', 'social' === $r::source_type_group( 'social_tiktok' ) );
 stf_check( 'social_facebook is social', 'social' === $r::source_type_group( 'social_facebook' ) );

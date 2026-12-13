@@ -793,6 +793,11 @@ graph TD
 - **Hub**: `render_hub_section()` lists the stories (`render_story()`), the counts, the last error and an **Update the dossier now** button (admin-post `presshub_ai_dossier_refresh_now`, nonce, `PressHub_Capabilities::briefing()`, audit event `dossier_refresh_requested`). Generation record kind `daily_dossier`.
 - **Tests**: `DailyDossierTest.php`.
 
+### 4.29 Document Portals (`PressHub_AI_Document_Portal`, 2.115.0)
+- **Role**: ingests official PDF and DOCX documents (e.g. Cyprus Parliament plenary agendas and committee weekly programs) from News Sources of type `document_portal` (`PressHub_AI_Settings_Storage::get_supported_media_types()`, grouped under `'web'`). Because portals like `parliament.cy` sit behind Cloudflare challenges, `presshub-social-worker` (`src/documents/scanner.ts`, `DocumentPortalClient`) opens each portal URL in Chrome (`~/.presshub-social-worker/chrome-profile-documents`), extracts unseen `.pdf`/`.docx` links from main content, downloads them inside the browser session, and posts base64 payloads to WordPress REST (`GET /presshub-social/v1/documents/targets`, `POST /presshub-social/v1/documents/ingest`).
+- **Extraction & Flow**: WordPress extracts text via `PressHub_AI_Press_Release_Inbox::docx_to_text()` for `.docx` and `PressHub_AI_Press_Release_Inbox::gemini_read_file()` (`action = 'document_portal_read'`) for `.pdf`, deduplicating by URL (`doc_id`) and `sha256` into `presshub_ai_document_portal_docs` (retention 7 days / 120 items). `PressHub_AI_News_Harvester::merge_social_posts()` merges unseen documents via `take_for_harvest()`, and `PressHub_AI_Daily_Dossier` hooks `presshub_ai_document_portal_ready` and reads `peek_for_dossier()` in `collect_items()`, retaining Parliament agenda stories into Hindsight via `PressHub_AI_Memory_Bridge`.
+- **Tests**: `DocumentPortalTest.php`, `SourceTypeFilterTest.php`, `presshub-social-worker/tests/documents.test.ts`.
+
 ## 5. Cron Schedules & Timers
 
 | Event Hook | Default Time | Configurable Option | Subsystem Callback |
