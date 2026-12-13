@@ -43,15 +43,20 @@ export class DocumentPortalClient {
     this.scanFn = options.scanFn || scanDocumentPortals;
   }
 
+  private authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    return {
+      'X-PressHub-Secret': this.workerSecret,
+      Authorization: `Bearer ${this.workerSecret}`,
+      ...extra
+    };
+  }
+
   private async postIngest(payload: Record<string, any>): Promise<{ ok: boolean; status: number; json?: any }> {
     const resp = await this.fetchFn(
       `${this.wpUrl}/wp-json/presshub-social/v1/documents/ingest`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-PressHub-Worker-Secret': this.workerSecret
-        },
+        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
       }
     );
@@ -73,7 +78,7 @@ export class DocumentPortalClient {
         `${this.wpUrl}/wp-json/presshub-social/v1/documents/targets${qs}`,
         {
           method: 'GET',
-          headers: { 'X-PressHub-Worker-Secret': this.workerSecret }
+          headers: this.authHeaders()
         }
       );
       if (!planResp.ok) {
