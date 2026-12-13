@@ -1,8 +1,13 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import {
   dedupeDocumentLinks,
   detectDocumentMagic,
   DownloadedDocumentItem,
-  isTemporaryDownloadFailure
+  isTemporaryDownloadFailure,
+  pruneOldDocuments,
+  saveDocumentToDisk
 } from '../src/documents/scanner';
 import { DocumentPortalClient } from '../src/documents/document-client';
 
@@ -45,6 +50,71 @@ describe('Document Portal Scanner & Client', () => {
     expect(isTemporaryDownloadFailure(Buffer.from('<!DOCTYPE html><html></html>'), 'text/html')).toBe(true);
     expect(isTemporaryDownloadFailure(Buffer.from('  <html>Challenge</html>'), 'application/octet-stream')).toBe(true);
     expect(isTemporaryDownloadFailure(Buffer.from([0x89, 0x50, 0x4e, 0x47]), 'image/png')).toBe(false);
+  });
+
+  test('saveDocumentToDisk archives verified files by date without collisions', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'presshub-doc-archive-'));
+    try {
+      const now = new Date('2026-12-13T19:40:00Z');
+      const p1 = saveDocumentToDisk(Buffer.from('%PDF-1.4 one'), 'https://www.parliament.cy/a/agenda.pdf', 'agenda.pdf', 'Parliament Session', {
+        archiveDir: tmpDir,
+        now
+      });
+      const p2 = saveDocumentToDisk(Buffer.from('%PDF-1.4 two'), 'https://www.parliament.cy/b/agenda.pdf', 'agenda.pdf', 'Parliament Session', {
+        archiveDir: tmpDir,
+        now
+      });
+
+      expect(p1).not.toEqual(p2);
+      expect(p1).toContain(path.join(tmpDir, '2026-12-13'));
+      expect(fs.readFileSync(p1).toString()).toBe('%PDF-1.4 one');
+      expect(fs.readFileSync(p2).toString()).toBe('%PDF-1.4 two');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('pruneOldDocuments deletes only old archived PDF/DOCX in YYYY-MM-DD folders and preserves unrelated files', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'presshub-doc-prune-'));
+    try {
+      const now = new Date('2026-12-13T19:40:00Z');
+      const oldDate = new Date(now.getTime() - 181 * 24 * 60 * 60 * 1000);
+      const oldPath = saveDocumentToDisk(Buffer.from('%PDF-1.4 old'), 'https://www.parliament.cy/old.pdf', 'old.pdf', 'Parliament', {
+        archiveDir: tmpDir,
+        now: oldDate
+      });
+      fs.utimesSync(oldPath, oldDate, oldDate);
+
+      // Unrelated old files that MUST NOT be deleted:
+      const looseTopFile = path.join(tmpDir, '.env');
+      fs.writeFileSync(looseTopFile, 'SECRET=1');
+      fs.utimesSync(looseTopFile, oldDate, oldDate);
+
+      const nonDateDir = path.join(tmpDir, 'sessions-reader');
+      fs.mkdirSync(nonDateDir, { recursive: true });
+      const nonDateFile = path.join(nonDateDir, 'x-session.json');
+      fs.writeFileSync(nonDateFile, '{}');
+      fs.utimesSync(nonDateFile, oldDate, oldDate);
+
+      const nonArchivedInDateDir = path.join(path.dirname(oldPath), 'notes.txt');
+      fs.writeFileSync(nonArchivedInDateDir, 'keep me');
+      fs.utimesSync(nonArchivedInDateDir, oldDate, oldDate);
+
+      const freshPath = saveDocumentToDisk(Buffer.from('%PDF-1.4 new'), 'https://www.parliament.cy/new.pdf', 'new.pdf', 'Parliament', {
+        archiveDir: tmpDir,
+        now
+      });
+
+      const pruned = pruneOldDocuments(tmpDir, 180, now);
+      expect(pruned).toBe(1);
+      expect(fs.existsSync(oldPath)).toBe(false);
+      expect(fs.existsSync(looseTopFile)).toBe(true);
+      expect(fs.existsSync(nonDateFile)).toBe(true);
+      expect(fs.existsSync(nonArchivedInDateDir)).toBe(true);
+      expect(fs.existsSync(freshPath)).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   test('DocumentPortalClient.runOnce skips scan when not due', async () => {

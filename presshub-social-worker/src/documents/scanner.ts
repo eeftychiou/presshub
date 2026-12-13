@@ -1,4 +1,6 @@
+import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { Page } from 'playwright';
 import { connectOrLaunchChrome, ChromeConnection } from '../automation/browser-helper';
@@ -41,6 +43,8 @@ export interface ScanDocumentResult {
 export interface ScanDocumentOptions {
   headless?: boolean;
   userDataDir?: string;
+  archiveDir?: string;
+  retentionDays?: number;
   maxDocsPerTarget?: number;
   onItem?: (item: DownloadedDocumentItem) => Promise<void>;
   onSeed?: (seed: SeededPortalResult) => Promise<void>;
@@ -160,6 +164,120 @@ export function isTemporaryDownloadFailure(buf: Buffer, contentTypeHeader?: stri
   return head.startsWith('<');
 }
 
+const WORKER_ROOT_DIR = path.resolve(__dirname, '..', '..');
+const DATE_FOLDER_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ARCHIVED_FILE_RE = /^[a-z0-9-]+-[0-9a-f]{8}-.+\.(pdf|docx)$/i;
+
+export function resolveDocumentsArchiveDir(archiveDir?: string): string {
+  const base =
+    archiveDir ||
+    (process.env.PRESSHUB_DOCUMENTS_DIR ? process.env.PRESSHUB_DOCUMENTS_DIR.trim() : '') ||
+    path.join(WORKER_ROOT_DIR, 'downloads', 'documents');
+  if (!fs.existsSync(base)) {
+    fs.mkdirSync(base, { recursive: true });
+  }
+  return base;
+}
+
+export function resolveRetentionDays(retentionDays?: number): number {
+  if (typeof retentionDays === 'number' && retentionDays > 0) {
+    return retentionDays;
+  }
+  return Math.max(1, Number(process.env.PRESSHUB_DOCUMENTS_RETENTION_DAYS || 180) || 180);
+}
+
+/**
+ * Persist a verified downloaded document to disk for record-keeping.
+ * Organized by date (YYYY-MM-DD) with a short URL hash to prevent collisions.
+ */
+export function saveDocumentToDisk(
+  buf: Buffer,
+  url: string,
+  detectedFilename: string,
+  sourceName: string,
+  options: { archiveDir?: string; now?: Date } = {}
+): string {
+  const baseDir = resolveDocumentsArchiveDir(options.archiveDir);
+  const dateFolder = (options.now || new Date()).toISOString().slice(0, 10);
+  const dayDir = path.join(baseDir, dateFolder);
+  if (!fs.existsSync(dayDir)) {
+    fs.mkdirSync(dayDir, { recursive: true });
+  }
+
+  const safeSource = (sourceName || 'portal')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32) || 'portal';
+  const urlHash = crypto.createHash('sha256').update(url).digest('hex').slice(0, 8);
+  const ext = path.extname(detectedFilename) || '.pdf';
+  const stem = path
+    .basename(detectedFilename, ext)
+    .replace(/[^\p{L}\p{N}._-]+/gu, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 80) || 'document';
+
+  const filePath = path.join(dayDir, `${safeSource}-${urlHash}-${stem}${ext}`);
+  fs.writeFileSync(filePath, buf);
+  return filePath;
+}
+
+/**
+ * Remove archived documents older than retentionDays (default 180 days / ~6 months)
+ * and clean up any empty date directories. Strictly restricted to YYYY-MM-DD
+ * subdirectories and files matching `<source>-<8hex>-<stem>.(pdf|docx)`.
+ */
+export function pruneOldDocuments(
+  archiveDir?: string,
+  retentionDays?: number,
+  now: Date = new Date()
+): number {
+  const days = resolveRetentionDays(retentionDays);
+  const baseDir = path.resolve(resolveDocumentsArchiveDir(archiveDir));
+  const homeDir = path.resolve(os.homedir());
+  const fsRoot = path.parse(baseDir).root;
+
+  if (baseDir === homeDir || baseDir === WORKER_ROOT_DIR || baseDir === fsRoot) {
+    WorkerLogger.warn('Documents', `Refusing to prune unsafe archive directory: ${baseDir}`);
+    return 0;
+  }
+  if (!fs.existsSync(baseDir)) return 0;
+
+  const cutoffMs = now.getTime() - days * 24 * 60 * 60 * 1000;
+  let removed = 0;
+
+  for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !DATE_FOLDER_RE.test(entry.name)) {
+      continue;
+    }
+    const entryPath = path.join(baseDir, entry.name);
+    for (const file of fs.readdirSync(entryPath, { withFileTypes: true })) {
+      if (!file.isFile() || !ARCHIVED_FILE_RE.test(file.name)) {
+        continue;
+      }
+      const filePath = path.join(entryPath, file.name);
+      try {
+        const stat = fs.statSync(filePath);
+        if (stat.mtimeMs < cutoffMs) {
+          fs.unlinkSync(filePath);
+          removed++;
+        }
+      } catch {
+        // ignore per-file stat/unlink errors
+      }
+    }
+    try {
+      if (fs.readdirSync(entryPath).length === 0) {
+        fs.rmdirSync(entryPath);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return removed;
+}
+
 export function resolveDocumentsProfileDir(): string {
   const readerDir = path.resolve(getReaderSessionsDir());
   const dir = path.join(readerDir, 'chrome-profile-documents');
@@ -275,6 +393,14 @@ export async function scanDocumentPortals(
               }
               continue;
             }
+            try {
+              const savedPath = saveDocumentToDisk(buf, link.url, detected.filename, target.source_name, {
+                archiveDir: options.archiveDir
+              });
+              WorkerLogger.info('Documents', `Saved document copy: ${savedPath}`);
+            } catch (saveErr: any) {
+              WorkerLogger.warn('Documents', `Could not save document copy for ${link.url}: ${saveErr.message}`);
+            }
             const item: DownloadedDocumentItem = {
               url: link.url,
               title: link.title,
@@ -301,6 +427,15 @@ export async function scanDocumentPortals(
   } finally {
     if (conn) {
       await conn.close().catch(() => {});
+    }
+    try {
+      const days = resolveRetentionDays(options.retentionDays);
+      const pruned = pruneOldDocuments(options.archiveDir, days);
+      if (pruned > 0) {
+        WorkerLogger.info('Documents', `Pruned ${pruned} archived document(s) older than ${days} days`);
+      }
+    } catch {
+      // ignore pruning errors
     }
   }
 
