@@ -1,7 +1,8 @@
 import {
   dedupeDocumentLinks,
   detectDocumentMagic,
-  DownloadedDocumentItem
+  DownloadedDocumentItem,
+  isTemporaryDownloadFailure
 } from '../src/documents/scanner';
 import { DocumentPortalClient } from '../src/documents/document-client';
 
@@ -37,6 +38,13 @@ describe('Document Portal Scanner & Client', () => {
       filename: 'b.docx'
     });
     expect(detectDocumentMagic(Buffer.from('<html><body>Challenge</body></html>'), 'https://example.test/c.pdf', 'text/html')).toBeNull();
+  });
+
+  test('isTemporaryDownloadFailure treats 0-byte and HTML responses as temporary, non-HTML as permanent', () => {
+    expect(isTemporaryDownloadFailure(Buffer.alloc(0))).toBe(true);
+    expect(isTemporaryDownloadFailure(Buffer.from('<!DOCTYPE html><html></html>'), 'text/html')).toBe(true);
+    expect(isTemporaryDownloadFailure(Buffer.from('  <html>Challenge</html>'), 'application/octet-stream')).toBe(true);
+    expect(isTemporaryDownloadFailure(Buffer.from([0x89, 0x50, 0x4e, 0x47]), 'image/png')).toBe(false);
   });
 
   test('DocumentPortalClient.runOnce skips scan when not due', async () => {

@@ -148,6 +148,18 @@ export function detectDocumentMagic(
   return null;
 }
 
+/**
+ * Treat 0-byte bodies and HTML responses (e.g. Cloudflare 200 challenge pages)
+ * as temporary failures so the next scan retries instead of permanently skipping.
+ */
+export function isTemporaryDownloadFailure(buf: Buffer, contentTypeHeader?: string): boolean {
+  if (!buf.length) return true;
+  const ct = (contentTypeHeader || '').toLowerCase();
+  if (ct.includes('text/html')) return true;
+  const head = buf.subarray(0, 64).toString('utf8').trimStart();
+  return head.startsWith('<');
+}
+
 export function resolveDocumentsProfileDir(): string {
   const readerDir = path.resolve(getReaderSessionsDir());
   const dir = path.join(readerDir, 'chrome-profile-documents');
@@ -241,17 +253,26 @@ export async function scanDocumentPortals(
               continue;
             }
             const buf = await resp.body();
-            if (!buf.length || buf.length > maxBytes) {
+            const contentType = resp.headers()['content-type'];
+            if (!buf.length) {
+              WorkerLogger.warn('Documents', `Empty 0-byte response for ${link.url}; will retry next scan`);
+              continue;
+            }
+            if (buf.length > maxBytes) {
               WorkerLogger.warn('Documents', `Skipping ${link.url} (size=${buf.length}, max=${maxBytes})`);
               skippedUrls.push(link.url);
               knownSet.add(link.url);
               continue;
             }
-            const detected = detectDocumentMagic(buf, link.url, resp.headers()['content-type']);
+            const detected = detectDocumentMagic(buf, link.url, contentType);
             if (!detected) {
-              WorkerLogger.warn('Documents', `Skipping ${link.url}: unexpected file signature (not PDF or DOCX)`);
-              skippedUrls.push(link.url);
-              knownSet.add(link.url);
+              if (isTemporaryDownloadFailure(buf, contentType)) {
+                WorkerLogger.warn('Documents', `Temporary HTML response for ${link.url}; will retry next scan`);
+              } else {
+                WorkerLogger.warn('Documents', `Skipping ${link.url}: unexpected file signature (not PDF or DOCX)`);
+                skippedUrls.push(link.url);
+                knownSet.add(link.url);
+              }
               continue;
             }
             const item: DownloadedDocumentItem = {
