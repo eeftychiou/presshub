@@ -132,6 +132,19 @@ describe('Document Portal Scanner & Client', () => {
     const res = await client.runOnce();
     expect(res).toEqual({ ran: true, ingested: 1, seeded: 3 });
 
+    // Call 1: targets GET uses X-PressHub-Secret and Bearer auth
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'https://example.test/wp-json/presshub-social/v1/documents/targets',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({
+          'X-PressHub-Secret': 'secret123',
+          Authorization: 'Bearer secret123'
+        })
+      })
+    );
+
     // Call 2: seed_only
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
