@@ -421,3 +421,16 @@ describe('X search page of December 2026', () => {
     expect(posts[0].metrics).toEqual({ likes: 16733, comments: 397, shares: 1393, views: 328298 });
   });
 });
+
+describe('Reusable TikTok trending tabs', () => {
+  it('matches already-open tabs by normalized URL (handling encoded Greek tags and trailing slashes)', () => {
+    const { findReusableTrendingTab } = require('../src/trending/scanner');
+    const closedTab = { isClosed: () => true, url: () => 'https://www.tiktok.com/tag/cyprus' };
+    const greekTab = { isClosed: () => false, url: () => 'https://www.tiktok.com/tag/%CE%BA%CF%8D%CF%80%CF%81%CE%BF%CF%82/' };
+    const searchTab = { isClosed: () => false, url: () => 'https://www.tiktok.com/search/video?q=%CE%9A%CF%8D%CF%80%CF%81%CE%BF%CF%82' };
+
+    expect(findReusableTrendingTab([closedTab, greekTab, searchTab], 'https://www.tiktok.com/tag/cyprus')).toBeUndefined();
+    expect(findReusableTrendingTab([closedTab, greekTab, searchTab], 'https://www.tiktok.com/tag/κύπρος')).toBe(greekTab);
+    expect(findReusableTrendingTab([closedTab, greekTab, searchTab], 'https://www.tiktok.com/search/video?q=Κύπρος')).toBe(searchTab);
+  });
+});

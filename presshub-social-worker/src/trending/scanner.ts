@@ -14,7 +14,7 @@ import { parseTikTokItemList, parseXGraphql, parseXHtml, PostMetrics, ScannedPos
 import { isProfileInUseError, isReaderCdpUnreachableError, resolveReaderCdpUrl, resolveReaderProfileDir, resolveReaderSession, withTimeout } from '../monitor/scanner';
 import { parseFacebookStories, splitFacebookPayload } from './facebook-parser';
 import { warmUp, warmUpUrl } from '../automation/warm-up';
-import type { Response } from 'playwright';
+import type { Page, Response } from 'playwright';
 
 export { warmUpUrl };
 
@@ -238,8 +238,26 @@ export function fromShownX(rows: ShownXPost[]): TrendingPost[] {
   return out;
 }
 
+function normalizeTabUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    const path = u.pathname.replace(/\/+$/, '') || '/';
+    return decodeURIComponent(`${u.origin}${path}${u.search}`).toLowerCase();
+  } catch {
+    return raw.trim().toLowerCase();
+  }
+}
+
+/** Find an already-open tab in `pages` matching `targetUrl` (for reusing TikTok tag/search tabs). */
+export function findReusableTrendingTab(pages: Page[], targetUrl: string): Page | undefined {
+  const want = normalizeTabUrl(targetUrl);
+  return pages.find((p) => !p.isClosed() && normalizeTabUrl(p.url()) === want);
+}
+
 async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget): Promise<TrendingPost[]> {
-  const page = await conn.context.newPage();
+  const keepTabOpen = conn.isExternalCdp && target.platform === 'tiktok';
+  const existing = keepTabOpen ? findReusableTrendingTab(conn.context.pages(), target.url) : undefined;
+  const page = existing || (await conn.context.newPage());
   const found = new Map<string, TrendingPost>();
   const pending: Promise<void>[] = [];
   const add = (list: TrendingPost[]) => {
@@ -263,7 +281,13 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
   page.on('response', onResponse);
   conn.context.on('response', onResponse);
   try {
-    const nav = await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    let nav: Response | null = null;
+    if (existing) {
+      await page.bringToFront().catch(() => {});
+      nav = await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 });
+    } else {
+      nav = await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    }
     const landed = page.url();
     if (/\/i\/flow\/login|\/login(\.php)?(\/|\?|$)|\/checkpoint\//.test(landed)) {
       throw new Error(`${target.platform} asked for a login (reader session missing or expired)`);
@@ -304,9 +328,12 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
       }
     }
   } finally {
+    page.off('response', onResponse);
     conn.context.off('response', onResponse);
-    await ensureKeeperTab(conn);
-    await page.close().catch(() => {});
+    if (!keepTabOpen) {
+      await ensureKeeperTab(conn);
+      await page.close().catch(() => {});
+    }
   }
   return Array.from(found.values());
 }
