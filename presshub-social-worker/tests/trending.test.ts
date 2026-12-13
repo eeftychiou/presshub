@@ -1,5 +1,5 @@
 import { parseFacebookStories, splitFacebookPayload } from '../src/trending/facebook-parser';
-import { fromShownX, labelCount, parseTrendingBody, trimTrending, TrendingPost, TrendingPlan, warmUpUrl } from '../src/trending/scanner';
+import { findReusableTrendingTab, fromShownX, labelCount, parseTrendingBody, pruneKeptTrendingTabs, trimTrending, TrendingPost, TrendingPlan, warmUpUrl } from '../src/trending/scanner';
 import { TrendingClient } from '../src/trending/trending-client';
 import { parseTikTokItemList, parseXGraphql, toWirePost } from '../src/monitor/parsers';
 
@@ -419,5 +419,30 @@ describe('X search page of December 2026', () => {
     ]);
     expect(posts[0].created_at).toBe(new Date(t).toISOString());
     expect(posts[0].metrics).toEqual({ likes: 16733, comments: 397, shares: 1393, views: 328298 });
+  });
+});
+
+describe('Reusable TikTok trending tabs', () => {
+  it('matches already-open tabs by normalized URL (handling encoded Greek tags and trailing slashes)', async () => {
+    const closedTab: any = { isClosed: () => true, url: () => 'https://www.tiktok.com/tag/cyprus', close: jest.fn(async () => {}) };
+    const greekTab: any = { isClosed: () => false, url: () => 'https://www.tiktok.com/tag/%CE%BA%CF%8D%CF%80%CF%81%CE%BF%CF%82/', close: jest.fn(async () => {}) };
+    const searchTab: any = { isClosed: () => false, url: () => 'https://www.tiktok.com/search/video?q=%CE%9A%CF%8D%CF%80%CF%81%CE%BF%CF%82', close: jest.fn(async () => {}) };
+
+    expect(findReusableTrendingTab([closedTab, greekTab, searchTab], 'https://www.tiktok.com/tag/cyprus')).toBeUndefined();
+    expect(findReusableTrendingTab([closedTab, greekTab, searchTab], 'https://www.tiktok.com/tag/κύπρος')).toBe(greekTab);
+    expect(findReusableTrendingTab([closedTab, greekTab, searchTab], 'https://www.tiktok.com/search/video?q=Κύπρος')).toBe(searchTab);
+
+    // Even if TikTok rewrites the URL inside the tab, the target-keyed map still returns it.
+    searchTab.url = () => 'https://www.tiktok.com/search/video?q=%CE%9A%CF%8D%CF%80%CF%81%CE%BF%CF%82&t=12345';
+    expect(findReusableTrendingTab([], 'https://www.tiktok.com/search/video?q=Κύπρος')).toBe(searchTab);
+
+    // Pruning closes tabs whose targets were removed, keeping active ones.
+    await pruneKeptTrendingTabs(['https://www.tiktok.com/tag/κύπρος']);
+    expect(searchTab.close).toHaveBeenCalledTimes(1);
+    expect(greekTab.close).not.toHaveBeenCalled();
+
+    // Clean up module map
+    await pruneKeptTrendingTabs([]);
+    expect(greekTab.close).toHaveBeenCalledTimes(1);
   });
 });
