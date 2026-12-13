@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { Page } from 'playwright';
 import { connectOrLaunchChrome, ChromeConnection } from '../automation/browser-helper';
@@ -163,15 +164,26 @@ export function isTemporaryDownloadFailure(buf: Buffer, contentTypeHeader?: stri
   return head.startsWith('<');
 }
 
+const WORKER_ROOT_DIR = path.resolve(__dirname, '..', '..');
+const DATE_FOLDER_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ARCHIVED_FILE_RE = /^[a-z0-9-]+-[0-9a-f]{8}-.+\.(pdf|docx)$/i;
+
 export function resolveDocumentsArchiveDir(archiveDir?: string): string {
   const base =
     archiveDir ||
     (process.env.PRESSHUB_DOCUMENTS_DIR ? process.env.PRESSHUB_DOCUMENTS_DIR.trim() : '') ||
-    path.resolve(process.cwd(), 'downloads', 'documents');
+    path.join(WORKER_ROOT_DIR, 'downloads', 'documents');
   if (!fs.existsSync(base)) {
     fs.mkdirSync(base, { recursive: true });
   }
   return base;
+}
+
+export function resolveRetentionDays(retentionDays?: number): number {
+  if (typeof retentionDays === 'number' && retentionDays > 0) {
+    return retentionDays;
+  }
+  return Math.max(1, Number(process.env.PRESSHUB_DOCUMENTS_RETENTION_DAYS || 180) || 180);
 }
 
 /**
@@ -212,56 +224,54 @@ export function saveDocumentToDisk(
 
 /**
  * Remove archived documents older than retentionDays (default 180 days / ~6 months)
- * and clean up any empty date directories.
+ * and clean up any empty date directories. Strictly restricted to YYYY-MM-DD
+ * subdirectories and files matching `<source>-<8hex>-<stem>.(pdf|docx)`.
  */
 export function pruneOldDocuments(
   archiveDir?: string,
   retentionDays?: number,
   now: Date = new Date()
 ): number {
-  const days =
-    typeof retentionDays === 'number' && retentionDays > 0
-      ? retentionDays
-      : Math.max(1, Number(process.env.PRESSHUB_DOCUMENTS_RETENTION_DAYS || 180) || 180);
-  const baseDir = resolveDocumentsArchiveDir(archiveDir);
+  const days = resolveRetentionDays(retentionDays);
+  const baseDir = path.resolve(resolveDocumentsArchiveDir(archiveDir));
+  const homeDir = path.resolve(os.homedir());
+  const fsRoot = path.parse(baseDir).root;
+
+  if (baseDir === homeDir || baseDir === WORKER_ROOT_DIR || baseDir === fsRoot) {
+    WorkerLogger.warn('Documents', `Refusing to prune unsafe archive directory: ${baseDir}`);
+    return 0;
+  }
   if (!fs.existsSync(baseDir)) return 0;
 
   const cutoffMs = now.getTime() - days * 24 * 60 * 60 * 1000;
   let removed = 0;
 
   for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !DATE_FOLDER_RE.test(entry.name)) {
+      continue;
+    }
     const entryPath = path.join(baseDir, entry.name);
-    if (entry.isDirectory()) {
-      for (const file of fs.readdirSync(entryPath, { withFileTypes: true })) {
-        if (!file.isFile()) continue;
-        const filePath = path.join(entryPath, file.name);
-        try {
-          const stat = fs.statSync(filePath);
-          if (stat.mtimeMs < cutoffMs) {
-            fs.unlinkSync(filePath);
-            removed++;
-          }
-        } catch {
-          // ignore per-file stat/unlink errors
-        }
+    for (const file of fs.readdirSync(entryPath, { withFileTypes: true })) {
+      if (!file.isFile() || !ARCHIVED_FILE_RE.test(file.name)) {
+        continue;
       }
+      const filePath = path.join(entryPath, file.name);
       try {
-        if (fs.readdirSync(entryPath).length === 0) {
-          fs.rmdirSync(entryPath);
-        }
-      } catch {
-        // ignore
-      }
-    } else if (entry.isFile()) {
-      try {
-        const stat = fs.statSync(entryPath);
+        const stat = fs.statSync(filePath);
         if (stat.mtimeMs < cutoffMs) {
-          fs.unlinkSync(entryPath);
+          fs.unlinkSync(filePath);
           removed++;
         }
       } catch {
-        // ignore
+        // ignore per-file stat/unlink errors
       }
+    }
+    try {
+      if (fs.readdirSync(entryPath).length === 0) {
+        fs.rmdirSync(entryPath);
+      }
+    } catch {
+      // ignore
     }
   }
 
@@ -419,9 +429,10 @@ export async function scanDocumentPortals(
       await conn.close().catch(() => {});
     }
     try {
-      const pruned = pruneOldDocuments(options.archiveDir, options.retentionDays);
+      const days = resolveRetentionDays(options.retentionDays);
+      const pruned = pruneOldDocuments(options.archiveDir, days);
       if (pruned > 0) {
-        WorkerLogger.info('Documents', `Pruned ${pruned} archived document(s) older than 6 months`);
+        WorkerLogger.info('Documents', `Pruned ${pruned} archived document(s) older than ${days} days`);
       }
     } catch {
       // ignore pruning errors

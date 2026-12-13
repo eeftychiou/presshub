@@ -2,6 +2,7 @@ node_modules/
 dist/
 sessions/
 output/
+downloads/
 tmp/
 coverage/
 *.log

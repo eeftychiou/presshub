@@ -74,7 +74,7 @@ describe('Document Portal Scanner & Client', () => {
     }
   });
 
-  test('pruneOldDocuments deletes files older than 180 days and keeps recent files', () => {
+  test('pruneOldDocuments deletes only old archived PDF/DOCX in YYYY-MM-DD folders and preserves unrelated files', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'presshub-doc-prune-'));
     try {
       const now = new Date('2026-12-13T19:40:00Z');
@@ -85,6 +85,21 @@ describe('Document Portal Scanner & Client', () => {
       });
       fs.utimesSync(oldPath, oldDate, oldDate);
 
+      // Unrelated old files that MUST NOT be deleted:
+      const looseTopFile = path.join(tmpDir, '.env');
+      fs.writeFileSync(looseTopFile, 'SECRET=1');
+      fs.utimesSync(looseTopFile, oldDate, oldDate);
+
+      const nonDateDir = path.join(tmpDir, 'sessions-reader');
+      fs.mkdirSync(nonDateDir, { recursive: true });
+      const nonDateFile = path.join(nonDateDir, 'x-session.json');
+      fs.writeFileSync(nonDateFile, '{}');
+      fs.utimesSync(nonDateFile, oldDate, oldDate);
+
+      const nonArchivedInDateDir = path.join(path.dirname(oldPath), 'notes.txt');
+      fs.writeFileSync(nonArchivedInDateDir, 'keep me');
+      fs.utimesSync(nonArchivedInDateDir, oldDate, oldDate);
+
       const freshPath = saveDocumentToDisk(Buffer.from('%PDF-1.4 new'), 'https://www.parliament.cy/new.pdf', 'new.pdf', 'Parliament', {
         archiveDir: tmpDir,
         now
@@ -93,7 +108,9 @@ describe('Document Portal Scanner & Client', () => {
       const pruned = pruneOldDocuments(tmpDir, 180, now);
       expect(pruned).toBe(1);
       expect(fs.existsSync(oldPath)).toBe(false);
-      expect(fs.existsSync(path.dirname(oldPath))).toBe(false);
+      expect(fs.existsSync(looseTopFile)).toBe(true);
+      expect(fs.existsSync(nonDateFile)).toBe(true);
+      expect(fs.existsSync(nonArchivedInDateDir)).toBe(true);
       expect(fs.existsSync(freshPath)).toBe(true);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
