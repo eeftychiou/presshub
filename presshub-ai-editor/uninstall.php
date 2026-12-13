@@ -97,6 +97,7 @@ $presshub_ai_options = [
     // Document portal ingestion store.
     'presshub_ai_document_portal_docs',
     'presshub_ai_document_portal_seen',
+    'presshub_ai_document_portal_seen_failures',
     'presshub_ai_document_portal_seeded_portals',
     'presshub_ai_document_portal_last_scan',
     'presshub_ai_document_portal_scan_started',

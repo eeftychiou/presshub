@@ -103,9 +103,15 @@ describe('Document Portal Scanner & Client', () => {
         json: async () => ({ added: 0, skipped: 0, errors: [] })
       });
 
-    const scanMock = jest.fn().mockResolvedValue({
-      items: [doc1, doc2],
-      seededPortals: [{ portal_url: 'https://www.parliament.cy/el/comm', urls: ['https://a.pdf', 'https://b.pdf', 'https://c.pdf'] }]
+    const scanMock = jest.fn(async (_targets, _known, _max, opts) => {
+      await opts?.onSeed?.({ portal_url: 'https://www.parliament.cy/el/comm', urls: ['https://a.pdf', 'https://b.pdf', 'https://c.pdf'] });
+      await opts?.onItem?.(doc1);
+      await opts?.onItem?.(doc2);
+      return {
+        items: [],
+        seededPortals: [],
+        skippedUrls: ['https://www.parliament.cy/bad.html']
+      };
     });
 
     const client = new DocumentPortalClient({
@@ -150,13 +156,13 @@ describe('Document Portal Scanner & Client', () => {
         body: JSON.stringify({ items: [doc2], mark_scan_done: false })
       })
     );
-    // Call 5: mark_scan_done
+    // Call 5: mark_scan_done + skip_urls
     expect(fetchMock).toHaveBeenNthCalledWith(
       5,
       'https://example.test/wp-json/presshub-social/v1/documents/ingest',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ items: [], mark_scan_done: true })
+        body: JSON.stringify({ items: [], skip_urls: ['https://www.parliament.cy/bad.html'], mark_scan_done: true })
       })
     );
   });

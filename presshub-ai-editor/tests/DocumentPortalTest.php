@@ -82,7 +82,12 @@ dp_check( 'not due before interval elapses', false === $plan2['due'] );
 $plan3 = PressHub_AI_Document_Portal::get_scan_plan( true, $now + 600 );
 dp_check( 'force=true overrides interval and lock', true === $plan3['due'] );
 
-// 3. First-run seeding populates seen map and clears seed=true without downloading.
+// 3. First-run seeding: empty list must NOT mark portal as seeded; valid list DOES.
+$empty_seed = PressHub_AI_Document_Portal::seed_portal( 'https://www.parliament.cy/el/plenary', [], $now );
+dp_check( 'empty seed_portal returns marked=false', false === ( $empty_seed['marked'] ?? true ) );
+$plan_still_unseeded = PressHub_AI_Document_Portal::get_scan_plan( true, $now );
+dp_check( 'portal stays seed=true after empty seed', true === ( $plan_still_unseeded['targets'][0]['seed'] ?? false ) );
+
 $seed_res = PressHub_AI_Document_Portal::seed_portal(
     'https://www.parliament.cy/el/plenary',
     [ 'https://www.parliament.cy/archive-2025.pdf' ],
@@ -135,41 +140,53 @@ $doc_id      = PressHub_AI_Document_Portal::doc_id( 'https://www.parliament.cy/i
 dp_check( 'OPTION_DOCS metadata omits heavy text', ! isset( $stored_meta[ $doc_id ]['text'] ) );
 dp_check( 'body option stores extracted text', false !== strpos( (string) get_option( PressHub_AI_Document_Portal::OPTION_BODY_PREFIX . $doc_id, '' ), 'προϋπολογισμού 2027' ) );
 
-// Reader error does not store doc, but DOES record URL in seen map so it is not retried forever.
-$err_res = PressHub_AI_Document_Portal::ingest_items(
-    [
-        [
-            'url'         => 'https://www.parliament.cy/images/media/redirectfile/broken.pdf',
-            'mime'        => 'application/pdf',
-            'content_b64' => base64_encode( "%PDF-1.4\nbroken" ),
-        ],
-    ],
-    static function () {
-        return new WP_Error( 'gemini_fail', 'Gemini temporarily unavailable' );
-    },
-    $now
-);
-dp_check( 'failed PDF not added', 0 === (int) $err_res['added'] );
-dp_check( 'failed PDF error recorded', 1 === count( $err_res['errors'] ) );
-$plan_after_err = PressHub_AI_Document_Portal::get_scan_plan( true, $now );
-dp_check( 'failed PDF url recorded in known_urls', in_array( 'https://www.parliament.cy/images/media/redirectfile/broken.pdf', $plan_after_err['known_urls'], true ) );
+// Temporary Gemini WP_Error is retried up to MAX_PDF_ATTEMPTS (3), then promoted to seen.
+$err_item = [
+    'url'         => 'https://www.parliament.cy/images/media/redirectfile/broken.pdf',
+    'mime'        => 'application/pdf',
+    'content_b64' => base64_encode( "%PDF-1.4\nbroken" ),
+];
+$fail_reader = static function () {
+    return new WP_Error( 'gemini_fail', 'Gemini temporarily unavailable' );
+};
+$err_res1 = PressHub_AI_Document_Portal::ingest_items( [ $err_item ], $fail_reader, $now );
+dp_check( 'attempt 1 error not added', 0 === (int) $err_res1['added'] && 1 === count( $err_res1['errors'] ) );
+$plan_after_err1 = PressHub_AI_Document_Portal::get_scan_plan( true, $now );
+dp_check( 'attempt 1 URL NOT yet in known_urls (retried)', ! in_array( $err_item['url'], $plan_after_err1['known_urls'], true ) );
 
-// Re-ingesting a URL that was dropped from OPTION_DOCS is still skipped via OPTION_SEEN.
-$seen_only_url = 'https://www.parliament.cy/images/media/redirectfile/broken.pdf';
-$retry_res     = PressHub_AI_Document_Portal::ingest_items(
-    [
-        [
-            'url'         => $seen_only_url,
-            'mime'        => 'application/pdf',
-            'content_b64' => base64_encode( "%PDF-1.4\nbroken" ),
-        ],
-    ],
+PressHub_AI_Document_Portal::ingest_items( [ $err_item ], $fail_reader, $now );
+$plan_after_err2 = PressHub_AI_Document_Portal::get_scan_plan( true, $now );
+dp_check( 'attempt 2 URL NOT yet in known_urls (retried)', ! in_array( $err_item['url'], $plan_after_err2['known_urls'], true ) );
+
+PressHub_AI_Document_Portal::ingest_items( [ $err_item ], $fail_reader, $now );
+$plan_after_err3 = PressHub_AI_Document_Portal::get_scan_plan( true, $now );
+dp_check( 'attempt 3 URL promoted to known_urls', in_array( $err_item['url'], $plan_after_err3['known_urls'], true ) );
+
+// Re-ingesting after 3 failures is skipped via OPTION_SEEN without calling reader.
+$retry_res = PressHub_AI_Document_Portal::ingest_items(
+    [ $err_item ],
     static function () {
         return 'Should not be called';
     },
     $now
 );
-dp_check( 'failed/evicted URL skipped via seen map', 1 === (int) $retry_res['skipped'] && 0 === (int) $retry_res['added'] );
+dp_check( 'exhausted URL skipped via seen map', 1 === (int) $retry_res['skipped'] && 0 === (int) $retry_res['added'] );
+
+// A temporary failure followed by success on attempt 2 ingests cleanly.
+$flaky_item = [
+    'url'         => 'https://www.parliament.cy/images/media/redirectfile/flaky.pdf',
+    'mime'        => 'application/pdf',
+    'content_b64' => base64_encode( "%PDF-1.4\nflaky" ),
+];
+PressHub_AI_Document_Portal::ingest_items( [ $flaky_item ], $fail_reader, $now );
+$flaky_ok = PressHub_AI_Document_Portal::ingest_items(
+    [ $flaky_item ],
+    static function () {
+        return 'Recovered agenda text.';
+    },
+    $now
+);
+dp_check( 'recovered PDF on attempt 2 added', 1 === (int) $flaky_ok['added'] );
 
 // DOCX ingestion if ZipArchive is available.
 if ( class_exists( 'ZipArchive' ) ) {
@@ -240,6 +257,13 @@ $rest_seed = PressHub_AI_Document_Portal::rest_ingest( [
     'mark_scan_done' => false,
 ] );
 dp_check( 'rest_ingest seed_only returns seeded=1', 1 === (int) ( $rest_seed['seeded'] ?? 0 ) );
+
+$rest_skip = PressHub_AI_Document_Portal::rest_ingest( [
+    'items'          => [],
+    'skip_urls'      => [ 'https://www.parliament.cy/not-a-pdf.html' ],
+    'mark_scan_done' => true,
+] );
+dp_check( 'rest_ingest skip_urls records 1 skipped url', 1 === (int) ( $rest_skip['skipped'] ?? 0 ) );
 
 if ( $failures > 0 ) {
     fwrite( STDERR, "FAILED ({$failures} of {$checks} checks)\n" );

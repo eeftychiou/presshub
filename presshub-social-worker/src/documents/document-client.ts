@@ -1,7 +1,10 @@
 import { WorkerLogger } from '../logger';
 import {
   DocumentPortalTarget,
+  DownloadedDocumentItem,
+  ScanDocumentOptions,
   ScanDocumentResult,
+  SeededPortalResult,
   scanDocumentPortals
 } from './scanner';
 
@@ -12,26 +15,25 @@ export interface DocumentPortalPlan {
   max_bytes?: number;
 }
 
+export type ScanDocumentPortalsFn = (
+  targets: DocumentPortalTarget[],
+  knownUrls: string[],
+  maxBytes: number,
+  options?: ScanDocumentOptions
+) => Promise<ScanDocumentResult>;
+
 export interface DocumentPortalClientOptions {
   wpUrl: string;
   workerSecret: string;
   fetchFn?: typeof fetch;
-  scanFn?: (
-    targets: DocumentPortalTarget[],
-    knownUrls: string[],
-    maxBytes: number
-  ) => Promise<ScanDocumentResult>;
+  scanFn?: ScanDocumentPortalsFn;
 }
 
 export class DocumentPortalClient {
   private readonly wpUrl: string;
   private readonly workerSecret: string;
   private readonly fetchFn: typeof fetch;
-  private readonly scanFn: (
-    targets: DocumentPortalTarget[],
-    knownUrls: string[],
-    maxBytes: number
-  ) => Promise<ScanDocumentResult>;
+  private readonly scanFn: ScanDocumentPortalsFn;
   private running = false;
 
   constructor(options: DocumentPortalClientOptions) {
@@ -84,14 +86,12 @@ export class DocumentPortalClient {
         return { ran: false, ingested: 0, seeded: 0 };
       }
 
-      const { items, seededPortals } = await this.scanFn(
-        plan.targets,
-        Array.isArray(plan.known_urls) ? plan.known_urls : [],
-        typeof plan.max_bytes === 'number' && plan.max_bytes > 0 ? plan.max_bytes : 15728640
-      );
-
       let totalSeeded = 0;
-      for (const seed of seededPortals) {
+      let totalUploaded = 0;
+      let totalAdded = 0;
+
+      const uploadSeed = async (seed: SeededPortalResult) => {
+        if (!seed.urls.length) return;
         try {
           const res = await this.postIngest({
             seed_only: true,
@@ -107,12 +107,10 @@ export class DocumentPortalClient {
         } catch (err: any) {
           WorkerLogger.warn('Documents', `Seed error for ${seed.portal_url}: ${err.message}`);
         }
-      }
+      };
 
-      // Upload one document per request so large base64 payloads and Gemini
-      // extraction never hit PHP/Cloudflare size or timeout limits.
-      let totalAdded = 0;
-      for (const item of items) {
+      const uploadItem = async (item: DownloadedDocumentItem) => {
+        totalUploaded++;
         try {
           const res = await this.postIngest({
             items: [item],
@@ -126,14 +124,38 @@ export class DocumentPortalClient {
         } catch (err: any) {
           WorkerLogger.warn('Documents', `Ingest error for ${item.url}: ${err.message}`);
         }
+      };
+
+      // Stream one document at a time via onItem/onSeed so Node never holds all
+      // downloaded base64 files in memory simultaneously.
+      const scanRes = await this.scanFn(
+        plan.targets,
+        Array.isArray(plan.known_urls) ? plan.known_urls : [],
+        typeof plan.max_bytes === 'number' && plan.max_bytes > 0 ? plan.max_bytes : 15728640,
+        {
+          onSeed: uploadSeed,
+          onItem: uploadItem
+        }
+      );
+
+      for (const seed of scanRes?.seededPortals || []) {
+        await uploadSeed(seed);
+      }
+      for (const item of scanRes?.items || []) {
+        await uploadItem(item);
       }
 
-      // Stamp last_scan at the end of the cycle even if 0 items were uploaded or one failed.
-      await this.postIngest({ items: [], mark_scan_done: true }).catch(() => {});
+      // Stamp last_scan (and record any permanent worker-side skips) at the end of the cycle.
+      const skipUrls = Array.isArray(scanRes?.skippedUrls) ? scanRes.skippedUrls : [];
+      await this.postIngest({
+        items: [],
+        skip_urls: skipUrls,
+        mark_scan_done: true
+      }).catch(() => {});
 
       WorkerLogger.info(
         'Documents',
-        `Document portal scan complete (seeded=${totalSeeded}, uploaded=${items.length}, added=${totalAdded})`
+        `Document portal scan complete (seeded=${totalSeeded}, uploaded=${totalUploaded}, added=${totalAdded})`
       );
       return { ran: true, ingested: totalAdded, seeded: totalSeeded };
     } finally {

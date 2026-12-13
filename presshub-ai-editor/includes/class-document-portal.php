@@ -21,6 +21,7 @@ class PressHub_AI_Document_Portal {
     const OPTION_DOCS           = 'presshub_ai_document_portal_docs';
     const OPTION_BODY_PREFIX    = 'presshub_ai_document_portal_body_';
     const OPTION_SEEN           = 'presshub_ai_document_portal_seen';
+    const OPTION_SEEN_FAILURES  = 'presshub_ai_document_portal_seen_failures';
     const OPTION_SEEDED_PORTALS = 'presshub_ai_document_portal_seeded_portals';
     const OPTION_LAST_SCAN      = 'presshub_ai_document_portal_last_scan';
     const OPTION_SCAN_STARTED   = 'presshub_ai_document_portal_scan_started';
@@ -29,9 +30,10 @@ class PressHub_AI_Document_Portal {
     const SCAN_LOCK_SEC        = 1800; // 30 minutes.
     const MAX_STORE_ITEMS      = 60;
     const MAX_SEEN_URLS        = 2000;
+    const MAX_PDF_ATTEMPTS     = 3;
     const MAX_DOCS_PER_HARVEST = 10;
     const MAX_AGE_HOURS        = 168; // 7 days (covers weekly committee programs).
-    const MAX_CHARS_PER_DOC    = 40000;
+    const MAX_CHARS_PER_DOC    = 12000;
     const MAX_BYTES            = 15728640; // 15 MB.
 
     /**
@@ -151,6 +153,38 @@ class PressHub_AI_Document_Portal {
         update_option( self::OPTION_SEEN, $seen, false );
     }
 
+    public static function load_seen_failures(): array {
+        $raw = get_option( self::OPTION_SEEN_FAILURES, [] );
+        return is_array( $raw ) ? $raw : [];
+    }
+
+    private static function save_seen_failures( array $failures ): void {
+        if ( count( $failures ) > self::MAX_SEEN_URLS ) {
+            $failures = array_slice( $failures, -self::MAX_SEEN_URLS, null, true );
+        }
+        update_option( self::OPTION_SEEN_FAILURES, $failures, false );
+    }
+
+    public static function mark_urls_seen( array $urls, ?int $now = null ): int {
+        $now        = $now ?? time();
+        $seen       = self::load_seen();
+        $marked     = 0;
+        foreach ( $urls as $raw_url ) {
+            $u = trim( (string) $raw_url );
+            if ( '' === $u || ! preg_match( '#^https?://#i', $u ) ) {
+                continue;
+            }
+            if ( ! isset( $seen[ $u ] ) ) {
+                $marked++;
+            }
+            $seen[ $u ] = $now;
+        }
+        if ( ! empty( $urls ) ) {
+            self::save_seen( $seen );
+        }
+        return $marked;
+    }
+
     public static function load_seeded_portals(): array {
         $raw = get_option( self::OPTION_SEEDED_PORTALS, [] );
         return is_array( $raw ) ? $raw : [];
@@ -160,6 +194,7 @@ class PressHub_AI_Document_Portal {
         $now        = $now ?? time();
         $portal_url = trim( $portal_url );
         $seen       = self::load_seen();
+        $valid_cnt  = 0;
         $seeded_cnt = 0;
 
         foreach ( $urls as $raw_url ) {
@@ -167,14 +202,19 @@ class PressHub_AI_Document_Portal {
             if ( '' === $u || ! preg_match( '#^https?://#i', $u ) ) {
                 continue;
             }
+            $valid_cnt++;
             if ( ! isset( $seen[ $u ] ) ) {
-                $seen[ $u ] = $now;
                 $seeded_cnt++;
             }
+            $seen[ $u ] = $now;
         }
-        self::save_seen( $seen );
+        if ( $valid_cnt > 0 ) {
+            self::save_seen( $seen );
+        }
 
-        if ( '' !== $portal_url ) {
+        // Only mark the portal as seeded if at least one valid link was recorded,
+        // so an empty/maintenance page does not cause the next scan to flood the harvest.
+        if ( '' !== $portal_url && $valid_cnt > 0 ) {
             $portals                = self::load_seeded_portals();
             $portals[ $portal_url ] = $now;
             update_option( self::OPTION_SEEDED_PORTALS, $portals, false );
@@ -183,6 +223,7 @@ class PressHub_AI_Document_Portal {
         return [
             'seeded'     => $seeded_cnt,
             'portal_url' => $portal_url,
+            'marked'     => $valid_cnt > 0,
         ];
     }
 
@@ -210,10 +251,12 @@ class PressHub_AI_Document_Portal {
      * @return array<string, mixed>
      */
     public static function ingest_items( array $items, ?callable $pdf_reader = null, ?int $now = null ): array {
-        $now        = $now ?? time();
-        $store      = self::load();
-        $seen       = self::load_seen();
-        $seen_dirty = false;
+        $now            = $now ?? time();
+        $store          = self::load();
+        $seen           = self::load_seen();
+        $failures       = self::load_seen_failures();
+        $seen_dirty     = false;
+        $failures_dirty = false;
 
         $known_hashes = [];
         foreach ( $store as $existing ) {
@@ -237,32 +280,37 @@ class PressHub_AI_Document_Portal {
             }
             $id = self::doc_id( $url );
             if ( isset( $seen[ $url ] ) || isset( $store[ $id ] ) ) {
+                $seen[ $url ] = $now;
+                $seen_dirty   = true;
                 $skipped++;
                 continue;
             }
 
-            // Record every attempted URL in the lightweight seen map (even on failure)
-            // so dropped, empty, or failing documents are not re-downloaded/re-billed forever.
-            $seen[ $url ] = $now;
-            $seen_dirty   = true;
-
             $b64 = (string) ( $item['content_b64'] ?? '' );
             if ( '' === $b64 ) {
-                $errors[] = "Empty payload for {$url}";
+                $seen[ $url ] = $now;
+                $seen_dirty   = true;
+                $errors[]     = "Empty payload for {$url}";
                 continue;
             }
             $bytes = base64_decode( $b64, true );
             if ( false === $bytes || '' === $bytes ) {
-                $errors[] = "Invalid base64 payload for {$url}";
+                $seen[ $url ] = $now;
+                $seen_dirty   = true;
+                $errors[]     = "Invalid base64 payload for {$url}";
                 continue;
             }
             if ( strlen( $bytes ) > self::MAX_BYTES ) {
-                $errors[] = "Document exceeds max size ({$url})";
+                $seen[ $url ] = $now;
+                $seen_dirty   = true;
+                $errors[]     = "Document exceeds max size ({$url})";
                 continue;
             }
 
             $sha256 = hash( 'sha256', $bytes );
             if ( isset( $known_hashes[ $sha256 ] ) ) {
+                $seen[ $url ] = $now;
+                $seen_dirty   = true;
                 $skipped++;
                 continue;
             }
@@ -282,25 +330,48 @@ class PressHub_AI_Document_Portal {
                 $user   = 'Εξήγαγε το πλήρες κείμενο και τα θέματα αυτού του επίσημου εγγράφου στα ελληνικά.';
                 $res    = call_user_func( $reader, $bytes, $mime, $sys, $user, self::ACTION_READ_PDF );
                 if ( is_wp_error( $res ) ) {
+                    $attempts          = (int) ( $failures[ $url ] ?? 0 ) + 1;
+                    $failures[ $url ]  = $attempts;
+                    $failures_dirty    = true;
+                    if ( $attempts >= self::MAX_PDF_ATTEMPTS ) {
+                        $seen[ $url ] = $now;
+                        $seen_dirty   = true;
+                        unset( $failures[ $url ] );
+                    }
                     $errors[] = $res->get_error_message();
                     continue;
                 }
                 $text = (string) $res;
             } else {
-                $errors[] = "Unsupported document type for {$url}";
+                $seen[ $url ] = $now;
+                $seen_dirty   = true;
+                $errors[]     = "Unsupported document type for {$url}";
                 continue;
             }
 
             $text = self::clean_text( $text, self::MAX_CHARS_PER_DOC );
             if ( '' === $text ) {
+                $seen[ $url ] = $now;
+                $seen_dirty   = true;
+                if ( isset( $failures[ $url ] ) ) {
+                    unset( $failures[ $url ] );
+                    $failures_dirty = true;
+                }
                 $errors[] = "No extractable text for {$url}";
                 continue;
             }
 
+            $seen[ $url ] = $now;
+            $seen_dirty   = true;
+            if ( isset( $failures[ $url ] ) ) {
+                unset( $failures[ $url ] );
+                $failures_dirty = true;
+            }
+
             $title = self::clean_text( $item['title'] ?? '', 250 );
             if ( '' === $title ) {
-                $path  = (string) wp_parse_url( $url, PHP_URL_PATH );
-                $title = '' !== $path ? wp_basename( $path ) : $url;
+                $path  = (string) ( function_exists( 'wp_parse_url' ) ? wp_parse_url( $url, PHP_URL_PATH ) : parse_url( $url, PHP_URL_PATH ) );
+                $title = '' !== $path ? ( function_exists( 'wp_basename' ) ? wp_basename( $path ) : basename( $path ) ) : $url;
             }
 
             update_option( self::OPTION_BODY_PREFIX . $id, $text, false );
@@ -322,6 +393,9 @@ class PressHub_AI_Document_Portal {
 
         if ( $seen_dirty ) {
             self::save_seen( $seen );
+        }
+        if ( $failures_dirty ) {
+            self::save_seen_failures( $failures );
         }
 
         if ( $added > 0 ) {
@@ -496,6 +570,11 @@ class PressHub_AI_Document_Portal {
             return self::response( $res );
         }
 
+        $skip_urls = self::param( $request, 'skip_urls' );
+        $skipped_marked = is_array( $skip_urls ) && ! empty( $skip_urls )
+            ? self::mark_urls_seen( $skip_urls )
+            : 0;
+
         $items = self::param( $request, 'items' );
         if ( ! is_array( $items ) ) {
             $single = self::param( $request, 'item' );
@@ -504,7 +583,7 @@ class PressHub_AI_Document_Portal {
 
         $res = ! empty( $items )
             ? self::ingest_items( $items )
-            : [ 'added' => 0, 'skipped' => 0, 'errors' => [] ];
+            : [ 'added' => 0, 'skipped' => $skipped_marked, 'errors' => [] ];
 
         if ( $should_mark_done ) {
             self::mark_scan_done();

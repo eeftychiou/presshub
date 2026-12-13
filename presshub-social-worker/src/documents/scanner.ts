@@ -35,12 +35,15 @@ export interface SeededPortalResult {
 export interface ScanDocumentResult {
   items: DownloadedDocumentItem[];
   seededPortals: SeededPortalResult[];
+  skippedUrls: string[];
 }
 
 export interface ScanDocumentOptions {
   headless?: boolean;
   userDataDir?: string;
   maxDocsPerTarget?: number;
+  onItem?: (item: DownloadedDocumentItem) => Promise<void>;
+  onSeed?: (seed: SeededPortalResult) => Promise<void>;
 }
 
 const DOC_EXT_RE = /\.(pdf|docx)(\?|#|$)/i;
@@ -160,7 +163,7 @@ export async function scanDocumentPortals(
   maxBytes: number,
   options: ScanDocumentOptions = {}
 ): Promise<ScanDocumentResult> {
-  if (!targets.length) return { items: [], seededPortals: [] };
+  if (!targets.length) return { items: [], seededPortals: [], skippedUrls: [] };
 
   const knownSet = new Set(knownUrls.map((u) => u.trim()));
   const maxDocsPerTarget = options.maxDocsPerTarget ?? 25;
@@ -169,6 +172,7 @@ export async function scanDocumentPortals(
   let conn: ChromeConnection | null = null;
   const items: DownloadedDocumentItem[] = [];
   const seededPortals: SeededPortalResult[] = [];
+  const skippedUrls: string[] = [];
 
   try {
     conn = await connectOrLaunchChrome({
@@ -207,8 +211,17 @@ export async function scanDocumentPortals(
 
         if (target.seed) {
           const urls = links.map((l) => l.url);
+          if (urls.length === 0) {
+            WorkerLogger.warn('Documents', `First-run seed found 0 document links on ${target.source_name}; not marking as seeded`);
+            continue;
+          }
           WorkerLogger.info('Documents', `First-run seed on ${target.source_name}: recording ${urls.length} existing link(s) without downloading`);
-          seededPortals.push({ portal_url: target.portal_url, urls });
+          const seedEntry: SeededPortalResult = { portal_url: target.portal_url, urls };
+          if (options.onSeed) {
+            await options.onSeed(seedEntry);
+          } else {
+            seededPortals.push(seedEntry);
+          }
           for (const u of urls) knownSet.add(u);
           continue;
         }
@@ -221,19 +234,27 @@ export async function scanDocumentPortals(
             const resp = await conn.context.request.get(link.url, { timeout: 30000 });
             if (!resp.ok()) {
               WorkerLogger.warn('Documents', `HTTP ${resp.status()} downloading ${link.url}`);
+              if (resp.status() === 404 || resp.status() === 410) {
+                skippedUrls.push(link.url);
+                knownSet.add(link.url);
+              }
               continue;
             }
             const buf = await resp.body();
             if (!buf.length || buf.length > maxBytes) {
               WorkerLogger.warn('Documents', `Skipping ${link.url} (size=${buf.length}, max=${maxBytes})`);
+              skippedUrls.push(link.url);
+              knownSet.add(link.url);
               continue;
             }
             const detected = detectDocumentMagic(buf, link.url, resp.headers()['content-type']);
             if (!detected) {
               WorkerLogger.warn('Documents', `Skipping ${link.url}: unexpected file signature (not PDF or DOCX)`);
+              skippedUrls.push(link.url);
+              knownSet.add(link.url);
               continue;
             }
-            items.push({
+            const item: DownloadedDocumentItem = {
               url: link.url,
               title: link.title,
               source_name: target.source_name,
@@ -241,7 +262,12 @@ export async function scanDocumentPortals(
               mime: detected.mime,
               filename: detected.filename,
               content_b64: buf.toString('base64')
-            });
+            };
+            if (options.onItem) {
+              await options.onItem(item);
+            } else {
+              items.push(item);
+            }
             knownSet.add(link.url);
           } catch (dlErr: any) {
             WorkerLogger.warn('Documents', `Failed downloading ${link.url}: ${dlErr.message}`);
@@ -257,5 +283,5 @@ export async function scanDocumentPortals(
     }
   }
 
-  return { items, seededPortals };
+  return { items, seededPortals, skippedUrls };
 }
