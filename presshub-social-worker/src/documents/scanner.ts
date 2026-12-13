@@ -1,13 +1,15 @@
-import os from 'os';
+import fs from 'fs';
 import path from 'path';
 import { Page } from 'playwright';
 import { connectOrLaunchChrome, ChromeConnection } from '../automation/browser-helper';
+import { getReaderSessionsDir } from '../automation/session-manager';
 import { WorkerLogger } from '../logger';
 
 export interface DocumentPortalTarget {
   source_id?: string;
   source_name: string;
   portal_url: string;
+  seed?: boolean;
 }
 
 export interface RawDocumentLink {
@@ -23,6 +25,16 @@ export interface DownloadedDocumentItem {
   mime: string;
   filename: string;
   content_b64: string;
+}
+
+export interface SeededPortalResult {
+  portal_url: string;
+  urls: string[];
+}
+
+export interface ScanDocumentResult {
+  items: DownloadedDocumentItem[];
+  seededPortals: SeededPortalResult[];
 }
 
 export interface ScanDocumentOptions {
@@ -96,8 +108,16 @@ export async function extractDocumentLinksFromPage(page: Page, baseUrl: string):
   return dedupeDocumentLinks(rawLinks);
 }
 
-function inferMimeAndFilename(url: string, contentTypeHeader?: string): { mime: string; filename: string } {
-  let filename = 'document.pdf';
+/**
+ * Verify magic bytes (%PDF or PK zip header for DOCX) so HTML 200 error or
+ * challenge pages are skipped instead of being uploaded to Gemini.
+ */
+export function detectDocumentMagic(
+  buf: Buffer,
+  url: string,
+  contentTypeHeader?: string
+): { mime: string; filename: string } | null {
+  let filename = 'document';
   try {
     const pathname = new URL(url).pathname;
     const base = path.basename(pathname);
@@ -106,17 +126,32 @@ function inferMimeAndFilename(url: string, contentTypeHeader?: string): { mime: 
     // keep default
   }
 
-  const ct = (contentTypeHeader || '').toLowerCase();
-  if (ct.includes('wordprocessingml') || /\.docx(\?|$)/i.test(url)) {
+  if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === '%PDF') {
     return {
-      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      filename: filename.endsWith('.docx') ? filename : `${filename}.docx`
+      mime: 'application/pdf',
+      filename: filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`
     };
   }
-  return {
-    mime: 'application/pdf',
-    filename: filename.endsWith('.pdf') ? filename : `${filename}.pdf`
-  };
+
+  const ct = (contentTypeHeader || '').toLowerCase();
+  const isZipMagic = buf.length >= 2 && buf[0] === 0x50 && buf[1] === 0x4b;
+  if (isZipMagic && (ct.includes('wordprocessingml') || ct.includes('zip') || /\.docx(\?|$)/i.test(url))) {
+    return {
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      filename: filename.toLowerCase().endsWith('.docx') ? filename : `${filename}.docx`
+    };
+  }
+
+  return null;
+}
+
+export function resolveDocumentsProfileDir(): string {
+  const readerDir = path.resolve(getReaderSessionsDir());
+  const dir = path.join(readerDir, 'chrome-profile-documents');
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  return dir;
 }
 
 export async function scanDocumentPortals(
@@ -124,20 +159,20 @@ export async function scanDocumentPortals(
   knownUrls: string[],
   maxBytes: number,
   options: ScanDocumentOptions = {}
-): Promise<DownloadedDocumentItem[]> {
-  if (!targets.length) return [];
+): Promise<ScanDocumentResult> {
+  if (!targets.length) return { items: [], seededPortals: [] };
 
   const knownSet = new Set(knownUrls.map((u) => u.trim()));
   const maxDocsPerTarget = options.maxDocsPerTarget ?? 25;
-  const userDataDir =
-    options.userDataDir || path.join(os.homedir(), '.presshub-social-worker', 'chrome-profile-documents');
+  const userDataDir = options.userDataDir || resolveDocumentsProfileDir();
 
   let conn: ChromeConnection | null = null;
   const items: DownloadedDocumentItem[] = [];
+  const seededPortals: SeededPortalResult[] = [];
 
   try {
     conn = await connectOrLaunchChrome({
-      headless: options.headless ?? true,
+      headless: options.headless,
       skipCdp: true,
       userDataDir
     });
@@ -150,16 +185,34 @@ export async function scanDocumentPortals(
         await page.goto(target.portal_url, { waitUntil: 'domcontentloaded', timeout: 45000 });
         await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
 
-        // Give Cloudflare JS challenge a brief moment if present.
+        let challengeStuck = false;
         for (let i = 0; i < 6; i++) {
           const title = await page.title().catch(() => '');
           if (!/just a moment|attention required|cloudflare/i.test(title)) {
+            challengeStuck = false;
             break;
           }
+          challengeStuck = true;
           await page.waitForTimeout(2500);
+        }
+        if (challengeStuck) {
+          const finalTitle = await page.title().catch(() => '');
+          if (/just a moment|attention required|cloudflare/i.test(finalTitle)) {
+            WorkerLogger.warn('Documents', `Cloudflare challenge did not clear on ${target.portal_url}`);
+            continue;
+          }
         }
 
         const links = await extractDocumentLinksFromPage(page, target.portal_url);
+
+        if (target.seed) {
+          const urls = links.map((l) => l.url);
+          WorkerLogger.info('Documents', `First-run seed on ${target.source_name}: recording ${urls.length} existing link(s) without downloading`);
+          seededPortals.push({ portal_url: target.portal_url, urls });
+          for (const u of urls) knownSet.add(u);
+          continue;
+        }
+
         const unseen = links.filter((l) => !knownSet.has(l.url)).slice(0, maxDocsPerTarget);
         WorkerLogger.info('Documents', `Found ${links.length} document links (${unseen.length} unseen) on ${target.source_name}`);
 
@@ -175,14 +228,18 @@ export async function scanDocumentPortals(
               WorkerLogger.warn('Documents', `Skipping ${link.url} (size=${buf.length}, max=${maxBytes})`);
               continue;
             }
-            const { mime, filename } = inferMimeAndFilename(link.url, resp.headers()['content-type']);
+            const detected = detectDocumentMagic(buf, link.url, resp.headers()['content-type']);
+            if (!detected) {
+              WorkerLogger.warn('Documents', `Skipping ${link.url}: unexpected file signature (not PDF or DOCX)`);
+              continue;
+            }
             items.push({
               url: link.url,
               title: link.title,
               source_name: target.source_name,
               portal_url: target.portal_url,
-              mime,
-              filename,
+              mime: detected.mime,
+              filename: detected.filename,
               content_b64: buf.toString('base64')
             });
             knownSet.add(link.url);
@@ -200,5 +257,5 @@ export async function scanDocumentPortals(
     }
   }
 
-  return items;
+  return { items, seededPortals };
 }

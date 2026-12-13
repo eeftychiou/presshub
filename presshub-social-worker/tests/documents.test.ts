@@ -1,4 +1,8 @@
-import { dedupeDocumentLinks, DownloadedDocumentItem } from '../src/documents/scanner';
+import {
+  dedupeDocumentLinks,
+  detectDocumentMagic,
+  DownloadedDocumentItem
+} from '../src/documents/scanner';
 import { DocumentPortalClient } from '../src/documents/document-client';
 
 describe('Document Portal Scanner & Client', () => {
@@ -23,6 +27,18 @@ describe('Document Portal Scanner & Client', () => {
     ]);
   });
 
+  test('detectDocumentMagic accepts PDF and DOCX magic bytes and rejects HTML', () => {
+    expect(detectDocumentMagic(Buffer.from('%PDF-1.4\n...'), 'https://example.test/a.pdf')).toEqual({
+      mime: 'application/pdf',
+      filename: 'a.pdf'
+    });
+    expect(detectDocumentMagic(Buffer.from([0x50, 0x4b, 0x03, 0x04]), 'https://example.test/b.docx')).toEqual({
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      filename: 'b.docx'
+    });
+    expect(detectDocumentMagic(Buffer.from('<html><body>Challenge</body></html>'), 'https://example.test/c.pdf', 'text/html')).toBeNull();
+  });
+
   test('DocumentPortalClient.runOnce skips scan when not due', async () => {
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
@@ -38,22 +54,26 @@ describe('Document Portal Scanner & Client', () => {
     });
 
     const res = await client.runOnce();
-    expect(res).toEqual({ ran: false, ingested: 0 });
+    expect(res).toEqual({ ran: false, ingested: 0, seeded: 0 });
     expect(scanMock).not.toHaveBeenCalled();
   });
 
-  test('DocumentPortalClient.runOnce scans due targets and posts items to ingest', async () => {
-    const uploaded: DownloadedDocumentItem[] = [
-      {
-        url: 'https://www.parliament.cy/images/media/redirectfile/plenary.pdf',
-        title: 'Ημερήσια Διάταξη Ολομέλειας',
-        source_name: 'Βουλή - Ολομέλεια',
-        portal_url: 'https://www.parliament.cy/el/plenary',
-        mime: 'application/pdf',
-        filename: 'plenary.pdf',
-        content_b64: Buffer.from('%PDF-1.4').toString('base64')
-      }
-    ];
+  test('DocumentPortalClient.runOnce seeds first-run portals and uploads one document per request', async () => {
+    const doc1: DownloadedDocumentItem = {
+      url: 'https://www.parliament.cy/images/media/redirectfile/plenary1.pdf',
+      title: 'Ημερήσια Διάταξη 1',
+      source_name: 'Βουλή - Ολομέλεια',
+      portal_url: 'https://www.parliament.cy/el/plenary',
+      mime: 'application/pdf',
+      filename: 'plenary1.pdf',
+      content_b64: Buffer.from('%PDF-1.4').toString('base64')
+    };
+    const doc2: DownloadedDocumentItem = {
+      ...doc1,
+      url: 'https://www.parliament.cy/images/media/redirectfile/plenary2.pdf',
+      title: 'Ημερήσια Διάταξη 2',
+      filename: 'plenary2.pdf'
+    };
 
     const fetchMock = jest
       .fn()
@@ -68,10 +88,25 @@ describe('Document Portal Scanner & Client', () => {
       })
       .mockResolvedValueOnce({
         ok: true,
+        json: async () => ({ seeded: 3 })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
         json: async () => ({ added: 1, skipped: 0, errors: [] })
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 502
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ added: 0, skipped: 0, errors: [] })
       });
 
-    const scanMock = jest.fn().mockResolvedValue(uploaded);
+    const scanMock = jest.fn().mockResolvedValue({
+      items: [doc1, doc2],
+      seededPortals: [{ portal_url: 'https://www.parliament.cy/el/comm', urls: ['https://a.pdf', 'https://b.pdf', 'https://c.pdf'] }]
+    });
 
     const client = new DocumentPortalClient({
       wpUrl: 'https://example.test/',
@@ -81,18 +116,47 @@ describe('Document Portal Scanner & Client', () => {
     });
 
     const res = await client.runOnce();
-    expect(res).toEqual({ ran: true, ingested: 1 });
-    expect(scanMock).toHaveBeenCalledWith(
-      [{ source_name: 'Βουλή - Ολομέλεια', portal_url: 'https://www.parliament.cy/el/plenary' }],
-      ['https://www.parliament.cy/old.pdf'],
-      1000000
-    );
+    expect(res).toEqual({ ran: true, ingested: 1, seeded: 3 });
+
+    // Call 2: seed_only
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
       'https://example.test/wp-json/presshub-social/v1/documents/ingest',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ items: uploaded })
+        body: JSON.stringify({
+          seed_only: true,
+          portal_url: 'https://www.parliament.cy/el/comm',
+          urls: ['https://a.pdf', 'https://b.pdf', 'https://c.pdf'],
+          mark_scan_done: false
+        })
+      })
+    );
+    // Call 3: doc1 alone
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      'https://example.test/wp-json/presshub-social/v1/documents/ingest',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ items: [doc1], mark_scan_done: false })
+      })
+    );
+    // Call 4: doc2 alone
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      'https://example.test/wp-json/presshub-social/v1/documents/ingest',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ items: [doc2], mark_scan_done: false })
+      })
+    );
+    // Call 5: mark_scan_done
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      'https://example.test/wp-json/presshub-social/v1/documents/ingest',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ items: [], mark_scan_done: true })
       })
     );
   });
