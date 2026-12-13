@@ -108,7 +108,7 @@ $collect = static function ( string $date ) use ( $script ) {
     };
 };
 $cache_files = static function ( string $date ): array {
-    return glob( $GLOBALS['UPLOAD_DIR'] . '/presshub-ai/tts-cache/' . $date . '/*' ) ?: [];
+    return glob( $GLOBALS['UPLOAD_DIR'] . '/presshub-ai/tts-cache/' . $date . '/*.wav' ) ?: [];
 };
 $events = static function () use ( $B ): array {
     return array_values( array_filter( (array) ( $GLOBALS['SCHEDULED_EVENTS'] ?? [] ), static function ( $e ) use ( $B ) { return $B::CRON_HOOK === $e['hook']; } ) );
@@ -153,6 +153,7 @@ $rows = array_filter( (array) ( $wpdb->tables[ PressHub_AI_Token_Logger::get_tab
     return false !== strpos( (string) ( $r['metadata'] ?? '' ), '"service_tier":"batch"' ) && 'success' === ( $r['status'] ?? '' );
 } );
 tb_check( 'check: answers logged at the Batch tier', count( $rows ) >= 5 );
+tb_check( 'check: each Batch turn has its marker', 5 === count( glob( $GLOBALS['UPLOAD_DIR'] . '/presshub-ai/tts-cache/2026-12-01/*.wav.batch' ) ?: [] ) );
 tb_check( 'check: a done key goes on', 'go' === $B::gate( 'podcast:2026-12-01:morning', $collect( '2026-12-01' ), $none ) && 1 === count( $submits ) );
 
 // 4. Real run from the cache ---------------------------------------------------------------

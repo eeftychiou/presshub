@@ -1824,6 +1824,15 @@ class PressHub_AI_Settings_Render {
                         <option value="error"><?php echo __( 'Error', 'presshub-ai-editor' ); ?></option>
                     </select>
                 </div>
+                <div class="filter-group">
+                    <label for="token-filter-method"><?php echo esc_html__( 'Method:', 'presshub-ai-editor' ); ?></label>
+                    <select id="token-filter-method">
+                        <option value=""><?php echo esc_html__( 'All methods', 'presshub-ai-editor' ); ?></option>
+                        <option value="standard"><?php echo esc_html__( 'Standard', 'presshub-ai-editor' ); ?></option>
+                        <option value="flex"><?php echo esc_html__( 'Flex', 'presshub-ai-editor' ); ?></option>
+                        <option value="batch"><?php echo esc_html__( 'Batch', 'presshub-ai-editor' ); ?></option>
+                    </select>
+                </div>
                 <div class="ph-flex-1 filter-group filter-search">
                     <label for="token-filter-search"><?php echo __( 'Search:', 'presshub-ai-editor' ); ?></label>
                     <input type="text" id="token-filter-search" placeholder="<?php echo esc_attr__( 'Search model, action, metadata...', 'presshub-ai-editor' ); ?>" />
@@ -1844,6 +1853,7 @@ class PressHub_AI_Settings_Render {
                             <th class="ph-width-130px"><?php echo __( 'Action', 'presshub-ai-editor' ); ?></th>
                             <th class="ph-width-110px"><?php echo __( 'Provider', 'presshub-ai-editor' ); ?></th>
                             <th class="ph-width-140px"><?php echo __( 'Model', 'presshub-ai-editor' ); ?></th>
+                            <th class="ph-width-90px"><?php echo esc_html__( 'Method', 'presshub-ai-editor' ); ?></th>
                             <th><?php echo __( 'Tokens / Metrics', 'presshub-ai-editor' ); ?></th>
                             <th class="ph-width-90px"><?php echo esc_html__( 'Est. cost', 'presshub-ai-editor' ); ?></th>
                             <th class="ph-width-90px"><?php echo __( 'Latency', 'presshub-ai-editor' ); ?></th>
@@ -1852,7 +1862,7 @@ class PressHub_AI_Settings_Render {
                         </tr>
                     </thead>
                     <tbody id="presshub-token-logs-tbody">
-                        <tr><td colspan="9" class="ph-text-align-center ph-padding-20px"><?php echo __( 'Loading token usage logs...', 'presshub-ai-editor' ); ?></td></tr>
+                        <tr><td colspan="10" class="ph-text-align-center ph-padding-20px"><?php echo __( 'Loading token usage logs...', 'presshub-ai-editor' ); ?></td></tr>
                     </tbody>
                 </table>
             </div>
@@ -1983,6 +1993,10 @@ class PressHub_AI_Settings_Render {
                         <div>
                             <strong><?php echo __( 'Model:', 'presshub-ai-editor' ); ?></strong>
                             <div id="log-detail-model" class="ph-color-555 ph-margin-top-2px"><code class="ph-font-size-12px">-</code></div>
+                        </div>
+                        <div>
+                            <strong><?php echo esc_html__( 'Method:', 'presshub-ai-editor' ); ?></strong>
+                            <div id="log-detail-method" class="ph-color-555 ph-margin-top-2px">-</div>
                         </div>
                         <div>
                             <strong><?php echo __( 'Duration:', 'presshub-ai-editor' ); ?></strong>
