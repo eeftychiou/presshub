@@ -198,6 +198,11 @@ class PressHub_AI_TTS_Call_Recorder {
             'wait_ms'        => max( 0, (int) ( $call['wait_ms'] ?? 0 ) ),
             'wait_source'    => (string) ( $call['wait_source'] ?? '' ),
         ];
+        // 2.114.0: how the call was sent (a request: standard unless given; a cache hit: batch when Batch voiced it).
+        $tier = (string) ( $call['service_tier'] ?? ( 'request' === $entry['phase'] ? 'standard' : '' ) );
+        if ( '' !== $tier ) {
+            $entry['service_tier'] = $tier;
+        }
         if ( isset( $call['endpoint'] ) && '' !== (string) $call['endpoint'] ) {
             $entry['endpoint'] = self::mask_text( PressHub_AI_API_Client::mask_api_key_in_url( (string) $call['endpoint'] ) );
         }

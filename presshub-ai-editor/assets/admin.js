@@ -3620,6 +3620,7 @@ jQuery(document).ready(function($) {
         var action    = $('#token-filter-action').val();
         var provider  = $('#token-filter-provider').val();
         var status    = $('#token-filter-status').val();
+        var method    = $('#token-filter-method').val();
         var search    = $('#token-filter-search').val();
 
         $spinner.addClass('is-active');
@@ -3637,6 +3638,7 @@ jQuery(document).ready(function($) {
                 action_filter: action,
                 provider: provider,
                 status: status,
+                method: method,
                 search: search
             }
         }).done(function(res) {
@@ -3683,7 +3685,7 @@ jQuery(document).ready(function($) {
                 var items = logsData.items || [];
                 window.currentLogsItems = items;
                 if (items.length === 0) {
-                    $tbody.html('<tr><td colspan="9" style="text-align:center; padding: 25px; color: #666;">' + presshubEsc(__('No token activity logs found matching the selected filters.', 'presshub-ai-editor')) + '</td></tr>');
+                    $tbody.html('<tr><td colspan="10" style="text-align:center; padding: 25px; color: #666;">' + presshubEsc(__('No token activity logs found matching the selected filters.', 'presshub-ai-editor')) + '</td></tr>');
                 } else {
                     var rowsHtml = '';
                     items.forEach(function(item, idx) {
@@ -3715,6 +3717,7 @@ jQuery(document).ready(function($) {
                             '<td><span class="presshub-badge">' + presshubEsc(item.action_trigger || '') + '</span></td>' +
                             '<td><strong>' + presshubEsc(item.provider || '') + '</strong></td>' +
                             '<td><code style="font-size:11px;">' + presshubEsc(item.model || '') + '</code></td>' +
+                            '<td>' + methodBadge(item) + '</td>' +
                             '<td>' + metricDisplay + '</td>' +
                             '<td>' + costCell + '</td>' +
                             '<td>' + presshubEsc(duration) + '</td>' +
@@ -3740,12 +3743,12 @@ jQuery(document).ready(function($) {
             }
         }).fail(function(xhr, status, error) {
             $spinner.removeClass('is-active');
-            $tbody.html('<tr><td colspan="9" style="text-align:center; color:#d63638; padding:20px;">' + presshubEsc(__('Error fetching token logs: ', 'presshub-ai-editor') + (error || status)) + '</td></tr>');
+            $tbody.html('<tr><td colspan="10" style="text-align:center; color:#d63638; padding:20px;">' + presshubEsc(__('Error fetching token logs: ', 'presshub-ai-editor') + (error || status)) + '</td></tr>');
         });
     }
 
     // Token Filters & Pagination Events
-    $(document).on('change', '#token-filter-range, #token-filter-action, #token-filter-provider, #token-filter-status', function() {
+    $(document).on('change', '#token-filter-range, #token-filter-action, #token-filter-provider, #token-filter-status, #token-filter-method', function() {
         loadTokenLogs(1);
     });
 
@@ -3779,6 +3782,7 @@ jQuery(document).ready(function($) {
         var action    = $('#token-filter-action').val();
         var provider  = $('#token-filter-provider').val();
         var status    = $('#token-filter-status').val();
+        var method    = $('#token-filter-method').val();
         var search    = $('#token-filter-search').val();
 
         var params = $.param({
@@ -3788,6 +3792,7 @@ jQuery(document).ready(function($) {
             action_filter: action,
             provider: provider,
             status: status,
+            method: method,
             search: search
         });
 
@@ -3827,6 +3832,18 @@ jQuery(document).ready(function($) {
     });
 
     // Log Details Modal & Error Inspection Handlers
+    // 2.114.0: how the call was sent (Standard, Flex or Batch; a Flex/Batch row that was
+    // not served is the attempt before the Standard call).
+    function methodBadge(item) {
+        var method = item.method || 'standard';
+        var label  = item.method_label || method;
+        if ('standard' === method) {
+            return '<span style="color:#666;">' + presshubEsc(label) + '</span>';
+        }
+        var colour = item.method_fell_back ? '#996800' : ('batch' === method ? '#2271b1' : '#00a32a');
+        return '<span class="presshub-badge" style="color:' + colour + '; border-color:' + colour + ';">' + presshubEsc(label) + '</span>';
+    }
+
     function openLogDetailsModal(item) {
         if (!item) {
             return;
@@ -3844,6 +3861,7 @@ jQuery(document).ready(function($) {
         $('#log-detail-action').html('<span class="presshub-badge">' + presshubEsc(item.action_trigger || '-') + '</span>');
         $('#log-detail-provider').text(item.provider || '-');
         $('#log-detail-model').html('<code style="font-size:12px;">' + presshubEsc(item.model || '-') + '</code>');
+        $('#log-detail-method').html(methodBadge(item));
         $('#log-detail-duration').text(item.duration_ms ? formatNumber(item.duration_ms) + ' ms' : '-');
 
         var metricsText = '-';

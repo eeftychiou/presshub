@@ -36,6 +36,46 @@ class PressHub_AI_Token_Logger {
         return self::$last_llm_request;
     }
 
+    /** Request methods (2.114.0): how Google was asked, for Usage & logs and the records. */
+    const METHODS = [ 'standard', 'flex', 'batch' ];
+
+    /**
+     * The method of a logged call: 'standard', 'flex' or 'batch' (from the
+     * row's metadata service_tier; a row without one was sent the normal way).
+     *
+     * @param array|string|null $metadata The row's metadata (array or JSON).
+     */
+    public static function method_of( $metadata ): string {
+        if ( is_string( $metadata ) && '' !== $metadata ) {
+            $metadata = json_decode( $metadata, true );
+        }
+        $tier = is_array( $metadata ) ? strtolower( (string) ( $metadata['service_tier'] ?? '' ) ) : '';
+        return in_array( $tier, self::METHODS, true ) ? $tier : 'standard';
+    }
+
+    /** Whether the row is a Flex or Batch attempt that was not served (the call went on Standard). */
+    public static function method_fell_back( $metadata ): bool {
+        if ( is_string( $metadata ) && '' !== $metadata ) {
+            $metadata = json_decode( $metadata, true );
+        }
+        return is_array( $metadata ) && ( ! empty( $metadata['batch_fallback'] ) || ! empty( $metadata['flex_fallback'] ) );
+    }
+
+    /** Readable method of a row: Standard, Flex, Batch, or "Batch, not served" for a fallback row. */
+    public static function method_label( $metadata ): string {
+        $names  = [
+            'standard' => __( 'Standard', 'presshub-ai-editor' ),
+            'flex'     => __( 'Flex', 'presshub-ai-editor' ),
+            'batch'    => __( 'Batch', 'presshub-ai-editor' ),
+        ];
+        $method = self::method_of( $metadata );
+        if ( self::method_fell_back( $metadata ) ) {
+            /* translators: %s: Flex or Batch. */
+            return sprintf( __( '%s, not served (sent again on Standard)', 'presshub-ai-editor' ), $names[ $method ] );
+        }
+        return $names[ $method ];
+    }
+
     /**
      * Reset the captured last LLM request.
      *
@@ -151,6 +191,8 @@ class PressHub_AI_Token_Logger {
             'duration_ms'       => max( 0, $duration_ms ),
             'status'            => 'error' === strtolower( $status ) ? 'error' : 'success',
             'error'             => $error,
+            // 2.114.0: how the call was sent (standard | flex | batch), for the generation record.
+            'service_tier'      => self::method_of( $metadata ),
         ];
 
         $log_id = self::insert_row( [
@@ -541,6 +583,7 @@ class PressHub_AI_Token_Logger {
         $start_date  = sanitize_text_field( $args['start_date'] ?? '' );
         $end_date    = sanitize_text_field( $args['end_date'] ?? '' );
         $search      = sanitize_text_field( $args['search'] ?? '' );
+        $method      = sanitize_key( $args['method'] ?? '' );
         $orderby_raw = sanitize_key( $args['orderby'] ?? 'id' );
         $orderby     = in_array( $orderby_raw, [ 'id', 'created_at', 'duration_ms', 'total_tokens', 'metric_units' ], true ) ? $orderby_raw : 'id';
         $order       = ( strtoupper( (string) ( $args['order'] ?? 'DESC' ) ) === 'ASC' ) ? 'ASC' : 'DESC';
@@ -559,6 +602,14 @@ class PressHub_AI_Token_Logger {
         if ( '' !== $status ) {
             $where_clauses[] = 'status = %s';
             $params[] = $status;
+        }
+        // 2.114.0: Method filter (the metadata service_tier; Standard rows have none).
+        if ( in_array( $method, [ 'flex', 'batch' ], true ) ) {
+            $where_clauses[] = 'metadata LIKE %s';
+            $params[]        = '%"service_tier":"' . $method . '"%';
+        } elseif ( 'standard' === $method ) {
+            $where_clauses[] = "(metadata IS NULL OR metadata NOT LIKE %s)";
+            $params[]        = '%"service_tier":"%';
         }
         if ( '' !== $start_date ) {
             $where_clauses[] = 'created_at >= %s';
@@ -610,6 +661,10 @@ class PressHub_AI_Token_Logger {
             $item['cost_priced']       = $cost['priced'];
             $item['cost_estimated']    = $cost['estimated'];
             $item['thoughts_tokens']   = (int) $cost['thoughts_tokens'];
+            // 2.114.0: how the call was sent.
+            $item['method']            = self::method_of( $item['metadata'] ?? null );
+            $item['method_label']      = self::method_label( $item['metadata'] ?? null );
+            $item['method_fell_back']  = self::method_fell_back( $item['metadata'] ?? null );
         }
         unset( $item );
 
@@ -913,6 +968,7 @@ class PressHub_AI_Token_Logger {
             'error_message',
             'thoughts_tokens',
             'cost_usd_estimate',
+            'method',
         ] );
 
         foreach ( $rows as $row ) {
@@ -932,6 +988,7 @@ class PressHub_AI_Token_Logger {
                 $row['error_message'] ?? '',
                 $row['thoughts_tokens'] ?? 0,
                 ( $row['cost_priced'] ?? true ) ? number_format( (float) ( $row['cost_usd'] ?? 0 ), 6, '.', '' ) : '',
+                ( $row['method'] ?? 'standard' ) . ( ! empty( $row['method_fell_back'] ) ? ' (not served)' : '' ),
             ] );
         }
 

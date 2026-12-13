@@ -796,6 +796,13 @@ class PressHub_AI_Generation_Inspector {
             __( 'Total tokens', 'presshub-ai-editor' )      => $usage['total_tokens'] ?? '',
             __( 'Input token estimate', 'presshub-ai-editor' ) => $token_estimate,
         ];
+        // 2.114.0: how the call was sent. Records from before 2.114.0 do not have it.
+        if ( ! empty( $usage ) ) {
+            $usage_rows = array_merge(
+                [ __( 'Method', 'presshub-ai-editor' ) => self::method_text( $usage ) ],
+                $usage_rows
+            );
+        }
         if ( isset( $totals['pool_tokens_estimate'] ) ) {
             $usage_rows[ __( 'Pool token estimate (before caps)', 'presshub-ai-editor' ) ] = $totals['pool_tokens_estimate'];
         }
@@ -817,6 +824,28 @@ class PressHub_AI_Generation_Inspector {
             . ( empty( $knowledge ) ? '' : self::section_heading( __( 'Editorial knowledge sent', 'presshub-ai-editor' ) ) . self::kv_table( $knowledge ) )
             . ( empty( $cuts ) ? '' : self::section_heading( __( 'Left out because of limits', 'presshub-ai-editor' ) ) . self::kv_table( $cuts ) )
             . self::section_heading( __( 'Usage and truncation', 'presshub-ai-editor' ) ) . self::kv_table( $usage_rows );
+    }
+
+    /** Standard, Flex or Batch for a record's usage (2.114.0); "not recorded" before that. */
+    private static function method_text( array $usage ): string {
+        if ( ! isset( $usage['service_tier'] ) || '' === (string) $usage['service_tier'] ) {
+            return __( 'Not recorded (record made before 2.114.0)', 'presshub-ai-editor' );
+        }
+        return class_exists( 'PressHub_AI_Token_Logger' )
+            ? PressHub_AI_Token_Logger::method_label( [ 'service_tier' => (string) $usage['service_tier'] ] )
+            : (string) $usage['service_tier'];
+    }
+
+    /** Method of one TTS call entry (2.114.0): Standard, Batch (from the turn cache), or Cache. */
+    private static function tts_method_text( array $entry ): string {
+        $tier = (string) ( $entry['service_tier'] ?? '' );
+        if ( 'cache_hit' === (string) ( $entry['phase'] ?? '' ) ) {
+            return 'batch' === $tier ? __( 'Batch (turn cache)', 'presshub-ai-editor' ) : __( 'Turn cache', 'presshub-ai-editor' );
+        }
+        if ( '' === $tier ) {
+            return '';
+        }
+        return class_exists( 'PressHub_AI_Token_Logger' ) ? PressHub_AI_Token_Logger::method_label( [ 'service_tier' => $tier ] ) : $tier;
     }
 
     /**
@@ -1080,6 +1109,7 @@ class PressHub_AI_Generation_Inspector {
             __( 'Phase', 'presshub-ai-editor' ),
             __( 'Model', 'presshub-ai-editor' ),
             __( 'Fallback model', 'presshub-ai-editor' ),
+            __( 'Method', 'presshub-ai-editor' ),
             __( 'Voice / speakers', 'presshub-ai-editor' ),
             __( 'Text (chars, SHA-256)', 'presshub-ai-editor' ),
             __( 'HTTP', 'presshub-ai-editor' ),
@@ -1125,6 +1155,7 @@ class PressHub_AI_Generation_Inspector {
             }
             $html .= '<tr><td>' . self::cell( $entry['seq'] ?? '' ) . '</td><td>' . self::cell( $entry['phase'] ?? '' ) . '</td><td>'
                 . self::cell( $entry['model'] ?? '' ) . '</td><td>' . self::cell( $entry['fallback_model'] ?? '' ) . '</td><td>'
+                . self::cell( self::tts_method_text( $entry ) ) . '</td><td>'
                 . self::cell( $voice ) . '</td><td>' . self::cell( $text ) . '</td><td>' . self::cell( $entry['http_status'] ?? '' ) . '</td><td>'
                 . self::cell( $entry['error'] ?? '' ) . '</td><td>' . self::cell( $entry['duration_ms'] ?? '' ) . '</td><td>'
                 . self::cell( $audio ) . '</td><td>' . self::cell( $entry['retry_attempt'] ?? '' ) . '</td><td>' . self::cell( $wait ) . '</td><td>' . $request . '</td></tr>';
