@@ -11,6 +11,7 @@ import fs from 'fs';
 import path from 'path';
 import { SocialMonitor } from './monitor/monitor-client';
 import { TrendingClient } from './trending/trending-client';
+import { DocumentPortalClient } from './documents/document-client';
 import { Mp3Converter } from './media/mp3-converter';
 import { MemoryBridge } from './memory/memory-bridge';
 import { uploadToYouTube, YouTubeUploadMeta, YouTubeUploadOptions, YouTubeUploadResult } from './youtube/uploader';
@@ -140,6 +141,8 @@ export interface PollerOptions {
   monitor?: SocialMonitor;
   /** Trending in Cyprus roundup reader, run after the monitor (WordPress decides when a run is due). */
   trending?: TrendingClient;
+  /** Document portal reader (e.g. Parliament agendas), run alongside monitor/trending. */
+  documents?: DocumentPortalClient;
   /** Converts WAV podcast episodes to MP3, one per poll, beside job polling. */
   mp3?: Mp3Converter;
   /** Syncs editorial memory with Hindsight (retain dossiers, recall context), beside job polling. */
@@ -185,6 +188,7 @@ export class PressHubPoller {
   private readonly reportSleepFn: (ms: number) => Promise<void>;
   private readonly monitor?: SocialMonitor;
   private readonly trending?: TrendingClient;
+  private readonly documents?: DocumentPortalClient;
   private readonly mp3?: Mp3Converter;
   private readonly memory?: MemoryBridge;
   private scansRunning = false;
@@ -223,6 +227,7 @@ export class PressHubPoller {
     this.reportSleepFn = options.reportSleepFn || ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     this.monitor = options.monitor;
     this.trending = options.trending;
+    this.documents = options.documents;
     this.mp3 = options.mp3;
     this.memory = options.memory;
   }
@@ -1047,9 +1052,9 @@ export class PressHubPoller {
    * the previous one is still running.
    */
   private runMonitor(): void {
-    if ((!this.monitor && !this.trending) || this.scansRunning) return;
+    if ((!this.monitor && !this.trending && !this.documents) || this.scansRunning) return;
     this.scansRunning = true;
-    // One browser scan at a time: the monitor first, then the trending roundup.
+    // One browser scan at a time: the monitor first, then the trending roundup, then document portals.
     (async () => {
       if (this.monitor) {
         await this.monitor.runOnce().catch((err: any) => {
@@ -1059,6 +1064,11 @@ export class PressHubPoller {
       if (this.trending) {
         await this.trending.runOnce().catch((err: any) => {
           WorkerLogger.warn('Poller', `Trending cycle failed: ${err.message}`);
+        });
+      }
+      if (this.documents) {
+        await this.documents.runOnce().catch((err: any) => {
+          WorkerLogger.warn('Poller', `Document portal cycle failed: ${err.message}`);
         });
       }
     })().finally(() => {

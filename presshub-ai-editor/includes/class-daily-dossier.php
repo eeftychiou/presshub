@@ -84,6 +84,7 @@ class PressHub_AI_Daily_Dossier {
         add_action( self::CRON_HOOK, [ __CLASS__, 'handle_cron' ], 10, 1 );
         add_action( 'presshub_ai_harvest_snapshot_saved', [ __CLASS__, 'on_snapshot_saved' ], 10, 2 );
         add_action( 'presshub_ai_social_monitor_posts_ready', [ __CLASS__, 'on_social_posts' ], 10, 0 );
+        add_action( 'presshub_ai_document_portal_ready', [ __CLASS__, 'on_social_posts' ], 10, 0 );
         add_action( 'presshub_ai_prune_memory_entries', [ __CLASS__, 'prune' ], 20, 0 );
         add_action( 'admin_post_' . self::POST_REFRESH, [ __CLASS__, 'handle_admin_refresh' ] );
     }
@@ -487,6 +488,18 @@ class PressHub_AI_Daily_Dossier {
             } catch ( \Throwable $e ) {
                 if ( class_exists( 'PressHub_AI_Logger' ) ) {
                     PressHub_AI_Logger::warning( 'Daily dossier: could not read the social monitor posts: ' . $e->getMessage() );
+                }
+            }
+        }
+        if ( $date === self::today() && ! empty( $dossier['stories'] ) && class_exists( 'PressHub_AI_Document_Portal' ) ) {
+            try {
+                foreach ( PressHub_AI_Document_Portal::peek_for_dossier( self::now() ) as $article ) {
+                    $article['_edition'] = 'document_portal';
+                    $pool[]              = $article;
+                }
+            } catch ( \Throwable $e ) {
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Daily dossier: could not read the document portal items: ' . $e->getMessage() );
                 }
             }
         }

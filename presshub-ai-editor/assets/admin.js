@@ -3131,7 +3131,7 @@ jQuery(document).ready(function($) {
 
     // 2.108.0: filter the sources list by type or type group (web, social, media).
     function presshubSourceTypeGroup(type) {
-        if (type === 'text_news' || type === 'rss_feed') {
+        if (type === 'text_news' || type === 'rss_feed' || type === 'document_portal') {
             return 'web';
         }
         if (String(type).indexOf('social_') === 0) {
