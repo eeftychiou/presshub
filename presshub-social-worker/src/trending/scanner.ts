@@ -238,6 +238,9 @@ export function fromShownX(rows: ShownXPost[]): TrendingPost[] {
   return out;
 }
 
+const MAX_KEPT_TRENDING_TABS = 6;
+const keptTrendingTabs = new Map<string, Page>();
+
 function normalizeTabUrl(raw: string): string {
   try {
     const u = new URL(raw);
@@ -251,13 +254,48 @@ function normalizeTabUrl(raw: string): string {
 /** Find an already-open tab in `pages` matching `targetUrl` (for reusing TikTok tag/search tabs). */
 export function findReusableTrendingTab(pages: Page[], targetUrl: string): Page | undefined {
   const want = normalizeTabUrl(targetUrl);
-  return pages.find((p) => !p.isClosed() && normalizeTabUrl(p.url()) === want);
+  const mapped = keptTrendingTabs.get(want);
+  if (mapped && !mapped.isClosed()) {
+    return mapped;
+  }
+  keptTrendingTabs.delete(want);
+  const byUrl = pages.find((p) => !p.isClosed() && normalizeTabUrl(p.url()) === want);
+  if (byUrl) keptTrendingTabs.set(want, byUrl);
+  return byUrl;
+}
+
+/** Close kept TikTok tabs no longer in `activeTargetUrls` or exceeding `maxTabs`. */
+export async function pruneKeptTrendingTabs(activeTargetUrls: string[], maxTabs = MAX_KEPT_TRENDING_TABS): Promise<void> {
+  const active = new Set(activeTargetUrls.map(normalizeTabUrl));
+  for (const [key, page] of Array.from(keptTrendingTabs.entries())) {
+    if (page.isClosed()) {
+      keptTrendingTabs.delete(key);
+      continue;
+    }
+    if (!active.has(key)) {
+      keptTrendingTabs.delete(key);
+      await page.close().catch(() => {});
+    }
+  }
+  while (keptTrendingTabs.size > maxTabs) {
+    const oldestKey = keptTrendingTabs.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = keptTrendingTabs.get(oldestKey);
+    keptTrendingTabs.delete(oldestKey);
+    if (oldest && !oldest.isClosed()) {
+      await oldest.close().catch(() => {});
+    }
+  }
 }
 
 async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget): Promise<TrendingPost[]> {
   const keepTabOpen = conn.isExternalCdp && target.platform === 'tiktok';
+  const targetKey = normalizeTabUrl(target.url);
   const existing = keepTabOpen ? findReusableTrendingTab(conn.context.pages(), target.url) : undefined;
   const page = existing || (await conn.context.newPage());
+  if (keepTabOpen) {
+    keptTrendingTabs.set(targetKey, page);
+  }
   const found = new Map<string, TrendingPost>();
   const pending: Promise<void>[] = [];
   const add = (list: TrendingPost[]) => {
@@ -282,8 +320,8 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
   conn.context.on('response', onResponse);
   try {
     let nav: Response | null = null;
-    if (existing) {
-      await page.bringToFront().catch(() => {});
+    if (existing && normalizeTabUrl(page.url()) === targetKey) {
+      await page.evaluate('window.scrollTo(0, 0)').catch(() => {});
       nav = await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 });
     } else {
       nav = await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -330,7 +368,9 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
   } finally {
     page.off('response', onResponse);
     conn.context.off('response', onResponse);
-    if (!keepTabOpen) {
+    if (keepTabOpen) {
+      await page.evaluate("document.querySelectorAll('video').forEach(v => { v.muted = true; v.pause(); })").catch(() => {});
+    } else {
       await ensureKeeperTab(conn);
       await page.close().catch(() => {});
     }
@@ -395,6 +435,8 @@ export const browserTrendingScan: TrendingScanFn = async (plan: TrendingPlan) =>
       await sleep(jitter(5000, 12000));
     }
   } finally {
+    const activeTiktokUrls = plan.targets.filter((t) => t.platform === 'tiktok').map((t) => t.url);
+    await pruneKeptTrendingTabs(activeTiktokUrls);
     for (const c of Object.values(connections)) {
       await c?.close().catch(() => {});
     }
