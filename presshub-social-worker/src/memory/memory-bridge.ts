@@ -21,7 +21,7 @@ export interface MemoryTimeouts {
   retainMs: number;
   /** Gap between checks of a retain operation (default 5 s). */
   pollMs: number;
-  /** Hindsight recall call (default 2 min). */
+  /** Hindsight recall call (default 4 min). */
   recallMs: number;
 }
 
@@ -29,7 +29,7 @@ export const DEFAULT_MEMORY_TIMEOUTS: MemoryTimeouts = {
   requestMs: 30_000,
   retainMs: 3_300_000,
   pollMs: 5_000,
-  recallMs: 120_000
+  recallMs: 240_000
 };
 
 export interface MemoryDocument {
