@@ -1,5 +1,10 @@
 import { MemoryBridge, DEFAULT_MEMORY_TIMEOUTS } from '../src/memory/memory-bridge';
 
+test('DEFAULT_MEMORY_TIMEOUTS.recallMs gives 240s headroom for CT 109 reranking while searchMs stays at 120s', () => {
+  expect(DEFAULT_MEMORY_TIMEOUTS.recallMs).toBe(240_000);
+  expect(DEFAULT_MEMORY_TIMEOUTS.searchMs).toBe(120_000);
+});
+
 const WP = 'https://presshub.test';
 const HS = 'http://127.0.0.1:9178';
 

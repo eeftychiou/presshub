@@ -36,6 +36,8 @@ class PressHub_AI_TTS_Batch {
     /** Seconds past the deadline after which a waiting key is treated as ended (the check did not run). */
     const LATE_GRACE   = 180;
     const STATE_TTL    = DAY_IN_SECONDS;
+    /** Beside a turn-cache file Batch wrote (2.114.0): the job's name, so the records show the turn as Batch. */
+    const MARKER_SUFFIX = '.batch';
 
     /** @var int|null Test seam for the clock. */
     private static $now = null;
@@ -257,6 +259,7 @@ class PressHub_AI_TTS_Batch {
             if ( false === @file_put_contents( (string) $item['cache_file'], $wav, LOCK_EX ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
                 continue;
             }
+            @file_put_contents( (string) $item['cache_file'] . self::MARKER_SUFFIX, $job_name ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
             $written++;
             if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
                 $usage = PressHub_AI_API_Client::tts_usage( $resp );

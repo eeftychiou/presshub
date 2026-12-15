@@ -21,15 +21,22 @@ export interface MemoryTimeouts {
   retainMs: number;
   /** Gap between checks of a retain operation (default 5 s). */
   pollMs: number;
-  /** Hindsight recall call (default 2 min). */
+  /**
+   * Hindsight recall call (default 4 min).
+   * CT 109's CPU cross-encoder reranking over 300 candidates takes ~115-119s,
+   * so 120s left almost no headroom under normal load.
+   */
   recallMs: number;
+  /** Interactive/editor search call (default 2 min). */
+  searchMs: number;
 }
 
 export const DEFAULT_MEMORY_TIMEOUTS: MemoryTimeouts = {
   requestMs: 30_000,
   retainMs: 3_300_000,
   pollMs: 5_000,
-  recallMs: 120_000
+  recallMs: 240_000,
+  searchMs: 120_000
 };
 
 export interface MemoryDocument {
@@ -327,6 +334,7 @@ export class MemoryBridge {
   }
 
   private async handleRecall(job: MemoryRecallJob, bank: string): Promise<RecalledMemory[]> {
+    const startedAt = Date.now();
     const res = await this.timedFetch(
       `${this.bankBase(bank)}/memories/recall`,
       {
@@ -355,6 +363,9 @@ export class MemoryBridge {
       : Array.isArray(raw?.memories)
       ? raw.memories
       : [];
+
+    const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+    WorkerLogger.info('Memory', `Job #${job.id}: recalled ${list.length} memories in ${elapsedSec}s.`);
 
     const mapped: RecalledMemory[] = list.map((item: any) => ({
       id: String(item?.id ?? ''),
@@ -412,7 +423,7 @@ export class MemoryBridge {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ query, budget: 'high', max_tokens: 8192 })
         },
-        this.timeouts.recallMs,
+        this.timeouts.searchMs,
         'Hindsight search (recall)'
       );
       if (res.ok) {
@@ -424,7 +435,7 @@ export class MemoryBridge {
     }
     for (const query of queries) {
       const url = `${this.bankBase(bank)}/memories/list?q=${encodeURIComponent(query)}&limit=${limit}`;
-      const res = await this.timedFetch(url, { method: 'GET' }, this.timeouts.recallMs, 'Hindsight search (list)');
+      const res = await this.timedFetch(url, { method: 'GET' }, this.timeouts.searchMs, 'Hindsight search (list)');
       if (res.ok) {
         answered++;
         add(MemoryBridge.listOf(await res.json().catch(() => null)).slice(0, limit));

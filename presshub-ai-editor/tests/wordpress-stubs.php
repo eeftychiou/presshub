@@ -1494,6 +1494,9 @@ if ( ! class_exists( 'PressHub_Test_WPDB' ) ) {
                 if ( preg_match( "/created_at <= '([^']+)'/", $where, $m ) ) {
                     if ( ( $row['created_at'] ?? '' ) > $m[1] ) return false;
                 }
+                if ( preg_match( "/metadata NOT LIKE '%([^%]+)%'/", $where, $m ) ) {
+                    if ( false !== strpos( (string) ( $row['metadata'] ?? '' ), stripslashes( $m[1] ) ) ) return false;
+                }
                 if ( preg_match( "/(?:model|action_trigger|provider|error_message|metadata) LIKE '%([^%]+)%'/", $where, $m ) ) {
                     $term = stripslashes( $m[1] );
                     $matched = false;

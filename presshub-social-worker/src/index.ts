@@ -4,6 +4,7 @@ import { PressHubPoller } from './poller';
 import { WorkerLogger } from './logger';
 import { SocialMonitor } from './monitor/monitor-client';
 import { TrendingClient } from './trending/trending-client';
+import { DocumentPortalClient } from './documents/document-client';
 import { Mp3Converter } from './media/mp3-converter';
 import { MemoryBridge } from './memory/memory-bridge';
 
@@ -51,6 +52,9 @@ export function startServer() {
       trending: process.env.PRESSHUB_TRENDING_DISABLED === 'true'
         ? undefined
         : new TrendingClient({ wpUrl: WP_URL, workerSecret: SECRET }),
+      documents: process.env.PRESSHUB_DOCUMENTS_DISABLED === 'true'
+        ? undefined
+        : new DocumentPortalClient({ wpUrl: WP_URL, workerSecret: SECRET }),
       mp3: process.env.PRESSHUB_MP3_DISABLED === 'true'
         ? undefined
         : new Mp3Converter({ wpUrl: WP_URL, workerSecret: SECRET }),

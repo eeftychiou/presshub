@@ -988,6 +988,8 @@ class PressHub_AI_Audio_Synthesizer {
                             'text'        => $text,
                             'audio_bytes' => strlen( $cached_audio ),
                             'settings'    => [ 'style' => $style, 'speed' => $speed, 'pitch' => $pitch, 'payload_mode' => $payload_mode ],
+                            // 2.114.0: a turn voiced by a Batch job carries a marker file.
+                            'service_tier' => file_exists( $cache_file . '.batch' ) ? 'batch' : '', // PressHub_AI_TTS_Batch::MARKER_SUFFIX
                         ] );
                     }
                     if ( class_exists( 'PressHub_AI_Settings_Storage' ) && class_exists( 'PressHub_AI_API_Client' ) && PressHub_AI_Settings_Storage::get_log_tts_payloads() ) {

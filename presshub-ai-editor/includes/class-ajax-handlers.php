@@ -2301,6 +2301,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $start_date  = sanitize_text_field( wp_unslash( $_REQUEST['start_date'] ?? '' ) );
         $end_date    = sanitize_text_field( wp_unslash( $_REQUEST['end_date'] ?? '' ) );
         $search      = sanitize_text_field( wp_unslash( $_REQUEST['search'] ?? '' ) );
+        $method      = sanitize_key( wp_unslash( $_REQUEST['method'] ?? '' ) );
 
         if ( '' === $start_date && 'all' !== $date_range ) {
             if ( 'today' === $date_range ) {
@@ -2326,6 +2327,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             'start_date' => $start_date,
             'end_date'   => $end_date,
             'search'     => $search,
+            'method'     => $method,
         ];
 
         $logs_result = PressHub_AI_Token_Logger::get_logs( $query_args );
@@ -2356,6 +2358,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $start_date  = sanitize_text_field( wp_unslash( $_REQUEST['start_date'] ?? '' ) );
         $end_date    = sanitize_text_field( wp_unslash( $_REQUEST['end_date'] ?? '' ) );
         $search      = sanitize_text_field( wp_unslash( $_REQUEST['search'] ?? '' ) );
+        $method      = sanitize_key( wp_unslash( $_REQUEST['method'] ?? '' ) );
 
         if ( '' === $start_date && 'all' !== $date_range ) {
             if ( 'today' === $date_range ) {
@@ -2379,6 +2382,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             'start_date' => $start_date,
             'end_date'   => $end_date,
             'search'     => $search,
+            'method'     => $method,
         ];
 
         $csv = PressHub_AI_Token_Logger::export_csv( $query_args );
