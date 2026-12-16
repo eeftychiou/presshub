@@ -253,6 +253,80 @@ export function parseXHtml(html: string, maxVideoBytes: number, nameFilter?: Reg
   return named.length ? named : collect(results);
 }
 
+export interface RawXDomArticle {
+  href: string;
+  name?: string;
+  text: string;
+  datetime?: string | null;
+  image?: string | null;
+  pinned?: boolean;
+  isReply?: boolean;
+}
+
+const TWITTER_SNOWFLAKE_EPOCH = 1288834974657n;
+
+/** Derive exact UTC ISO timestamp from a Twitter/X Snowflake tweet ID. */
+export function snowflakeToIso(id: string): string | null {
+  if (!/^\d{15,22}$/.test(id)) return null;
+  try {
+    const ms = Number((BigInt(id) >> 22n) + TWITTER_SNOWFLAKE_EPOCH);
+    if (!Number.isFinite(ms) || ms < Number(TWITTER_SNOWFLAKE_EPOCH) || ms > Date.now() + 86_400_000) {
+      return null;
+    }
+    return new Date(ms).toISOString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fallback parser for X's React 19 streaming SSR DOM `<article>` cards (read via
+ * `readXArticles()`) when neither GraphQL responses nor Relay SSR JSON blocks are present.
+ */
+export function parseXDomArticles(articles: RawXDomArticle[]): ScannedPost[] {
+  const out = new Map<string, ScannedPost>();
+  for (const a of articles) {
+    if (a.isReply) continue;
+    const m = (a.href || '').match(/(?:https?:\/\/(?:x|twitter)\.com)?\/([A-Za-z0-9_]{1,15})\/status\/(\d{15,22})/);
+    if (!m) continue;
+    const rawHandle = m[1];
+    const id = m[2];
+    if (rawHandle.toLowerCase() === 'i') continue;
+
+    let createdAt: string | null = null;
+    if (a.datetime && !Number.isNaN(Date.parse(a.datetime))) {
+      createdAt = new Date(a.datetime).toISOString();
+    } else {
+      createdAt = snowflakeToIso(id);
+    }
+    if (!createdAt) continue;
+
+    const text = (a.text || '').trim();
+    const thumb = httpsUrl(a.image);
+    if (!text && !thumb) continue;
+
+    if (!out.has(id)) {
+      const post: ScannedPost = {
+        platform: 'x',
+        id,
+        handle: rawHandle.toLowerCase(),
+        author_name: (a.name || '').trim() || rawHandle,
+        url: `https://x.com/${rawHandle}/status/${id}`,
+        text,
+        created_at: createdAt,
+        media: {
+          type: thumb ? 'image' : 'none',
+          duration_sec: 0
+        },
+        thumbnail: thumb
+      };
+      if (a.pinned) post.pinned = true;
+      out.set(id, post);
+    }
+  }
+  return Array.from(out.values());
+}
+
 /**
  * Walk any X GraphQL response and collect the tweets in it, in the order the
  * timeline lists them (newest first). Quoted and retweeted tweets are not

@@ -1,10 +1,11 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { extractXRelayResults, parseXGraphql, parseXHtml, parseXTweet, parseTikTokItemList, rankXVideoVariants, toWirePost, ScannedPost } from '../src/monitor/parsers';
+import { extractXRelayResults, parseXDomArticles, parseXGraphql, parseXHtml, parseXTweet, parseTikTokItemList, rankXVideoVariants, snowflakeToIso, toWirePost, ScannedPost } from '../src/monitor/parsers';
 import { SocialMonitor } from '../src/monitor/monitor-client';
 import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, isProfileInUseError, isReaderCdpUnreachableError, resolveReaderCdpUrl, resolveReaderProfileDir, resolveReaderSession, ScanPlan, ScanSession, ScanTarget, X_SSR_QUERY_RE, X_TIMELINE_RE } from '../src/monitor/scanner';
 import { parseFacebookStories } from '../src/trending/facebook-parser';
+import { readXArticles } from '../src/trending/scanner';
 
 const MB = 1024 * 1024;
 
@@ -587,5 +588,118 @@ describe('X web app of December 2026 (api.x.com, server-rendered first page)', (
     expect(X_TIMELINE_RE.test('https://api.x.com/graphql/y4F/exploreSidebarQuery')).toBe(false);
     expect(X_TIMELINE_RE.test('https://api.x.com/graphql/a_7/whoToFollowListQuery?x=1')).toBe(false);
     expect(X_TIMELINE_RE.test('https://api.x.com/1.1/flow/timeline.json')).toBe(false);
+  });
+
+  it('extracts tweets from readXArticles() output, preserving pinned flag and dropping replies', () => {
+    const iso = snowflakeToIso('2133300499449327769');
+    expect(iso).toMatch(/^202\d-\d{2}-\d{2}T/);
+
+    const posts = parseXDomArticles([
+      {
+        href: '/Theodoros1958/status/2133300499449327769',
+        name: 'Theodoros Theodorou',
+        text: 'Όταν αποκαλυφθήκαν τα μηνύματα από τον Μακάριο Δρουσιώτη — 2027',
+        datetime: '',
+        image: ''
+      },
+      {
+        href: '/Christodulides/status/2133292484914565124',
+        name: 'NikosChristodoulides',
+        text: 'Pinned tweet from last year',
+        datetime: '2025-01-01T00:00:00.000Z',
+        image: 'https://pbs.twimg.com/media/sample.jpg',
+        pinned: true
+      },
+      {
+        href: '/Someone/status/2133292484914565999',
+        name: 'Someone',
+        text: 'Reply to another user',
+        datetime: '2026-12-16T20:15:00.000Z',
+        isReply: true
+      }
+    ]);
+
+    expect(posts).toHaveLength(2);
+    expect(posts[0]).toMatchObject({
+      platform: 'x',
+      id: '2133300499449327769',
+      handle: 'theodoros1958',
+      author_name: 'Theodoros Theodorou',
+      url: 'https://x.com/Theodoros1958/status/2133300499449327769',
+      text: 'Όταν αποκαλυφθήκαν τα μηνύματα από τον Μακάριο Δρουσιώτη — 2027',
+      created_at: iso,
+      media: { type: 'none', duration_sec: 0 }
+    });
+    expect(posts[1]).toMatchObject({
+      id: '2133292484914565124',
+      handle: 'christodulides',
+      pinned: true,
+      created_at: '2025-01-01T00:00:00.000Z',
+      media: { type: 'image', duration_sec: 0 },
+      thumbnail: 'https://pbs.twimg.com/media/sample.jpg'
+    });
+  });
+
+  it('readXArticles skips reposts and nested quote articles, flags pinned posts and replies', () => {
+    const makeArticle = (opts: {
+      nested?: boolean;
+      socialText?: string;
+      repostIcon?: boolean;
+      href: string;
+      name: string;
+      text: string;
+      replyBanner?: string;
+    }) => {
+      const a: any = {
+        parentElement: opts.nested ? { closest: (s: string) => (s === 'article' ? {} : null) } : { closest: () => null },
+        querySelector: (sel: string) => {
+          if (sel === '[data-testid="socialContext"]' && opts.socialText) return { textContent: opts.socialText };
+          if (sel.includes('icon-repost-fill') && opts.repostIcon) return {};
+          if (sel.includes('icon-pin')) return null;
+          if (sel === 'a[href*="/status/"] time') return null;
+          if (sel === '[data-testid="tweetText"]') return { innerText: opts.text, contains: () => false };
+          if (sel === '[data-testid="User-Name"] span') return { textContent: opts.name };
+          return null;
+        },
+        querySelectorAll: (sel: string) => {
+          if (sel === 'a[href*="/status/"]') {
+            return [{ closest: () => a, getAttribute: () => opts.href }];
+          }
+          if (sel === 'div, span' && opts.replyBanner) {
+            return [{ closest: () => a, textContent: opts.replyBanner }];
+          }
+          return [];
+        }
+      };
+      return a;
+    };
+
+    const articles = [
+      makeArticle({ href: '/member/status/2133300499449327769', name: 'Member', text: 'Original list post' }),
+      makeArticle({ nested: true, href: '/outsider/status/2133300499449327000', name: 'Quoted', text: 'Nested quote' }),
+      makeArticle({ socialText: 'Member reposted', href: '/outsider/status/2133300499449327001', name: 'Outsider', text: 'Reposted' }),
+      makeArticle({ repostIcon: true, href: '/outsider/status/2133300499449327002', name: 'Outsider2', text: 'Reposted icon' }),
+      makeArticle({ socialText: 'Pinned', href: '/member/status/2133300499449327003', name: 'Member', text: 'Pinned post' }),
+      makeArticle({ href: '/member/status/2133300499449327004', name: 'Member', text: 'Reply', replyBanner: 'Replying to @other' })
+    ];
+
+    const prevDoc = (globalThis as any).document;
+    (globalThis as any).document = { querySelectorAll: () => articles };
+    try {
+      const shown = readXArticles();
+      expect(shown.map((s) => s.href)).toEqual([
+        '/member/status/2133300499449327769',
+        '/member/status/2133300499449327003',
+        '/member/status/2133300499449327004'
+      ]);
+      expect(shown[1].pinned).toBe(true);
+      expect(shown[2].isReply).toBe(true);
+
+      const posts = parseXDomArticles(shown);
+      expect(posts.map((p) => p.id)).toEqual(['2133300499449327769', '2133300499449327003']);
+      expect(posts[1].pinned).toBe(true);
+    } finally {
+      (globalThis as any).document = prevDoc;
+    }
   });
 });

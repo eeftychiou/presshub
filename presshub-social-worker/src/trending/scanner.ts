@@ -152,6 +152,8 @@ export interface ShownXPost {
   likes: string;
   views: string;
   image: string;
+  pinned?: boolean;
+  isReply?: boolean;
 }
 
 /**
@@ -169,7 +171,10 @@ export function readXArticles(): ShownXPost[] {
   doc.querySelectorAll('article').forEach((a: any) => {
     // Reposts wrap the original in a second <article>, quotes nest one: skip inner ones and reposts.
     if (a.parentElement && a.parentElement.closest('article')) return;
-    if (a.querySelector('[data-testid="socialContext"]') || a.querySelector(':scope > div > span > svg[data-icon="icon-repost-fill"]')) return;
+    const socialEl = a.querySelector('[data-testid="socialContext"]');
+    const socialText = (socialEl?.textContent || '').trim();
+    const isPinned = /pinned|καρφιτσωμ/i.test(socialText) || Boolean(a.querySelector('svg[data-icon="icon-pin"], svg[data-icon="icon-pin-fill"]'));
+    if ((socialEl && !isPinned) || a.querySelector(':scope > div > span > svg[data-icon="icon-repost-fill"]')) return;
     const links = Array.from(a.querySelectorAll('a[href*="/status/"]')) as any[];
     const time = a.querySelector('a[href*="/status/"] time');
     const link = time ? time.closest('a') : links.find((l) => l.closest('article') === a && /^\/[A-Za-z0-9_]{1,15}\/status\/\d+$/.test(l.getAttribute('href') || ''));
@@ -178,16 +183,24 @@ export function readXArticles(): ShownXPost[] {
     const groupLabel = group ? String(group.getAttribute('aria-label') || '') : '';
     const viewsPart = groupLabel.split(',').find((x: string) => /view|προβολ/i.test(x)) || '';
     const textEl = a.querySelector('[data-testid="tweetText"]') || a.querySelector('div[dir="auto"][lang]');
+    const isReply = Array.from(a.querySelectorAll('div, span')).some((el: any) => {
+      if (el.closest('article') !== a) return false;
+      if (textEl && textEl.contains(el)) return false;
+      const t = (el.textContent || '').trim();
+      return /^(Replying to|Απάντηση στ(?:ον|ην|ο))\s+@/i.test(t);
+    });
     out.push({
       href: link.getAttribute('href') || '',
       name: (a.querySelector('[data-testid="User-Name"] span')?.textContent || a.querySelector('a[href^="/"] .font-bold')?.textContent || '').trim(),
-      text: textEl?.innerText || '',
+      text: textEl?.innerText ?? textEl?.textContent ?? '',
       datetime: time?.getAttribute('datetime') || '',
       replies: label(a, '[data-testid="reply"]') || label(a, '[data-engagement-action="reply"] button'),
       reposts: label(a, '[data-testid="retweet"]') || label(a, '[data-testid="unretweet"]') || label(a, '[data-engagement-action="retweet"] button'),
       likes: label(a, '[data-testid="like"]') || label(a, '[data-testid="unlike"]') || label(a, '[data-engagement-action="like"] button'),
       views: a.querySelector('a[href$="/analytics"]')?.getAttribute('aria-label') || viewsPart,
-      image: (a.querySelector('[data-testid="tweetPhoto"] img') || a.querySelector('img[src*="pbs.twimg.com/media/"]'))?.src || ''
+      image: (a.querySelector('[data-testid="tweetPhoto"] img') || a.querySelector('img[src*="pbs.twimg.com/media/"]'))?.src || '',
+      pinned: isPinned || undefined,
+      isReply: isReply || undefined
     });
   });
   return out;
@@ -218,6 +231,7 @@ export function labelCount(label: string): number {
 export function fromShownX(rows: ShownXPost[]): TrendingPost[] {
   const out: TrendingPost[] = [];
   for (const r of rows || []) {
+    if (r.pinned) continue;
     const m = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/.exec(r.href || '');
     if (!m) continue;
     const created = r.datetime ? Date.parse(r.datetime) : xIdTime(m[2]);
