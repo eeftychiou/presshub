@@ -13,8 +13,9 @@ import { WorkerLogger } from '../logger';
 import { challengeBackoffUntil, clearChallenge, isChallengeError, recordChallenge } from '../automation/challenge-backoff';
 import { warmUp } from '../automation/warm-up';
 import type { Response } from 'playwright';
-import { MonitorPlatform, parseTikTokItemList, parseXDomArticles, parseXGraphql, parseXHtml, RawXDomArticle, ScannedPost } from './parsers';
+import { MonitorPlatform, parseTikTokItemList, parseXDomArticles, parseXGraphql, parseXHtml, ScannedPost } from './parsers';
 import { FacebookPost, parseFacebookStories, splitFacebookPayload } from '../trending/facebook-parser';
+import { readXArticles } from '../trending/scanner';
 
 export interface ScanTarget {
   source_id?: string;
@@ -332,23 +333,7 @@ async function scanPage(
     await sleep(jitter(3500, 6000));
     const collectXDomFallback = async () => {
       if (platform !== 'x') return;
-      const rawArticles = (await page.evaluate(() => {
-        const doc = (globalThis as any).document;
-        if (!doc) return [];
-        return Array.from(doc.querySelectorAll('article')).map((a: any) => {
-          const statusLink = a.querySelector('a[href*="/status/"]');
-          const timeEl = a.querySelector('time');
-          const hasVideo = Boolean(a.querySelector('video'));
-          const img = a.querySelector('img[src*="pbs.twimg.com/media/"]');
-          return {
-            href: statusLink ? statusLink.getAttribute('href') || '' : '',
-            text: a.innerText || '',
-            datetime: timeEl ? timeEl.getAttribute('datetime') : null,
-            hasVideo,
-            thumbnail: img ? img.getAttribute('src') : null
-          };
-        });
-      }).catch(() => [])) as RawXDomArticle[];
+      const rawArticles = await page.evaluate(readXArticles).catch(() => []);
       for (const p of parseXDomArticles(rawArticles)) {
         if (!found.has(p.id)) found.set(p.id, p);
       }

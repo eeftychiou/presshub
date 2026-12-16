@@ -255,10 +255,12 @@ export function parseXHtml(html: string, maxVideoBytes: number, nameFilter?: Reg
 
 export interface RawXDomArticle {
   href: string;
+  name?: string;
   text: string;
   datetime?: string | null;
-  hasVideo?: boolean;
-  thumbnail?: string | null;
+  image?: string | null;
+  pinned?: boolean;
+  isReply?: boolean;
 }
 
 const TWITTER_SNOWFLAKE_EPOCH = 1288834974657n;
@@ -278,13 +280,14 @@ export function snowflakeToIso(id: string): string | null {
 }
 
 /**
- * Fallback parser for X's React 19 streaming SSR DOM `<article>` cards when
- * neither GraphQL responses nor Relay SSR JSON blocks are present.
+ * Fallback parser for X's React 19 streaming SSR DOM `<article>` cards (read via
+ * `readXArticles()`) when neither GraphQL responses nor Relay SSR JSON blocks are present.
  */
 export function parseXDomArticles(articles: RawXDomArticle[]): ScannedPost[] {
   const out = new Map<string, ScannedPost>();
   for (const a of articles) {
-    const m = (a.href || '').match(/(?:https?:\/\/(?:x|twitter)\.com)?\/([A-Za-z0-9_]+)\/status\/(\d{15,22})/);
+    if (a.isReply) continue;
+    const m = (a.href || '').match(/(?:https?:\/\/(?:x|twitter)\.com)?\/([A-Za-z0-9_]{1,15})\/status\/(\d{15,22})/);
     if (!m) continue;
     const rawHandle = m[1];
     const id = m[2];
@@ -298,47 +301,27 @@ export function parseXDomArticles(articles: RawXDomArticle[]): ScannedPost[] {
     }
     if (!createdAt) continue;
 
-    const lines = (a.text || '')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-
-    let authorName = rawHandle;
-    let bodyStart = 0;
-    const handleIdx = lines.findIndex((l) => l.toLowerCase() === `@${rawHandle.toLowerCase()}`);
-    if (handleIdx >= 0) {
-      if (handleIdx > 0 && !/^reposted$/i.test(lines[handleIdx - 1])) {
-        authorName = lines[handleIdx - 1];
-      }
-      bodyStart = handleIdx + 1;
-      if (bodyStart < lines.length && (/^\d+[smhd]$/i.test(lines[bodyStart]) || /^[A-Z][a-z]{2}\s+\d+/.test(lines[bodyStart]))) {
-        bodyStart++;
-      }
-    }
-
-    // Strip trailing pure numeric engagement counters (replies / reposts / likes / views).
-    let bodyEnd = lines.length;
-    while (bodyEnd > bodyStart && /^\d+(?:[.,]\d+)?[KM]?$/i.test(lines[bodyEnd - 1])) {
-      bodyEnd--;
-    }
-    const text = lines.slice(bodyStart, bodyEnd).join('\n').trim();
-    if (!text && !a.hasVideo && !a.thumbnail) continue;
+    const text = (a.text || '').trim();
+    const thumb = httpsUrl(a.image);
+    if (!text && !thumb) continue;
 
     if (!out.has(id)) {
-      out.set(id, {
+      const post: ScannedPost = {
         platform: 'x',
         id,
         handle: rawHandle.toLowerCase(),
-        author_name: authorName,
+        author_name: (a.name || '').trim() || rawHandle,
         url: `https://x.com/${rawHandle}/status/${id}`,
         text,
         created_at: createdAt,
         media: {
-          type: a.hasVideo ? 'video' : a.thumbnail ? 'image' : 'none',
+          type: thumb ? 'image' : 'none',
           duration_sec: 0
         },
-        thumbnail: httpsUrl(a.thumbnail)
-      });
+        thumbnail: thumb
+      };
+      if (a.pinned) post.pinned = true;
+      out.set(id, post);
     }
   }
   return Array.from(out.values());
