@@ -253,6 +253,97 @@ export function parseXHtml(html: string, maxVideoBytes: number, nameFilter?: Reg
   return named.length ? named : collect(results);
 }
 
+export interface RawXDomArticle {
+  href: string;
+  text: string;
+  datetime?: string | null;
+  hasVideo?: boolean;
+  thumbnail?: string | null;
+}
+
+const TWITTER_SNOWFLAKE_EPOCH = 1288834974657n;
+
+/** Derive exact UTC ISO timestamp from a Twitter/X Snowflake tweet ID. */
+export function snowflakeToIso(id: string): string | null {
+  if (!/^\d{15,22}$/.test(id)) return null;
+  try {
+    const ms = Number((BigInt(id) >> 22n) + TWITTER_SNOWFLAKE_EPOCH);
+    if (!Number.isFinite(ms) || ms < Number(TWITTER_SNOWFLAKE_EPOCH) || ms > Date.now() + 86_400_000) {
+      return null;
+    }
+    return new Date(ms).toISOString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fallback parser for X's React 19 streaming SSR DOM `<article>` cards when
+ * neither GraphQL responses nor Relay SSR JSON blocks are present.
+ */
+export function parseXDomArticles(articles: RawXDomArticle[]): ScannedPost[] {
+  const out = new Map<string, ScannedPost>();
+  for (const a of articles) {
+    const m = (a.href || '').match(/(?:https?:\/\/(?:x|twitter)\.com)?\/([A-Za-z0-9_]+)\/status\/(\d{15,22})/);
+    if (!m) continue;
+    const rawHandle = m[1];
+    const id = m[2];
+    if (rawHandle.toLowerCase() === 'i') continue;
+
+    let createdAt: string | null = null;
+    if (a.datetime && !Number.isNaN(Date.parse(a.datetime))) {
+      createdAt = new Date(a.datetime).toISOString();
+    } else {
+      createdAt = snowflakeToIso(id);
+    }
+    if (!createdAt) continue;
+
+    const lines = (a.text || '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    let authorName = rawHandle;
+    let bodyStart = 0;
+    const handleIdx = lines.findIndex((l) => l.toLowerCase() === `@${rawHandle.toLowerCase()}`);
+    if (handleIdx >= 0) {
+      if (handleIdx > 0 && !/^reposted$/i.test(lines[handleIdx - 1])) {
+        authorName = lines[handleIdx - 1];
+      }
+      bodyStart = handleIdx + 1;
+      if (bodyStart < lines.length && (/^\d+[smhd]$/i.test(lines[bodyStart]) || /^[A-Z][a-z]{2}\s+\d+/.test(lines[bodyStart]))) {
+        bodyStart++;
+      }
+    }
+
+    // Strip trailing pure numeric engagement counters (replies / reposts / likes / views).
+    let bodyEnd = lines.length;
+    while (bodyEnd > bodyStart && /^\d+(?:[.,]\d+)?[KM]?$/i.test(lines[bodyEnd - 1])) {
+      bodyEnd--;
+    }
+    const text = lines.slice(bodyStart, bodyEnd).join('\n').trim();
+    if (!text && !a.hasVideo && !a.thumbnail) continue;
+
+    if (!out.has(id)) {
+      out.set(id, {
+        platform: 'x',
+        id,
+        handle: rawHandle.toLowerCase(),
+        author_name: authorName,
+        url: `https://x.com/${rawHandle}/status/${id}`,
+        text,
+        created_at: createdAt,
+        media: {
+          type: a.hasVideo ? 'video' : a.thumbnail ? 'image' : 'none',
+          duration_sec: 0
+        },
+        thumbnail: httpsUrl(a.thumbnail)
+      });
+    }
+  }
+  return Array.from(out.values());
+}
+
 /**
  * Walk any X GraphQL response and collect the tweets in it, in the order the
  * timeline lists them (newest first). Quoted and retweeted tweets are not

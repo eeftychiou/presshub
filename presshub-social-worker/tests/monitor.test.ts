@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { extractXRelayResults, parseXGraphql, parseXHtml, parseXTweet, parseTikTokItemList, rankXVideoVariants, toWirePost, ScannedPost } from '../src/monitor/parsers';
+import { extractXRelayResults, parseXDomArticles, parseXGraphql, parseXHtml, parseXTweet, parseTikTokItemList, rankXVideoVariants, snowflakeToIso, toWirePost, ScannedPost } from '../src/monitor/parsers';
 import { SocialMonitor } from '../src/monitor/monitor-client';
 import { attributeFacebookPosts, buildScrollStop, facebookReachedSince, fromFacebookPost, isProfileInUseError, isReaderCdpUnreachableError, resolveReaderCdpUrl, resolveReaderProfileDir, resolveReaderSession, ScanPlan, ScanSession, ScanTarget, X_SSR_QUERY_RE, X_TIMELINE_RE } from '../src/monitor/scanner';
 import { parseFacebookStories } from '../src/trending/facebook-parser';
@@ -587,5 +587,43 @@ describe('X web app of December 2026 (api.x.com, server-rendered first page)', (
     expect(X_TIMELINE_RE.test('https://api.x.com/graphql/y4F/exploreSidebarQuery')).toBe(false);
     expect(X_TIMELINE_RE.test('https://api.x.com/graphql/a_7/whoToFollowListQuery?x=1')).toBe(false);
     expect(X_TIMELINE_RE.test('https://api.x.com/1.1/flow/timeline.json')).toBe(false);
+  });
+
+  it('extracts tweets from React 19 SSR DOM articles with Snowflake timestamps when GraphQL/Relay are absent', () => {
+    const iso = snowflakeToIso('2133300499449327769');
+    expect(iso).toMatch(/^202\d-\d{2}-\d{2}T/);
+
+    const posts = parseXDomArticles([
+      {
+        href: '/Theodoros1958/status/2133300499449327769',
+        text: 'Theodoros Theodorou\n@Theodoros1958\n42m\nΌταν αποκαλυφθήκαν τα μηνύματα από τον Μακάριο Δρουσιώτη\n3\n6',
+        datetime: null
+      },
+      {
+        href: '/Christodulides/status/2133292484914565124',
+        text: 'NikosChristodoulides\n@Christodulides\n1h\nThe EU-India Free Trade Agreement is a landmark achievement.',
+        datetime: '2026-12-16T20:15:00.000Z',
+        thumbnail: 'https://pbs.twimg.com/media/sample.jpg'
+      }
+    ]);
+
+    expect(posts).toHaveLength(2);
+    expect(posts[0]).toMatchObject({
+      platform: 'x',
+      id: '2133300499449327769',
+      handle: 'theodoros1958',
+      author_name: 'Theodoros Theodorou',
+      url: 'https://x.com/Theodoros1958/status/2133300499449327769',
+      text: 'Όταν αποκαλυφθήκαν τα μηνύματα από τον Μακάριο Δρουσιώτη',
+      created_at: iso,
+      media: { type: 'none', duration_sec: 0 }
+    });
+    expect(posts[1]).toMatchObject({
+      id: '2133292484914565124',
+      handle: 'christodulides',
+      created_at: '2026-12-16T20:15:00.000Z',
+      media: { type: 'image', duration_sec: 0 },
+      thumbnail: 'https://pbs.twimg.com/media/sample.jpg'
+    });
   });
 });

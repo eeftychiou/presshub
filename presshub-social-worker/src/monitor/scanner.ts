@@ -13,7 +13,7 @@ import { WorkerLogger } from '../logger';
 import { challengeBackoffUntil, clearChallenge, isChallengeError, recordChallenge } from '../automation/challenge-backoff';
 import { warmUp } from '../automation/warm-up';
 import type { Response } from 'playwright';
-import { MonitorPlatform, parseTikTokItemList, parseXGraphql, parseXHtml, ScannedPost } from './parsers';
+import { MonitorPlatform, parseTikTokItemList, parseXDomArticles, parseXGraphql, parseXHtml, RawXDomArticle, ScannedPost } from './parsers';
 import { FacebookPost, parseFacebookStories, splitFacebookPayload } from '../trending/facebook-parser';
 
 export interface ScanTarget {
@@ -330,14 +330,45 @@ async function scanPage(
       for (const p of parseXHtml(html, maxVideoBytes, X_SSR_QUERY_RE)) found.set(p.id, p);
     }
     await sleep(jitter(3500, 6000));
+    const collectXDomFallback = async () => {
+      if (platform !== 'x') return;
+      const rawArticles = (await page.evaluate(() => {
+        const doc = (globalThis as any).document;
+        if (!doc) return [];
+        return Array.from(doc.querySelectorAll('article')).map((a: any) => {
+          const statusLink = a.querySelector('a[href*="/status/"]');
+          const timeEl = a.querySelector('time');
+          const hasVideo = Boolean(a.querySelector('video'));
+          const img = a.querySelector('img[src*="pbs.twimg.com/media/"]');
+          return {
+            href: statusLink ? statusLink.getAttribute('href') || '' : '',
+            text: a.innerText || '',
+            datetime: timeEl ? timeEl.getAttribute('datetime') : null,
+            hasVideo,
+            thumbnail: img ? img.getAttribute('src') : null
+          };
+        });
+      }).catch(() => [])) as RawXDomArticle[];
+      for (const p of parseXDomArticles(rawArticles)) {
+        if (!found.has(p.id)) found.set(p.id, p);
+      }
+    };
+
     for (let i = 0; i < scrolls; i++) {
       await Promise.all(pending.splice(0));
+      if (found.size === 0) await collectXDomFallback();
       if (stopWhen(Array.from(found.values()))) break;
       if (platform === 'x') await page.keyboard.press('End').catch(() => {});
       await page.mouse.wheel(0, jitter(1800, 3200)).catch(() => {});
       await sleep(jitter(2000, 4000));
+      if (platform === 'x' && found.size > 0 && pending.length === 0) {
+        await collectXDomFallback();
+      }
     }
     await Promise.all(pending.splice(0));
+    if (platform === 'x' && found.size === 0) {
+      await collectXDomFallback();
+    }
     if (platform === 'tiktok' && found.size === 0) {
       if (await hasVisibleChallenge(page, /verify to continue|drag the slider|captcha/i)) {
         throw new Error('TikTok showed a verification challenge');
