@@ -571,6 +571,25 @@ if ( ! function_exists( 'sanitize_title' ) ) {
     }
 }
 
+if ( ! function_exists( 'wp_timezone' ) ) {
+    function wp_timezone() {
+        $name = get_option( 'timezone_string', '' );
+        if ( is_string( $name ) && '' !== trim( $name ) ) {
+            try {
+                return new DateTimeZone( trim( $name ) );
+            } catch ( Exception $e ) {
+                // Fall back to the offset below, as WordPress does.
+            }
+        }
+        $offset = (float) get_option( 'gmt_offset', 0 );
+        $secs   = (int) round( $offset * 3600 );
+        if ( 0 === $secs ) {
+            return new DateTimeZone( 'UTC' );
+        }
+        return new DateTimeZone( sprintf( '%s%02d:%02d', $secs < 0 ? '-' : '+', intdiv( abs( $secs ), 3600 ), intdiv( abs( $secs ) % 3600, 60 ) ) );
+    }
+}
+
 if ( ! function_exists( 'get_current_user_id' ) ) {
     function get_current_user_id() {
         return (int) ( $GLOBALS['CURRENT_USER_ID'] ?? 0 );

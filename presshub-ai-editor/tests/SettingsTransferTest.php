@@ -158,7 +158,7 @@ class SettingsTransferTest {
         if ( false !== strpos( $html, $secret_values['presshub_social_twitter_bearer_token'] ) ) {
             $failures[] = 'Settings must mask a saved token.';
         }
-        // #237 removed everything that was on the list.
+        // #237 and clean-up 5 removed everything that was on the list.
         $removal = substr( $adv, (int) strpos( $adv, 'id="presshub-scheduled-for-removal"' ), 1200 );
         if ( false === strpos( $removal, 'None.' ) ) {
             $failures[] = 'Scheduled for removal should say None. after the clean-up release.';

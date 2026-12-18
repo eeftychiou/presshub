@@ -39,7 +39,7 @@ class SettingsKnowledgeSwitchesTest {
             'pool max age 48 h'         => PressHub_AI_Pool_Cleaner::MAX_AGE_HOURS === $S::get_pool_max_age_hours(),
             'duplicate similarity 0.6'  => abs( PressHub_AI_Pool_Cleaner::DUPLICATE_SIMILAR - $S::get_pool_duplicate_similarity() ) < 0.0001,
             'trending 1 per account'    => 1 === PressHub_AI_Social_Trending::max_per_account(),
-            'trending from 08:00'       => 8 === PressHub_AI_Social_Trending::share_after_hour(),
+            'trending daily times'      => method_exists( $S, 'get_social_trending_times' ) && [ '08:00', '14:00', '22:00' ] === $S::get_social_trending_times(),
             'policy budgets unchanged'  => PressHub_AI_Policy_Fiches::BUDGETS['podcast_script'] === PressHub_AI_Policy_Fiches::budget_for( 'podcast_script' ) && 1200 === PressHub_AI_Policy_Fiches::budget_for( 'social_copy_facebook' ),
             'people budgets unchanged'  => PressHub_AI_Stakeholders::BUDGETS['briefing_curation'] === PressHub_AI_Stakeholders::budget_for( 'briefing_curation' ),
             'agenda budgets unchanged'  => PressHub_AI_Editorial_Agenda::BUDGETS['seo_'] === PressHub_AI_Editorial_Agenda::budget_for( 'seo_tags' ),
@@ -120,11 +120,11 @@ class SettingsKnowledgeSwitchesTest {
         $GLOBALS['OPTIONS_STORE'] = [];
         PressHub_Settings_Registry::save_posted( 'ai', 'briefing', [] );
         PressHub_Settings_Registry::save_posted( 'ai', 'social_listening', [
-            'presshub_ai_social_trending_max_per_account'  => '3',
-            'presshub_ai_social_trending_share_after_hour' => '0',
+            'presshub_ai_social_trending_max_per_account' => '3',
+            'presshub_ai_social_trending_times'           => '07:30, 21:00',
         ] );
-        if ( 3 !== PressHub_AI_Social_Trending::max_per_account() || 0 !== PressHub_AI_Social_Trending::share_after_hour() ) {
-            $failures[] = 'Trending per-account cap and publish hour should save on the Social listening tab.';
+        if ( 3 !== PressHub_AI_Social_Trending::max_per_account() || ! method_exists( $S, 'get_social_trending_times' ) || [ '07:30', '21:00' ] !== $S::get_social_trending_times() ) {
+            $failures[] = 'Trending per-account cap and daily times should save on the Social listening tab.';
         }
         if ( 0 !== ( $GLOBALS['OPTIONS_STORE']['presshub_ai_podcast_show_notes_enabled'] ?? null ) || $S::get_podcast_show_notes_enabled() ) {
             $failures[] = 'Unticked "Podcast show notes" on the briefing tab should store 0 and turn them off.';

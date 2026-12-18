@@ -2044,6 +2044,15 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $out['field_errors'] = $prompt_errors;
                 return $out;
             }
+            // #337: malformed daily roundup times are refused before anything is written.
+            if ( array_key_exists( 'presshub_ai_social_trending_times', $post_data ) ) {
+                $trending_times_error = PressHub_AI_Settings_Storage::trending_times_error( $post_data['presshub_ai_social_trending_times'] );
+                if ( '' !== $trending_times_error ) {
+                    $out['message']      = __( 'Not saved. A roundup time is not valid; see the field listed above.', 'presshub-ai-editor' );
+                    $out['field_errors'] = [ 'presshub_ai_social_trending_times' => $trending_times_error ];
+                    return $out;
+                }
+            }
             foreach ( $model_check['warnings'] as $opt => $msg ) {
                 $out['model_warnings'][] = PressHub_Model_Tasks::label_of( (string) $opt ) . ': ' . $msg;
             }

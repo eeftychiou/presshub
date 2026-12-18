@@ -55,7 +55,8 @@ function st_check( $label, $condition ) {
 function st_reset( array $opts = [] ) {
     $GLOBALS['OPTIONS_STORE'] = array_merge( [
         'presshub_ai_social_trending_enabled'            => 1,
-        'presshub_ai_social_trending_interval_hours'     => 6,
+        // Fixed go-live times around the test clock (gmt_offset 2, so $now is 11:53 local).
+        'presshub_ai_social_trending_times'              => '11:30, 17:30, 23:30',
         'presshub_ai_social_trending_platform_x'         => 1,
         'presshub_ai_social_trending_platform_tiktok'    => 1,
         'presshub_ai_social_trending_platform_instagram' => 0,
@@ -63,9 +64,6 @@ function st_reset( array $opts = [] ) {
         'presshub_ai_social_trending_facebook_pages'     => "https://www.facebook.com/philenews",
         'presshub_ai_social_trending_min_engagement'     => 10,
         'gmt_offset'                                     => 2,
-        // Off unless a test sets them, so runs do not depend on the clock.
-        'presshub_ai_social_trending_quiet_from_hour'    => 0,
-        'presshub_ai_social_trending_quiet_until_hour'   => 0,
         'presshub_ai_social_trending_summary_enabled'    => 0,
         // The QA gate on the roundup is tested in PublishGateTest.
         'presshub_ai_qa_include_trending'                => 0,
@@ -106,11 +104,14 @@ st_check( 'sanitize: hashtags lowercased, # removed, junk dropped, max 5', "cypr
 st_check( 'sanitize: facebook pages normalised', "https://www.facebook.com/philenews\nhttps://www.facebook.com/profile.php?id=12345" === $S::sanitize_social_trending_facebook_pages( "https://m.facebook.com/philenews/?ref=x\nhttps://www.facebook.com/profile.php?id=12345&sk=about\nhttps://evil.com/philenews\nhttps://www.facebook.com/philenews" ) );
 st_check( 'sanitize: post mode enum', 'daily' === $S::sanitize_social_trending_post_mode( 'weird' ) && 'each' === $S::sanitize_social_trending_post_mode( 'each' ) );
 st_check( 'sanitize: post status enum', 'publish' === $S::sanitize_social_trending_post_status( 'private' ) && 'draft' === $S::sanitize_social_trending_post_status( 'draft' ) );
-st_check( 'sanitize: interval clamp', 1 === $S::sanitize_social_trending_interval_hours( 0 ) && 48 === $S::sanitize_social_trending_interval_hours( 500 ) );
+st_check( 'sanitize: daily times normalised, deduped and sorted', method_exists( $S, 'sanitize_social_trending_times' ) && '08:00, 14:00, 22:00' === $S::sanitize_social_trending_times( "22:00\n8:00, 14:00\n08:00" ) );
+st_check( 'sanitize: invalid times dropped, all-invalid falls back to the default', method_exists( $S, 'sanitize_social_trending_times' ) && '08:00' === $S::sanitize_social_trending_times( '08:00, noon, 25:00' ) && '08:00, 14:00, 22:00' === $S::sanitize_social_trending_times( 'noon' ) );
+st_check( 'sanitize: daily times refuse bad values with a field error', method_exists( $S, 'trending_times_error' ) && '' !== $S::trending_times_error( '08:00, 25:00' ) && '' !== $S::trending_times_error( 'noon' ) && '' !== $S::trending_times_error( '' ) && '' === $S::trending_times_error( '08:00, 14:00' ) );
+st_check( 'default: daily times 08:00, 14:00, 22:00', method_exists( $S, 'get_social_trending_times' ) && [ '08:00', '14:00', '22:00' ] === $S::get_social_trending_times() );
 st_check( 'sanitize: empty category falls back', $S::SOCIAL_TRENDING_DEFAULT_CATEGORY === $S::sanitize_social_trending_category( '  ' ) );
 $map = $S::get_social_trending_options_map();
 st_check( 'map: every boolean is in the map', [] === array_diff( $S::get_social_trending_boolean_options(), array_keys( $map ) ) );
-st_check( 'map: merged into the social listening section map (#234)', isset( $S::get_section_options_map( 'social_listening' )['presshub_ai_social_trending_interval_hours'] ) );
+st_check( 'map: merged into the social listening section map (#234)', isset( $S::get_section_options_map( 'social_listening' )['presshub_ai_social_trending_times'] ) );
 st_reset( [ 'presshub_ai_social_trending_keywords' => '' ] );
 st_check( 'defaults: empty keywords use the defaults', in_array( 'Cyprus', $S::get_social_trending_keywords(), true ) );
 unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_facebook_pages'] );
@@ -299,18 +300,14 @@ st_check( 'publish: meta key is the day', 'day:2026-11-14' === $ins['meta_input'
 $state = $T::get_state();
 st_check( 'publish: run closed with count', empty( $state['open'] ) && 2 === $state['last_count'] && $first_id === $state['last_post_id'] );
 st_check( 'publish: candidates cleared', [] === get_option( $T::OPTION_CANDIDATES ) );
-// #192: a roundup made before 08:00 site time is scheduled for 08:00.
-st_check( 'hold: after 08:00 site time it publishes now', null === $T::held_publish_time( $now ) );
-$early = 1794629000; // 2026-11-14 03:23 UTC = 05:23 site time (UTC+2)
-st_check( 'hold: before 08:00 site time it is held until 08:00', [ '2026-11-14 08:00:00', '2026-11-14 06:00:00' ] === $T::held_publish_time( $early ) );
-add_filter( 'presshub_social_trending_share_after_hour', static function () { return 0; } );
-st_check( 'hold: share hour 0 turns holding off', null === $T::held_publish_time( $early ) );
-remove_all_filters( 'presshub_social_trending_share_after_hour' );
+// #337: a slot that has passed publishes at once (see section 12 for future slots).
+$state = $T::get_state();
+st_check( 'publish: a roundup finished after its slot goes live at once', 'publish' === $ins['post_status'] && ( $state['slot'] ?? 0 ) === 0 );
 
 // Next run, same day: same post updated, no new category.
 $later = $now + 6 * 3600 + 5;
 $plan  = $T::get_worker_plan( false, $later );
-st_check( 'publish: next run due after the interval', true === $plan['due'] );
+st_check( 'publish: next run due at the next daily slot', true === $plan['due'] );
 $res = $T::ingest_worker_posts( $plan['run_id'], [ st_post( 'x', '51', 800, 10 ) ], [], $later );
 st_check( 'publish: same day updates the same post', $first_id === $res['post_id'] && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 1 === $GLOBALS['WP_UPDATE_POST_CALLS'] && 1 === count( $GLOBALS['TERMS'] ) );
 st_check( 'publish: updated content has the new post', false !== strpos( $GLOBALS['POSTS_STORE'][ $first_id ]['post_content'], 'acct51/status/51' ) );
@@ -585,7 +582,8 @@ st_check( 'rest: posts accepted', 1 === $ok['accepted'] );
 ob_start();
 ( new PressHub_AI_Settings_Render() )->render_social_trending_rows();
 $out = ob_get_clean();
-st_check( 'render: fields present', false !== strpos( $out, 'name="presshub_ai_social_trending_interval_hours"' ) && false !== strpos( $out, 'name="presshub_ai_social_trending_platform_instagram"' ) && false !== strpos( $out, 'name="presshub_ai_social_trending_post_mode"' ) );
+st_check( 'render: daily times field present, retired fields gone', false !== strpos( $out, 'name="presshub_ai_social_trending_times"' ) && false === strpos( $out, 'name="presshub_ai_social_trending_interval_hours"' ) && false === strpos( $out, 'name="presshub_ai_social_trending_share_after_hour"' ) && false === strpos( $out, 'name="presshub_ai_social_trending_quiet_from_hour"' ) && false !== strpos( $out, 'name="presshub_ai_social_trending_platform_instagram"' ) && false !== strpos( $out, 'name="presshub_ai_social_trending_post_mode"' ) );
+st_check( 'render: next go-live times shown under the field', false !== strpos( $out, 'Next roundups:' ) && false !== strpos( $out, 'site time zone' ) );
 st_check( 'render: starter list button', false !== strpos( $out, 'Load the starter list of Cyprus news Pages' ) );
 st_check( 'render: refresh-now link when enabled', false !== strpos( $out, 'action=' . $T::RUN_ACTION ) );
 
@@ -672,14 +670,15 @@ $GLOBALS['OPTIONS_STORE'][ $T::OPTION_CANDIDATES ] = [ 'x_67' => $T::normalize_i
 $T::finalize_run( $now );
 st_check( 'briefing: a run adds its picks to the pool', isset( $GLOBALS['OPTIONS_STORE'][ $T::OPTION_BRIEFING_POOL ]['x_67'] ) );
 
-st_reset();
+st_reset( [ 'presshub_ai_social_trending_times' => '08:00, 14:00, 22:00' ] );
 $GLOBALS['WP_INSERTED_POSTS'] = [];
-$early_plan = $T::get_worker_plan( true, $early );
+$early = 1794634200; // 2026-11-14 07:30 local (UTC+2)
+$early_plan = $T::get_worker_plan( false, $early );
 $GLOBALS['ST_NOW'] = $early;
 $early_res  = $T::ingest_worker_posts( $early_plan['run_id'], [ st_post( 'x', '61', 500, 30 ) ], [], $early );
 unset( $GLOBALS['ST_NOW'] );
 $early_ins  = $GLOBALS['WP_INSERTED_POSTS'][0] ?? [];
-st_check( 'hold: an early roundup is inserted as a scheduled post for 08:00', ( $early_res['post_id'] ?? 0 ) > 0 && 'future' === ( $early_ins['post_status'] ?? '' ) && '2026-11-14 08:00:00' === ( $early_ins['post_date'] ?? '' ) && '2026-11-14 06:00:00' === ( $early_ins['post_date_gmt'] ?? '' ) );
+st_check( 'hold: an early roundup is inserted as a scheduled post for its 08:00 slot', ( $early_res['post_id'] ?? 0 ) > 0 && 'future' === ( $early_ins['post_status'] ?? '' ) && '2026-11-14 08:00:00' === ( $early_ins['post_date'] ?? '' ) && '2026-11-14 06:00:00' === ( $early_ins['post_date_gmt'] ?? '' ) );
 
 // =========================================================================
 // AI summary at the top of the roundup
@@ -747,21 +746,149 @@ $short_items = PressHub_Social_Trending_Short::items( $res['post_id'] );
 st_check( 'items meta: decodes after unslash (update), the short sees the posts', 1 <= count( $short_items ) && $tricky === ( $short_items[0]['text'] ?? null ) );
 unset( $GLOBALS['ST_NOW'] );
 
-// Quiet hours: no scheduled run overnight, Refresh now still works.
-$day   = 1794614400 - 7200; // 2026-11-14 00:00 local (gmt_offset 2)
-st_reset( [ 'presshub_ai_social_trending_quiet_from_hour' => 0, 'presshub_ai_social_trending_quiet_until_hour' => 6 ] );
-st_check( 'quiet: 03:00 is quiet', $T::in_quiet_hours( $day + 3 * 3600 ) );
-st_check( 'quiet: 06:00 is not', ! $T::in_quiet_hours( $day + 6 * 3600 ) );
-st_check( 'quiet: 23:59 is not', ! $T::in_quiet_hours( $day + 86399 ) );
-st_check( 'quiet: no scheduled run at 03:00', null === $T::maybe_start_run( $day + 3 * 3600 ) );
-st_check( 'quiet: forced run at 03:00 still starts', null !== $T::maybe_start_run( $day + 3 * 3600, true ) );
-st_reset( [ 'presshub_ai_social_trending_quiet_from_hour' => 0, 'presshub_ai_social_trending_quiet_until_hour' => 6 ] );
-st_check( 'quiet: scheduled run starts at 06:00', null !== $T::maybe_start_run( $day + 6 * 3600 ) );
-st_reset( [ 'presshub_ai_social_trending_quiet_from_hour' => 22, 'presshub_ai_social_trending_quiet_until_hour' => 6 ] );
-st_check( 'quiet: window wraps past midnight', $T::in_quiet_hours( $day + 23 * 3600 ) && $T::in_quiet_hours( $day + 2 * 3600 ) && ! $T::in_quiet_hours( $day + 12 * 3600 ) );
-st_reset( [ 'presshub_ai_social_trending_quiet_from_hour' => 5, 'presshub_ai_social_trending_quiet_until_hour' => 5 ] );
-st_check( 'quiet: equal hours turn it off', ! $T::in_quiet_hours( $day + 5 * 3600 ) );
-st_check( 'quiet: hours clamped', 23 === PressHub_AI_Settings_Storage::sanitize_trending_quiet_hour( 40 ) && 0 === PressHub_AI_Settings_Storage::sanitize_trending_quiet_hour( 'x' ) );
+// =========================================================================
+// 12. Daily schedule (#337)
+// =========================================================================
+// Use the Cyprus site time zone (wp_timezone()) so summer and winter times are right.
+function st_local( string $local ): int {
+    return ( new DateTimeImmutable( $local, new DateTimeZone( 'Europe/Nicosia' ) ) )->getTimestamp();
+}
+st_reset( [
+    'timezone_string'                       => 'Europe/Nicosia',
+    'presshub_ai_social_trending_times'     => '08:00, 14:00, 22:00',
+    'presshub_ai_social_trending_state'     => [],
+] );
+// Due window: starts RUN_LEAD_SEC before the slot, skipped once more than SLOT_LATE_SEC late.
+$slot8 = st_local( '2026-11-14 08:00:00' );
+$lead  = method_exists( $T, 'run_lead_sec' ) ? $T::run_lead_sec() : ( defined( 'PressHub_AI_Social_Trending::RUN_LEAD_SEC' ) ? $T::RUN_LEAD_SEC : 2400 );
+st_check( 'schedule: run lead defaults to 40 minutes', 2400 === $lead );
+st_check( 'schedule: not due before slot minus lead', method_exists( $T, 'due_slot' ) && null === $T::due_slot( $slot8 - $lead - 1, 0 ) );
+st_check( 'schedule: due at slot minus lead', method_exists( $T, 'due_slot' ) && $slot8 === $T::due_slot( $slot8 - $lead, 0 ) );
+st_check( 'schedule: still due in the lead window before the slot', method_exists( $T, 'due_slot' ) && $slot8 === $T::due_slot( $slot8 - 60, 0 ) );
+st_check( 'schedule: due up to two hours late', method_exists( $T, 'due_slot' ) && $slot8 === $T::due_slot( $slot8 + 7200, 0 ) );
+st_check( 'schedule: missed slot older than two hours is skipped', method_exists( $T, 'due_slot' ) && null === $T::due_slot( $slot8 + 7201, 0 ) );
+st_check( 'schedule: a slot whose start is not after last_run is not due twice', method_exists( $T, 'due_slot' ) && null === $T::due_slot( $slot8 - $lead, $slot8 - $lead ) && $slot8 === $T::due_slot( $slot8 - $lead, $slot8 - $lead - 1 ) );
+
+// Starts at slot minus lead; finishes early -> future post at the slot in site time.
+st_reset( [ 'timezone_string' => 'Europe/Nicosia', 'presshub_ai_social_trending_times' => '12:00, 18:00' ] );
+$slot12 = st_local( '2026-11-14 12:00:00' );
+$GLOBALS['ST_NOW'] = $slot12 - $lead + 60; // 11:21 local
+$started = $T::maybe_start_run( $slot12 - $lead + 60 );
+st_check( 'schedule: run starts at its slot start (not 08:00)', is_array( $started ) && $slot12 === (int) ( $started['slot'] ?? -1 ) );
+$GLOBALS['OPTIONS_STORE'][ $T::OPTION_CANDIDATES ] = [ 'x_501' => $T::normalize_item( st_post( 'x', '501', 300, 30 ), $slot12 - 600 ) ];
+$pid_early = $T::finalize_run( $slot12 - 600 ); // 11:50 local, before the 12:00 slot
+$ins_early = $GLOBALS['WP_INSERTED_POSTS'][0] ?? [];
+st_check( 'schedule: early finish is saved as a future post for the slot', $pid_early > 0 && 'future' === ( $ins_early['post_status'] ?? '' ) && '2026-11-14 12:00:00' === ( $ins_early['post_date'] ?? '' ) && '2026-11-14 10:00:00' === ( $ins_early['post_date_gmt'] ?? '' ) );
+st_check( 'schedule: closed run clears its slot', 0 === (int) ( $T::get_state()['slot'] ?? -1 ) );
+
+// Finishes late -> published at once.
+st_reset( [ 'timezone_string' => 'Europe/Nicosia', 'presshub_ai_social_trending_times' => '08:00, 14:00, 22:00' ] );
+$GLOBALS['ST_NOW'] = $slot8 + 3600; // 09:00 local, an hour late
+$late_started = $T::maybe_start_run( $slot8 + 3600 );
+st_check( 'schedule: a late run still starts within the two-hour window', is_array( $late_started ) && $slot8 === (int) ( $late_started['slot'] ?? -1 ) );
+$GLOBALS['OPTIONS_STORE'][ $T::OPTION_CANDIDATES ] = [ 'x_502' => $T::normalize_item( st_post( 'x', '502', 300, 30 ), $slot8 + 3600 ) ];
+$pid_late = $T::finalize_run( $slot8 + 4200 ); // 09:10 local
+$ins_late = $GLOBALS['WP_INSERTED_POSTS'][0] ?? [];
+st_check( 'schedule: late finish is published immediately', $pid_late > 0 && 'publish' === ( $ins_late['post_status'] ?? '' ) );
+
+// No run in the old quiet hours: a 03:00 configured slot does start.
+st_reset( [ 'timezone_string' => 'Europe/Nicosia', 'presshub_ai_social_trending_times' => '03:00', 'presshub_ai_social_trending_quiet_from_hour' => 0, 'presshub_ai_social_trending_quiet_until_hour' => 6 ] );
+$slot3 = st_local( '2026-11-14 03:00:00' );
+$GLOBALS['ST_NOW'] = $slot3 - 1800; // 02:30 local
+st_check( 'schedule: old quiet hours no longer block a configured night slot', method_exists( $T, 'due_slot' ) && null !== $T::maybe_start_run( $slot3 - 1800 ) );
+
+// Refresh now ignores the schedule and publishes at once.
+st_reset( [ 'timezone_string' => 'Europe/Nicosia', 'presshub_ai_social_trending_times' => '22:00' ] );
+$forced = $T::maybe_start_run( st_local( '2026-11-14 12:00:00' ), true );
+st_check( 'schedule: Refresh now starts outside any slot and publishes at once', is_array( $forced ) && 0 === (int) ( $forced['slot'] ?? -1 ) );
+$GLOBALS['OPTIONS_STORE'][ $T::OPTION_CANDIDATES ] = [ 'x_503' => $T::normalize_item( st_post( 'x', '503', 300, 30 ), st_local( '2026-11-14 12:00:00' ) ) ];
+$pid_forced = $T::finalize_run( st_local( '2026-11-14 12:01:00' ) );
+st_check( 'schedule: Refresh now post is published now', $pid_forced > 0 && 'publish' === ( $GLOBALS['WP_INSERTED_POSTS'][0]['post_status'] ?? '' ) );
+
+// Next slot start and the next few go-live times, in site time.
+st_reset( [ 'timezone_string' => 'Europe/Nicosia', 'presshub_ai_social_trending_times' => '08:00, 14:00, 22:00' ] );
+$noon = st_local( '2026-11-14 12:00:00' );
+st_check( 'schedule: next slot start is the next time minus lead', method_exists( $T, 'next_slot_start' ) && ( st_local( '2026-11-14 14:00:00' ) - $lead ) === $T::next_slot_start( $noon ) );
+$next = method_exists( $T, 'next_slot_times' ) ? $T::next_slot_times( $noon, 3 ) : [];
+st_check( 'schedule: next three go-live times across midnight', [ st_local( '2026-11-14 14:00:00' ), st_local( '2026-11-14 22:00:00' ), st_local( '2026-11-15 08:00:00' ) ] === $next );
+// Summer time: 08:00 Nicosia is 05:00 UTC, not 06:00 UTC.
+st_check( 'schedule: uses wp_timezone() in summer time', method_exists( $T, 'due_slot' ) && st_local( '2026-07-14 08:00:00' ) === $T::due_slot( st_local( '2026-07-14 07:30:00' ), 0 ) );
+st_check( 'schedule: summer 08:00 Nicosia is 05:00 UTC', '2026-07-14T05:00:00+00:00' === gmdate( 'c', st_local( '2026-07-14 08:00:00' ) ) );
+
+// Single cron event at the next slot start; rescheduled when times change; due event not pushed out.
+$slot_hook = defined( $T . '::SLOT_HOOK' ) ? $T::SLOT_HOOK : 'presshub_ai_social_trending_slot';
+st_reset( [ 'timezone_string' => 'Europe/Nicosia', 'presshub_ai_social_trending_times' => '08:00, 14:00, 22:00' ] );
+$GLOBALS['NEXT_SCHEDULED']   = [];
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$GLOBALS['UNSCHEDULED_EVENTS'] = [];
+$next14 = st_local( '2026-11-14 14:00:00' ) - $lead;
+$sched = method_exists( $T, 'schedule_next_slot' ) ? $T::schedule_next_slot( $noon ) : 0;
+$first_ev = $GLOBALS['SCHEDULED_EVENTS'][0] ?? [];
+st_check( 'schedule: single event at the next slot start', $next14 === $sched && $next14 === ( $first_ev['time'] ?? 0 ) && $slot_hook === ( $first_ev['hook'] ?? '' ) && 1 === count( $GLOBALS['SCHEDULED_EVENTS'] ) );
+// WordPress records the event for wp_next_scheduled(); the stub only records SCHEDULED_EVENTS.
+$GLOBALS['NEXT_SCHEDULED'][ $slot_hook ] = $next14;
+$again_sched = method_exists( $T, 'schedule_next_slot' ) ? $T::schedule_next_slot( $noon ) : 0;
+st_check( 'schedule: scheduled once, not duplicated', $again_sched === $sched && 1 === count( $GLOBALS['SCHEDULED_EVENTS'] ) );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] = '09:00, 21:00';
+$changed_sched = method_exists( $T, 'schedule_next_slot' ) ? $T::schedule_next_slot( $noon ) : 0;
+$new_ev = end( $GLOBALS['SCHEDULED_EVENTS'] );
+st_check( 'schedule: changing times moves the event to the new next slot start', ( st_local( '2026-11-14 21:00:00' ) - $lead ) === $changed_sched && ( st_local( '2026-11-14 21:00:00' ) - $lead ) === ( $new_ev['time'] ?? 0 ) && $slot_hook === ( $new_ev['hook'] ?? '' ) );
+// At the slot start the due event stays where it is, so it can fire on time.
+$start14 = st_local( '2026-11-14 14:00:00' ) - $lead;
+$GLOBALS['NEXT_SCHEDULED'][ $slot_hook ] = $start14;
+$kept_due = method_exists( $T, 'schedule_next_slot' ) ? $T::schedule_next_slot( $start14 ) : 0;
+st_check( 'schedule: a due event is left to fire, not pushed to the next slot', $start14 === $kept_due );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_enabled'] = 0;
+$off_sched = method_exists( $T, 'schedule_next_slot' ) ? $T::schedule_next_slot( $noon ) : -1;
+st_check( 'schedule: disabling the roundup clears the slot event', 0 === $off_sched && empty( $GLOBALS['NEXT_SCHEDULED'][ $slot_hook ] ) );
+
+// The one-time move of the old schedule goes through PressHub_Settings_Cleanup (rule 4.3).
+st_check( 'cleanup: no separate migrate routine or flag in the trending class', ! method_exists( $T, 'maybe_migrate_schedule' ) && ! defined( $T . '::MIGRATED_OPTION' ) && ! method_exists( $T, 'times_from_legacy_schedule' ) );
+$run_cleanup_5 = static function ( array $old, ?string $existing = null ) use ( $T ) {
+    st_reset( $old );
+    unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] );
+    if ( null !== $existing ) {
+        $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] = $existing;
+    }
+    $GLOBALS['OPTIONS_STORE'][ PressHub_Settings_Cleanup::VERSION_OPTION ] = 4;
+    $report = PressHub_Settings_Cleanup::run();
+    return [ $GLOBALS['OPTIONS_STORE'], $report ];
+};
+$live_old = [
+    'presshub_ai_social_trending_interval_hours'  => 8,
+    'presshub_ai_social_trending_quiet_from_hour' => 0,
+    'presshub_ai_social_trending_quiet_until_hour' => 6,
+    'presshub_ai_social_trending_share_after_hour' => 8,
+];
+[ $st5, $rep5 ] = $run_cleanup_5( $live_old );
+st_check( 'cleanup 5: old live values become 08:00, 14:00, 22:00', method_exists( 'PressHub_Settings_Cleanup', 'run' ) && '08:00, 14:00, 22:00' === ( $st5['presshub_ai_social_trending_times'] ?? '' ) );
+st_check( 'cleanup 5: old rows deleted and reported as copied', empty( array_intersect( array_keys( $live_old ), array_keys( $st5 ) ) ) && empty( array_diff_key( $live_old, array_intersect_key( (array) ( $rep5['copied'] ?? [] ), $live_old ) ) ) );
+[ $st5, $rep5 ] = $run_cleanup_5( [
+    'presshub_ai_social_trending_interval_hours'  => 6,
+    'presshub_ai_social_trending_quiet_from_hour' => 0,
+    'presshub_ai_social_trending_quiet_until_hour' => 6,
+    'presshub_ai_social_trending_share_after_hour' => 8,
+] );
+st_check( 'cleanup 5: custom interval and share-after raised to the hour', '08:00, 12:00, 18:00' === ( $st5['presshub_ai_social_trending_times'] ?? '' ) );
+[ $st5, $rep5 ] = $run_cleanup_5( [
+    'presshub_ai_social_trending_interval_hours'  => 8,
+    'presshub_ai_social_trending_quiet_from_hour' => 22,
+    'presshub_ai_social_trending_quiet_until_hour' => 6,
+    'presshub_ai_social_trending_share_after_hour' => 0,
+] );
+st_check( 'cleanup 5: wrapping quiet hours and share-after 0', '06:00, 14:00' === ( $st5['presshub_ai_social_trending_times'] ?? '' ) );
+[ $st5, $rep5 ] = $run_cleanup_5( $live_old, '09:30' );
+st_check( 'cleanup 5: an existing times setting is never overwritten', '09:30' === ( $st5['presshub_ai_social_trending_times'] ?? '' ) && empty( array_intersect_key( (array) ( $rep5['copied'] ?? [] ), $live_old ) ) );
+
+// Section save refuses malformed times with a field error and writes nothing.
+st_reset( [ 'timezone_string' => 'Europe/Nicosia', 'presshub_ai_social_trending_times' => '08:00, 14:00, 22:00' ] );
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'manage_options', 'edit_others_posts', 'edit_posts' ];
+$handlers = class_exists( 'PressHub_AI_Ajax_Handlers' ) ? new PressHub_AI_Ajax_Handlers() : null;
+$refused  = $handlers ? $handlers->perform_section_save( 'social-listening', [ 'presshub_ai_social_trending_times' => '08:00, 25:00' ] ) : [];
+st_check( 'schedule: section save refuses a bad time with a field error', ! empty( $refused ) && empty( $refused['ok'] ) && isset( $refused['field_errors']['presshub_ai_social_trending_times'] ) );
+st_check( 'schedule: refused save writes nothing', '08:00, 14:00, 22:00' === ( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] ?? '' ) );
+$saved_ok = $handlers ? $handlers->perform_section_save( 'social-listening', [ 'presshub_ai_social_trending_times' => '07:30, 12:30, 17:00, 21:00' ] ) : [];
+st_check( 'schedule: section save stores a valid list', ! empty( $saved_ok['ok'] ) && '07:30, 12:30, 17:00, 21:00' === ( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] ?? '' ) && ! isset( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_interval_hours'] ) );
 
 if ( $failures > 0 ) {
     fwrite( STDERR, "{$failures} failure(s)\n" );

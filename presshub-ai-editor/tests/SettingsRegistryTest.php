@@ -121,7 +121,7 @@ class SettingsRegistryTest {
             $failures[] = 'The qa tab alias should return only the presshub_ai_qa_* options.';
         }
 
-        // 6. #237 removed everything on the Scheduled for removal list.
+        // 6. #237 and #337's clean-up 5 removed everything on the Scheduled for removal list.
         $unused = array_keys( PressHub_Settings_Registry::unused() );
         sort( $unused );
         $expected = [];

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.115.4
+ * Version: 2.116.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.115.4' );
+define( 'PRESSHUB_AI_VERSION', '2.116.0' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -417,6 +417,7 @@ function presshub_ai_deactivate() {
     wp_clear_scheduled_hook( PressHub_AI_Generation_Recorder::PRUNE_HOOK );
     wp_clear_scheduled_hook( 'presshub_ai_prune_log_files' );
     wp_clear_scheduled_hook( PressHub_AI_Social_Trending::CRON_HOOK );
+    wp_clear_scheduled_hook( PressHub_AI_Social_Trending::SLOT_HOOK );
     wp_clear_scheduled_hook( PressHub_Social_Light_Story::CRON_HOOK );
     if ( function_exists( 'wp_unschedule_hook' ) ) {
         wp_unschedule_hook( PressHub_AI_Social_Trending::AI_IMAGE_HOOK ); // Its events carry arguments.

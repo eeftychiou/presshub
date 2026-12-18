@@ -16,11 +16,11 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Daily Briefing (`daily-briefing`) | 89 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 17 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
-| Social listening (`social-listening`) | 35 | 0 | 0 |
+| Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **344** | | |
+| **Total** | **341** | | |
 
-**Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 39 option(s); both lists are at the end.
+**Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 43 option(s); both lists are at the end.
 
 ## Connections (`connections`, 23)
 
@@ -346,7 +346,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_prompt_youtube` | YouTube Caption Prompt | string |  | social / prompts |  |
 | `presshub_social_template_youtube` | YouTube Static Fallback Template | string |  | social / prompts |  |
 
-## Social listening (`social-listening`, 35)
+## Social listening (`social-listening`, 32)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -361,7 +361,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_social_monitor_max_video_mb` | Largest video transcribed (MB) | integer | MB | ai / social_listening | needs `presshub_ai_social_monitor_enabled` on, was: Videos |
 | `presshub_ai_social_trending_enabled` | Publish trending roundup | string |  | ai / social_listening | checkbox, was: Publish Trending Roundup |
 | `presshub_ai_social_trending_image_source` | Roundup featured image | string |  | ai / social_listening | needs `presshub_ai_social_trending_enabled` on |
-| `presshub_ai_social_trending_interval_hours` | Trending roundup interval (h) | integer | h | ai / social_listening | needs `presshub_ai_social_trending_enabled` on, was: Publish Trending Roundup |
+| `presshub_ai_social_trending_times` | Daily roundup times | string |  | ai / social_listening | needs `presshub_ai_social_trending_enabled` on |
 | `presshub_ai_social_trending_platform_x` | Trending from X | string |  | ai / social_listening | checkbox, needs `presshub_ai_social_trending_enabled` on, was: Platforms |
 | `presshub_ai_social_trending_platform_tiktok` | Trending from TikTok | string |  | ai / social_listening | checkbox, needs `presshub_ai_social_trending_enabled` on, was: Platforms |
 | `presshub_ai_social_trending_platform_instagram` | Trending from Instagram | string |  | ai / social_listening | checkbox, needs `presshub_ai_social_trending_enabled` on, was: Platforms |
@@ -382,9 +382,6 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_social_trending_briefing_enabled` | Use trending posts in the briefing | string |  | ai / social_listening | checkbox, needs `presshub_ai_social_trending_enabled` on, was: Use in the Briefing |
 | `presshub_ai_social_trending_briefing_count` | Trending posts given to the briefing | integer | posts | ai / social_listening | needs `presshub_ai_social_trending_enabled` on, was: Use in the Briefing |
 | `presshub_ai_social_trending_max_per_account` | Trending posts per account | integer | posts | ai / social_listening | needs `presshub_ai_social_trending_enabled` on |
-| `presshub_ai_social_trending_share_after_hour` | Publish trending roundups from (hour) | integer | hour | ai / social_listening | needs `presshub_ai_social_trending_enabled` on |
-| `presshub_ai_social_trending_quiet_from_hour` | Quiet hours: from (hour) | integer | hour | ai / social_listening | needs `presshub_ai_social_trending_enabled` on |
-| `presshub_ai_social_trending_quiet_until_hour` | Quiet hours: until (hour) | integer | hour | ai / social_listening | needs `presshub_ai_social_trending_enabled` on |
 
 ## Site & system (`site-system`, 15)
 
@@ -484,14 +481,15 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_social_tiktok_shorts_cancel_superseded` | code only |
 | `presshub_social_tiktok_story_post_format` | code only |
 | `presshub_social_trending_max_per_account` | `presshub_ai_social_trending_max_per_account` |
-| `presshub_social_trending_share_after_hour` | `presshub_ai_social_trending_share_after_hour` |
+| `presshub_social_trending_run_lead_sec` | code only |
+| `presshub_social_trending_slot_late_sec` | code only |
 | `presshub_social_twitter_max_video_seconds` | code only |
 
 ## Scheduled for removal
 
 None.
 
-## Removed in 2.45.0 and 2.46.0 and 2.71.0 and 2.95.0 (#237)
+## Removed in 2.45.0 and 2.46.0 and 2.71.0 and 2.95.0 and 2.116.0 (#237)
 
 Deleted on the first admin request after the upgrade, after a copy of all settings (no secrets) was saved; the report is on PressHub → Usage & logs. Reading one fires `_doing_it_wrong()` for one release.
 
@@ -536,3 +534,7 @@ Deleted on the first admin request after the upgrade, after a copy of all settin
 | `presshub_ai_gcloud_project_id` | 2.95.0 |  |
 | `presshub_ai_imagen_region` | 2.95.0 |  |
 | `presshub_ai_briefing_tts_engine` | 2.95.0 |  |
+| `presshub_ai_social_trending_interval_hours` | 2.116.0 | Replaced by the daily go-live times (`presshub_ai_social_trending_times`) in #337. On upgrade the old interval, quiet hours and share-after hour are copied into the daily times when those are not set, then removed. |
+| `presshub_ai_social_trending_share_after_hour` | 2.116.0 | Replaced by the daily go-live times (`presshub_ai_social_trending_times`) in #337. On upgrade the old interval, quiet hours and share-after hour are copied into the daily times when those are not set, then removed. |
+| `presshub_ai_social_trending_quiet_from_hour` | 2.116.0 | Replaced by the daily go-live times (`presshub_ai_social_trending_times`) in #337. On upgrade the old interval, quiet hours and share-after hour are copied into the daily times when those are not set, then removed. |
+| `presshub_ai_social_trending_quiet_until_hour` | 2.116.0 | Replaced by the daily go-live times (`presshub_ai_social_trending_times`) in #337. On upgrade the old interval, quiet hours and share-after hour are copied into the daily times when those are not set, then removed. |
