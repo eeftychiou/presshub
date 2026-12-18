@@ -724,7 +724,7 @@ class PressHub_AI_Publish_Gate {
         $cats = array_map( 'strval', (array) ( $input['categories'] ?? [] ) );
         sort( $tags );
         sort( $cats );
-        return md5( (string) json_encode( [
+        return md5( (string) wp_json_encode( [
             $context,
             trim( (string) ( $input['title'] ?? '' ) ),
             trim( (string) ( $input['content'] ?? '' ) ),

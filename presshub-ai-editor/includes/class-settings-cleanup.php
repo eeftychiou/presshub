@@ -307,7 +307,7 @@ class PressHub_Settings_Cleanup {
             }
             $export['note'] = 'Saved by PressHub before the settings clean-up (#237).';
             $flags          = JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
-            $json           = function_exists( 'wp_json_encode' ) ? wp_json_encode( $export, $flags ) : json_encode( $export, $flags );
+            $json           = function_exists( 'wp_json_encode' ) ? wp_json_encode( $export, $flags ) : json_encode( $export, $flags ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
             // Never delete without the copy; try again on the next request.
             if ( ! is_string( $json ) || '' === $json ) {
                 return [];

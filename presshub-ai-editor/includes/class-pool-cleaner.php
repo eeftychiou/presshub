@@ -369,7 +369,7 @@ class PressHub_AI_Pool_Cleaner {
         if ( ! class_exists( 'PressHub_AI_Fact_Checks' ) || ! PressHub_AI_Fact_Checks::is_enabled() ) {
             return false;
         }
-        $host  = strtolower( (string) parse_url( (string) ( $art['url'] ?? '' ), PHP_URL_HOST ) );
+        $host  = strtolower( (string) wp_parse_url( (string) ( $art['url'] ?? '' ), PHP_URL_HOST ) );
         $hosts = function_exists( 'apply_filters' ) ? (array) apply_filters( 'presshub_ai_fact_check_hosts', [] ) : [];
         $hosts = array_map( static function ( $h ) { return preg_replace( '/^www\./', '', strtolower( trim( (string) $h ) ) ); }, $hosts );
         $is_fc = '' !== $host && ( false !== strpos( $host, 'factcheck' ) || false !== strpos( $host, 'fact-check' ) || in_array( preg_replace( '/^www\./', '', $host ), $hosts, true ) );
@@ -454,7 +454,7 @@ class PressHub_AI_Pool_Cleaner {
         }
         $patterns = function_exists( 'apply_filters' ) ? apply_filters( 'presshub_ai_pool_promo_patterns', self::PROMO_PATTERNS ) : self::PROMO_PATTERNS;
         foreach ( (array) $patterns as $re ) {
-            if ( is_string( $re ) && @preg_match( $re, $t ) ) {
+            if ( is_string( $re ) && @preg_match( $re, $t ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
                 return true;
             }
         }
@@ -480,7 +480,7 @@ class PressHub_AI_Pool_Cleaner {
 
     /** A date in the URL path: /2026/11/08/, -08-11-2026, -081126- style slugs are ignored. */
     public static function find_url_date( string $url ): string {
-        $path = (string) parse_url( $url, PHP_URL_PATH );
+        $path = (string) wp_parse_url( $url, PHP_URL_PATH );
         if ( '' === $path ) {
             return '';
         }

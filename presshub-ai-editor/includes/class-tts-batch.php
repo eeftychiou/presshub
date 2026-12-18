@@ -242,7 +242,7 @@ class PressHub_AI_TTS_Batch {
                     break;
                 }
             }
-            $raw = '' !== $b64 ? base64_decode( $b64, true ) : false;
+            $raw = '' !== $b64 ? base64_decode( $b64, true ) : false; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
             if ( false === $raw || '' === $raw ) {
                 continue;
             }
@@ -253,13 +253,13 @@ class PressHub_AI_TTS_Batch {
                 if ( function_exists( 'wp_mkdir_p' ) ) {
                     wp_mkdir_p( $dir );
                 } else {
-                    @mkdir( $dir, 0755, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+                    @mkdir( $dir, 0755, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- plugin-owned local file handling; failure is handled by the caller.
                 }
             }
-            if ( false === @file_put_contents( (string) $item['cache_file'], $wav, LOCK_EX ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+            if ( false === @file_put_contents( (string) $item['cache_file'], $wav, LOCK_EX ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- plugin-owned local file handling; failure is handled by the caller.
                 continue;
             }
-            @file_put_contents( (string) $item['cache_file'] . self::MARKER_SUFFIX, $job_name ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+            @file_put_contents( (string) $item['cache_file'] . self::MARKER_SUFFIX, $job_name ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- plugin-owned local file handling; failure is handled by the caller.
             $written++;
             if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
                 $usage = PressHub_AI_API_Client::tts_usage( $resp );

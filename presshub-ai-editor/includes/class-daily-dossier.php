@@ -214,7 +214,7 @@ class PressHub_AI_Daily_Dossier {
     }
 
     public static function save( string $date, array $dossier ): void {
-        $json = function_exists( 'wp_json_encode' ) ? wp_json_encode( $dossier, JSON_UNESCAPED_UNICODE ) : json_encode( $dossier, JSON_UNESCAPED_UNICODE );
+        $json = function_exists( 'wp_json_encode' ) ? wp_json_encode( $dossier, JSON_UNESCAPED_UNICODE ) : json_encode( $dossier, JSON_UNESCAPED_UNICODE ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
         if ( false === $json ) {
             return;
         }

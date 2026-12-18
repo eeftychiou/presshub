@@ -239,7 +239,7 @@ class PressHub_AI_Update_Backup {
                 $base
             ) );
         }
-        if ( ! is_writable( $base ) ) {
+        if ( ! is_writable( $base ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
             return new WP_Error( 'presshub_backup_dir', sprintf(
                 /* translators: %s: folder path. */
                 __( 'The backup folder %s is not writable.', 'presshub-ai-editor' ),
@@ -760,12 +760,12 @@ class PressHub_AI_Update_Backup {
         );
         foreach ( $items as $item ) {
             if ( $item->isDir() && ! $item->isLink() ) {
-                @rmdir( $item->getPathname() ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+                @rmdir( $item->getPathname() ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- plugin-owned local file handling; failure is handled by the caller.
             } else {
-                @unlink( $item->getPathname() ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+                @unlink( $item->getPathname() ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- plugin-owned local file handling; failure is handled by the caller.
             }
         }
-        return @rmdir( $real ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+        return @rmdir( $real ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- plugin-owned local file handling; failure is handled by the caller.
     }
 
     private static function dir_size( string $dir ): int {
@@ -1273,7 +1273,7 @@ class PressHub_AI_Update_Backup {
             $url      = content_url( substr( $base, strlen( $content ) ) . '/' . $name );
             $response = wp_remote_get( $url, [ 'timeout' => 5, 'redirection' => 0, 'sslverify' => false ] );
         } finally {
-            @unlink( $base . '/' . $name ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+            @unlink( $base . '/' . $name ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- plugin-owned local file handling; failure is handled by the caller.
         }
         if ( is_wp_error( $response ) ) {
             return 'unverified';

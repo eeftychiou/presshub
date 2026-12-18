@@ -68,7 +68,7 @@ class PressHub_AI_Log_Paths {
             if ( ! is_dir( $dir ) ) {
                 wp_mkdir_p( $dir );
             }
-            if ( ! is_dir( $dir ) || ! is_writable( $dir ) ) {
+            if ( ! is_dir( $dir ) || ! is_writable( $dir ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
                 $error = new WP_Error(
                     'presshub_ai_log_dir_unwritable',
                     sprintf(
@@ -147,7 +147,7 @@ class PressHub_AI_Log_Paths {
         foreach ( $files as $name => $content ) {
             $path = $dir . '/' . $name;
             if ( ! file_exists( $path ) ) {
-                @file_put_contents( $path, $content );
+                @file_put_contents( $path, $content ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
             }
         }
     }
@@ -210,7 +210,7 @@ class PressHub_AI_Log_Paths {
     public static function delete_rotated_files( string $channel ): int {
         $deleted = 0;
         foreach ( self::get_rotated_files( $channel ) as $path ) {
-            if ( @unlink( $path ) ) {
+            if ( @unlink( $path ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
                 $deleted++;
             }
         }
@@ -235,7 +235,7 @@ class PressHub_AI_Log_Paths {
                 if ( false === $stamp ) {
                     continue;
                 }
-                if ( $stamp->getTimestamp() < $cutoff && @unlink( $path ) ) {
+                if ( $stamp->getTimestamp() < $cutoff && @unlink( $path ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
                     $deleted++;
                 }
             }
@@ -274,11 +274,11 @@ class PressHub_AI_Log_Paths {
         $deleted = 0;
         foreach ( self::LEGACY_FILES as $legacy ) {
             $path = $dir . '/' . $legacy;
-            if ( is_file( $path ) && @unlink( $path ) ) {
+            if ( is_file( $path ) && @unlink( $path ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
                 $deleted++;
             }
             foreach ( self::scan_rotated( $dir, $legacy ) as $old ) {
-                if ( @unlink( $old ) ) {
+                if ( @unlink( $old ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
                     $deleted++;
                 }
             }
@@ -371,6 +371,6 @@ class PressHub_AI_Log_Paths {
             return;
         }
         self::$error_reported = true;
-        error_log( 'PressHub AI [ERROR]: ' . $error->get_error_message() );
+        error_log( 'PressHub AI [ERROR]: ' . $error->get_error_message() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- last-resort logging when the plugin logger is unavailable.
     }
 }

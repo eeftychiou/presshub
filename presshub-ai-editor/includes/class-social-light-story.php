@@ -254,7 +254,7 @@ class PressHub_Social_Light_Story {
                     'url'     => $url,
                     'title'   => $title,
                     'content' => $text,
-                    'source'  => trim( (string) ( $a['source'] ?? '' ) ) ?: (string) parse_url( $url, PHP_URL_HOST ),
+                    'source'  => trim( (string) ( $a['source'] ?? '' ) ) ?: (string) wp_parse_url( $url, PHP_URL_HOST ),
                 ];
             }
         }

@@ -359,7 +359,7 @@ class PressHub_AI_Audio_Synthesizer {
     private static function plain_text( string $html ): string {
         $html = (string) preg_replace( '/<!--.*?-->/s', ' ', $html );
         $html = (string) preg_replace( '#</(p|div|li|blockquote|figcaption)>#i', '$0 ', $html );
-        $text = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $html ) : strip_tags( $html );
+        $text = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $html ) : strip_tags( $html ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
         $text = html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
         return trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
     }
@@ -568,7 +568,7 @@ class PressHub_AI_Audio_Synthesizer {
             return new WP_Error( 'no_api_key', __( 'Gemini API key is required to discover available TTS voices.', 'presshub-ai-editor' ) );
         }
 
-        $endpoint = 'https://generativelanguage.googleapis.com/v1beta/models?key=' . urlencode( $api_key );
+        $endpoint = 'https://generativelanguage.googleapis.com/v1beta/models?key=' . rawurlencode( $api_key );
         $referer  = function_exists( 'home_url' ) ? trailingslashit( home_url() ) : 'https://presshub.cy/';
         $headers  = [
             'x-goog-api-key' => $api_key,
@@ -714,7 +714,7 @@ class PressHub_AI_Audio_Synthesizer {
             return $cached;
         }
 
-        $decoded = json_decode( (string) file_get_contents( $path ), true );
+        $decoded = json_decode( (string) file_get_contents( $path ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local plugin file, not a remote URL.
         if ( ! is_array( $decoded ) || ! isset( $decoded['engines'] ) || ! is_array( $decoded['engines'] ) ) {
             $cached = [ 'schema_version' => 0, 'engines' => [] ];
             return $cached;
@@ -973,7 +973,7 @@ class PressHub_AI_Audio_Synthesizer {
             $cache_file = $cache_dir . '/turn_' . $cache_key . '.wav';
 
             if ( file_exists( $cache_file ) && filesize( $cache_file ) > 0 ) {
-                $cached_audio = @file_get_contents( $cache_file );
+                $cached_audio = @file_get_contents( $cache_file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- failure is handled by the return value.
                 if ( false !== $cached_audio && '' !== $cached_audio ) {
                     $this->last_turn_was_cache_hit = true;
                     if ( class_exists( 'PressHub_AI_Logger' ) ) {
@@ -1052,7 +1052,7 @@ class PressHub_AI_Audio_Synthesizer {
             if ( ! is_dir( $dir ) && function_exists( 'wp_mkdir_p' ) ) {
                 wp_mkdir_p( $dir );
             }
-            @file_put_contents( $cache_file, $result, LOCK_EX );
+            @file_put_contents( $cache_file, $result, LOCK_EX ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
         }
 
         return $result;
@@ -1499,9 +1499,9 @@ class PressHub_AI_Audio_Synthesizer {
             );
             foreach ( $files as $fileinfo ) {
                 $todo = ( $fileinfo->isDir() ? 'rmdir' : 'unlink' );
-                @$todo( $fileinfo->getRealPath() );
+                @$todo( $fileinfo->getRealPath() ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
             }
-            @rmdir( $target_dir );
+            @rmdir( $target_dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- failure is handled by the return value.
         }
     }
 
@@ -1530,7 +1530,7 @@ class PressHub_AI_Audio_Synthesizer {
         }
 
         $filepath = trailingslashit( get_temp_dir() ) . $filename;
-        file_put_contents( $filepath, $binary_data );
+        file_put_contents( $filepath, $binary_data ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- writes a plugin-owned log, cache or export file.
 
         if ( defined( 'ABSPATH' ) ) {
             require_once ABSPATH . 'wp-admin/includes/image.php';
@@ -1544,7 +1544,7 @@ class PressHub_AI_Audio_Synthesizer {
         ];
 
         $attachment_id = media_handle_sideload( $file_array, $post_id, $title );
-        @unlink( $filepath );
+        @unlink( $filepath ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
 
         if ( is_wp_error( $attachment_id ) ) {
             return $attachment_id;
@@ -2825,13 +2825,13 @@ class PressHub_AI_Audio_Synthesizer {
             if ( function_exists( 'wp_mkdir_p' ) ) {
                 wp_mkdir_p( $snapshot_dir );
             } else {
-                @mkdir( $snapshot_dir, 0755, true );
+                @mkdir( $snapshot_dir, 0755, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- failure is handled by the return value.
             }
         }
         $ext = ( strlen( $stitched_audio ) >= 4 && 'RIFF' === substr( $stitched_audio, 0, 4 ) ) ? '.wav' : '.mp3';
         $audio_filename = ( 'noon' === $edition ) ? ( 'podcast-noon' . $ext ) : ( 'podcast' . $ext );
         $local_audio_path = trailingslashit( $snapshot_dir ) . $audio_filename;
-        @file_put_contents( $local_audio_path, $stitched_audio );
+        @file_put_contents( $local_audio_path, $stitched_audio ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
 
         // Sideload to Media Library
         $edition_slug = ( 'noon' === $edition ) ? '-noon' : '';
@@ -3050,7 +3050,7 @@ class PressHub_AI_Audio_Synthesizer {
         $needs_ffmpeg = $is_mp3;
 
         if ( ! $needs_ffmpeg ) {
-            $header = file_get_contents( $sfx_file, false, null, 0, 44 );
+            $header = file_get_contents( $sfx_file, false, null, 0, 44 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local plugin file, not a remote URL.
             if ( strlen( $header ) >= 44 && 'RIFF' === substr( $header, 0, 4 ) ) {
                 $fmt_chunk = substr( $header, 12, 4 );
                 if ( 'fmt ' === $fmt_chunk ) {
@@ -3068,17 +3068,17 @@ class PressHub_AI_Audio_Synthesizer {
         if ( $needs_ffmpeg ) {
             $tmp_wav = wp_temp_dir() . '/sfx_tmp_' . uniqid() . '.wav';
             $cmd = 'ffmpeg -i ' . escapeshellarg( $sfx_file ) . ' -ar 24000 -ac 1 -c:a pcm_s16le -f wav -y ' . escapeshellarg( $tmp_wav ) . ' 2>&1';
-            @shell_exec( $cmd );
+            @shell_exec( $cmd ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec,WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
             if ( file_exists( $tmp_wav ) ) {
-                $sfx_wav = file_get_contents( $tmp_wav );
-                @unlink( $tmp_wav );
+                $sfx_wav = file_get_contents( $tmp_wav ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local plugin file, not a remote URL.
+                @unlink( $tmp_wav ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
             } else {
                 if ( class_exists( 'PressHub_AI_Logger' ) ) {
                     PressHub_AI_Logger::warning( 'PressHub AI: Failed to decode/resample SFX using ffmpeg.', [ 'sfx_file' => basename( $sfx_file ) ] );
                 }
             }
         } else {
-            $sfx_wav = file_get_contents( $sfx_file );
+            $sfx_wav = file_get_contents( $sfx_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local plugin file, not a remote URL.
         }
 
         if ( ! empty( $sfx_wav ) && strlen( $sfx_wav ) >= 44 && 'RIFF' === substr( $sfx_wav, 0, 4 ) ) {

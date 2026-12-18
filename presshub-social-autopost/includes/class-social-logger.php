@@ -98,8 +98,8 @@ class PressHub_Social_Logger {
                     break;
             }
         } elseif ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
-            $context_str = ! empty( $context ) ? ' ' . ( function_exists( 'wp_json_encode' ) ? wp_json_encode( $context ) : json_encode( $context ) ) : '';
-            error_log( sprintf( '[Social AutoPost] [%s] %s%s', $normalized_level, $message, $context_str ) );
+            $context_str = ! empty( $context ) ? ' ' . ( function_exists( 'wp_json_encode' ) ? wp_json_encode( $context ) : json_encode( $context ) ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
+            error_log( sprintf( '[Social AutoPost] [%s] %s%s', $normalized_level, $message, $context_str ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- last-resort logging when the plugin logger is unavailable.
         }
     }
 

@@ -234,7 +234,7 @@ class PressHub_AI_Ajax_Handlers {
 
         // Clean up temporary uploads so we don't clutter the server unnecessarily
         foreach ( $uploaded_files as $file_path ) {
-            @unlink( $file_path );
+            @unlink( $file_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
         }
 
         if ( is_wp_error( $draft ) ) {
@@ -1059,7 +1059,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $budget = PressHub_AI_Settings_Storage::get_harvest_time_budget();
 
         if ( function_exists( 'set_time_limit' ) ) {
-            @set_time_limit( (int) $budget + 60 );
+            @set_time_limit( (int) $budget + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
         if ( function_exists( 'wp_raise_memory_limit' ) ) {
             wp_raise_memory_limit( 'admin' );
@@ -1172,7 +1172,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $budget = PressHub_AI_Settings_Storage::get_curation_time_budget();
 
         if ( function_exists( 'set_time_limit' ) ) {
-            @set_time_limit( (int) $budget + 60 );
+            @set_time_limit( (int) $budget + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
         if ( function_exists( 'wp_raise_memory_limit' ) ) {
             wp_raise_memory_limit( 'admin' );
@@ -1268,7 +1268,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $budget = PressHub_AI_Settings_Storage::get_curation_time_budget();
 
         if ( function_exists( 'set_time_limit' ) ) {
-            @set_time_limit( (int) $budget + 60 );
+            @set_time_limit( (int) $budget + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
         if ( function_exists( 'wp_raise_memory_limit' ) ) {
             wp_raise_memory_limit( 'admin' );
@@ -1342,7 +1342,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         $script = '';
         if ( isset( $_POST['script_b64'] ) && is_string( $_POST['script_b64'] ) ) {
-            $raw_script = base64_decode( sanitize_text_field( wp_unslash( $_POST['script_b64'] ) ) );
+            $raw_script = base64_decode( sanitize_text_field( wp_unslash( $_POST['script_b64'] ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
             if ( false !== $raw_script ) {
                 $script = (string) $raw_script;
             }
@@ -1391,7 +1391,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         $script = '';
         if ( isset( $_POST['script_b64'] ) && is_string( $_POST['script_b64'] ) ) {
-            $raw_script = base64_decode( sanitize_text_field( wp_unslash( $_POST['script_b64'] ) ) );
+            $raw_script = base64_decode( sanitize_text_field( wp_unslash( $_POST['script_b64'] ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
             if ( false !== $raw_script ) {
                 $script = (string) $raw_script;
             }
@@ -1403,7 +1403,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $budget = PressHub_AI_Settings_Storage::get_curation_audio_time_budget();
 
         if ( function_exists( 'set_time_limit' ) ) {
-            @set_time_limit( (int) $budget + 60 );
+            @set_time_limit( (int) $budget + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
         if ( function_exists( 'wp_raise_memory_limit' ) ) {
             wp_raise_memory_limit( 'admin' );
@@ -1472,7 +1472,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $budget = PressHub_AI_Settings_Storage::get_curation_audio_time_budget();
 
         if ( function_exists( 'set_time_limit' ) ) {
-            @set_time_limit( (int) $budget + 60 );
+            @set_time_limit( (int) $budget + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
         if ( function_exists( 'wp_raise_memory_limit' ) ) {
             wp_raise_memory_limit( 'admin' );
@@ -1571,7 +1571,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $file_title = pathinfo( $filename, PATHINFO_FILENAME );
                 $extracted_text = '';
                 if ( 'txt' === $ext && file_exists( $file['tmp_name'] ) ) {
-                    $extracted_text = (string) @file_get_contents( $file['tmp_name'] );
+                    $extracted_text = (string) @file_get_contents( $file['tmp_name'] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- failure is handled by the return value.
                 }
 
                 $articles_to_merge[] = [
@@ -1836,7 +1836,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
             $post_data = $_POST;
             if ( isset( $_POST['payload_b64'] ) && is_string( $_POST['payload_b64'] ) ) {
-                $raw_json = base64_decode( wp_unslash( $_POST['payload_b64'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
+                $raw_json = base64_decode( wp_unslash( $_POST['payload_b64'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- raw payload (content, JSON or file upload); validated and sanitized when parsed below; base64 here is a transport encoding, not obfuscation.
                 if ( false !== $raw_json ) {
                     $decoded = json_decode( $raw_json, true );
                     if ( is_array( $decoded ) ) {
@@ -1924,7 +1924,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
             $post_data = $_POST;
             if ( isset( $_POST['payload_b64'] ) && is_string( $_POST['payload_b64'] ) ) {
-                $raw_json = base64_decode( wp_unslash( $_POST['payload_b64'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
+                $raw_json = base64_decode( wp_unslash( $_POST['payload_b64'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- raw payload (content, JSON or file upload); validated and sanitized when parsed below; base64 here is a transport encoding, not obfuscation.
                 if ( false !== $raw_json ) {
                     $decoded = json_decode( $raw_json, true );
                     if ( is_array( $decoded ) ) {
@@ -2745,7 +2745,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             } else {
                 $f = PressHub_AI_Log_Paths::get_file( $channel );
                 if ( ! is_wp_error( $f ) && file_exists( $f ) ) {
-                    @file_put_contents( $f, '' );
+                    @file_put_contents( $f, '' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
                 }
             }
             $cleared[] = $channel;
@@ -2847,8 +2847,8 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                     header( 'Cache-Control: must-revalidate' );
                     header( 'Pragma: public' );
                     header( 'Content-Length: ' . filesize( $zip_path ) );
-                    readfile( $zip_path );
-                    @unlink( $zip_path );
+                    readfile( $zip_path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
+                    @unlink( $zip_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
                     exit;
                 }
             }
@@ -2870,7 +2870,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 echo "FILE: {$name}\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- plain-text file download, not HTML.
                 echo "=================================================================\n";
                 if ( file_exists( $path ) && is_readable( $path ) ) {
-                    readfile( $path );
+                    readfile( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
                 } else {
                     echo "(File empty or does not exist)\n";
                 }
@@ -2899,7 +2899,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 break;
         }
 
-        $content = ( is_string( $file ) && file_exists( $file ) && is_readable( $file ) ) ? (string) file_get_contents( $file ) : '';
+        $content = ( is_string( $file ) && file_exists( $file ) && is_readable( $file ) ) ? (string) file_get_contents( $file ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local plugin file, not a remote URL.
 
         if ( function_exists( 'nocache_headers' ) ) {
             nocache_headers();

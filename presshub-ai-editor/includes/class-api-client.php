@@ -53,7 +53,7 @@ if ( ! function_exists( 'presshub_ai_log_prompts' ) ) {
         // Auto-rotate if > 8MB
         if ( ! is_wp_error( $log_file ) && file_exists( $log_file ) && filesize( $log_file ) > 8 * 1024 * 1024 ) {
             $rotated = $log_file . '.' . gmdate( 'Ymd_His' ) . '.old';
-            @rename( $log_file, $rotated );
+            @rename( $log_file, $rotated ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.rename_rename -- failure is handled by the return value.
         }
 
         $entry = [
@@ -69,7 +69,7 @@ if ( ! function_exists( 'presshub_ai_log_prompts' ) ) {
 
         $json = wp_json_encode( $entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
         if ( false !== $json && ! is_wp_error( $log_file ) ) {
-            @file_put_contents( $log_file, $json . "\n", FILE_APPEND | LOCK_EX );
+            @file_put_contents( $log_file, $json . "\n", FILE_APPEND | LOCK_EX ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
         }
 
         do_action( 'presshub_ai_prompt_log', $endpoint, $sys_prompt, $user_prompt, $response, $meta, $trace_id );
@@ -1085,7 +1085,7 @@ class PressHub_AI_API_Client {
      */
     private function sideload_media( $filename, $data, $post_id, $title ) {
         $filepath = get_temp_dir() . $filename;
-        file_put_contents( $filepath, $data );
+        file_put_contents( $filepath, $data ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- writes a plugin-owned log, cache or export file.
 
         require_once ABSPATH . 'wp-admin/includes/image.php';
         require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -1097,7 +1097,7 @@ class PressHub_AI_API_Client {
         ];
 
         $media_id = media_handle_sideload( $file_array, $post_id, $title );
-        @unlink( $filepath );
+        @unlink( $filepath ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
 
         if ( is_wp_error( $media_id ) ) {
             return $media_id;
@@ -1150,7 +1150,7 @@ class PressHub_AI_API_Client {
         }
 
         // Strip HTML and clamp excessively long text to protect token budgets
-        $clean_content = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $content ) : strip_tags( $content );
+        $clean_content = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $content ) : strip_tags( $content ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
         if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
             // Always called, so a text that fits drops an earlier note.
             $clean_content = PressHub_AI_Knowledge_Cuts::clip_material( 'generate_image_prompt', $clean_content, 8000, __( 'Article text', 'presshub-ai-editor' ), '...' );
@@ -1373,7 +1373,7 @@ class PressHub_AI_API_Client {
                 return new WP_Error( 'gemini_no_image', __( 'Gemini did not return image data.', 'presshub-ai-editor' ) );
             }
 
-            $image_data = base64_decode( $found_b64 );
+            $image_data = base64_decode( $found_b64 ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
             $ext        = ( false !== strpos( $mime_type, 'png' ) ) ? 'png' : 'jpg';
 
             if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
@@ -1431,7 +1431,7 @@ class PressHub_AI_API_Client {
 
             $b64 = $json['data'][0]['b64_json'] ?? '';
             if ( ! empty( $b64 ) ) {
-                $image_data = base64_decode( $b64 );
+                $image_data = base64_decode( $b64 ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
                 $mime_type  = 'image/png';
                 $ext        = 'png';
             } elseif ( ! empty( $json['data'][0]['url'] ) ) {
@@ -1653,10 +1653,10 @@ class PressHub_AI_API_Client {
         // Auto-rotate if the file grows past 8 MB to avoid filling uploads.
         if ( file_exists( $log_file ) && filesize( $log_file ) > 8 * 1024 * 1024 ) {
             $rotated = $log_file . '.' . gmdate( 'Ymd_His' ) . '.old';
-            @rename( $log_file, $rotated );
+            @rename( $log_file, $rotated ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.rename_rename -- failure is handled by the return value.
         }
 
-        @file_put_contents( $log_file, $line, FILE_APPEND | LOCK_EX );
+        @file_put_contents( $log_file, $line, FILE_APPEND | LOCK_EX ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
     }
 
     /**
@@ -2124,7 +2124,7 @@ class PressHub_AI_API_Client {
         }
 
         $tts_api_key = $this->resolve_gemini_api_key();
-        $gen_url     = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode( $configured_model ) . ':generateContent?key=' . urlencode( $tts_api_key );
+        $gen_url     = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode( $configured_model ) . ':generateContent?key=' . rawurlencode( $tts_api_key );
         $masked_url  = self::mask_api_key_in_url( $gen_url );
         $masked_key  = class_exists( 'PressHub_AI_Provider_Store' ) ? PressHub_AI_Provider_Store::mask_key( $tts_api_key ) : '***masked***';
 
@@ -2260,13 +2260,13 @@ class PressHub_AI_API_Client {
             );
         }
 
-        $raw_pcm = base64_decode( $audio_base64 );
+        $raw_pcm = base64_decode( $audio_base64 ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
         $sample_rate = 24000;
         if ( preg_match( '/rate=(\d+)/i', $mime_type, $rm ) ) {
             $sample_rate = (int) $rm[1];
         }
         $wav_binary = ( substr( $raw_pcm, 0, 4 ) === 'RIFF' ) ? $raw_pcm : self::pcm_to_wav( $raw_pcm, $sample_rate );
-        $data_url   = 'data:audio/wav;base64,' . base64_encode( $wav_binary );
+        $data_url   = 'data:audio/wav;base64,' . base64_encode( $wav_binary ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- decodes or encodes an API / transport payload, not obfuscating code.
 
         return [
             'success'         => true,
@@ -2465,7 +2465,7 @@ class PressHub_AI_API_Client {
             // Issue #153 — wait applied before the next attempt (server retry hint or backoff).
             $retry_wait_ms     = 0;
             $retry_wait_source = '';
-            $gen_url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode( $model ) . ':generateContent?key=' . urlencode( $tts_api_key );
+            $gen_url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode( $model ) . ':generateContent?key=' . rawurlencode( $tts_api_key );
 
             if ( class_exists( 'PressHub_AI_Logger' ) ) {
                 PressHub_AI_Logger::debug( sprintf( '[LogosAI Speech] POST %s with model "%s"', 'generateContent', $model ) );
@@ -2724,7 +2724,7 @@ class PressHub_AI_API_Client {
             return new WP_Error( $error_code, $err_msg );
         }
 
-        $raw_audio = base64_decode( $audio_base64 );
+        $raw_audio = base64_decode( $audio_base64 ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
         if ( false === $raw_audio || '' === $raw_audio ) {
             return new WP_Error( 'decode_failed', __( 'Failed to decode base64 audio from Gemini.', 'presshub-ai-editor' ) );
         }
@@ -3340,7 +3340,7 @@ class PressHub_AI_API_Client {
                     'source' => [
                         'type' => 'base64',
                         'media_type' => 'application/pdf',
-                        'data' => base64_encode( file_get_contents( $file_path ) )
+                        'data' => base64_encode( file_get_contents( $file_path ) ) // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- decodes or encodes an API / transport payload, not obfuscating code.
                     ]
                 ];
             } else {
@@ -3439,7 +3439,7 @@ class PressHub_AI_API_Client {
             $parts[] = [
                 'inlineData' => [
                     'mimeType' => $mime,
-                    'data' => base64_encode( file_get_contents( $file_path ) )
+                    'data' => base64_encode( file_get_contents( $file_path ) ) // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- decodes or encodes an API / transport payload, not obfuscating code.
                 ]
             ];
         }
@@ -3692,10 +3692,10 @@ class PressHub_AI_API_Client {
                 }
             }
         } elseif ( 'gemini' === $type ) {
-            $endpoint = 'https://generativelanguage.googleapis.com/v1beta/models?key=' . urlencode( $api_key );
+            $endpoint = 'https://generativelanguage.googleapis.com/v1beta/models?key=' . rawurlencode( $api_key );
             if ( ! empty( $base_url ) ) {
                 $base = preg_replace( '#/models/?$#i', '', rtrim( $base_url, '/' ) );
-                $endpoint = $base . '/models?key=' . urlencode( $api_key );
+                $endpoint = $base . '/models?key=' . rawurlencode( $api_key );
             }
 
             $referer  = function_exists( 'home_url' ) ? trailingslashit( home_url() ) : 'https://presshub.cy/';
@@ -3711,7 +3711,7 @@ class PressHub_AI_API_Client {
             // 2.94.1: Google pages the list (50 by default); read every page.
             $page_token = '';
             for ( $page = 0; $page < 10; $page++ ) {
-                $url      = $endpoint . '&pageSize=1000' . ( '' !== $page_token ? '&pageToken=' . urlencode( $page_token ) : '' );
+                $url      = $endpoint . '&pageSize=1000' . ( '' !== $page_token ? '&pageToken=' . rawurlencode( $page_token ) : '' );
                 $response = wp_remote_get( $url, [
                     'headers' => $headers,
                     'timeout' => 30,

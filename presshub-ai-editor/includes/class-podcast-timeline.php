@@ -213,7 +213,7 @@ class PressHub_AI_Podcast_Timeline {
 
         $chapters = [];
         foreach ( $topics as $i => $topic ) {
-            $title      = trim( (string) preg_replace( '/\s+/u', ' ', ( function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( (string) $topic['title'] ) : strip_tags( (string) $topic['title'] ) ) ) );
+            $title      = trim( (string) preg_replace( '/\s+/u', ' ', ( function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( (string) $topic['title'] ) : strip_tags( (string) $topic['title'] ) ) ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
             $chapters[] = [ 'title' => $title, 'start' => 0 === $i ? 0.0 : (float) $topic['start'] * $ratio ];
         }
         // Merge chapters under the minimum length until every one is long enough.

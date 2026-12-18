@@ -198,7 +198,7 @@ class PressHub_AI_Mime_Parser {
                 foreach ( $words as $m ) {
                     $cs = strtoupper( (string) preg_replace( '/\*.*$/', '', $m[1] ) );
                     $decoded = 'B' === strtoupper( $m[2] )
-                        ? (string) base64_decode( $m[3] )
+                        ? (string) base64_decode( $m[3] ) // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
                         : quoted_printable_decode( str_replace( '_', ' ', $m[3] ) );
                     if ( null !== $charset && $cs !== $charset ) {
                         $text .= self::to_utf8( $bytes, $charset );
@@ -262,7 +262,7 @@ class PressHub_AI_Mime_Parser {
             if ( function_exists( 'mb_check_encoding' ) && ! mb_check_encoding( $bytes, 'UTF-8' ) ) {
                 if ( self::mostly_utf8( $bytes ) ) {
                     // Real UTF-8 with a few stray bytes: drop those bytes only.
-                    $clean = function_exists( 'iconv' ) ? @iconv( 'UTF-8', 'UTF-8//IGNORE', $bytes ) : false;
+                    $clean = function_exists( 'iconv' ) ? @iconv( 'UTF-8', 'UTF-8//IGNORE', $bytes ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
                     if ( ! is_string( $clean ) || ! mb_check_encoding( $clean, 'UTF-8' ) ) {
                         $clean = function_exists( 'mb_scrub' ) ? str_replace( '?', '', mb_scrub( str_replace( '?', "\x1A", $bytes ), 'UTF-8' ) ) : '';
                         $clean = str_replace( "\x1A", '?', $clean );
@@ -283,7 +283,7 @@ class PressHub_AI_Mime_Parser {
         ];
         $iconv_cs = $aliases[ $charset ] ?? $charset;
         if ( function_exists( 'iconv' ) ) {
-            $out = @iconv( $iconv_cs, 'UTF-8//IGNORE', $bytes );
+            $out = @iconv( $iconv_cs, 'UTF-8//IGNORE', $bytes ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
             if ( false !== $out && '' !== $out ) {
                 return $out;
             }
@@ -291,7 +291,7 @@ class PressHub_AI_Mime_Parser {
         if ( function_exists( 'mb_convert_encoding' ) ) {
             $mb_cs = ( 'CP1253' === $iconv_cs ) ? 'ISO-8859-7' : $iconv_cs;
             try {
-                $out = @mb_convert_encoding( $bytes, 'UTF-8', $mb_cs );
+                $out = @mb_convert_encoding( $bytes, 'UTF-8', $mb_cs ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
                 if ( is_string( $out ) ) {
                     return $out;
                 }
@@ -397,7 +397,7 @@ class PressHub_AI_Mime_Parser {
 
     private static function decode_body( string $body, string $encoding ): string {
         if ( 'base64' === $encoding ) {
-            return (string) base64_decode( preg_replace( '/[^A-Za-z0-9+\/=]/', '', $body ) );
+            return (string) base64_decode( preg_replace( '/[^A-Za-z0-9+\/=]/', '', $body ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
         }
         if ( 'quoted-printable' === $encoding ) {
             return quoted_printable_decode( str_replace( "\r\n", "\n", $body ) );
@@ -413,7 +413,7 @@ class PressHub_AI_Mime_Parser {
         $html = preg_replace( '#<br\s*/?>#i', "\n", (string) $html );
         $html = preg_replace( '#</(p|div|h[1-6]|li|tr|table|blockquote)>#i', "\n\n", (string) $html );
         $html = preg_replace( '#<li[^>]*>#i', '- ', (string) $html );
-        $text = html_entity_decode( strip_tags( (string) $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+        $text = html_entity_decode( strip_tags( (string) $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
         $text = str_replace( "\xc2\xa0", ' ', $text );
         $text = preg_replace( "/[ \t]+/", ' ', $text );
         $text = preg_replace( "/ *\n */", "\n", (string) $text );

@@ -103,7 +103,7 @@ class PressHub_AI_Fact_Checks {
 
     private static function text( $v, int $max ): string {
         $v = is_scalar( $v ) ? (string) $v : '';
-        $v = function_exists( 'sanitize_text_field' ) ? sanitize_text_field( $v ) : trim( strip_tags( $v ) );
+        $v = function_exists( 'sanitize_text_field' ) ? sanitize_text_field( $v ) : trim( strip_tags( $v ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
         return self::clip( $v, $max );
     }
 
