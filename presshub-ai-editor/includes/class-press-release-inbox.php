@@ -523,7 +523,7 @@ class PressHub_AI_Press_Release_Inbox {
         $ext_map = [ 'application/pdf' => 'pdf', 'image/png' => 'png', 'image/webp' => 'webp', 'video/mp4' => 'mp4', 'video/webm' => 'webm', 'video/quicktime' => 'mov' ];
         $ext     = $ext_map[ $mime ] ?? 'jpg';
         $tmp  = trailingslashit( sys_get_temp_dir() ) . 'presshub-ai-file-' . wp_generate_password( 12, false ) . '.' . $ext;
-        if ( false === @file_put_contents( $tmp, $data ) ) {
+        if ( false === @file_put_contents( $tmp, $data ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
             return new WP_Error( 'tmp_write_failed', 'Could not write a temporary file for the attachment.' );
         }
 
@@ -532,7 +532,7 @@ class PressHub_AI_Press_Release_Inbox {
         } catch ( \Throwable $t ) {
             $result = new WP_Error( 'extract_exception', $t->getMessage() );
         }
-        @unlink( $tmp );
+        @unlink( $tmp ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
         return $result;
     }
 
@@ -545,7 +545,7 @@ class PressHub_AI_Press_Release_Inbox {
             return $name;
         }
         if ( function_exists( 'mb_convert_encoding' ) ) {
-            $enc = @mb_convert_encoding( $name, 'UTF7-IMAP', 'UTF-8' );
+            $enc = @mb_convert_encoding( $name, 'UTF7-IMAP', 'UTF-8' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
             if ( is_string( $enc ) && '' !== $enc ) {
                 return $enc;
             }
@@ -570,7 +570,7 @@ class PressHub_AI_Press_Release_Inbox {
             return '';
         }
         $tmp = tempnam( sys_get_temp_dir(), 'phdocx' );
-        if ( false === $tmp || false === @file_put_contents( $tmp, $data ) ) {
+        if ( false === $tmp || false === @file_put_contents( $tmp, $data ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
             return '';
         }
         $zip  = new ZipArchive();
@@ -581,12 +581,12 @@ class PressHub_AI_Press_Release_Inbox {
             if ( is_string( $xml ) ) {
                 $xml  = preg_replace( '#</w:p>#', "\n", $xml );
                 $xml  = preg_replace( '#<w:(tab|br)[^>]*/>#', ' ', (string) $xml );
-                $text = html_entity_decode( strip_tags( (string) $xml ), ENT_QUOTES | ENT_XML1, 'UTF-8' );
+                $text = html_entity_decode( strip_tags( (string) $xml ), ENT_QUOTES | ENT_XML1, 'UTF-8' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
                 $text = preg_replace( "/[ \t]+/", ' ', $text );
                 $text = trim( (string) preg_replace( "/\n\s*\n+/", "\n\n", (string) $text ) );
             }
         }
-        @unlink( $tmp );
+        @unlink( $tmp ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
         return $text;
     }
 

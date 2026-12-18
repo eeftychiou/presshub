@@ -111,7 +111,7 @@ class PressHub_AI_Corrections {
 
     private static function text( $v, int $max ): string {
         $v = is_scalar( $v ) ? (string) $v : '';
-        $v = function_exists( 'sanitize_textarea_field' ) ? sanitize_textarea_field( $v ) : trim( strip_tags( $v ) );
+        $v = function_exists( 'sanitize_textarea_field' ) ? sanitize_textarea_field( $v ) : trim( strip_tags( $v ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
         return self::clip( $v, $max );
     }
 
@@ -140,7 +140,7 @@ class PressHub_AI_Corrections {
         $items = is_array( $raw ) ? $raw : preg_split( '/[\r\n,]+/u', (string) $raw );
         $out   = [];
         foreach ( (array) $items as $phrase ) {
-            $phrase = function_exists( 'sanitize_text_field' ) ? sanitize_text_field( (string) $phrase ) : trim( strip_tags( (string) $phrase ) );
+            $phrase = function_exists( 'sanitize_text_field' ) ? sanitize_text_field( (string) $phrase ) : trim( strip_tags( (string) $phrase ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
             $phrase = self::clip( $phrase, self::PHRASE_MAX );
             if ( '' === self::phrase_pattern( $phrase ) ) {
                 continue;

@@ -127,7 +127,7 @@ class PressHub_Social_Queue {
         }
 
         if ( is_array( $metadata_raw ) ) {
-            $metadata = function_exists( 'wp_json_encode' ) ? wp_json_encode( $metadata_raw ) : json_encode( $metadata_raw );
+            $metadata = function_exists( 'wp_json_encode' ) ? wp_json_encode( $metadata_raw ) : json_encode( $metadata_raw ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
         } elseif ( is_string( $metadata_raw ) ) {
             $metadata = $metadata_raw;
         } else {
@@ -495,7 +495,7 @@ class PressHub_Social_Queue {
             }
         }
         $merged   = array_merge( $merged, $meta );
-        $metadata = function_exists( 'wp_json_encode' ) ? wp_json_encode( $merged ) : json_encode( $merged );
+        $metadata = function_exists( 'wp_json_encode' ) ? wp_json_encode( $merged ) : json_encode( $merged ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
 
         if ( self::is_db_ready() ) {
             global $wpdb;
@@ -558,7 +558,7 @@ class PressHub_Social_Queue {
         if ( ! empty( $meta ) ) {
             $metadata_merged = array_merge( $metadata_merged, $meta );
         }
-        $metadata_json = function_exists( 'wp_json_encode' ) ? wp_json_encode( $metadata_merged ) : json_encode( $metadata_merged );
+        $metadata_json = function_exists( 'wp_json_encode' ) ? wp_json_encode( $metadata_merged ) : json_encode( $metadata_merged ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
 
         if ( $attempts < $max_attempts ) {
             // Schedule exponential backoff retry: base_delay * (2 ^ (attempts - 1))
@@ -889,7 +889,7 @@ class PressHub_Social_Queue {
         $data = [
             'status'     => 'cancelled',
             'last_error' => $note,
-            'metadata'   => function_exists( 'wp_json_encode' ) ? wp_json_encode( $meta ) : json_encode( $meta ),
+            'metadata'   => function_exists( 'wp_json_encode' ) ? wp_json_encode( $meta ) : json_encode( $meta ), // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
             'updated_at' => $now,
         ];
 

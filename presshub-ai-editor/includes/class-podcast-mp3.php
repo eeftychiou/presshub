@@ -79,7 +79,7 @@ class PressHub_AI_Podcast_Mp3 {
 
     /** True for a WAV file name or URL (query string ignored). */
     public static function is_wav_url( string $url ): bool {
-        $path = (string) parse_url( $url, PHP_URL_PATH );
+        $path = (string) wp_parse_url( $url, PHP_URL_PATH );
         return '' !== $path && 1 === preg_match( '/\.wav$/i', $path );
     }
 
@@ -218,7 +218,7 @@ class PressHub_AI_Podcast_Mp3 {
 
         $old_url  = (string) get_post_meta( $post_id, '_presshub_audio_url', true );
         $old_url  = '' !== $old_url ? $old_url : (string) $entry['source_url'];
-        $base     = (string) pathinfo( (string) parse_url( $old_url, PHP_URL_PATH ), PATHINFO_FILENAME );
+        $base     = (string) pathinfo( (string) wp_parse_url( $old_url, PHP_URL_PATH ), PATHINFO_FILENAME );
         $base     = '' !== $base ? sanitize_file_name( $base ) : 'podcast-' . $post_id;
         $wav_post = get_post( $attachment_id );
         $title    = is_object( $wav_post ) && ! empty( $wav_post->post_title ) ? (string) $wav_post->post_title : ( function_exists( 'get_the_title' ) ? (string) get_the_title( $post_id ) : '' );

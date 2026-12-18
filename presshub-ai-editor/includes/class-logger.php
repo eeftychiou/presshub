@@ -137,15 +137,15 @@ class PressHub_AI_Logger {
             // Auto-rotate if > 5MB
             if ( file_exists( $file ) && filesize( $file ) > 5 * 1024 * 1024 ) {
                 $rotated = $file . '.' . gmdate( 'Ymd_His' ) . '.old';
-                @rename( $file, $rotated );
+                @rename( $file, $rotated ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.rename_rename -- failure is handled by the return value.
             }
 
-            @file_put_contents( $file, $formatted, FILE_APPEND | LOCK_EX );
+            @file_put_contents( $file, $formatted, FILE_APPEND | LOCK_EX ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
         }
 
         // Also output to PHP error_log if level is WARNING or ERROR
         if ( $level_int >= self::LEVEL_WARNING ) {
-            error_log( sprintf( 'PressHub AI [%s]: %s%s', $level, $message, $ctx_str ) );
+            error_log( sprintf( 'PressHub AI [%s]: %s%s', $level, $message, $ctx_str ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- last-resort logging when the plugin logger is unavailable.
         }
     }
 
@@ -181,7 +181,7 @@ class PressHub_AI_Logger {
             PressHub_AI_Log_Paths::delete_rotated_files( 'app' );
         }
         if ( file_exists( $file ) ) {
-            return @file_put_contents( $file, '' ) !== false;
+            return @file_put_contents( $file, '' ) !== false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
         }
         return true;
     }

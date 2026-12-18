@@ -329,7 +329,7 @@ class PressHub_Social_TikTok_Shorts {
         }
         $content = (string) preg_replace( '/<(script|style|audio|video|figure)\b[^>]*>.*?<\/\1>/isu', ' ', $content );
         $content = (string) preg_replace( '/<\/(p|h[1-6]|li|blockquote|div)>|<br\s*\/?>/iu', "\n", $content );
-        $content = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $content ) : strip_tags( $content );
+        $content = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $content ) : strip_tags( $content ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
         $content = html_entity_decode( $content, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
         // &nbsp; (U+00A0) and other Unicode spaces count as spaces, so an empty spacer
         // paragraph is no text.
@@ -1439,7 +1439,7 @@ class PressHub_Social_TikTok_Shorts {
             }
             $metadata[ self::JOB_META_KEY ] = array_merge( $metadata[ self::JOB_META_KEY ], $prepared );
             PressHub_Social_Queue::update_job( $job_id, [
-                'metadata' => function_exists( 'wp_json_encode' ) ? wp_json_encode( $metadata ) : json_encode( $metadata ),
+                'metadata' => function_exists( 'wp_json_encode' ) ? wp_json_encode( $metadata ) : json_encode( $metadata ), // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
             ] );
             PressHub_Social_Logger::info( sprintf( '%s %d/%d prepared for job #%d (post #%d): "%s"', ( $story_posts ? 'TikTok story post, ' : '' ) . ( $slides_job ? 'TikTok photo slides' : 'TikTok short' ) . ( '' !== $lang ? ' in ' . self::language_name( $lang ) : '' ), $index + 1, count( $plan['shorts'] ), $job_id, $post_id, $short['hook'] ) );
         }
@@ -1549,7 +1549,7 @@ class PressHub_Social_TikTok_Shorts {
         }
 
         $fields = [
-            'metadata'   => function_exists( 'wp_json_encode' ) ? wp_json_encode( $metadata ) : json_encode( $metadata ),
+            'metadata'   => function_exists( 'wp_json_encode' ) ? wp_json_encode( $metadata ) : json_encode( $metadata ), // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
             'post_copy'  => $copy,
             'last_error' => sprintf( 'Article short could not be made (%s); posted the classic way.', $error->get_error_message() ),
         ];
@@ -1900,7 +1900,7 @@ class PressHub_Social_TikTok_Shorts {
         $post      = function_exists( 'get_post' ) ? get_post( $post_id ) : null;
         $title     = $post ? (string) ( is_object( $post ) ? ( $post->post_title ?? '' ) : ( $post['post_title'] ?? '' ) ) : '';
         $excerpt   = $post ? (string) ( is_object( $post ) ? ( $post->post_excerpt ?? '' ) : ( $post['post_excerpt'] ?? '' ) ) : '';
-        $excerpt   = trim( function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $excerpt ) : strip_tags( $excerpt ) );
+        $excerpt   = trim( function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $excerpt ) : strip_tags( $excerpt ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
         $category  = self::primary_category( $post_id );
         $date      = (string) get_post_meta( $post_id, '_presshub_briefing_date', true );
         if ( '' === $date && function_exists( 'get_the_date' ) ) {
@@ -2298,7 +2298,7 @@ class PressHub_Social_TikTok_Shorts {
             'stories' => array_map( fn( $st ) => (string) ( $st['topic'] ?? '' ), $stories ),
             'lines'   => $source,
         ];
-        $json      = function_exists( 'wp_json_encode' ) ? wp_json_encode( $greek, JSON_UNESCAPED_UNICODE ) : json_encode( $greek, JSON_UNESCAPED_UNICODE );
+        $json      = function_exists( 'wp_json_encode' ) ? wp_json_encode( $greek, JSON_UNESCAPED_UNICODE ) : json_encode( $greek, JSON_UNESCAPED_UNICODE ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
         $hash      = md5( $lang . '|' . $json );
         $entry_key = $lang . ':' . $key;
         $all       = get_post_meta( $post_id, self::TRANSLATIONS_META, true );

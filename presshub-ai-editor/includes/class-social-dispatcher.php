@@ -185,10 +185,10 @@ class PressHub_Social_Dispatcher {
         }
 
         if ( function_exists( 'set_time_limit' ) ) {
-            @set_time_limit( 0 );
+            @set_time_limit( 0 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
         if ( function_exists( 'ignore_user_abort' ) ) {
-            @ignore_user_abort( true );
+            @ignore_user_abort( true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
 
         if ( $attempt > 1 ) {

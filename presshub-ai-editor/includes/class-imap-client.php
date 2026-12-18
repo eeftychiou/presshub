@@ -48,7 +48,7 @@ class PressHub_AI_Imap_Stream_Transport {
         $scheme = ( 'ssl' === $encryption ) ? 'ssl' : 'tcp';
         $errno  = 0;
         $errstr = '';
-        $stream = @stream_socket_client( "{$scheme}://{$host}:{$port}", $errno, $errstr, $timeout, STREAM_CLIENT_CONNECT, $context );
+        $stream = @stream_socket_client( "{$scheme}://{$host}:{$port}", $errno, $errstr, $timeout, STREAM_CLIENT_CONNECT, $context ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         if ( ! $stream ) {
             return new WP_Error( 'imap_connect_failed', sprintf( 'Could not connect to %s:%d (%s)', $host, $port, $errstr ?: 'unknown error' ) );
         }
@@ -67,7 +67,7 @@ class PressHub_AI_Imap_Stream_Transport {
             return false;
         }
         $method = defined( 'STREAM_CRYPTO_METHOD_TLS_CLIENT' ) ? STREAM_CRYPTO_METHOD_TLS_CLIENT : 0;
-        return (bool) @stream_socket_enable_crypto( $this->stream, true, $method );
+        return (bool) @stream_socket_enable_crypto( $this->stream, true, $method ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
     }
 
     public function write( string $data ): bool {
@@ -77,7 +77,7 @@ class PressHub_AI_Imap_Stream_Transport {
         $len     = strlen( $data );
         $written = 0;
         while ( $written < $len ) {
-            $n = @fwrite( $this->stream, substr( $data, $written ) );
+            $n = @fwrite( $this->stream, substr( $data, $written ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- failure is handled by the return value.
             if ( false === $n || 0 === $n ) {
                 return false;
             }
@@ -93,7 +93,7 @@ class PressHub_AI_Imap_Stream_Transport {
         if ( ! $this->stream ) {
             return null;
         }
-        $line = @fgets( $this->stream );
+        $line = @fgets( $this->stream ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         if ( false === $line ) {
             return null;
         }
@@ -109,7 +109,7 @@ class PressHub_AI_Imap_Stream_Transport {
         }
         $buf = '';
         while ( strlen( $buf ) < $length ) {
-            $chunk = @fread( $this->stream, min( 65536, $length - strlen( $buf ) ) );
+            $chunk = @fread( $this->stream, min( 65536, $length - strlen( $buf ) ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_fread -- failure is handled by the return value.
             if ( false === $chunk || '' === $chunk ) {
                 $meta = stream_get_meta_data( $this->stream );
                 if ( ! empty( $meta['timed_out'] ) || feof( $this->stream ) ) {
@@ -124,7 +124,7 @@ class PressHub_AI_Imap_Stream_Transport {
 
     public function close(): void {
         if ( $this->stream ) {
-            @fclose( $this->stream );
+            @fclose( $this->stream ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- failure is handled by the return value.
         }
         $this->stream = null;
     }

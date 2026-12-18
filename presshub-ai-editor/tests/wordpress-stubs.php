@@ -1747,3 +1747,17 @@ if ( ! function_exists( 'presshub_test_providers' ) ) {
         return $out;
     }
 }
+
+if ( ! function_exists( 'wp_parse_url' ) ) {
+    function wp_parse_url( $url, $component = -1 ) {
+        return parse_url( $url, $component ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- test stub.
+    }
+}
+
+if ( ! function_exists( 'wp_delete_file' ) ) {
+    function wp_delete_file( $file ) {
+        if ( is_file( $file ) ) {
+            unlink( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- test stub.
+        }
+    }
+}

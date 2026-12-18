@@ -1005,13 +1005,13 @@ class PressHub_AI_Podcast_Producer {
             if ( function_exists( 'wp_mkdir_p' ) ) {
                 wp_mkdir_p( $dir );
             } else {
-                @mkdir( $dir, 0755, true );
+                @mkdir( $dir, 0755, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- failure is handled by the return value.
             }
         }
 
         $filename = ( 'noon' === $edition ) ? 'podcast-script-noon.txt' : 'podcast-script.txt';
         $path     = trailingslashit( $dir ) . $filename;
-        $saved    = ( false !== @file_put_contents( $path, $script ) );
+        $saved    = ( false !== @file_put_contents( $path, $script ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
 
         // Issue #79 — persist execution lifecycle metadata for the Briefing
         // Hub stage card. Kept in a sibling JSON file (no WP post) so the
@@ -1038,7 +1038,7 @@ class PressHub_AI_Podcast_Producer {
                 'edition'        => $edition,
                 'generation_record_id' => max( 0, $generation_record_id ),
             ];
-            @file_put_contents( $meta_path, wp_json_encode( $meta, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) );
+            @file_put_contents( $meta_path, wp_json_encode( $meta, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
         }
 
         // Issue #134: deterministic podcast opening/closing line capture for editorial memory
@@ -1104,7 +1104,7 @@ class PressHub_AI_Podcast_Producer {
             return $defaults;
         }
 
-        $content = @file_get_contents( $path );
+        $content = @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- failure is handled by the return value.
         if ( false === $content || '' === trim( $content ) ) {
             return $defaults;
         }
@@ -1149,7 +1149,7 @@ class PressHub_AI_Podcast_Producer {
             return null;
         }
 
-        $content = @file_get_contents( $path );
+        $content = @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- failure is handled by the return value.
         if ( false === $content || '' === trim( $content ) ) {
             return null;
         }

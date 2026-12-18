@@ -363,7 +363,7 @@ class PressHub_AI_Audit_Logger {
         $result = self::get_logs( $args );
         $rows   = $result['items'] ?? [];
 
-        $fp = fopen( 'php://temp', 'r+' );
+        $fp = fopen( 'php://temp', 'r+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
         fputcsv( $fp, [
             'id',
             'created_at',
@@ -392,7 +392,7 @@ class PressHub_AI_Audit_Logger {
 
         rewind( $fp );
         $csv = stream_get_contents( $fp );
-        fclose( $fp );
+        fclose( $fp ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
 
         return (string) $csv;
     }

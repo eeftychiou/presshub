@@ -411,7 +411,7 @@ class PressHub_Social_Story_Check {
         }
         $item['stories'] = $stories;
         $out = $in_list ? [ 'shorts' => [ $item ] ] : $item;
-        return (string) ( function_exists( 'wp_json_encode' ) ? wp_json_encode( $out ) : json_encode( $out ) );
+        return (string) ( function_exists( 'wp_json_encode' ) ? wp_json_encode( $out ) : json_encode( $out ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
     }
 
     private static function decode( $raw ): array {

@@ -61,7 +61,7 @@ class PressHub_AI_TTS_Pronunciations {
             return '';
         }
         $value = str_replace( [ "\r\n", "\r" ], "\n", $value );
-        $value = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $value ) : strip_tags( $value );
+        $value = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $value ) : strip_tags( $value ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
         $value = (string) preg_replace( '/[^\P{C}\n\t]/u', '', $value );
         $lines = array_map( 'trim', explode( "\n", $value ) );
         $value = trim( implode( "\n", $lines ) );
