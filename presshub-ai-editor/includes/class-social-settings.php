@@ -91,8 +91,8 @@ class PressHub_Social_Settings {
         // #235: the Social Queue sits under the one PressHub menu.
         add_submenu_page(
             $parent,
-            __( 'PressHub — Social Queue', 'presshub-social-autopost' ),
-            __( 'Social Queue', 'presshub-social-autopost' ),
+            __( 'PressHub — Social Queue', 'presshub-ai-editor' ),
+            __( 'Social Queue', 'presshub-ai-editor' ),
             $cap,
             self::MENU_SLUG,
             [ $this, 'render_queue_page' ]
@@ -109,7 +109,7 @@ class PressHub_Social_Settings {
      */
     public function render_queue_page(): void {
         if ( ! current_user_can( self::settings_cap() ) ) {
-            wp_die( esc_html__( 'Unauthorized', 'presshub-social-autopost' ) );
+            wp_die( esc_html__( 'Unauthorized', 'presshub-ai-editor' ) );
         }
 
         if ( has_action( 'presshub_social_render_queue_page' ) ) {
@@ -119,13 +119,13 @@ class PressHub_Social_Settings {
 
         ?>
         <div class="wrap">
-            <h1><?php echo esc_html__( 'PressHub Social Dispatch Queue', 'presshub-social-autopost' ); ?></h1>
-            <p><?php echo esc_html__( 'Manage and monitor pending, publishing, and published social media posts.', 'presshub-social-autopost' ); ?></p>
+            <h1><?php echo esc_html__( 'PressHub Social Dispatch Queue', 'presshub-ai-editor' ); ?></h1>
+            <p><?php echo esc_html__( 'Manage and monitor pending, publishing, and published social media posts.', 'presshub-ai-editor' ); ?></p>
             <div class="card presshub-queue-fallback">
-                <p><em><?php echo esc_html__( 'The queue management interface is active.', 'presshub-social-autopost' ); ?></em></p>
+                <p><em><?php echo esc_html__( 'The queue management interface is active.', 'presshub-ai-editor' ); ?></em></p>
                 <p>
                     <a href="<?php echo esc_url( self::settings_url() ); ?>" class="button button-primary">
-                        <?php echo esc_html__( 'Configure Social Settings', 'presshub-social-autopost' ); ?>
+                        <?php echo esc_html__( 'Configure Social Settings', 'presshub-ai-editor' ); ?>
                     </a>
                 </p>
             </div>
@@ -140,7 +140,7 @@ class PressHub_Social_Settings {
      */
     public function render_settings_page(): void {
         if ( ! current_user_can( self::settings_cap() ) ) {
-            wp_die( esc_html__( 'Unauthorized', 'presshub-social-autopost' ) );
+            wp_die( esc_html__( 'Unauthorized', 'presshub-ai-editor' ) );
         }
 
         $render = new PressHub_Social_Settings_Render();
@@ -163,7 +163,7 @@ class PressHub_Social_Settings {
             return;
         }
         if ( ! current_user_can( self::settings_cap() ) ) {
-            wp_die( esc_html__( 'Unauthorized', 'presshub-social-autopost' ) );
+            wp_die( esc_html__( 'Unauthorized', 'presshub-ai-editor' ) );
         }
         check_admin_referer( 'presshub_social_reset_prompts' );
 
@@ -203,14 +203,14 @@ class PressHub_Social_Settings {
         // ------------------------------------------------------------------
         add_settings_section(
             'presshub_social_general_sec',
-            __( 'General Publishing Configuration', 'presshub-social-autopost' ),
+            __( 'General Publishing Configuration', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_general'
         );
 
         add_settings_field(
             'presshub_social_auto_publish_enabled',
-            __( 'Auto-Publish on Post', 'presshub-social-autopost' ),
+            __( 'Auto-Publish on Post', 'presshub-ai-editor' ),
             [ $render, 'render_auto_publish_enabled_field' ],
             'presshub_social_general',
             'presshub_social_general_sec'
@@ -218,7 +218,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_enabled_platforms',
-            __( 'Active Platforms', 'presshub-social-autopost' ),
+            __( 'Active Platforms', 'presshub-ai-editor' ),
             [ $render, 'render_enabled_platforms_field' ],
             'presshub_social_general',
             'presshub_social_general_sec'
@@ -226,7 +226,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_copy_mode',
-            __( 'Copy Generation Mode', 'presshub-social-autopost' ),
+            __( 'Copy Generation Mode', 'presshub-ai-editor' ),
             [ $render, 'render_copy_mode_field' ],
             'presshub_social_general',
             'presshub_social_general_sec'
@@ -235,14 +235,14 @@ class PressHub_Social_Settings {
 
         add_settings_section(
             'presshub_social_gate_sec',
-            __( 'Social post gate', 'presshub-social-autopost' ),
+            __( 'Social post gate', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_general'
         );
 
         add_settings_field(
             'presshub_social_story_repeat_hours',
-            __( 'Story Window', 'presshub-social-autopost' ),
+            __( 'Story Window', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_general',
             'presshub_social_gate_sec',
@@ -251,14 +251,14 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_STORY_REPEAT_HOURS,
                 'min'     => 0,
                 'max'     => 168,
-                'unit'    => __( 'hours', 'presshub-social-autopost' ),
-                'desc'    => __( 'Every social post, on every platform, is checked before it is prepared and again before it goes out. A story a platform already posted in this time goes out there again only with a new development, and then it leads with what is new. Stopped posts stay in the Social Queue as cancelled, with the reason. 0 turns the story check off.', 'presshub-social-autopost' ),
+                'unit'    => __( 'hours', 'presshub-ai-editor' ),
+                'desc'    => __( 'Every social post, on every platform, is checked before it is prepared and again before it goes out. A story a platform already posted in this time goes out there again only with a new development, and then it leads with what is new. Stopped posts stay in the Social Queue as cancelled, with the reason. 0 turns the story check off.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_story_max_posts',
-            __( 'Most Posts per Story per Platform', 'presshub-social-autopost' ),
+            __( 'Most Posts per Story per Platform', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_general',
             'presshub_social_gate_sec',
@@ -267,14 +267,14 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_STORY_MAX_POSTS,
                 'min'     => 1,
                 'max'     => 6,
-                'unit'    => __( 'posts', 'presshub-social-autopost' ),
-                'desc'    => __( 'How many times one story may go out on one platform within Story Window, even when it keeps developing. Used while Story Window is above 0.', 'presshub-social-autopost' ),
+                'unit'    => __( 'posts', 'presshub-ai-editor' ),
+                'desc'    => __( 'How many times one story may go out on one platform within Story Window, even when it keeps developing. Used while Story Window is above 0.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_section(
             'presshub_social_engines_sec',
-            __( 'Platform Dispatch Engines', 'presshub-social-autopost' ),
+            __( 'Platform Dispatch Engines', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_general'
         );
@@ -282,7 +282,7 @@ class PressHub_Social_Settings {
         foreach ( PressHub_Social_Settings_Storage::ENGINE_PLATFORMS as $platform ) {
             add_settings_field(
                 'presshub_social_engine_' . $platform,
-                ucfirst( $platform ) . ' ' . __( 'Engine', 'presshub-social-autopost' ),
+                ucfirst( $platform ) . ' ' . __( 'Engine', 'presshub-ai-editor' ),
                 [ $render, 'render_platform_engine_field' ],
                 'presshub_social_general',
                 'presshub_social_engines_sec',
@@ -295,7 +295,7 @@ class PressHub_Social_Settings {
         // ------------------------------------------------------------------
         add_settings_section(
             'presshub_social_ai_sec',
-            __( 'AI Copywriter', 'presshub-social-autopost' ),
+            __( 'AI Copywriter', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_ai'
         );
@@ -304,7 +304,7 @@ class PressHub_Social_Settings {
         // AI models; this shows which model writes the copy, with a link.
         add_settings_field(
             'presshub_social_ai_model_line',
-            __( 'Model', 'presshub-social-autopost' ),
+            __( 'Model', 'presshub-ai-editor' ),
             [ $render, 'render_model_line' ],
             'presshub_social_ai',
             'presshub_social_ai_sec',
@@ -313,24 +313,24 @@ class PressHub_Social_Settings {
 
         add_settings_section(
             'presshub_social_post_images_sec',
-            __( 'AI Post Images', 'presshub-social-autopost' ),
+            __( 'AI Post Images', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_ai'
         );
 
         add_settings_field(
             'presshub_social_post_images_enabled',
-            __( 'Generate Images for Posts', 'presshub-social-autopost' ),
+            __( 'Generate Images for Posts', 'presshub-ai-editor' ),
             [ $render, 'render_post_images_enabled_field' ],
             'presshub_social_ai',
             'presshub_social_post_images_sec'
         );
 
         $image_platforms = [
-            'twitter'   => [ __( 'X / Twitter Images', 'presshub-social-autopost' ), __( 'Landscape 16:9 images attached to the post (up to 4). An attached image replaces X\'s link preview card; the article link stays in the text.', 'presshub-social-autopost' ) ],
-            'facebook'  => [ __( 'Facebook Images', 'presshub-social-autopost' ), __( 'Landscape 16:9 images (up to 4; more than 1 makes a multi-photo post). X and Facebook share the same images, so the second platform costs nothing extra.', 'presshub-social-autopost' ) ],
-            'instagram' => [ __( 'Instagram Image', 'presshub-social-autopost' ), __( 'One square 1:1 image used as the background of the Instagram card. Reels made from shorts keep their own story images.', 'presshub-social-autopost' ) ],
-            'tiktok'    => [ __( 'TikTok Image', 'presshub-social-autopost' ), __( 'One vertical 9:16 image used as the background of the TikTok video of an article. Shorts keep their own story images.', 'presshub-social-autopost' ) ],
+            'twitter'   => [ __( 'X / Twitter Images', 'presshub-ai-editor' ), __( 'Landscape 16:9 images attached to the post (up to 4). An attached image replaces X\'s link preview card; the article link stays in the text.', 'presshub-ai-editor' ) ],
+            'facebook'  => [ __( 'Facebook Images', 'presshub-ai-editor' ), __( 'Landscape 16:9 images (up to 4; more than 1 makes a multi-photo post). X and Facebook share the same images, so the second platform costs nothing extra.', 'presshub-ai-editor' ) ],
+            'instagram' => [ __( 'Instagram Image', 'presshub-ai-editor' ), __( 'One square 1:1 image used as the background of the Instagram card. Reels made from shorts keep their own story images.', 'presshub-ai-editor' ) ],
+            'tiktok'    => [ __( 'TikTok Image', 'presshub-ai-editor' ), __( 'One vertical 9:16 image used as the background of the TikTok video of an article. Shorts keep their own story images.', 'presshub-ai-editor' ) ],
         ];
         foreach ( $image_platforms as $image_platform => [ $label, $desc ] ) {
             add_settings_field(
@@ -344,8 +344,8 @@ class PressHub_Social_Settings {
                     'default' => 1,
                     'min'     => 0,
                     'max'     => PressHub_Social_Settings_Storage::post_images_max( $image_platform ),
-                    'unit'    => __( 'images', 'presshub-social-autopost' ),
-                    'desc'    => $desc . ' ' . __( '0 keeps the featured image.', 'presshub-social-autopost' ),
+                    'unit'    => __( 'images', 'presshub-ai-editor' ),
+                    'desc'    => $desc . ' ' . __( '0 keeps the featured image.', 'presshub-ai-editor' ),
                 ]
             );
         }
@@ -355,56 +355,56 @@ class PressHub_Social_Settings {
         // ------------------------------------------------------------------
         add_settings_section(
             'presshub_social_meta_sec',
-            __( 'Meta Graph API (Facebook & Instagram)', 'presshub-social-autopost' ),
+            __( 'Meta Graph API (Facebook & Instagram)', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_credentials'
         );
 
         add_settings_field(
             'presshub_social_meta_page_id',
-            __( 'Facebook Page ID', 'presshub-social-autopost' ),
+            __( 'Facebook Page ID', 'presshub-ai-editor' ),
             [ $render, 'render_text_field' ],
             'presshub_social_credentials',
             'presshub_social_meta_sec',
-            [ 'option' => 'presshub_social_meta_page_id', 'desc' => __( 'Numeric Facebook Page ID.', 'presshub-social-autopost' ) ]
+            [ 'option' => 'presshub_social_meta_page_id', 'desc' => __( 'Numeric Facebook Page ID.', 'presshub-ai-editor' ) ]
         );
 
         add_settings_field(
             'presshub_social_meta_access_token',
-            __( 'Meta Page Access Token', 'presshub-social-autopost' ),
+            __( 'Meta Page Access Token', 'presshub-ai-editor' ),
             [ $render, 'render_secret_field' ],
             'presshub_social_credentials',
             'presshub_social_meta_sec',
             [
                 'option'        => 'presshub_social_meta_access_token',
-                'desc'          => __( 'Long-lived Page Access Token with pages_manage_posts and pages_read_engagement permissions.', 'presshub-social-autopost' ),
+                'desc'          => __( 'Long-lived Page Access Token with pages_manage_posts and pages_read_engagement permissions.', 'presshub-ai-editor' ),
                 'test_platform' => 'facebook',
             ]
         );
 
         add_settings_field(
             'presshub_social_instagram_account_id',
-            __( 'Instagram Account ID', 'presshub-social-autopost' ),
+            __( 'Instagram Account ID', 'presshub-ai-editor' ),
             [ $render, 'render_text_field' ],
             'presshub_social_credentials',
             'presshub_social_meta_sec',
             [
                 'option'        => 'presshub_social_instagram_account_id',
-                'desc'          => __( 'Instagram Professional/Business Account ID linked to your Meta Page.', 'presshub-social-autopost' ),
+                'desc'          => __( 'Instagram Professional/Business Account ID linked to your Meta Page.', 'presshub-ai-editor' ),
                 'test_platform' => 'instagram',
             ]
         );
 
         add_settings_section(
             'presshub_social_twitter_sec',
-            __( 'X / Twitter API v2 Credentials', 'presshub-social-autopost' ),
+            __( 'X / Twitter API v2 Credentials', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_credentials'
         );
 
         add_settings_field(
             'presshub_social_twitter_bearer_token',
-            __( 'Twitter Bearer Token', 'presshub-social-autopost' ),
+            __( 'Twitter Bearer Token', 'presshub-ai-editor' ),
             [ $render, 'render_secret_field' ],
             'presshub_social_credentials',
             'presshub_social_twitter_sec',
@@ -415,7 +415,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_twitter_access_token',
-            __( 'Twitter Access Token', 'presshub-social-autopost' ),
+            __( 'Twitter Access Token', 'presshub-ai-editor' ),
             [ $render, 'render_secret_field' ],
             'presshub_social_credentials',
             'presshub_social_twitter_sec',
@@ -428,14 +428,14 @@ class PressHub_Social_Settings {
 
         add_settings_section(
             'presshub_social_tiktok_sec',
-            __( 'TikTok API Credentials', 'presshub-social-autopost' ),
+            __( 'TikTok API Credentials', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_credentials'
         );
 
         add_settings_field(
             'presshub_social_tiktok_access_token',
-            __( 'TikTok Access Token', 'presshub-social-autopost' ),
+            __( 'TikTok Access Token', 'presshub-ai-editor' ),
             [ $render, 'render_secret_field' ],
             'presshub_social_credentials',
             'presshub_social_tiktok_sec',
@@ -447,7 +447,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_open_id',
-            __( 'TikTok Creator Open ID', 'presshub-social-autopost' ),
+            __( 'TikTok Creator Open ID', 'presshub-ai-editor' ),
             [ $render, 'render_text_field' ],
             'presshub_social_credentials',
             'presshub_social_tiktok_sec',
@@ -456,39 +456,39 @@ class PressHub_Social_Settings {
 
         add_settings_section(
             'presshub_social_youtube_sec',
-            __( 'YouTube (Google OAuth)', 'presshub-social-autopost' ),
+            __( 'YouTube (Google OAuth)', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_credentials'
         );
 
         add_settings_field(
             'presshub_social_youtube_client_id',
-            __( 'YouTube OAuth Client ID', 'presshub-social-autopost' ),
+            __( 'YouTube OAuth Client ID', 'presshub-ai-editor' ),
             [ $render, 'render_text_field' ],
             'presshub_social_credentials',
             'presshub_social_youtube_sec',
             [
                 'option'      => 'presshub_social_youtube_client_id',
                 'placeholder' => '1234567890-abc.apps.googleusercontent.com',
-                'desc'        => __( 'Client ID of the "Web application" OAuth client in your Google Cloud project (APIs & Services → Credentials).', 'presshub-social-autopost' ),
+                'desc'        => __( 'Client ID of the "Web application" OAuth client in your Google Cloud project (APIs & Services → Credentials).', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_youtube_client_secret',
-            __( 'YouTube OAuth Client Secret', 'presshub-social-autopost' ),
+            __( 'YouTube OAuth Client Secret', 'presshub-ai-editor' ),
             [ $render, 'render_secret_field' ],
             'presshub_social_credentials',
             'presshub_social_youtube_sec',
             [
                 'option' => 'presshub_social_youtube_client_secret',
-                'desc'   => __( 'Client secret of the same OAuth client. Kept secret and masked.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Client secret of the same OAuth client. Kept secret and masked.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_youtube_account',
-            __( 'YouTube Channel', 'presshub-social-autopost' ),
+            __( 'YouTube Channel', 'presshub-ai-editor' ),
             [ $render, 'render_youtube_account_field' ],
             'presshub_social_credentials',
             'presshub_social_youtube_sec'
@@ -499,14 +499,14 @@ class PressHub_Social_Settings {
         // ------------------------------------------------------------------
         add_settings_section(
             'presshub_social_worker_sec',
-            __( 'Playwright Automation Worker', 'presshub-social-autopost' ),
+            __( 'Playwright Automation Worker', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_worker'
         );
 
         add_settings_field(
             'presshub_social_worker_mode',
-            __( 'Worker Connection Mode', 'presshub-social-autopost' ),
+            __( 'Worker Connection Mode', 'presshub-ai-editor' ),
             [ $render, 'render_worker_mode_field' ],
             'presshub_social_worker',
             'presshub_social_worker_sec'
@@ -514,7 +514,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_worker_url',
-            __( 'Worker Service Endpoint', 'presshub-social-autopost' ),
+            __( 'Worker Service Endpoint', 'presshub-ai-editor' ),
             [ $render, 'render_worker_url_field' ],
             'presshub_social_worker',
             'presshub_social_worker_sec'
@@ -522,7 +522,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_worker_secret',
-            __( 'Worker Secret Token', 'presshub-social-autopost' ),
+            __( 'Worker Secret Token', 'presshub-ai-editor' ),
             [ $render, 'render_worker_secret_field' ],
             'presshub_social_worker',
             'presshub_social_worker_sec'
@@ -530,7 +530,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_worker_timeout',
-            __( 'Worker Timeout', 'presshub-social-autopost' ),
+            __( 'Worker Timeout', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_worker',
             'presshub_social_worker_sec',
@@ -539,29 +539,29 @@ class PressHub_Social_Settings {
                 'push_only' => true, // #234: read-only with a reason in Pull mode.
                 'min'    => 10,
                 'max'    => 300,
-                'unit'   => __( 'seconds', 'presshub-social-autopost' ),
-                'desc'   => __( 'HTTP request timeout when waiting for worker response.', 'presshub-social-autopost' ),
+                'unit'   => __( 'seconds', 'presshub-ai-editor' ),
+                'desc'   => __( 'HTTP request timeout when waiting for worker response.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_section(
             'presshub_social_media_specs_sec',
-            __( 'Images & video', 'presshub-social-autopost' ),
+            __( 'Images & video', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_ai'
         );
 
         // #234: Shorts & Reels tab.
-        add_settings_section( 'presshub_social_shorts_where_sec', __( 'Where to post', 'presshub-social-autopost' ), [ $render, 'render_shorts_where_intro' ], 'presshub_social_shorts' );
-        add_settings_section( 'presshub_social_shorts_script_sec', __( 'Schedule & script', 'presshub-social-autopost' ), '__return_empty_string', 'presshub_social_shorts' );
-        add_settings_section( 'presshub_social_shorts_narration_sec', __( 'Narration', 'presshub-social-autopost' ), [ $render, 'render_shorts_narration_intro' ], 'presshub_social_shorts' );
-        add_settings_section( 'presshub_social_shorts_music_sec', __( 'Music', 'presshub-social-autopost' ), '__return_empty_string', 'presshub_social_shorts' );
-        add_settings_section( 'presshub_social_shorts_youtube_sec', __( 'YouTube', 'presshub-social-autopost' ), '__return_empty_string', 'presshub_social_shorts' );
-        add_settings_section( 'presshub_social_shorts_light_sec', __( 'Daily light story', 'presshub-social-autopost' ), '__return_empty_string', 'presshub_social_shorts' );
+        add_settings_section( 'presshub_social_shorts_where_sec', __( 'Where to post', 'presshub-ai-editor' ), [ $render, 'render_shorts_where_intro' ], 'presshub_social_shorts' );
+        add_settings_section( 'presshub_social_shorts_script_sec', __( 'Schedule & script', 'presshub-ai-editor' ), '__return_empty_string', 'presshub_social_shorts' );
+        add_settings_section( 'presshub_social_shorts_narration_sec', __( 'Narration', 'presshub-ai-editor' ), [ $render, 'render_shorts_narration_intro' ], 'presshub_social_shorts' );
+        add_settings_section( 'presshub_social_shorts_music_sec', __( 'Music', 'presshub-ai-editor' ), '__return_empty_string', 'presshub_social_shorts' );
+        add_settings_section( 'presshub_social_shorts_youtube_sec', __( 'YouTube', 'presshub-ai-editor' ), '__return_empty_string', 'presshub_social_shorts' );
+        add_settings_section( 'presshub_social_shorts_light_sec', __( 'Daily light story', 'presshub-ai-editor' ), '__return_empty_string', 'presshub_social_shorts' );
 
         add_settings_field(
             'presshub_social_light_story_enabled',
-            __( 'Daily Light Story', 'presshub-social-autopost' ),
+            __( 'Daily Light Story', 'presshub-ai-editor' ),
             [ $render, 'render_light_story_enabled_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_light_sec'
@@ -569,7 +569,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_light_story_hour',
-            __( 'Light Story Time', 'presshub-social-autopost' ),
+            __( 'Light Story Time', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_light_sec',
@@ -578,27 +578,27 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_LIGHT_STORY_HOUR,
                 'min'     => 0,
                 'max'     => 23,
-                'unit'    => __( 'o\'clock (site time)', 'presshub-social-autopost' ),
-                'desc'    => __( 'Hour of the day from which the light story is picked and published (0 to 23), so it goes out apart from the morning and noon news. It is made once a day, at the first check after this hour. Default: 18.', 'presshub-social-autopost' ),
+                'unit'    => __( 'o\'clock (site time)', 'presshub-ai-editor' ),
+                'desc'    => __( 'Hour of the day from which the light story is picked and published (0 to 23), so it goes out apart from the morning and noon news. It is made once a day, at the first check after this hour. Default: 18.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_light_story_category',
-            __( 'Light Story Category', 'presshub-social-autopost' ),
+            __( 'Light Story Category', 'presshub-ai-editor' ),
             [ $render, 'render_text_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_light_sec',
             [
                 'option'  => 'presshub_social_light_story_category',
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_LIGHT_STORY_CATEGORY,
-                'desc'    => __( 'Category of the light story posts, made when it does not exist. Its name, in capitals, is also the badge on the short. Default: Καλά Νέα.', 'presshub-social-autopost' ),
+                'desc'    => __( 'Category of the light story posts, made when it does not exist. Its name, in capitals, is also the badge on the short. Default: Καλά Νέα.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_youtube_podcast_enabled',
-            __( 'YouTube Podcast Episodes', 'presshub-social-autopost' ),
+            __( 'YouTube Podcast Episodes', 'presshub-ai-editor' ),
             [ $render, 'render_youtube_podcast_enabled_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_youtube_sec'
@@ -606,7 +606,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_youtube_episode_enhanced',
-            __( 'Episodes with Story Images and Captions', 'presshub-social-autopost' ),
+            __( 'Episodes with Story Images and Captions', 'presshub-ai-editor' ),
             [ $render, 'render_youtube_episode_enhanced_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_youtube_sec'
@@ -614,7 +614,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_youtube_episode_image_wait_minutes',
-            __( 'Wait for Story Images', 'presshub-social-autopost' ),
+            __( 'Wait for Story Images', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_youtube_sec',
@@ -623,27 +623,27 @@ class PressHub_Social_Settings {
                 'default' => 90,
                 'min'     => 0,
                 'max'     => 240,
-                'unit'    => __( 'minutes', 'presshub-social-autopost' ),
-                'desc'    => __( 'How long an episode waits for its shorts\' story images before it is uploaded with the images that are ready (or the podcast\'s image). 0 does not wait.', 'presshub-social-autopost' ),
+                'unit'    => __( 'minutes', 'presshub-ai-editor' ),
+                'desc'    => __( 'How long an episode waits for its shorts\' story images before it is uploaded with the images that are ready (or the podcast\'s image). 0 does not wait.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_youtube_podcast_playlist_id',
-            __( 'Podcast Playlist ID', 'presshub-social-autopost' ),
+            __( 'Podcast Playlist ID', 'presshub-ai-editor' ),
             [ $render, 'render_text_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_youtube_sec',
             [
                 'option'      => 'presshub_social_youtube_podcast_playlist_id',
                 'placeholder' => 'PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
-                'desc'        => __( 'The playlist every episode is added to. Make the playlist in YouTube Studio, set it as a podcast there (Create → New podcast, or the playlist\'s Set as podcast), then paste its link or ID. Empty uploads the episodes without a playlist.', 'presshub-social-autopost' ),
+                'desc'        => __( 'The playlist every episode is added to. Make the playlist in YouTube Studio, set it as a podcast there (Create → New podcast, or the playlist\'s Set as podcast), then paste its link or ID. Empty uploads the episodes without a playlist.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_youtube_podcast_language_playlists',
-            __( 'English and Turkish Playlists', 'presshub-social-autopost' ),
+            __( 'English and Turkish Playlists', 'presshub-ai-editor' ),
             [ $render, 'render_youtube_podcast_language_playlists_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_youtube_sec'
@@ -651,7 +651,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_youtube_privacy_status',
-            __( 'YouTube Visibility', 'presshub-social-autopost' ),
+            __( 'YouTube Visibility', 'presshub-ai-editor' ),
             [ $render, 'render_youtube_privacy_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_youtube_sec'
@@ -659,7 +659,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_youtube_category_id',
-            __( 'YouTube Category', 'presshub-social-autopost' ),
+            __( 'YouTube Category', 'presshub-ai-editor' ),
             [ $render, 'render_youtube_category_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_youtube_sec'
@@ -668,7 +668,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_twitter_max_chars',
-            __( 'X/Twitter Max Characters', 'presshub-social-autopost' ),
+            __( 'X/Twitter Max Characters', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_general',
             'presshub_social_engines_sec',
@@ -676,13 +676,13 @@ class PressHub_Social_Settings {
                 'option' => 'presshub_social_twitter_max_chars',
                 'min'    => 280,
                 'max'    => 4000,
-                'desc'   => __( 'Standard limit is 280; set up to 4000 if your account has X Premium.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Standard limit is 280; set up to 4000 if your account has X Premium.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_instagram_card_width',
-            __( 'Instagram Card Width', 'presshub-social-autopost' ),
+            __( 'Instagram Card Width', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_ai',
             'presshub_social_media_specs_sec',
@@ -696,7 +696,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_instagram_card_height',
-            __( 'Instagram Card Height', 'presshub-social-autopost' ),
+            __( 'Instagram Card Height', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_ai',
             'presshub_social_media_specs_sec',
@@ -710,7 +710,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_video_width',
-            __( 'TikTok Video Width', 'presshub-social-autopost' ),
+            __( 'TikTok Video Width', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_ai',
             'presshub_social_media_specs_sec',
@@ -724,7 +724,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_video_height',
-            __( 'TikTok Video Height', 'presshub-social-autopost' ),
+            __( 'TikTok Video Height', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_ai',
             'presshub_social_media_specs_sec',
@@ -738,7 +738,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_video_duration',
-            __( 'TikTok Video Duration', 'presshub-social-autopost' ),
+            __( 'TikTok Video Duration', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_ai',
             'presshub_social_media_specs_sec',
@@ -746,13 +746,13 @@ class PressHub_Social_Settings {
                 'option' => 'presshub_social_tiktok_video_duration',
                 'min'    => 5,
                 'max'    => 600,
-                'unit'   => __( 'seconds', 'presshub-social-autopost' ),
+                'unit'   => __( 'seconds', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_narration_enabled',
-            __( 'TikTok Narration (TTS)', 'presshub-social-autopost' ),
+            __( 'TikTok Narration (TTS)', 'presshub-ai-editor' ),
             [ $render, 'render_tiktok_narration_enabled_field' ],
             'presshub_social_ai',
             'presshub_social_media_specs_sec'
@@ -760,7 +760,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_narration_outro',
-            __( 'TikTok Narration Outro', 'presshub-social-autopost' ),
+            __( 'TikTok Narration Outro', 'presshub-ai-editor' ),
             [ $render, 'render_text_field' ],
             'presshub_social_ai',
             'presshub_social_media_specs_sec',
@@ -768,26 +768,26 @@ class PressHub_Social_Settings {
                 'option'      => 'presshub_social_tiktok_narration_outro',
                 'default'     => PressHub_Social_TikTok_Narrator::DEFAULT_OUTRO,
                 'placeholder' => PressHub_Social_TikTok_Narrator::DEFAULT_OUTRO,
-                'desc'        => __( 'Spoken at the end of every TikTok narration. Leave empty to use the default.', 'presshub-social-autopost' ),
+                'desc'        => __( 'Spoken at the end of every TikTok narration. Leave empty to use the default.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_narration_voice',
-            __( 'TikTok Narration Voice', 'presshub-social-autopost' ),
+            __( 'TikTok Narration Voice', 'presshub-ai-editor' ),
             [ $render, 'render_text_field' ],
             'presshub_social_ai',
             'presshub_social_media_specs_sec',
             [
                 'option'      => 'presshub_social_tiktok_narration_voice',
                 'placeholder' => 'Kore',
-                'desc'        => __( 'Gemini voice name (e.g. Kore, Puck). Leave empty to use the Daily Briefing Presenter 1 voice.', 'presshub-social-autopost' ),
+                'desc'        => __( 'Gemini voice name (e.g. Kore, Puck). Leave empty to use the Daily Briefing Presenter 1 voice.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_enabled',
-            __( 'TikTok Shorts', 'presshub-social-autopost' ),
+            __( 'TikTok Shorts', 'presshub-ai-editor' ),
             [ $render, 'render_tiktok_shorts_enabled_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_where_sec'
@@ -795,7 +795,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_instagram_shorts_enabled',
-            __( 'Instagram Reels (Shorts)', 'presshub-social-autopost' ),
+            __( 'Instagram Reels (Shorts)', 'presshub-ai-editor' ),
             [ $render, 'render_instagram_shorts_enabled_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_where_sec'
@@ -803,7 +803,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_facebook_shorts_enabled',
-            __( 'Facebook Reels (Shorts)', 'presshub-social-autopost' ),
+            __( 'Facebook Reels (Shorts)', 'presshub-ai-editor' ),
             [ $render, 'render_facebook_shorts_enabled_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_where_sec'
@@ -811,7 +811,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_twitter_shorts_enabled',
-            __( 'X Video Posts', 'presshub-social-autopost' ),
+            __( 'X Video Posts', 'presshub-ai-editor' ),
             [ $render, 'render_twitter_shorts_enabled_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_where_sec'
@@ -819,7 +819,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_slides_enabled',
-            __( 'TikTok Photo Slides', 'presshub-social-autopost' ),
+            __( 'TikTok Photo Slides', 'presshub-ai-editor' ),
             [ $render, 'render_tiktok_slides_enabled_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_where_sec'
@@ -827,7 +827,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_youtube_shorts_enabled',
-            __( 'YouTube Shorts', 'presshub-social-autopost' ),
+            __( 'YouTube Shorts', 'presshub-ai-editor' ),
             [ $render, 'render_youtube_shorts_enabled_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_where_sec'
@@ -835,7 +835,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_article_shorts_enabled',
-            __( 'Article Shorts', 'presshub-social-autopost' ),
+            __( 'Article Shorts', 'presshub-ai-editor' ),
             [ $render, 'render_tiktok_article_shorts_enabled_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_where_sec'
@@ -843,7 +843,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_shorts_languages',
-            __( 'Shorts in Other Languages', 'presshub-social-autopost' ),
+            __( 'Shorts in Other Languages', 'presshub-ai-editor' ),
             [ $render, 'render_shorts_languages_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_where_sec'
@@ -851,7 +851,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_shorts_language_delay_minutes',
-            __( 'Time Before Each Language Version', 'presshub-social-autopost' ),
+            __( 'Time Before Each Language Version', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_where_sec',
@@ -860,14 +860,14 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_SHORTS_LANGUAGE_DELAY_MINUTES,
                 'min'     => 0,
                 'max'     => 360,
-                'unit'    => __( 'minutes', 'presshub-social-autopost' ),
-                'desc'    => __( 'Minutes between a short and its version in the next language, so the same account does not post them all at once. With English and Turkish on, the English short goes out this long after the Greek one and the Turkish one this long after the English.', 'presshub-social-autopost' ),
+                'unit'    => __( 'minutes', 'presshub-ai-editor' ),
+                'desc'    => __( 'Minutes between a short and its version in the next language, so the same account does not post them all at once. With English and Turkish on, the English short goes out this long after the Greek one and the Turkish one this long after the English.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_count',
-            __( 'Shorts per Podcast', 'presshub-social-autopost' ),
+            __( 'Shorts per Podcast', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec',
@@ -876,13 +876,13 @@ class PressHub_Social_Settings {
                 'default' => 3,
                 'min'     => 1,
                 'max'     => 5,
-                'desc'    => __( 'How many top stories of each podcast become their own TikTok video, when Podcast Shorts Format is one short per story.', 'presshub-social-autopost' ),
+                'desc'    => __( 'How many top stories of each podcast become their own TikTok video, when Podcast Shorts Format is one short per story.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_format',
-            __( 'Podcast Shorts Format', 'presshub-social-autopost' ),
+            __( 'Podcast Shorts Format', 'presshub-ai-editor' ),
             [ $render, 'render_tiktok_shorts_format_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec'
@@ -890,7 +890,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_brief_max_words',
-            __( 'Daily Brief Script Length', 'presshub-social-autopost' ),
+            __( 'Daily Brief Script Length', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec',
@@ -899,14 +899,14 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_TIKTOK_BRIEF_MAX_WORDS,
                 'min'     => 150,
                 'max'     => 380,
-                'unit'    => __( 'words', 'presshub-social-autopost' ),
-                'desc'    => __( 'Most words in the daily brief script, about 150 words a minute. 300 is about two minutes; the top stays under YouTube\'s three-minute limit for Shorts.', 'presshub-social-autopost' ),
+                'unit'    => __( 'words', 'presshub-ai-editor' ),
+                'desc'    => __( 'Most words in the daily brief script, about 150 words a minute. 300 is about two minutes; the top stays under YouTube\'s three-minute limit for Shorts.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_full_podcast_enabled',
-            __( 'TikTok Full Podcast', 'presshub-social-autopost' ),
+            __( 'TikTok Full Podcast', 'presshub-ai-editor' ),
             [ $render, 'render_tiktok_full_podcast_enabled_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec'
@@ -914,7 +914,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_story_posts',
-            __( 'TikTok Story Posts', 'presshub-social-autopost' ),
+            __( 'TikTok Story Posts', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec',
@@ -923,14 +923,14 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_TIKTOK_STORY_POSTS,
                 'min'     => 0,
                 'max'     => 5,
-                'unit'    => __( 'posts', 'presshub-social-autopost' ),
-                'desc'    => __( 'With Podcast Shorts Format on Daily brief, how many of each podcast\'s top stories also go to TikTok as their own post of 30-60 seconds, after the brief and the Time Between Shorts apart. With YouTube Shorts on, each also goes to YouTube as a Short (always a video). Each story is checked by the social post gate first, so a story already posted is not posted again. 0 posts none.', 'presshub-social-autopost' ),
+                'unit'    => __( 'posts', 'presshub-ai-editor' ),
+                'desc'    => __( 'With Podcast Shorts Format on Daily brief, how many of each podcast\'s top stories also go to TikTok as their own post of 30-60 seconds, after the brief and the Time Between Shorts apart. With YouTube Shorts on, each also goes to YouTube as a Short (always a video). Each story is checked by the social post gate first, so a story already posted is not posted again. 0 posts none.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_story_posts_format',
-            __( 'TikTok Story Post Format', 'presshub-social-autopost' ),
+            __( 'TikTok Story Post Format', 'presshub-ai-editor' ),
             [ $render, 'render_tiktok_story_posts_format_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec'
@@ -938,7 +938,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_shorts_spacing_minutes',
-            __( 'Time Between Shorts', 'presshub-social-autopost' ),
+            __( 'Time Between Shorts', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec',
@@ -947,14 +947,14 @@ class PressHub_Social_Settings {
                 'default' => 90,
                 'min'     => 0,
                 'max'     => 720,
-                'unit'    => __( 'minutes', 'presshub-social-autopost' ),
-                'desc'    => __( 'The first short is posted when the podcast is published, the next ones this many minutes apart. Shorts from an earlier edition that have not been posted yet are cancelled when the next podcast is published.', 'presshub-social-autopost' ),
+                'unit'    => __( 'minutes', 'presshub-ai-editor' ),
+                'desc'    => __( 'The first short is posted when the podcast is published, the next ones this many minutes apart. Shorts from an earlier edition that have not been posted yet are cancelled when the next podcast is published.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_slides_words',
-            __( 'Words per Photo Slide', 'presshub-social-autopost' ),
+            __( 'Words per Photo Slide', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec',
@@ -963,14 +963,14 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_TIKTOK_SLIDES_WORDS,
                 'min'     => 12,
                 'max'     => 60,
-                'unit'    => __( 'words', 'presshub-social-autopost' ),
-                'desc'    => __( 'How much of the short\'s script goes on one TikTok photo slide. Sentences are kept whole, so a slide can run a little over.', 'presshub-social-autopost' ),
+                'unit'    => __( 'words', 'presshub-ai-editor' ),
+                'desc'    => __( 'How much of the short\'s script goes on one TikTok photo slide. Sentences are kept whole, so a slide can run a little over.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_slides_max',
-            __( 'Most Photo Slides per Post', 'presshub-social-autopost' ),
+            __( 'Most Photo Slides per Post', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec',
@@ -979,14 +979,14 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_TIKTOK_SLIDES_MAX,
                 'min'     => 3,
                 'max'     => 35,
-                'unit'    => __( 'slides', 'presshub-social-autopost' ),
-                'desc'    => __( 'Most slides in one TikTok photo post, with the title slide and the closing slide. A longer script puts more words on each slide so it still fits. TikTok takes up to 35.', 'presshub-social-autopost' ),
+                'unit'    => __( 'slides', 'presshub-ai-editor' ),
+                'desc'    => __( 'Most slides in one TikTok photo post, with the title slide and the closing slide. A longer script puts more words on each slide so it still fits. TikTok takes up to 35.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_max_words',
-            __( 'Short Script Length', 'presshub-social-autopost' ),
+            __( 'Short Script Length', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec',
@@ -995,14 +995,14 @@ class PressHub_Social_Settings {
                 'default' => 130,
                 'min'     => 60,
                 'max'     => 250,
-                'unit'    => __( 'words', 'presshub-social-autopost' ),
-                'desc'    => __( 'Word cap for one short. 130 words is about 50 seconds of speech.', 'presshub-social-autopost' ),
+                'unit'    => __( 'words', 'presshub-ai-editor' ),
+                'desc'    => __( 'Word cap for one short. 130 words is about 50 seconds of speech.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_images',
-            __( 'Story Images per Short', 'presshub-social-autopost' ),
+            __( 'Story Images per Short', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec',
@@ -1011,14 +1011,14 @@ class PressHub_Social_Settings {
                 'default' => 3,
                 'min'     => 0,
                 'max'     => 4,
-                'unit'    => __( 'images', 'presshub-social-autopost' ),
-                'desc'    => __( 'AI images made for each short with the site\'s image generator (9:16), shown in turn behind the captions. 0 uses a branded background. The podcast\'s featured image is never used.', 'presshub-social-autopost' ),
+                'unit'    => __( 'images', 'presshub-ai-editor' ),
+                'desc'    => __( 'AI images made for each short with the site\'s image generator (9:16), shown in turn behind the captions. 0 uses a branded background. The podcast\'s featured image is never used.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_caption_words',
-            __( 'Short Post Text Length', 'presshub-social-autopost' ),
+            __( 'Short Post Text Length', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_script_sec',
@@ -1027,14 +1027,14 @@ class PressHub_Social_Settings {
                 'default' => 120,
                 'min'     => 40,
                 'max'     => 300,
-                'unit'    => __( 'words', 'presshub-social-autopost' ),
-                'desc'    => __( 'Length of the text posted with each short (a summary of the story, before the hashtags). Longer texts are found more often in TikTok search; 120 words is 4-6 short sentences.', 'presshub-social-autopost' ),
+                'unit'    => __( 'words', 'presshub-ai-editor' ),
+                'desc'    => __( 'Length of the text posted with each short (a summary of the story, before the hashtags). Longer texts are found more often in TikTok search; 120 words is 4-6 short sentences.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_narrators',
-            __( 'Short Narrators', 'presshub-social-autopost' ),
+            __( 'Short Narrators', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_narration_sec',
@@ -1043,14 +1043,14 @@ class PressHub_Social_Settings {
                 'default' => 1,
                 'min'     => 1,
                 'max'     => 2,
-                'unit'    => __( 'voices', 'presshub-social-autopost' ),
-                'desc'    => __( 'How many voices read each short. 1 (recommended) is one presenter talking straight to the viewer, read in one go for a natural flow. 2 alternates two voices like the podcast. Independent of the Daily Briefing host count.', 'presshub-social-autopost' ),
+                'unit'    => __( 'voices', 'presshub-ai-editor' ),
+                'desc'    => __( 'How many voices read each short. 1 (recommended) is one presenter talking straight to the viewer, read in one go for a natural flow. 2 alternates two voices like the podcast. Independent of the Daily Briefing host count.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_voice_1',
-            __( 'Short Narrator Voice', 'presshub-social-autopost' ),
+            __( 'Short Narrator Voice', 'presshub-ai-editor' ),
             [ $render, 'render_tiktok_shorts_voice_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_narration_sec',
@@ -1058,14 +1058,14 @@ class PressHub_Social_Settings {
                 'narrator'    => 1,
                 'option'      => 'presshub_social_tiktok_shorts_voice_1',
                 'default'     => PressHub_Social_Settings_Storage::DEFAULT_TIKTOK_SHORTS_VOICE_1,
-                'placeholder' => __( 'Daily Briefing presenter 1 voice', 'presshub-social-autopost' ),
-                'desc'        => __( 'Gemini TTS voice of the (first) narrator; the list has all 30 Gemini voices with their character. Lively choices: Puck (upbeat, male), Laomedeia (upbeat, female), Fenrir (excitable), Sadachbia (lively), Zephyr (bright). "Daily Briefing presenter voice" (or an empty field) uses the Daily Briefing presenter 1 voice.', 'presshub-social-autopost' ),
+                'placeholder' => __( 'Daily Briefing presenter 1 voice', 'presshub-ai-editor' ),
+                'desc'        => __( 'Gemini TTS voice of the (first) narrator; the list has all 30 Gemini voices with their character. Lively choices: Puck (upbeat, male), Laomedeia (upbeat, female), Fenrir (excitable), Sadachbia (lively), Zephyr (bright). "Daily Briefing presenter voice" (or an empty field) uses the Daily Briefing presenter 1 voice.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_voice_2',
-            __( 'Second Narrator Voice', 'presshub-social-autopost' ),
+            __( 'Second Narrator Voice', 'presshub-ai-editor' ),
             [ $render, 'render_tiktok_shorts_voice_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_narration_sec',
@@ -1073,14 +1073,14 @@ class PressHub_Social_Settings {
                 'narrator'    => 2,
                 'option'      => 'presshub_social_tiktok_shorts_voice_2',
                 'default'     => '',
-                'placeholder' => __( 'Daily Briefing presenter 2 voice', 'presshub-social-autopost' ),
-                'desc'        => __( 'Used only with 2 narrators. Pick a voice that sounds clearly different from the first. Empty uses the Daily Briefing presenter 2 voice.', 'presshub-social-autopost' ),
+                'placeholder' => __( 'Daily Briefing presenter 2 voice', 'presshub-ai-editor' ),
+                'desc'        => __( 'Used only with 2 narrators. Pick a voice that sounds clearly different from the first. Empty uses the Daily Briefing presenter 2 voice.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_voice_speed',
-            __( 'Short Voice Speed', 'presshub-social-autopost' ),
+            __( 'Short Voice Speed', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_narration_sec',
@@ -1091,13 +1091,13 @@ class PressHub_Social_Settings {
                 'max'     => 150,
                 'step'    => 5,
                 'unit'    => '%',
-                'desc'    => __( 'Speaking rate of the shorts, in percent of normal. Short videos keep attention with a slightly faster pace; 110% is brisk but clear. The tone is set in Shorts prompts → Narration Style, at the bottom of this tab.', 'presshub-social-autopost' ),
+                'desc'    => __( 'Speaking rate of the shorts, in percent of normal. Short videos keep attention with a slightly faster pace; 110% is brisk but clear. The tone is set in Shorts prompts → Narration Style, at the bottom of this tab.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_music_enabled',
-            __( 'Shorts Background Music', 'presshub-social-autopost' ),
+            __( 'Shorts Background Music', 'presshub-ai-editor' ),
             [ $render, 'render_tiktok_shorts_music_enabled_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_music_sec'
@@ -1105,7 +1105,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_shorts_music_volume',
-            __( 'Music Volume', 'presshub-social-autopost' ),
+            __( 'Music Volume', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_music_sec',
@@ -1115,13 +1115,13 @@ class PressHub_Social_Settings {
                 'min'     => 0,
                 'max'     => 60,
                 'unit'    => '%',
-                'desc'    => __( 'Level of the music under the voice, in percent of its full volume. It dips further while someone speaks and fades out at the end. 15% is a quiet bed; 0 mutes it.', 'presshub-social-autopost' ),
+                'desc'    => __( 'Level of the music under the voice, in percent of its full volume. It dips further while someone speaks and fades out at the end. 15% is a quiet bed; 0 mutes it.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_music_tracks',
-            __( 'Music Tracks per Mood', 'presshub-social-autopost' ),
+            __( 'Music Tracks per Mood', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_music_sec',
@@ -1130,14 +1130,14 @@ class PressHub_Social_Settings {
                 'default' => 2,
                 'min'     => 1,
                 'max'     => 5,
-                'unit'    => __( 'tracks', 'presshub-social-autopost' ),
-                'desc'    => __( 'How many tracks Generate Music Tracks makes for each mood. Shorts of the same mood take turns between them.', 'presshub-social-autopost' ),
+                'unit'    => __( 'tracks', 'presshub-ai-editor' ),
+                'desc'    => __( 'How many tracks Generate Music Tracks makes for each mood. Shorts of the same mood take turns between them.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_tiktok_shorts_music_model_line',
-            __( 'Music model', 'presshub-social-autopost' ),
+            __( 'Music model', 'presshub-ai-editor' ),
             [ $render, 'render_model_line' ],
             'presshub_social_shorts',
             'presshub_social_shorts_music_sec',
@@ -1146,7 +1146,7 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_tiktok_shorts_music_library',
-            __( 'Music Tracks', 'presshub-social-autopost' ),
+            __( 'Music Tracks', 'presshub-ai-editor' ),
             [ $render, 'render_tiktok_shorts_music_library_field' ],
             'presshub_social_shorts',
             'presshub_social_shorts_music_sec'
@@ -1157,14 +1157,14 @@ class PressHub_Social_Settings {
         // ------------------------------------------------------------------
         add_settings_section(
             'presshub_social_queue_sec',
-            __( 'Queue Processing & Retry Budget', 'presshub-social-autopost' ),
+            __( 'Queue Processing & Retry Budget', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_queue'
         );
 
         add_settings_field(
             'presshub_social_max_attempts',
-            __( 'Max Retry Attempts', 'presshub-social-autopost' ),
+            __( 'Max Retry Attempts', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_queue',
             'presshub_social_queue_sec',
@@ -1172,13 +1172,13 @@ class PressHub_Social_Settings {
                 'option' => 'presshub_social_max_attempts',
                 'min'    => 1,
                 'max'    => 10,
-                'desc'   => __( 'Number of dispatch attempts before a job is marked failed.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Number of dispatch attempts before a job is marked failed.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_dispatch_interval',
-            __( 'Dispatch Interval', 'presshub-social-autopost' ),
+            __( 'Dispatch Interval', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_queue',
             'presshub_social_queue_sec',
@@ -1186,14 +1186,14 @@ class PressHub_Social_Settings {
                 'option' => 'presshub_social_dispatch_interval',
                 'min'    => 10,
                 'max'    => 3600,
-                'unit'   => __( 'seconds', 'presshub-social-autopost' ),
-                'desc'   => __( 'Frequency for running the background cron queue dispatcher.', 'presshub-social-autopost' ),
+                'unit'   => __( 'seconds', 'presshub-ai-editor' ),
+                'desc'   => __( 'Frequency for running the background cron queue dispatcher.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_batch_size',
-            __( 'Batch Size', 'presshub-social-autopost' ),
+            __( 'Batch Size', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_queue',
             'presshub_social_queue_sec',
@@ -1201,13 +1201,13 @@ class PressHub_Social_Settings {
                 'option' => 'presshub_social_batch_size',
                 'min'    => 1,
                 'max'    => 20,
-                'desc'   => __( 'Maximum number of queue items processed per run.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Maximum number of queue items processed per run.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_retry_base_delay',
-            __( 'Retry Base Delay', 'presshub-social-autopost' ),
+            __( 'Retry Base Delay', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_queue',
             'presshub_social_queue_sec',
@@ -1215,21 +1215,21 @@ class PressHub_Social_Settings {
                 'option' => 'presshub_social_retry_base_delay',
                 'min'    => 30,
                 'max'    => 3600,
-                'unit'   => __( 'seconds', 'presshub-social-autopost' ),
-                'desc'   => __( 'Initial exponential backoff delay for retrying failed dispatches.', 'presshub-social-autopost' ),
+                'unit'   => __( 'seconds', 'presshub-ai-editor' ),
+                'desc'   => __( 'Initial exponential backoff delay for retrying failed dispatches.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_section(
             'presshub_social_posting_times_sec',
-            __( 'Posting Times', 'presshub-social-autopost' ),
+            __( 'Posting Times', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_queue'
         );
 
         add_settings_field(
             'presshub_social_posting_hours_from',
-            __( 'Posting Hours: From', 'presshub-social-autopost' ),
+            __( 'Posting Hours: From', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_queue',
             'presshub_social_posting_times_sec',
@@ -1238,14 +1238,14 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_POSTING_HOURS_FROM,
                 'min'     => 0,
                 'max'     => 23,
-                'unit'    => __( 'hour', 'presshub-social-autopost' ),
-                'desc'    => __( 'Local hour (site time zone) from which automatic social posts go out. A post due earlier waits until this hour, on every platform. Same as Until: no posting hours. Default: 7.', 'presshub-social-autopost' ),
+                'unit'    => __( 'hour', 'presshub-ai-editor' ),
+                'desc'    => __( 'Local hour (site time zone) from which automatic social posts go out. A post due earlier waits until this hour, on every platform. Same as Until: no posting hours. Default: 7.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_posting_hours_until',
-            __( 'Posting Hours: Until', 'presshub-social-autopost' ),
+            __( 'Posting Hours: Until', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_queue',
             'presshub_social_posting_times_sec',
@@ -1254,14 +1254,14 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_POSTING_HOURS_UNTIL,
                 'min'     => 0,
                 'max'     => 23,
-                'unit'    => __( 'hour', 'presshub-social-autopost' ),
-                'desc'    => __( 'Local hour from which automatic social posts wait for the next morning (not included in the posting hours). Default: 23.', 'presshub-social-autopost' ),
+                'unit'    => __( 'hour', 'presshub-ai-editor' ),
+                'desc'    => __( 'Local hour from which automatic social posts wait for the next morning (not included in the posting hours). Default: 23.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_posting_gap_minutes',
-            __( 'Gap Between Posts', 'presshub-social-autopost' ),
+            __( 'Gap Between Posts', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_queue',
             'presshub_social_posting_times_sec',
@@ -1270,14 +1270,14 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_POSTING_GAP_MINUTES,
                 'min'     => 0,
                 'max'     => 180,
-                'unit'    => __( 'minutes', 'presshub-social-autopost' ),
-                'desc'    => __( 'On TikTok, Instagram and YouTube, a new post that would go out within this many minutes of another post on the same account goes out that many minutes after it instead. Keep it below half the Time Between Shorts, or the daily brief video can slide after the full podcast on TikTok. 0 turns it off. Default: 30.', 'presshub-social-autopost' ),
+                'unit'    => __( 'minutes', 'presshub-ai-editor' ),
+                'desc'    => __( 'On TikTok, Instagram and YouTube, a new post that would go out within this many minutes of another post on the same account goes out that many minutes after it instead. Keep it below half the Time Between Shorts, or the daily brief video can slide after the full podcast on TikTok. 0 turns it off. Default: 30.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_evening_story_hour',
-            __( 'Evening Story Post', 'presshub-social-autopost' ),
+            __( 'Evening Story Post', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],
             'presshub_social_queue',
             'presshub_social_posting_times_sec',
@@ -1286,21 +1286,21 @@ class PressHub_Social_Settings {
                 'default' => PressHub_Social_Settings_Storage::DEFAULT_EVENING_STORY_HOUR,
                 'min'     => 0,
                 'max'     => 23,
-                'unit'    => __( 'hour', 'presshub-social-autopost' ),
-                'desc'    => __( 'A podcast\'s last TikTok story post (and its YouTube Short) that would go out between 15:00 and this local hour goes out at this hour instead, for the evening audience. An hour outside the Posting Hours leaves the post where it was. 15 or lower turns it off. Default: 20.', 'presshub-social-autopost' ),
+                'unit'    => __( 'hour', 'presshub-ai-editor' ),
+                'desc'    => __( 'A podcast\'s last TikTok story post (and its YouTube Short) that would go out between 15:00 and this local hour goes out at this hour instead, for the evening audience. An hour outside the Posting Hours leaves the post where it was. 15 or lower turns it off. Default: 20.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_section(
             'presshub_social_alerts_sec',
-            __( 'Failure Alerts', 'presshub-social-autopost' ),
+            __( 'Failure Alerts', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_queue'
         );
 
         add_settings_field(
             'presshub_social_alert_email_enabled',
-            __( 'Enable Failure Email Alerts', 'presshub-social-autopost' ),
+            __( 'Enable Failure Email Alerts', 'presshub-ai-editor' ),
             [ $render, 'render_alert_email_enabled_field' ],
             'presshub_social_queue',
             'presshub_social_alerts_sec'
@@ -1308,14 +1308,14 @@ class PressHub_Social_Settings {
 
         add_settings_field(
             'presshub_social_alert_email_address',
-            __( 'Alert Recipient Email', 'presshub-social-autopost' ),
+            __( 'Alert Recipient Email', 'presshub-ai-editor' ),
             [ $render, 'render_text_field' ],
             'presshub_social_queue',
             'presshub_social_alerts_sec',
             [
                 'option'      => 'presshub_social_alert_email_address',
                 'placeholder' => 'admin@example.com',
-                'desc'        => __( 'Leave empty to use the WordPress administration email address.', 'presshub-social-autopost' ),
+                'desc'        => __( 'Leave empty to use the WordPress administration email address.', 'presshub-ai-editor' ),
             ]
         );
 
@@ -1324,177 +1324,177 @@ class PressHub_Social_Settings {
         // ------------------------------------------------------------------
         add_settings_section(
             'presshub_social_prompts_sec',
-            __( 'System Prompt & Platform Copy Templates', 'presshub-social-autopost' ),
+            __( 'System Prompt & Platform Copy Templates', 'presshub-ai-editor' ),
             '__return_empty_string',
             'presshub_social_prompts'
         );
 
         add_settings_field(
             'presshub_social_prompt_system',
-            __( 'System Prompt (All Platforms)', 'presshub-social-autopost' ),
+            __( 'System Prompt (All Platforms)', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_prompts',
             'presshub_social_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_system',
                 'rows'   => 6,
-                'desc'   => __( 'Core journalistic persona and instructions delivered to the LLM.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Core journalistic persona and instructions delivered to the LLM.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_post_images',
-            __( 'AI Post Images: Planning Prompt', 'presshub-social-autopost' ),
+            __( 'AI Post Images: Planning Prompt', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_prompts',
             'presshub_social_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_post_images',
                 'rows'   => 8,
-                'desc'   => __( 'Used when AI Post Images are on (AI Copywriter tab). One call per article writes the image descriptions as JSON {"images":["...", ...]}, shared by every platform. Placeholders: {count} (the most images any platform asks for), {title}, {content} (the article text), {site_name}. Keep the rules that leave real people and text out of the images.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Used when AI Post Images are on (AI Copywriter tab). One call per article writes the image descriptions as JSON {"images":["...", ...]}, shared by every platform. Placeholders: {count} (the most images any platform asks for), {title}, {content} (the article text), {site_name}. Keep the rules that leave real people and text out of the images.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_post_image_style',
-            __( 'AI Post Images: Image Prompt', 'presshub-social-autopost' ),
+            __( 'AI Post Images: Image Prompt', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_prompts',
             'presshub_social_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_post_image_style',
                 'rows'   => 3,
-                'desc'   => __( 'Sent to the image generator for each post image. {description} is one description from the Planning Prompt, {orientation} the shape for the platform (e.g. "landscape 16:9"). This text sets the look. Without {description} the description is put first.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Sent to the image generator for each post image. {description} is one description from the Planning Prompt, {orientation} the shape for the platform (e.g. "landscape 16:9"). This text sets the look. Without {description} the description is put first.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_tiktok_shorts',
-            __( 'TikTok Shorts: Script Prompt', 'presshub-social-autopost' ),
+            __( 'TikTok Shorts: Script Prompt', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_shorts_prompts',
             'presshub_social_shorts_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_tiktok_shorts',
                 'rows'   => 10,
-                'desc'   => __( 'Used for podcast posts when TikTok Shorts, TikTok Photo Slides, Instagram Reels or YouTube Shorts are on. One call writes every short as JSON {"shorts":[{"topic","hook","script","visuals","mood","caption"}]}: the spoken script, the on-screen hook, the image descriptions, the mood of the background music and the caption. Placeholders from the Shorts tab: {count} (Shorts per Podcast), {max_words} (Short Script Length), {image_count} (Story Images per Short), {caption_words} (Short Post Text Length), {moods} (the moods of TikTok Shorts: Music Prompts, plus none), {speakers} (Short Narrators). From the podcast post: {title}, {date}, {script} (the podcast script). {site_name} is the site title.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Used for podcast posts when TikTok Shorts, TikTok Photo Slides, Instagram Reels or YouTube Shorts are on. One call writes every short as JSON {"shorts":[{"topic","hook","script","visuals","mood","caption"}]}: the spoken script, the on-screen hook, the image descriptions, the mood of the background music and the caption. Placeholders from the Shorts tab: {count} (Shorts per Podcast), {max_words} (Short Script Length), {image_count} (Story Images per Short), {caption_words} (Short Post Text Length), {moods} (the moods of TikTok Shorts: Music Prompts, plus none), {speakers} (Short Narrators). From the podcast post: {title}, {date}, {script} (the podcast script). {site_name} is the site title.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_tiktok_brief',
-            __( 'Daily Brief: Script Prompt', 'presshub-social-autopost' ),
+            __( 'Daily Brief: Script Prompt', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_shorts_prompts',
             'presshub_social_shorts_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_tiktok_brief',
                 'rows'   => 10,
-                'desc'   => __( 'Used for podcast posts when Podcast Shorts Format is Daily brief. One call writes the brief as JSON {"shorts":[{"topic","hook","intro","stories":[{"topic","script","visual"}],"outro","mood","caption"}]}: the intro, one spoken part and one image description per story, and the outro are read in that order, and each story\'s image is shown while it is read. Placeholders: {max_words} (Daily Brief Script Length), {caption_words}, {moods} and {speakers} as in the Script Prompt above. From the podcast post: {title}, {date}, {script} (the podcast script). {site_name} is the site title. Emptied, the brief fails instead of being posted.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Used for podcast posts when Podcast Shorts Format is Daily brief. One call writes the brief as JSON {"shorts":[{"topic","hook","intro","stories":[{"topic","script","visual"}],"outro","mood","caption"}]}: the intro, one spoken part and one image description per story, and the outro are read in that order, and each story\'s image is shown while it is read. Placeholders: {max_words} (Daily Brief Script Length), {caption_words}, {moods} and {speakers} as in the Script Prompt above. From the podcast post: {title}, {date}, {script} (the podcast script). {site_name} is the site title. Emptied, the brief fails instead of being posted.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_light_story',
-            __( 'Daily Light Story: Prompt', 'presshub-social-autopost' ),
+            __( 'Daily Light Story: Prompt', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_shorts_prompts',
             'presshub_social_shorts_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_light_story',
                 'rows'   => 10,
-                'desc'   => __( 'Used once a day when Daily Light Story is on. One call reads the titles and openings of the day\'s harvested news articles (posts of monitored and trending social accounts are left out) and answers as JSON {"pick","tier","reason"}: the number of the article it picked, A for a feel-good story or B for good news about Cyprus, or 0 when nothing fits (nothing is posted). Placeholders: {articles} (the articles, numbered, with their source), {recent} (titles of the last light stories, so a theme is not repeated), {date}. {site_name} is the site title. Daily Light Story: Writing Prompt then writes the article. Emptied, the light story fails instead of being posted.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Used once a day when Daily Light Story is on. One call reads the titles and openings of the day\'s harvested news articles (posts of monitored and trending social accounts are left out) and answers as JSON {"pick","tier","reason"}: the number of the article it picked, A for a feel-good story or B for good news about Cyprus, or 0 when nothing fits (nothing is posted). Placeholders: {articles} (the articles, numbered, with their source), {recent} (titles of the last light stories, so a theme is not repeated), {date}. {site_name} is the site title. Daily Light Story: Writing Prompt then writes the article. Emptied, the light story fails instead of being posted.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_light_story_write',
-            __( 'Daily Light Story: Writing Prompt', 'presshub-social-autopost' ),
+            __( 'Daily Light Story: Writing Prompt', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_shorts_prompts',
             'presshub_social_shorts_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_light_story_write',
                 'rows'   => 10,
-                'desc'   => __( 'Writes the light story article from the whole text of the picked article, as JSON {"title","excerpt","content"}. Placeholders: {title}, {source} and {content} of the picked article, {date}. {site_name} is the site title. The short is then written by the Article Shorts: Script Prompt. Emptied, the light story fails instead of being posted.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Writes the light story article from the whole text of the picked article, as JSON {"title","excerpt","content"}. Placeholders: {title}, {source} and {content} of the picked article, {date}. {site_name} is the site title. The short is then written by the Article Shorts: Script Prompt. Emptied, the light story fails instead of being posted.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_tiktok_article_short',
-            __( 'Article Shorts: Script Prompt', 'presshub-social-autopost' ),
+            __( 'Article Shorts: Script Prompt', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_shorts_prompts',
             'presshub_social_shorts_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_tiktok_article_short',
                 'rows'   => 10,
-                'desc'   => __( 'Used for posts that are not podcasts (articles, opinion pieces) when Article Shorts are on. One call writes the article\'s one short as JSON {"shorts":[{"topic","hook","script","visuals","mood","caption"}]}. The post text is still written by the platform\'s usual caption prompt (TikTok, Instagram or YouTube); this caption is used only when that one fails. Placeholders: {max_words}, {image_count}, {caption_words}, {moods}, {speakers} as in the Script Prompt above. From the article: {title}, {category}, {excerpt}, {content} (the article text), {date}. {site_name} is the site title. Emptied, articles are posted the classic way (and skipped on YouTube).', 'presshub-social-autopost' ),
+                'desc'   => __( 'Used for posts that are not podcasts (articles, opinion pieces) when Article Shorts are on. One call writes the article\'s one short as JSON {"shorts":[{"topic","hook","script","visuals","mood","caption"}]}. The post text is still written by the platform\'s usual caption prompt (TikTok, Instagram or YouTube); this caption is used only when that one fails. Placeholders: {max_words}, {image_count}, {caption_words}, {moods}, {speakers} as in the Script Prompt above. From the article: {title}, {category}, {excerpt}, {content} (the article text), {date}. {site_name} is the site title. Emptied, articles are posted the classic way (and skipped on YouTube).', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_tiktok_shorts_image_style',
-            __( 'TikTok Shorts: Image Prompt', 'presshub-social-autopost' ),
+            __( 'TikTok Shorts: Image Prompt', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_shorts_prompts',
             'presshub_social_shorts_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_tiktok_shorts_image_style',
                 'rows'   => 3,
-                'desc'   => __( 'Sent to the image generator for each story image of a short (9:16). {description} is one image description written by the Script Prompt (its "visuals" rules decide what the images show); this text sets the look. Without {description} the description is put first. Empty sends the description alone.', 'presshub-social-autopost' ),
+                'desc'   => __( 'Sent to the image generator for each story image of a short (9:16). {description} is one image description written by the Script Prompt (its "visuals" rules decide what the images show); this text sets the look. Without {description} the description is put first. Empty sends the description alone.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_tiktok_shorts_image_moods',
-            __( 'TikTok Shorts: Image Styles per Mood', 'presshub-social-autopost' ),
+            __( 'TikTok Shorts: Image Styles per Mood', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_shorts_prompts',
             'presshub_social_shorts_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_tiktok_shorts_image_moods',
                 'rows'   => 5,
-                'desc'   => __( 'One line per mood, "mood: style", written like the Image Prompt ({description} is the image description). A short uses the line of the mood its Script Prompt chose; a mood without a line (by default serious, urgent and none) uses the Image Prompt above. The defaults give neutral and upbeat stories bold editorial illustrations. Keep real people out of the images.', 'presshub-social-autopost' ),
+                'desc'   => __( 'One line per mood, "mood: style", written like the Image Prompt ({description} is the image description). A short uses the line of the mood its Script Prompt chose; a mood without a line (by default serious, urgent and none) uses the Image Prompt above. The defaults give neutral and upbeat stories bold editorial illustrations. Keep real people out of the images.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_tiktok_shorts_tts_style',
-            __( 'TikTok Shorts: Narration Style', 'presshub-social-autopost' ),
+            __( 'TikTok Shorts: Narration Style', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_shorts_prompts',
             'presshub_social_shorts_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_tiktok_shorts_tts_style',
                 'rows'   => 4,
-                'desc'   => __( 'How the voice reads the shorts: tone, energy, pace and emotion, as an instruction to the Gemini TTS (write more than a few words). The default is an energetic, warm TikTok presenter. Empty uses the Daily Briefing speaking style.', 'presshub-social-autopost' ),
+                'desc'   => __( 'How the voice reads the shorts: tone, energy, pace and emotion, as an instruction to the Gemini TTS (write more than a few words). The default is an energetic, warm TikTok presenter. Empty uses the Daily Briefing speaking style.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_tiktok_shorts_music',
-            __( 'TikTok Shorts: Music Prompts', 'presshub-social-autopost' ),
+            __( 'TikTok Shorts: Music Prompts', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_shorts_prompts',
             'presshub_social_shorts_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_tiktok_shorts_music',
                 'rows'   => 6,
-                'desc'   => __( 'One line per mood, "mood: prompt". Each prompt is sent to Google Lyria to make that mood\'s background tracks (Automation Worker → Generate Music Tracks). The mood names are what the Script Prompt may choose ({moods}); "none" always means no music. A changed line makes that mood\'s tracks again on the next generate.', 'presshub-social-autopost' ),
+                'desc'   => __( 'One line per mood, "mood: prompt". Each prompt is sent to Google Lyria to make that mood\'s background tracks (Automation Worker → Generate Music Tracks). The mood names are what the Script Prompt may choose ({moods}); "none" always means no music. A changed line makes that mood\'s tracks again on the next generate.', 'presshub-ai-editor' ),
             ]
         );
 
         add_settings_field(
             'presshub_social_prompt_tiktok_slides_sounds',
-            __( 'TikTok Photo Slides: Sound Searches', 'presshub-social-autopost' ),
+            __( 'TikTok Photo Slides: Sound Searches', 'presshub-ai-editor' ),
             [ $render, 'render_textarea_field' ],
             'presshub_social_shorts_prompts',
             'presshub_social_shorts_prompts_sec',
             [
                 'option' => 'presshub_social_prompt_tiktok_slides_sounds',
                 'rows'   => 4,
-                'desc'   => __( 'One line per mood, "mood: search words". The worker types the words of the story\'s mood into TikTok\'s sound search and picks the first sound it offers. A business account is only offered sounds cleared for business use. A mood without a line, or a search with no result, keeps the sound TikTok adds itself.', 'presshub-social-autopost' ),
+                'desc'   => __( 'One line per mood, "mood: search words". The worker types the words of the story\'s mood into TikTok\'s sound search and picks the first sound it offers. A business account is only offered sounds cleared for business use. A mood without a line, or a search with no result, keeps the sound TikTok adds itself.', 'presshub-ai-editor' ),
             ]
         );
 
@@ -1508,33 +1508,33 @@ class PressHub_Social_Settings {
         foreach ( PressHub_Social_Settings_Storage::PLATFORMS as $platform ) {
             $label    = $platform_labels[ $platform ] ?? ucfirst( $platform );
             $use_note = 'tiktok' === $platform
-                ? __( ' Writes the caption of a normal TikTok post: an article, or the whole podcast when TikTok Shorts are off. Shorts write their own captions with the Shorts Script Prompt.', 'presshub-social-autopost' )
+                ? __( ' Writes the caption of a normal TikTok post: an article, or the whole podcast when TikTok Shorts are off. Shorts write their own captions with the Shorts Script Prompt.', 'presshub-ai-editor' )
                 : ( 'youtube' === $platform
-                    ? __( ' Writes the description of a YouTube video: an article\'s short and a podcast episode. A podcast\'s shorts use their own captions.', 'presshub-social-autopost' )
+                    ? __( ' Writes the description of a YouTube video: an article\'s short and a podcast episode. A podcast\'s shorts use their own captions.', 'presshub-ai-editor' )
                     : '' );
             add_settings_field(
                 'presshub_social_prompt_' . $platform,
-                $label . ' ' . __( 'Caption Prompt', 'presshub-social-autopost' ),
+                $label . ' ' . __( 'Caption Prompt', 'presshub-ai-editor' ),
                 [ $render, 'render_textarea_field' ],
                 'presshub_social_prompts',
                 'presshub_social_prompts_sec',
                 [
                     'option' => 'presshub_social_prompt_' . $platform,
                     'rows'   => 5,
-                    'desc'   => sprintf( __( 'Writes the %1$s post copy with AI.%2$s Placeholders from the post: {title}, {excerpt}, {content}, {url}, {hashtags}. {site_name} is the site title.%3$s', 'presshub-social-autopost' ), $label, $use_note, 'twitter' === $platform ? __( ' {max_chars} is X/Twitter Max Characters (Automation Worker → Media & Video Specifications).', 'presshub-social-autopost' ) : '' ),
+                    'desc'   => sprintf( /* translators: 1: label, 2: use note, 3: . */ __( 'Writes the %1$s post copy with AI.%2$s Placeholders from the post: {title}, {excerpt}, {content}, {url}, {hashtags}. {site_name} is the site title.%3$s', 'presshub-ai-editor' ), $label, $use_note, 'twitter' === $platform ? __( ' {max_chars} is X/Twitter Max Characters (Automation Worker → Media & Video Specifications).', 'presshub-ai-editor' ) : '' ),
                 ]
             );
 
             add_settings_field(
                 'presshub_social_template_' . $platform,
-                $label . ' ' . __( 'Static Fallback Template', 'presshub-social-autopost' ),
+                $label . ' ' . __( 'Static Fallback Template', 'presshub-ai-editor' ),
                 [ $render, 'render_textarea_field' ],
                 'presshub_social_prompts',
                 'presshub_social_prompts_sec',
                 [
                     'option' => 'presshub_social_template_' . $platform,
                     'rows'   => 3,
-                    'desc'   => sprintf( __( 'Static template used when copy mode is set to Template. Placeholders: {title}, {excerpt}, {url}, {site_name}, {hashtags}.', 'presshub-social-autopost' ) ),
+                    'desc'   => sprintf( __( 'Static template used when copy mode is set to Template. Placeholders: {title}, {excerpt}, {url}, {site_name}, {hashtags}.', 'presshub-ai-editor' ) ),
                 ]
             );
         }

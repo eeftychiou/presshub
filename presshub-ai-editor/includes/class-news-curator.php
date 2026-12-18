@@ -1591,7 +1591,7 @@ class PressHub_AI_News_Curator {
         if ( empty( $snapshot ) || empty( $snapshot['articles'] ) || ! is_array( $snapshot['articles'] ) ) {
             return new WP_Error(
                 'no_articles',
-                sprintf( __( 'No harvested articles found for date: %s', 'presshub-ai-editor' ), $date )
+                sprintf( /* translators: %s: date. */ __( 'No harvested articles found for date: %s', 'presshub-ai-editor' ), $date )
             );
         }
 

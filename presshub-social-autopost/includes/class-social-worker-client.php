@@ -119,7 +119,7 @@ class PressHub_Social_Worker_Client {
                 return [
                     'ok'      => true,
                     'status'  => 'healthy',
-                    'message' => sprintf( __( 'Local Pull Worker Online (last heartbeat %ds ago)', 'presshub-social-autopost' ), time() - $last_seen ),
+                    'message' => sprintf( /* translators: %d: last seen. */ __( 'Local Pull Worker Online (last heartbeat %ds ago)', 'presshub-social-autopost' ), time() - $last_seen ),
                 ];
             }
             return new WP_Error(
@@ -174,13 +174,13 @@ class PressHub_Social_Worker_Client {
                 return [
                     'ok'      => true,
                     'valid'   => true,
-                    'message' => sprintf( __( 'Active %s session verified on local pull worker.', 'presshub-social-autopost' ), ucfirst( $platform ) ),
+                    'message' => sprintf( /* translators: %s: platform. */ __( 'Active %s session verified on local pull worker.', 'presshub-social-autopost' ), ucfirst( $platform ) ),
                 ];
             }
 
             return new WP_Error(
                 'session_missing',
-                sprintf( __( 'No active %s session reported by local worker. Run: npm run login -- %s', 'presshub-social-autopost' ), $platform, $platform )
+                sprintf( /* translators: 1: platform, 2: platform. */ __( 'No active %1$s session reported by local worker. Run: npm run login -- %2$s', 'presshub-social-autopost' ), $platform, $platform )
             );
         }
 
@@ -197,8 +197,8 @@ class PressHub_Social_Worker_Client {
             'platform'      => $platform,
             'authenticated' => $is_authenticated,
             'message'       => $is_authenticated
-                ? sprintf( __( 'Browser automation session active for %s.', 'presshub-social-autopost' ), ucfirst( $platform ) )
-                : sprintf( __( 'No valid browser session found for %s on worker.', 'presshub-social-autopost' ), ucfirst( $platform ) ),
+                ? sprintf( /* translators: %s: platform. */ __( 'Browser automation session active for %s.', 'presshub-social-autopost' ), ucfirst( $platform ) )
+                : sprintf( /* translators: %s: platform. */ __( 'No valid browser session found for %s on worker.', 'presshub-social-autopost' ), ucfirst( $platform ) ),
             'data'          => $result,
         ];
     }

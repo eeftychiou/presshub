@@ -101,7 +101,7 @@ class PressHub_Social_Light_Story {
     /** "Pick today's light story now" in the settings (runs even before the hour, once a day). */
     public static function handle_run_now(): void {
         if ( ! current_user_can( PressHub_Capabilities::social() ) ) {
-            wp_die( esc_html__( 'You are not allowed to do this.', 'presshub-social-autopost' ), 403 );
+            wp_die( esc_html__( 'You are not allowed to do this.', 'presshub-ai-editor' ), 403 );
         }
         check_admin_referer( self::RUN_ACTION );
         $result = self::run( null, true );

@@ -1451,7 +1451,7 @@ class PressHub_AI_API_Client {
                 PressHub_AI_Token_Logger::log_llm_request( $action, 'openai', $model_name, 0, 0, $duration_ms, 'success', '' );
             }
         } else {
-            return new WP_Error( 'unsupported_image_provider', sprintf( __( 'Image generation is not supported for provider type "%s". Please select Gemini or OpenAI.', 'presshub-ai-editor' ), $type ) );
+            return new WP_Error( 'unsupported_image_provider', sprintf( /* translators: %s: type. */ __( 'Image generation is not supported for provider type "%s". Please select Gemini or OpenAI.', 'presshub-ai-editor' ), $type ) );
         }
 
         if ( empty( $image_data ) ) {
@@ -2195,7 +2195,7 @@ class PressHub_AI_API_Client {
         if ( is_wp_error( $response ) ) {
             return new WP_Error(
                 'tts_test_failed',
-                sprintf( __( 'Gemini TTS request failed: %s', 'presshub-ai-editor' ), $response->get_error_message() ),
+                sprintf( /* translators: %s: error message. */ __( 'Gemini TTS request failed: %s', 'presshub-ai-editor' ), $response->get_error_message() ),
                 [
                     'endpoint_masked' => $masked_url,
                     'headers_masked'  => $headers_masked,
@@ -2215,7 +2215,7 @@ class PressHub_AI_API_Client {
             $err_detail = $res_json['error']['message'] ?? ( 'HTTP ' . $code . ': ' . substr( $body_raw, 0, 500 ) );
             return new WP_Error(
                 'tts_api_error',
-                sprintf( __( 'Gemini API Error (%d): %s', 'presshub-ai-editor' ), $code, $err_detail ),
+                sprintf( /* translators: 1: code, 2: err detail. */ __( 'Gemini API Error (%1$d): %2$s', 'presshub-ai-editor' ), $code, $err_detail ),
                 [
                     'endpoint_masked' => $masked_url,
                     'headers_masked'  => $headers_masked,
@@ -3680,7 +3680,7 @@ class PressHub_AI_API_Client {
             $res_body = json_decode( wp_remote_retrieve_body( $response ), true );
 
             if ( $code < 200 || $code >= 300 || ! is_array( $res_body ) ) {
-                $msg = $res_body['error']['message'] ?? sprintf( __( 'Anthropic API returned HTTP %d', 'presshub-ai-editor' ), $code );
+                $msg = $res_body['error']['message'] ?? sprintf( /* translators: %d: code. */ __( 'Anthropic API returned HTTP %d', 'presshub-ai-editor' ), $code );
                 return new WP_Error( 'api_error', $msg );
             }
 
@@ -3725,7 +3725,7 @@ class PressHub_AI_API_Client {
                 $res_body = json_decode( wp_remote_retrieve_body( $response ), true );
 
                 if ( $code < 200 || $code >= 300 || ! is_array( $res_body ) ) {
-                    $msg = $res_body['error']['message'] ?? sprintf( __( 'Google Gemini API returned HTTP %d', 'presshub-ai-editor' ), $code );
+                    $msg = $res_body['error']['message'] ?? sprintf( /* translators: %d: code. */ __( 'Google Gemini API returned HTTP %d', 'presshub-ai-editor' ), $code );
                     return new WP_Error( 'api_error', $msg );
                 }
 
@@ -3843,7 +3843,7 @@ class PressHub_AI_API_Client {
             $res_body = json_decode( wp_remote_retrieve_body( $response ), true );
 
             if ( $code < 200 || $code >= 300 || ! is_array( $res_body ) ) {
-                $msg = $res_body['error']['message'] ?? sprintf( __( 'API returned HTTP %d for models discovery', 'presshub-ai-editor' ), $code );
+                $msg = $res_body['error']['message'] ?? sprintf( /* translators: %d: code. */ __( 'API returned HTTP %d for models discovery', 'presshub-ai-editor' ), $code );
                 return new WP_Error( 'api_error', $msg );
             }
 
