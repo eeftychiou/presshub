@@ -144,7 +144,7 @@ class PressHub_Social_Settings_Render {
             echo '</label>';
             echo '<div class="ph-display-flex ph-align-items-center ph-gap-10px">';
             echo '<span class="ph-font-size-12px ph-color-666">' . esc_html( $engine_label ) . '</span>';
-            echo $badge;
+            echo $badge; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- helper returns markup it has already escaped.
             echo '</div>';
             echo '</div>';
         }
@@ -181,7 +181,7 @@ class PressHub_Social_Settings_Render {
                 <option value="api" <?php selected( $current, 'api' ); ?>><?php echo esc_html__( 'Official REST API', 'presshub-social-autopost' ); ?></option>
                 <option value="automation" <?php selected( $current, 'automation' ); ?>><?php echo esc_html__( 'Automation Worker (Playwright Headless)', 'presshub-social-autopost' ); ?></option>
             </select>
-            <?php echo $badge_html; ?>
+            <?php echo $badge_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- helper returns markup it has already escaped. ?>
         </div>
         <p class="description">
             <?php
@@ -268,7 +268,7 @@ class PressHub_Social_Settings_Render {
         $val = max( (int) $min, min( (int) $max, $val ) );
         ?>
         <?php $push_only = ! empty( $args['push_only'] ); ?>
-        <input type="number" id="<?php echo esc_attr( $option ); ?>" name="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( $val ); ?>" min="<?php echo esc_attr( $min ); ?>" max="<?php echo esc_attr( $max ); ?>" step="<?php echo esc_attr( $step ); ?>" class="small-text<?php echo $push_only ? ' presshub-push-only' : ''; ?>"<?php echo $push_only ? $this->push_only_attrs( $option ) : ''; ?> />
+        <input type="number" id="<?php echo esc_attr( $option ); ?>" name="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( $val ); ?>" min="<?php echo esc_attr( $min ); ?>" max="<?php echo esc_attr( $max ); ?>" step="<?php echo esc_attr( $step ); ?>" class="small-text<?php echo $push_only ? ' presshub-push-only' : ''; ?>"<?php echo $push_only ? $this->push_only_attrs( $option ) : ''; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- helper returns an escaped attribute string. ?> />
         <?php if ( ! empty( $args['unit'] ) ) : ?>
             <span class="ph-margin-left-4px"><?php echo esc_html( $args['unit'] ); ?></span>
         <?php endif; ?>
@@ -592,7 +592,7 @@ class PressHub_Social_Settings_Render {
     public function render_worker_url_field(): void {
         $url = PressHub_Social_Settings_Storage::get_worker_url();
         ?>
-        <input type="url" id="presshub_social_worker_url" name="presshub_social_worker_url" value="<?php echo esc_attr( $url ); ?>" class="regular-text code presshub-push-only" placeholder="http://127.0.0.1:3456"<?php echo $this->push_only_attrs( 'presshub_social_worker_url' ); ?> />
+        <input type="url" id="presshub_social_worker_url" name="presshub_social_worker_url" value="<?php echo esc_attr( $url ); ?>" class="regular-text code presshub-push-only" placeholder="http://127.0.0.1:3456"<?php echo $this->push_only_attrs( 'presshub_social_worker_url' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- helper returns an escaped attribute string. ?> />
         <?php $this->render_push_only_reason( 'presshub_social_worker_url' ); ?>
         <p class="description"><?php echo esc_html__( 'HTTP endpoint of the local or remote Playwright / Puppeteer automation worker service.', 'presshub-social-autopost' ); ?></p>
         <?php
