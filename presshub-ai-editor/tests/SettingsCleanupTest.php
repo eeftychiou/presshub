@@ -74,17 +74,8 @@ class SettingsCleanupTest {
                 $failures[] = "{$key} is still rendered on a Settings section.";
             }
         }
-        $scheduled = array_keys( PressHub_Settings_Registry::unused() );
-        sort( $scheduled );
-        $expect_scheduled = [
-            'presshub_ai_social_trending_interval_hours',
-            'presshub_ai_social_trending_quiet_from_hour',
-            'presshub_ai_social_trending_quiet_until_hour',
-            'presshub_ai_social_trending_share_after_hour',
-        ];
-        sort( $expect_scheduled );
-        if ( $scheduled !== $expect_scheduled ) {
-            $failures[] = 'Scheduled for removal should hold only the #337 retired trending settings; got ' . implode( ', ', $scheduled );
+        if ( PressHub_Settings_Registry::unused() ) {
+            $failures[] = 'Nothing should be left in Scheduled for removal; got ' . implode( ', ', array_keys( PressHub_Settings_Registry::unused() ) );
         }
         $src = '';
         foreach ( glob( dirname( __DIR__ ) . '/includes/*.php' ) as $f ) {
@@ -335,17 +326,17 @@ class SettingsCleanupTest {
         $GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers']          = [ $gem( 'AIzaSyMAINKEY00000000000000000000001' ) ];
         PressHub_Settings_Cleanup::maybe_run();
         $runs = PressHub_Settings_Cleanup::reports();
-        // It runs clean-ups 2 to 4 together, under the newest version.
-        if ( [ 4, 1 ] !== array_keys( $runs ) || array_key_exists( 'presshub_ai_api_key', $GLOBALS['OPTIONS_STORE'] ) || ! array_key_exists( 'presshub_social_twitter_api_key', $GLOBALS['OPTIONS_STORE'] ) ) {
+        // It runs clean-ups 2 to 5 together, under the newest version.
+        if ( [ 5, 1 ] !== array_keys( $runs ) || array_key_exists( 'presshub_ai_api_key', $GLOBALS['OPTIONS_STORE'] ) || ! array_key_exists( 'presshub_social_twitter_api_key', $GLOBALS['OPTIONS_STORE'] ) ) {
             $failures[] = 'A site at clean-up 1 removes only the later options and keeps the 2.45.0 report.';
         }
-        if ( array_keys( $runs[4]['removed'] ?? [] ) !== array_merge( PressHub_Settings_Cleanup::removed_keys( 2 ), PressHub_Settings_Cleanup::removed_keys( 3 ), PressHub_Settings_Cleanup::removed_keys( 4 ) ) ) {
+        if ( array_keys( $runs[5]['removed'] ?? [] ) !== array_merge( PressHub_Settings_Cleanup::removed_keys( 2 ), PressHub_Settings_Cleanup::removed_keys( 3 ), PressHub_Settings_Cleanup::removed_keys( 4 ), PressHub_Settings_Cleanup::removed_keys( 5 ) ) ) {
             $failures[] = 'The new report lists only the options removed after clean-up 1.';
         }
         ob_start();
         PressHub_Settings_Cleanup::render_report();
         $both = (string) ob_get_clean();
-        if ( false === strpos( $both, 'Clean-up report, 2.95.0' ) || false === strpos( $both, 'Clean-up report, 2.45.0' ) || strpos( $both, '2.95.0' ) > strpos( $both, '2.45.0' ) || false === strpos( $both, 'cleanup=1' ) || false === strpos( $both, 'cleanup=4' ) ) {
+        if ( false === strpos( $both, 'Clean-up report, 2.116.0' ) || false === strpos( $both, 'Clean-up report, 2.45.0' ) || strpos( $both, '2.116.0' ) > strpos( $both, '2.45.0' ) || false === strpos( $both, 'cleanup=1' ) || false === strpos( $both, 'cleanup=5' ) ) {
             $failures[] = 'Usage & logs shows both reports, newest first, each with its own copy.';
         }
 
@@ -485,9 +476,80 @@ class SettingsCleanupTest {
             $failures[] = 'The Google Cloud key must never be written into the saved copy.';
         }
 
+        // 2.116.0 (clean-up 5): the old trending interval, quiet hours and
+        // share-after hour are copied into the daily go-live times, then removed.
+        self::seed();
+        $GLOBALS['OPTIONS_STORE'][ PressHub_Settings_Cleanup::VERSION_OPTION ] = 4;
+        $GLOBALS['OPTIONS_STORE'] += [
+            'presshub_ai_social_trending_interval_hours'  => 8,
+            'presshub_ai_social_trending_quiet_from_hour' => 0,
+            'presshub_ai_social_trending_quiet_until_hour' => 6,
+            'presshub_ai_social_trending_share_after_hour' => 8,
+        ];
+        $report5 = PressHub_Settings_Cleanup::run();
+        $store5  = $GLOBALS['OPTIONS_STORE'];
+        if ( '08:00, 14:00, 22:00' !== ( $store5['presshub_ai_social_trending_times'] ?? null ) ) {
+            $failures[] = 'Clean-up 5 should copy live old values into 08:00, 14:00, 22:00; got ' . var_export( $store5['presshub_ai_social_trending_times'] ?? null, true );
+        }
+        foreach ( PressHub_Settings_Cleanup::removed_keys( 5 ) as $key ) {
+            if ( array_key_exists( $key, $store5 ) ) {
+                $failures[] = "{$key} should be removed by clean-up 5.";
+            }
+            if ( empty( $report5['copied'][ $key ] ) ) {
+                $failures[] = "The 2.116.0 report should say where {$key} went.";
+            }
+        }
+        // Custom values: interval 6, quiet 0-6, share after 8 -> 08:00, 12:00, 18:00.
+        self::seed();
+        $GLOBALS['OPTIONS_STORE'][ PressHub_Settings_Cleanup::VERSION_OPTION ] = 4;
+        $GLOBALS['OPTIONS_STORE'] += [
+            'presshub_ai_social_trending_interval_hours'  => 6,
+            'presshub_ai_social_trending_quiet_from_hour' => 0,
+            'presshub_ai_social_trending_quiet_until_hour' => 6,
+            'presshub_ai_social_trending_share_after_hour' => 8,
+        ];
+        PressHub_Settings_Cleanup::run();
+        if ( '08:00, 12:00, 18:00' !== ( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] ?? null ) ) {
+            $failures[] = 'Clean-up 5 should raise each go-live hour to the share-after hour.';
+        }
+        // Wrapping quiet hours and share-after 0 -> 06:00, 14:00.
+        self::seed();
+        $GLOBALS['OPTIONS_STORE'][ PressHub_Settings_Cleanup::VERSION_OPTION ] = 4;
+        $GLOBALS['OPTIONS_STORE'] += [
+            'presshub_ai_social_trending_interval_hours'  => 8,
+            'presshub_ai_social_trending_quiet_from_hour' => 22,
+            'presshub_ai_social_trending_quiet_until_hour' => 6,
+            'presshub_ai_social_trending_share_after_hour' => 0,
+        ];
+        PressHub_Settings_Cleanup::run();
+        if ( '06:00, 14:00' !== ( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] ?? null ) ) {
+            $failures[] = 'Clean-up 5 should handle wrapping quiet hours and share-after 0.';
+        }
+        // An existing daily-times setting is never overwritten.
+        self::seed();
+        $GLOBALS['OPTIONS_STORE'][ PressHub_Settings_Cleanup::VERSION_OPTION ] = 4;
+        $GLOBALS['OPTIONS_STORE'] += [
+            'presshub_ai_social_trending_times'           => '09:30',
+            'presshub_ai_social_trending_interval_hours'  => 8,
+            'presshub_ai_social_trending_quiet_from_hour' => 0,
+            'presshub_ai_social_trending_quiet_until_hour' => 6,
+            'presshub_ai_social_trending_share_after_hour' => 8,
+        ];
+        $report5b = PressHub_Settings_Cleanup::run();
+        if ( '09:30' !== ( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] ?? null ) || ! empty( array_intersect_key( (array) ( $report5b['copied'] ?? [] ), array_flip( PressHub_Settings_Cleanup::removed_keys( 5 ) ) ) ) ) {
+            $failures[] = 'An existing daily-times setting stays and is not reported as copied.';
+        }
+        // Reading a removed trending option is flagged with 2.116.0.
+        $GLOBALS['DOING_IT_WRONG'] = [];
+        PressHub_Settings_Cleanup::reset_warnings();
+        get_option( 'presshub_ai_social_trending_interval_hours' );
+        if ( ! $GLOBALS['DOING_IT_WRONG'] || false === strpos( (string) $GLOBALS['DOING_IT_WRONG'][0][1] . (string) $GLOBALS['DOING_IT_WRONG'][0][2], '2.116.0' ) ) {
+            $failures[] = 'Reading a removed trending schedule option should be flagged with 2.116.0.';
+        }
+
         // 13. Uninstall removes the clean-up rows, including the copy.
         $uninstall = (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' );
-        foreach ( [ PressHub_Settings_Cleanup::VERSION_OPTION, PressHub_Settings_Cleanup::REPORT_OPTION, PressHub_Settings_Cleanup::EXPORT_OPTION, PressHub_Settings_Cleanup::export_option( 2 ), PressHub_Settings_Cleanup::export_option( 3 ), PressHub_Settings_Cleanup::export_option( 4 ), PressHub_Settings_Cleanup::NOTICE_OPTION, PressHub_Settings_Cleanup::LOCK_OPTION ] as $opt ) {
+        foreach ( [ PressHub_Settings_Cleanup::VERSION_OPTION, PressHub_Settings_Cleanup::REPORT_OPTION, PressHub_Settings_Cleanup::EXPORT_OPTION, PressHub_Settings_Cleanup::export_option( 2 ), PressHub_Settings_Cleanup::export_option( 3 ), PressHub_Settings_Cleanup::export_option( 4 ), PressHub_Settings_Cleanup::export_option( 5 ), PressHub_Settings_Cleanup::NOTICE_OPTION, PressHub_Settings_Cleanup::LOCK_OPTION ] as $opt ) {
             if ( false === strpos( $uninstall, "'" . $opt . "'" ) ) {
                 $failures[] = "uninstall.php should delete {$opt}.";
             }

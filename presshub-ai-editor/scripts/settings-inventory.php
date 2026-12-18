@@ -134,6 +134,7 @@ function presshub_settings_inventory_markdown(): string {
         'morning_prefix'    => 'Never shown; read only when `presshub_ai_briefing_podcast_title_prefix` was not set. On upgrade it is copied there in that case.',
         'morning_pool'      => 'Never shown; read only while the Morning pool was empty. On upgrade it is copied into an empty Morning pool.',
         'social_switches'   => 'Never shown; kept in step with `presshub_social_enabled_platforms`, which they could override. On upgrade they are folded into the list (on adds the platform, off removes it).',
+        'trending_schedule' => 'Replaced by the daily go-live times (`presshub_ai_social_trending_times`) in #337. On upgrade the old interval, quiet hours and share-after hour are copied into the daily times when those are not set, then removed.',
     ];
     $md .= sprintf( "\n## Removed in %s (#237)\n\n", implode( ' and ', PressHub_Settings_Cleanup::RELEASES ) );
     $md .= "Deleted on the first admin request after the upgrade, after a copy of all settings (no secrets) was saved; the report is on PressHub → Usage & logs. Reading one fires `_doing_it_wrong()` for one release.\n\n";
@@ -163,7 +164,6 @@ function presshub_settings_inventory_filters( array $all ): string {
         'presshub_ai_podcast_show_notes_enabled'     => 'presshub_ai_podcast_show_notes_enabled',
         'presshub_ai_podcast_lead_enabled'           => 'presshub_ai_podcast_lead_enabled',
         'presshub_social_trending_max_per_account'   => 'presshub_ai_social_trending_max_per_account',
-        'presshub_social_trending_share_after_hour'  => 'presshub_ai_social_trending_share_after_hour',
         'presshub_ai_debug_prompts'                  => 'presshub_ai_debug_prompts',
         'presshub_ai_fetch_source_urls'              => 'presshub_ai_fetch_urls',
         'presshub_ai_harvest_time_budget'            => 'presshub_ai_harvest_time_budget',

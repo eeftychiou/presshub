@@ -52,8 +52,6 @@ class PressHub_AI_Social_Trending {
     const RUN_LEAD_SEC = 2400;
     /** A slot is skipped when the run would start more than this long after it (2 hours). */
     const SLOT_LATE_SEC = 7200;
-    /** One-time upgrade flag: the old interval schedule was copied into the daily times. */
-    const MIGRATED_OPTION = 'presshub_ai_social_trending_times_migrated';
     /** One-off job that draws a roundup's AI featured image outside the worker's request. */
     const AI_IMAGE_HOOK = 'presshub_ai_social_trending_ai_image';
     /** Post meta: the AI image job for this roundup was queued (once per post). */
@@ -119,7 +117,6 @@ class PressHub_AI_Social_Trending {
         add_action( 'rest_api_init', [ __CLASS__, 'register_routes' ] );
         add_action( self::CRON_HOOK, [ __CLASS__, 'cron_tick' ] );
         add_action( self::SLOT_HOOK, [ __CLASS__, 'cron_tick' ] );
-        add_action( 'admin_init', [ __CLASS__, 'maybe_migrate_schedule' ] );
         add_action( 'update_option_presshub_ai_social_trending_times', [ __CLASS__, 'reschedule_slots' ] );
         add_action( 'update_option_presshub_ai_social_trending_enabled', [ __CLASS__, 'reschedule_slots' ] );
         add_action( self::AI_IMAGE_HOOK, [ __CLASS__, 'run_ai_featured_image' ], 10, 2 );
@@ -886,57 +883,6 @@ class PressHub_AI_Social_Trending {
         }
         wp_schedule_single_event( $next, self::SLOT_HOOK );
         return $next;
-    }
-
-    /**
-     * Copy the old interval + quiet hours + share-after behaviour into daily
-     * go-live times once on upgrade: runs start at quiet_until every interval
-     * hours until quiet_from, and each go-live hour is raised to at least
-     * share_after. Live values (8 h, quiet 0 to 6, share after 8) give
-     * 08:00, 14:00, 22:00.
-     */
-    public static function times_from_legacy_schedule( int $interval_hours, int $quiet_from, int $quiet_until, int $share_after ): string {
-        $interval = max( 1, min( 48, $interval_hours ) );
-        $from     = max( 0, min( 23, $quiet_from ) );
-        $until    = max( 0, min( 23, $quiet_until ) );
-        $share    = max( 0, min( 23, $share_after ) );
-        $end      = $from > $until ? $from : $from + 24;
-        $out      = [];
-        for ( $h = $until; $h < $end; $h += $interval ) {
-            $out[ sprintf( '%02d:00', max( $h % 24, $share ) ) ] = true;
-            if ( count( $out ) >= 24 ) {
-                break;
-            }
-        }
-        if ( ! $out ) {
-            return PressHub_AI_Settings_Storage::SOCIAL_TRENDING_DEFAULT_TIMES;
-        }
-        $times = array_keys( $out );
-        sort( $times );
-        return implode( ', ', $times );
-    }
-
-    /**
-     * One-time upgrade of the old interval schedule. Writes the daily times
-     * setting only when it is missing, then sets the migration flag; never
-     * overwrites a times setting the editor already saved.
-     */
-    public static function maybe_migrate_schedule(): void {
-        if ( '1' === (string) get_option( self::MIGRATED_OPTION, '0' ) ) {
-            return;
-        }
-        if ( false !== get_option( 'presshub_ai_social_trending_times', false ) ) {
-            update_option( self::MIGRATED_OPTION, '1', false );
-            return;
-        }
-        $legacy = self::times_from_legacy_schedule(
-            PressHub_AI_Settings_Storage::get_social_trending_interval_hours(),
-            PressHub_AI_Settings_Storage::get_trending_quiet_from_hour(),
-            PressHub_AI_Settings_Storage::get_trending_quiet_until_hour(),
-            PressHub_AI_Settings_Storage::get_trending_share_after_hour()
-        );
-        update_option( 'presshub_ai_social_trending_times', PressHub_AI_Settings_Storage::sanitize_social_trending_times( $legacy ), false );
-        update_option( self::MIGRATED_OPTION, '1', false );
     }
 
     /**

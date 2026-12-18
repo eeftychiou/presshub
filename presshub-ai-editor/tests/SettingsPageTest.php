@@ -121,7 +121,6 @@ class SettingsPageTest
             'presshub_ai_social_monitor_max_video_seconds',
             'presshub_ai_social_monitor_max_video_mb',
             'presshub_ai_social_trending_enabled',
-            'presshub_ai_social_trending_interval_hours',
             'presshub_ai_social_trending_platform_x',
             'presshub_ai_social_trending_platform_tiktok',
             'presshub_ai_social_trending_platform_instagram',
@@ -312,9 +311,6 @@ class SettingsPageTest
             'presshub_ai_fact_checks_budgets',
             'presshub_ai_social_trending_max_per_account',
             'presshub_ai_social_trending_times',
-            'presshub_ai_social_trending_share_after_hour',
-            'presshub_ai_social_trending_quiet_from_hour',
-            'presshub_ai_social_trending_quiet_until_hour',
         ];
 
         $missing = array_diff( $expected_options, $registered );

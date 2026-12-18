@@ -81,8 +81,9 @@ class SettingsUpgradeTest {
         }
         foreach ( PressHub_Settings_Cleanup::removed_keys() as $key ) {
             // presshub_ai_gemini_api_key was read but never registered; the
-            // YouTube switch came after 2.36.x (#309 E1 removes it too).
-            if ( ! in_array( $key, $old, true ) && ! in_array( $key, [ 'presshub_ai_gemini_api_key', 'presshub_social_enabled_youtube' ], true ) ) {
+            // YouTube switch came after 2.36.x (#309 E1 removes it too); the
+            // trending quiet hours and share-after hour arrived in 2.76.0 (#337).
+            if ( ! in_array( $key, $old, true ) && ! in_array( $key, [ 'presshub_ai_gemini_api_key', 'presshub_social_enabled_youtube', 'presshub_ai_social_trending_share_after_hour', 'presshub_ai_social_trending_quiet_from_hour', 'presshub_ai_social_trending_quiet_until_hour' ], true ) ) {
                 $failures[] = "{$key} is in the clean-up list but was not a 2.36.x option.";
             }
         }

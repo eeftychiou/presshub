@@ -817,7 +817,6 @@ st_check( 'schedule: summer 08:00 Nicosia is 05:00 UTC', '2026-07-14T05:00:00+00
 
 // Single cron event at the next slot start; rescheduled when times change; due event not pushed out.
 $slot_hook = defined( $T . '::SLOT_HOOK' ) ? $T::SLOT_HOOK : 'presshub_ai_social_trending_slot';
-$migrated_opt = defined( $T . '::MIGRATED_OPTION' ) ? $T::MIGRATED_OPTION : 'presshub_ai_social_trending_times_migrated';
 st_reset( [ 'timezone_string' => 'Europe/Nicosia', 'presshub_ai_social_trending_times' => '08:00, 14:00, 22:00' ] );
 $GLOBALS['NEXT_SCHEDULED']   = [];
 $GLOBALS['SCHEDULED_EVENTS'] = [];
@@ -843,27 +842,43 @@ $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_enabled'] = 0;
 $off_sched = method_exists( $T, 'schedule_next_slot' ) ? $T::schedule_next_slot( $noon ) : -1;
 st_check( 'schedule: disabling the roundup clears the slot event', 0 === $off_sched && empty( $GLOBALS['NEXT_SCHEDULED'][ $slot_hook ] ) );
 
-// Migration copies the old interval + quiet hours + share-after behaviour once.
-st_reset( [
+// The one-time move of the old schedule goes through PressHub_Settings_Cleanup (rule 4.3).
+st_check( 'cleanup: no separate migrate routine or flag in the trending class', ! method_exists( $T, 'maybe_migrate_schedule' ) && ! defined( $T . '::MIGRATED_OPTION' ) && ! method_exists( $T, 'times_from_legacy_schedule' ) );
+$run_cleanup_5 = static function ( array $old, ?string $existing = null ) use ( $T ) {
+    st_reset( $old );
+    unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] );
+    if ( null !== $existing ) {
+        $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] = $existing;
+    }
+    $GLOBALS['OPTIONS_STORE'][ PressHub_Settings_Cleanup::VERSION_OPTION ] = 4;
+    $report = PressHub_Settings_Cleanup::run();
+    return [ $GLOBALS['OPTIONS_STORE'], $report ];
+};
+$live_old = [
     'presshub_ai_social_trending_interval_hours'  => 8,
     'presshub_ai_social_trending_quiet_from_hour' => 0,
     'presshub_ai_social_trending_quiet_until_hour' => 6,
     'presshub_ai_social_trending_share_after_hour' => 8,
+];
+[ $st5, $rep5 ] = $run_cleanup_5( $live_old );
+st_check( 'cleanup 5: old live values become 08:00, 14:00, 22:00', method_exists( 'PressHub_Settings_Cleanup', 'run' ) && '08:00, 14:00, 22:00' === ( $st5['presshub_ai_social_trending_times'] ?? '' ) );
+st_check( 'cleanup 5: old rows deleted and reported as copied', empty( array_intersect( array_keys( $live_old ), array_keys( $st5 ) ) ) && empty( array_diff_key( $live_old, array_intersect_key( (array) ( $rep5['copied'] ?? [] ), $live_old ) ) ) );
+[ $st5, $rep5 ] = $run_cleanup_5( [
+    'presshub_ai_social_trending_interval_hours'  => 6,
+    'presshub_ai_social_trending_quiet_from_hour' => 0,
+    'presshub_ai_social_trending_quiet_until_hour' => 6,
+    'presshub_ai_social_trending_share_after_hour' => 8,
 ] );
-unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'], $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times_migrated'] );
-st_check( 'migration: old live values become 08:00, 14:00, 22:00', method_exists( $T, 'times_from_legacy_schedule' ) && '08:00, 14:00, 22:00' === $T::times_from_legacy_schedule( 8, 0, 6, 8 ) );
-st_check( 'migration: custom interval and share-after raised to the hour', method_exists( $T, 'times_from_legacy_schedule' ) && '08:00, 12:00, 18:00' === $T::times_from_legacy_schedule( 6, 0, 6, 8 ) );
-st_check( 'migration: wrapping quiet hours and share-after 0', method_exists( $T, 'times_from_legacy_schedule' ) && '06:00, 14:00' === $T::times_from_legacy_schedule( 8, 22, 6, 0 ) );
-if ( method_exists( $T, 'maybe_migrate_schedule' ) ) {
-    $T::maybe_migrate_schedule();
-}
-st_check( 'migration: writes the times once', '08:00, 14:00, 22:00' === ( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] ?? '' ) && '1' === (string) ( $GLOBALS['OPTIONS_STORE'][ $migrated_opt ] ?? '' ) );
-$GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] = '09:30';
-$GLOBALS['OPTIONS_STORE'][ $migrated_opt ] = '1';
-if ( method_exists( $T, 'maybe_migrate_schedule' ) ) {
-    $T::maybe_migrate_schedule();
-}
-st_check( 'migration: an existing times setting is never overwritten', '09:30' === ( $GLOBALS['OPTIONS_STORE']['presshub_ai_social_trending_times'] ?? '' ) );
+st_check( 'cleanup 5: custom interval and share-after raised to the hour', '08:00, 12:00, 18:00' === ( $st5['presshub_ai_social_trending_times'] ?? '' ) );
+[ $st5, $rep5 ] = $run_cleanup_5( [
+    'presshub_ai_social_trending_interval_hours'  => 8,
+    'presshub_ai_social_trending_quiet_from_hour' => 22,
+    'presshub_ai_social_trending_quiet_until_hour' => 6,
+    'presshub_ai_social_trending_share_after_hour' => 0,
+] );
+st_check( 'cleanup 5: wrapping quiet hours and share-after 0', '06:00, 14:00' === ( $st5['presshub_ai_social_trending_times'] ?? '' ) );
+[ $st5, $rep5 ] = $run_cleanup_5( $live_old, '09:30' );
+st_check( 'cleanup 5: an existing times setting is never overwritten', '09:30' === ( $st5['presshub_ai_social_trending_times'] ?? '' ) && empty( array_intersect_key( (array) ( $rep5['copied'] ?? [] ), $live_old ) ) );
 
 // Section save refuses malformed times with a field error and writes nothing.
 st_reset( [ 'timezone_string' => 'Europe/Nicosia', 'presshub_ai_social_trending_times' => '08:00, 14:00, 22:00' ] );

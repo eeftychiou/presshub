@@ -29,7 +29,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class PressHub_Settings_Cleanup {
 
     /** Bump to run a new clean-up; each REMOVED entry names the version that removes it. */
-    const VERSION = 4;
+    const VERSION = 5;
 
     const VERSION_OPTION  = 'presshub_settings_cleanup_version';
     const REPORT_OPTION   = 'presshub_settings_cleanup_report';
@@ -50,6 +50,7 @@ class PressHub_Settings_Cleanup {
         2 => '2.46.0',
         3 => '2.71.0',
         4 => '2.95.0',
+        5 => '2.116.0',
     ];
 
     /** Release that removed the first options (kept for callers of 2.45.0). */
@@ -103,6 +104,11 @@ class PressHub_Settings_Cleanup {
         'presshub_ai_gcloud_project_id'           => [ 'group' => 'google_cloud', 'secret' => false, 'since' => 4 ],
         'presshub_ai_imagen_region'               => [ 'group' => 'google_cloud', 'secret' => false, 'since' => 4 ],
         'presshub_ai_briefing_tts_engine'         => [ 'group' => 'speech_engine', 'secret' => false, 'since' => 4 ],
+        // 2.116.0 (#337): the trending roundup's old interval, quiet hours and share-after hour.
+        'presshub_ai_social_trending_interval_hours'   => [ 'group' => 'trending_schedule', 'secret' => false, 'since' => 5 ],
+        'presshub_ai_social_trending_share_after_hour' => [ 'group' => 'trending_schedule', 'secret' => false, 'since' => 5 ],
+        'presshub_ai_social_trending_quiet_from_hour'  => [ 'group' => 'trending_schedule', 'secret' => false, 'since' => 5 ],
+        'presshub_ai_social_trending_quiet_until_hour' => [ 'group' => 'trending_schedule', 'secret' => false, 'since' => 5 ],
     ];
 
     /** Where the social switches went (#309 E1), in the plugin's platform order. */
@@ -110,6 +116,8 @@ class PressHub_Settings_Cleanup {
     const SOCIAL_PLATFORMS_OPTION = 'presshub_social_enabled_platforms';
     const PODCAST_PREFIX_OPTION   = 'presshub_ai_briefing_podcast_title_prefix';
     const MORNING_POOL_OPTION     = 'presshub_ai_briefing_featured_image_ids_morning';
+    /** New daily-times option that replaces the four removed schedule settings (#337). */
+    const TRENDING_TIMES_OPTION   = 'presshub_ai_social_trending_times';
 
     /** Old option => [ provider type, header ] it moves to (#309 E1). */
     const PROVIDER_HEADERS = [
@@ -191,6 +199,10 @@ class PressHub_Settings_Cleanup {
             'speech_engine'     => [
                 'label'  => __( 'Speech engine choice', 'presshub-ai-editor' ),
                 'reason' => __( 'Gemini speech is the only speech engine; its model is chosen in AI models → Speech.', 'presshub-ai-editor' ),
+            ],
+            'trending_schedule' => [
+                'label'  => __( 'Trending roundup schedule (interval, quiet hours, share-after hour)', 'presshub-ai-editor' ),
+                'reason' => __( 'Replaced by the daily go-live times in Social listening → Trending.', 'presshub-ai-editor' ),
             ],
         ];
     }
@@ -355,6 +367,9 @@ class PressHub_Settings_Cleanup {
                     }
                 }
             }
+            if ( self::removes_since( $keys, 5 ) ) {
+                $copied += self::keep_trending_schedule( $stored );
+            }
             $social = trim( (string) ( $stored['presshub_social_github_token'] ?? '' ) );
             if ( '' !== $social && '' === trim( (string) get_option( self::GITHUB_TOKEN, '' ) ) ) {
                 update_option( self::GITHUB_TOKEN, $social, false );
@@ -459,6 +474,64 @@ class PressHub_Settings_Cleanup {
             && '' === trim( (string) get_option( self::MORNING_POOL_OPTION, '' ) ) ) {
             update_option( self::MORNING_POOL_OPTION, (string) $stored[ $pool ] );
             $copied[ $pool ] = __( 'the Morning image pool', 'presshub-ai-editor' );
+        }
+        return $copied;
+    }
+
+    /**
+     * #337: copy the removed interval, quiet-hours and share-after-hour values
+     * into the daily go-live times option when it is not set yet, the way the
+     * old getters combined them: runs start at quiet_until every interval hours
+     * until quiet_from, and each go-live hour is raised to at least share_after.
+     * Live values (8 h, quiet 0 to 6, share after 8) give 08:00, 14:00, 22:00.
+     *
+     * @return array<string,string> old option => where it went.
+     */
+    private static function keep_trending_schedule( array $stored ): array {
+        $keys = [
+            'presshub_ai_social_trending_interval_hours',
+            'presshub_ai_social_trending_share_after_hour',
+            'presshub_ai_social_trending_quiet_from_hour',
+            'presshub_ai_social_trending_quiet_until_hour',
+        ];
+        $present = array_values( array_filter( $keys, static function ( $key ) use ( $stored ) {
+            return array_key_exists( $key, $stored );
+        } ) );
+        if ( ! $present || null !== get_option( self::TRENDING_TIMES_OPTION, null ) ) {
+            return [];
+        }
+        $int = static function ( $key, int $default, int $min, int $max ) use ( $stored ): int {
+            if ( ! array_key_exists( $key, $stored ) ) {
+                return $default;
+            }
+            $value = $stored[ $key ];
+            if ( ! is_numeric( $value ) ) {
+                return $default;
+            }
+            return max( $min, min( $max, (int) $value ) );
+        };
+        $interval = $int( 'presshub_ai_social_trending_interval_hours', 6, 1, 48 );
+        $after    = $int( 'presshub_ai_social_trending_share_after_hour', 8, 0, 23 );
+        $from     = $int( 'presshub_ai_social_trending_quiet_from_hour', 0, 0, 23 );
+        $until    = $int( 'presshub_ai_social_trending_quiet_until_hour', 6, 0, 23 );
+        $end      = $from > $until ? $from : $from + 24;
+        $out      = [];
+        for ( $h = $until; $h < $end; $h += $interval ) {
+            $out[ sprintf( '%02d:00', max( $h % 24, $after ) ) ] = true;
+            if ( count( $out ) >= 24 ) {
+                break;
+            }
+        }
+        $times = array_keys( $out );
+        sort( $times );
+        $value = implode( ', ', $times );
+        if ( class_exists( 'PressHub_AI_Settings_Storage' ) ) {
+            $value = PressHub_AI_Settings_Storage::sanitize_social_trending_times( $value );
+        }
+        update_option( self::TRENDING_TIMES_OPTION, $value, false );
+        $copied = [];
+        foreach ( $present as $key ) {
+            $copied[ $key ] = __( 'the daily roundup times in Social listening', 'presshub-ai-editor' );
         }
         return $copied;
     }
