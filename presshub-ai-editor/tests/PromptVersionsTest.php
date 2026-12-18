@@ -204,6 +204,17 @@ pv_check( 'post: older post gets its list from its records', 1 === count( PressH
 pv_check( 'post: no records, no versions', [] === PressHub_AI_Prompt_Versions::post_refs( 503 ) && '' === PressHub_AI_Prompt_Versions::render_post_refs( 503 ) );
 $line = PressHub_AI_Prompt_Versions::render_post_refs( 501, 'podcast_script' );
 pv_check( 'post: line names the prompt and version, links the history and the record', false !== strpos( $line, 'Prompt:' ) && false !== strpos( $line, 'v3' ) && false !== strpos( $line, 'prompt_version=' . $ref['version_id'] ) && false !== strpos( $line, 'record_id=' . $rid2 ) );
+// #389: the history link follows the prompt's capability, the generation-record link follows the Generation records capability.
+$saved_post_caps = $GLOBALS['CURRENT_USER_CAPS'];
+$GLOBALS['FILTERS']['presshub_ai_settings_cap'][] = [ 'callback' => static function () { return 'manage_options'; }, 'priority' => 10, 'accepted_args' => 1 ];
+$GLOBALS['CURRENT_USER_CAPS'] = [ PressHub_AI_Generation_Inspector::CAPABILITY ];
+$record_only = PressHub_AI_Prompt_Versions::render_post_refs( 501, 'podcast_script' );
+pv_check( 'post: generation-record link shows without the prompt-history capability', false !== strpos( $record_only, 'record_id=' . $rid2 ) && false === strpos( $record_only, 'prompt_version=' ) && false !== strpos( $record_only, 'Daily Briefing: curator system prompt v3' ) );
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'manage_options' ];
+$history_only = PressHub_AI_Prompt_Versions::render_post_refs( 501, 'podcast_script' );
+pv_check( 'post: prompt-history link shows without the generation-record capability', false !== strpos( $history_only, 'prompt_version=' . $ref['version_id'] ) && false === strpos( $history_only, 'record_id=' ) );
+unset( $GLOBALS['FILTERS']['presshub_ai_settings_cap'] );
+$GLOBALS['CURRENT_USER_CAPS'] = $saved_post_caps;
 pv_check( 'post: kind filter', '' === PressHub_AI_Prompt_Versions::render_post_refs( 501, 'briefing_text' ) );
 
 foreach ( $wpdb->tables[ PressHub_AI_Generation_Recorder::get_table_name() ] as &$rec_row ) {
