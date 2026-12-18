@@ -273,7 +273,7 @@ class PressHub_Social_YouTube {
 
     private static function require_cap(): void {
         if ( ! current_user_can( PressHub_Capabilities::social() ) ) {
-            wp_die( esc_html__( 'You do not have permission to connect YouTube.', 'presshub-social-autopost' ), 403 );
+            wp_die( esc_html__( 'You do not have permission to connect YouTube.', 'presshub-ai-editor' ), 403 );
         }
     }
 
@@ -290,7 +290,7 @@ class PressHub_Social_YouTube {
         check_admin_referer( self::CONNECT_ACTION );
 
         if ( ! self::has_client() ) {
-            self::flash( false, __( 'Save the YouTube OAuth client ID and client secret first, then connect.', 'presshub-social-autopost' ) );
+            self::flash( false, __( 'Save the YouTube OAuth client ID and client secret first, then connect.', 'presshub-ai-editor' ) );
             self::redirect( self::settings_url() );
             return;
         }
@@ -314,7 +314,7 @@ class PressHub_Social_YouTube {
             self::flash( false, $result->get_error_message() );
         } else {
             /* translators: %s: YouTube channel name */
-            self::flash( true, sprintf( __( 'YouTube connected: %s.', 'presshub-social-autopost' ), $result['title'] ?? '' ) );
+            self::flash( true, sprintf( __( 'YouTube connected: %s.', 'presshub-ai-editor' ), $result['title'] ?? '' ) );
         }
         self::redirect( self::settings_url() );
     }
@@ -332,14 +332,14 @@ class PressHub_Social_YouTube {
         }
         if ( false === $owner || (int) $owner !== $user_id ) {
             PressHub_Social_Logger::warning( 'YouTube sign-in refused: unknown or expired state.', [ 'user_id' => $user_id ] );
-            return new WP_Error( 'youtube_bad_state', __( 'The YouTube sign-in expired or was not started here. Click Connect YouTube again.', 'presshub-social-autopost' ) );
+            return new WP_Error( 'youtube_bad_state', __( 'The YouTube sign-in expired or was not started here. Click Connect YouTube again.', 'presshub-ai-editor' ) );
         }
         if ( '' !== $error ) {
             PressHub_Social_Logger::warning( sprintf( 'YouTube sign-in was not completed: %s', $error ) );
-            return new WP_Error( 'youtube_consent_' . sanitize_key( $error ), sprintf( __( 'Google did not complete the sign-in (%s).', 'presshub-social-autopost' ), $error ) );
+            return new WP_Error( 'youtube_consent_' . sanitize_key( $error ), sprintf( /* translators: %s: error. */ __( 'Google did not complete the sign-in (%s).', 'presshub-ai-editor' ), $error ) );
         }
         if ( '' === $code ) {
-            return new WP_Error( 'youtube_no_code', __( 'Google returned no authorization code.', 'presshub-social-autopost' ) );
+            return new WP_Error( 'youtube_no_code', __( 'Google returned no authorization code.', 'presshub-ai-editor' ) );
         }
 
         $tokens = self::token_request( [
@@ -353,13 +353,13 @@ class PressHub_Social_YouTube {
         $refresh = trim( (string) ( $tokens['refresh_token'] ?? '' ) );
         if ( '' === $refresh ) {
             PressHub_Social_Logger::error( 'YouTube sign-in returned no refresh token.' );
-            return new WP_Error( 'youtube_no_refresh_token', __( 'Google returned no refresh token. Remove PressHub from your Google account\'s third-party access and connect again.', 'presshub-social-autopost' ) );
+            return new WP_Error( 'youtube_no_refresh_token', __( 'Google returned no refresh token. Remove PressHub from your Google account\'s third-party access and connect again.', 'presshub-ai-editor' ) );
         }
 
         $access = trim( (string) ( $tokens['access_token'] ?? '' ) );
         if ( '' === $access ) {
             PressHub_Social_Logger::error( 'YouTube sign-in returned no access token.' );
-            return new WP_Error( 'youtube_no_access_token', __( 'Google returned no access token. Click Connect YouTube again.', 'presshub-social-autopost' ) );
+            return new WP_Error( 'youtube_no_access_token', __( 'Google returned no access token. Click Connect YouTube again.', 'presshub-ai-editor' ) );
         }
 
         // Read the channel with the new token before storing anything, so a sign-in with
@@ -392,7 +392,7 @@ class PressHub_Social_YouTube {
         self::require_cap();
         check_admin_referer( self::DISCONNECT_ACTION );
         self::disconnect();
-        self::flash( true, __( 'YouTube disconnected. Nothing more is uploaded until you connect again.', 'presshub-social-autopost' ) );
+        self::flash( true, __( 'YouTube disconnected. Nothing more is uploaded until you connect again.', 'presshub-ai-editor' ) );
         self::redirect( self::settings_url() );
     }
 
@@ -628,7 +628,7 @@ class PressHub_Social_YouTube {
         }
         // The sign-in works again: a reconnect flag from an earlier refusal is stale.
         delete_option( self::NEEDS_RECONNECT_OPTION );
-        $message = sprintf( __( 'Connected to YouTube channel %s', 'presshub-social-autopost' ), $channel['title'] );
+        $message = sprintf( /* translators: %s: channel. */ __( 'Connected to YouTube channel %s', 'presshub-ai-editor' ), $channel['title'] );
 
         $playlist = PressHub_Social_Settings_Storage::get_youtube_podcast_playlist_id();
         if ( '' !== $playlist && PressHub_Social_Settings_Storage::get_youtube_podcast_enabled() ) {
@@ -636,14 +636,14 @@ class PressHub_Social_YouTube {
             if ( is_wp_error( $check ) ) {
                 return $check;
             }
-            $message .= '. ' . sprintf( __( 'Podcast playlist: %s', 'presshub-social-autopost' ), $check );
+            $message .= '. ' . sprintf( /* translators: %s: check. */ __( 'Podcast playlist: %s', 'presshub-ai-editor' ), $check );
         }
         if ( 'pull' !== PressHub_Social_Settings_Storage::get_worker_mode() ) {
-            $message .= ' ' . __( '(uploads need the worker in Pull mode)', 'presshub-social-autopost' );
+            $message .= ' ' . __( '(uploads need the worker in Pull mode)', 'presshub-ai-editor' );
         }
         $until = self::paused_until();
         if ( $until > 0 ) {
-            $message .= ' ' . sprintf( __( '(uploads wait for the daily quota until %s UTC)', 'presshub-social-autopost' ), gmdate( 'Y-m-d H:i', $until ) );
+            $message .= ' ' . sprintf( /* translators: %s: until. */ __( '(uploads wait for the daily quota until %s UTC)', 'presshub-ai-editor' ), gmdate( 'Y-m-d H:i', $until ) );
         }
         return [ 'success' => true, 'platform' => 'youtube', 'message' => $message ];
     }

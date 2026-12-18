@@ -41,7 +41,7 @@ class PressHub_Social_Settings_Render {
      */
     public function render_page(): void {
         if ( ! current_user_can( $this->settings_cap() ) ) {
-            wp_die( esc_html__( 'You do not have permission to access PressHub Social settings.', 'presshub-social-autopost' ) );
+            wp_die( esc_html__( 'You do not have permission to access PressHub Social settings.', 'presshub-ai-editor' ) );
         }
         if ( ! class_exists( 'PressHub_AI_Settings_Render' ) ) {
             require_once __DIR__ . '/class-settings-render.php';
@@ -90,13 +90,13 @@ class PressHub_Social_Settings_Render {
         );
         ?>
         <div class="presshub-social-reset-box">
-            <h4><?php echo esc_html__( 'Restore Prompts & Templates', 'presshub-social-autopost' ); ?></h4>
+            <h4><?php echo esc_html__( 'Restore Prompts & Templates', 'presshub-ai-editor' ); ?></h4>
             <p class="description">
-                <?php echo esc_html__( 'Reset all prompt templates and static formats to their built-in defaults. Any customizations made in the fields above will be overwritten.', 'presshub-social-autopost' ); ?>
+                <?php echo esc_html__( 'Reset all prompt templates and static formats to their built-in defaults. Any customizations made in the fields above will be overwritten.', 'presshub-ai-editor' ); ?>
             </p>
             <p>
-                <a href="<?php echo esc_url( $url ); ?>" class="button button-secondary presshub-confirm-link" data-confirm="<?php echo esc_attr__( 'Are you sure you want to restore all prompts to defaults? Your customized prompt changes will be lost.', 'presshub-social-autopost' ); ?>">
-                    <?php echo esc_html__( 'Reset All Prompts to Defaults', 'presshub-social-autopost' ); ?>
+                <a href="<?php echo esc_url( $url ); ?>" class="button button-secondary presshub-confirm-link" data-confirm="<?php echo esc_attr__( 'Are you sure you want to restore all prompts to defaults? Your customized prompt changes will be lost.', 'presshub-ai-editor' ); ?>">
+                    <?php echo esc_html__( 'Reset All Prompts to Defaults', 'presshub-ai-editor' ); ?>
                 </a>
             </p>
         </div>
@@ -113,7 +113,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_auto_publish_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_auto_publish_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Automatically queue social posts when a standard WordPress post is published.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Automatically queue social posts when a standard WordPress post is published.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -127,15 +127,15 @@ class PressHub_Social_Settings_Render {
             $is_configured = PressHub_Social_Settings_Storage::is_platform_configured( $platform );
             $engine        = PressHub_Social_Settings_Storage::get_platform_engine( $platform );
             $engine_label  = 'youtube' === $platform
-                ? __( 'Worker + YouTube API (videos only)', 'presshub-social-autopost' )
-                : ( ( 'automation' === $engine ) ? __( 'Automation Worker', 'presshub-social-autopost' ) : __( 'Official REST API', 'presshub-social-autopost' ) );
+                ? __( 'Worker + YouTube API (videos only)', 'presshub-ai-editor' )
+                : ( ( 'automation' === $engine ) ? __( 'Automation Worker', 'presshub-ai-editor' ) : __( 'Official REST API', 'presshub-ai-editor' ) );
 
             $session_ok    = PressHub_Social_Settings_Storage::is_platform_session_active( $platform );
             $badge = ( $is_configured && ! $session_ok )
-                ? '<span class="ph-display-inline-block ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-fff3cd ph-color-856404">' . esc_html__( '⏸ Session inactive — jobs will wait', 'presshub-social-autopost' ) . '</span>'
+                ? '<span class="ph-display-inline-block ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-fff3cd ph-color-856404">' . esc_html__( '⏸ Session inactive — jobs will wait', 'presshub-ai-editor' ) . '</span>'
                 : ( $is_configured
-                ? '<span class="ph-display-inline-block ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-d4edda ph-color-155724">' . esc_html__( '✓ Configured', 'presshub-social-autopost' ) . '</span>'
-                : '<span class="ph-display-inline-block ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-f8d7da ph-color-721c24">' . esc_html__( '⚠ Not Configured', 'presshub-social-autopost' ) . '</span>' );
+                ? '<span class="ph-display-inline-block ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-d4edda ph-color-155724">' . esc_html__( '✓ Configured', 'presshub-ai-editor' ) . '</span>'
+                : '<span class="ph-display-inline-block ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-f8d7da ph-color-721c24">' . esc_html__( '⚠ Not Configured', 'presshub-ai-editor' ) . '</span>' );
 
             echo '<div class="ph-display-flex ph-align-items-center ph-justify-content-space-between ph-padding-8px-12px ph-background-fff ph-border-1px-solid-ccd0d4 ph-border-radius-4px">';
             echo '<label class="ph-font-weight-600 ph-font-size-13px ph-cursor-pointer ph-display-flex ph-align-items-center ph-gap-8px">';
@@ -149,17 +149,17 @@ class PressHub_Social_Settings_Render {
             echo '</div>';
         }
         echo '</div>';
-        echo '<p class="description">' . esc_html__( 'Enable or disable social media platforms. Posts will only be queued for platforms that are both enabled and configured.', 'presshub-social-autopost' ) . '</p>';
+        echo '<p class="description">' . esc_html__( 'Enable or disable social media platforms. Posts will only be queued for platforms that are both enabled and configured.', 'presshub-ai-editor' ) . '</p>';
     }
 
     public function render_copy_mode_field(): void {
         $current = PressHub_Social_Settings_Storage::get_copy_mode();
         ?>
         <select id="presshub_social_copy_mode" name="presshub_social_copy_mode">
-            <option value="ai" <?php selected( $current, 'ai' ); ?>><?php echo esc_html__( 'AI Copywriter (Dynamic LLM Generation)', 'presshub-social-autopost' ); ?></option>
-            <option value="template" <?php selected( $current, 'template' ); ?>><?php echo esc_html__( 'Static Template Placeholder Substitution', 'presshub-social-autopost' ); ?></option>
+            <option value="ai" <?php selected( $current, 'ai' ); ?>><?php echo esc_html__( 'AI Copywriter (Dynamic LLM Generation)', 'presshub-ai-editor' ); ?></option>
+            <option value="template" <?php selected( $current, 'template' ); ?>><?php echo esc_html__( 'Static Template Placeholder Substitution', 'presshub-ai-editor' ); ?></option>
         </select>
-        <p class="description"><?php echo esc_html__( 'In AI mode, each platform receives uniquely tailored editorial copy. In template mode, placeholders like {title} and {url} are replaced statically.', 'presshub-social-autopost' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'In AI mode, each platform receives uniquely tailored editorial copy. In template mode, placeholders like {title} and {url} are replaced statically.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -171,24 +171,24 @@ class PressHub_Social_Settings_Render {
 
         $session_ok    = PressHub_Social_Settings_Storage::is_platform_session_active( $platform );
         $badge_html = ( $is_configured && ! $session_ok )
-            ? '<span class="ph-display-inline-block ph-margin-left-10px ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-fff3cd ph-color-856404">' . esc_html__( '⏸ Session inactive — jobs will wait', 'presshub-social-autopost' ) . '</span>'
+            ? '<span class="ph-display-inline-block ph-margin-left-10px ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-fff3cd ph-color-856404">' . esc_html__( '⏸ Session inactive — jobs will wait', 'presshub-ai-editor' ) . '</span>'
             : ( $is_configured
-            ? '<span class="ph-display-inline-block ph-margin-left-10px ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-d4edda ph-color-155724">' . esc_html__( '✓ Configured', 'presshub-social-autopost' ) . '</span>'
-            : '<span class="ph-display-inline-block ph-margin-left-10px ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-f8d7da ph-color-721c24">' . esc_html__( '⚠ Not Configured — posts will not be queued', 'presshub-social-autopost' ) . '</span>' );
+            ? '<span class="ph-display-inline-block ph-margin-left-10px ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-d4edda ph-color-155724">' . esc_html__( '✓ Configured', 'presshub-ai-editor' ) . '</span>'
+            : '<span class="ph-display-inline-block ph-margin-left-10px ph-padding-2px-8px ph-font-size-11px ph-font-weight-600 ph-border-radius-3px ph-background-f8d7da ph-color-721c24">' . esc_html__( '⚠ Not Configured — posts will not be queued', 'presshub-ai-editor' ) . '</span>' );
         ?>
         <div class="ph-display-flex ph-align-items-center">
             <select id="<?php echo esc_attr( $opt_name ); ?>" name="<?php echo esc_attr( $opt_name ); ?>">
-                <option value="api" <?php selected( $current, 'api' ); ?>><?php echo esc_html__( 'Official REST API', 'presshub-social-autopost' ); ?></option>
-                <option value="automation" <?php selected( $current, 'automation' ); ?>><?php echo esc_html__( 'Automation Worker (Playwright Headless)', 'presshub-social-autopost' ); ?></option>
+                <option value="api" <?php selected( $current, 'api' ); ?>><?php echo esc_html__( 'Official REST API', 'presshub-ai-editor' ); ?></option>
+                <option value="automation" <?php selected( $current, 'automation' ); ?>><?php echo esc_html__( 'Automation Worker (Playwright Headless)', 'presshub-ai-editor' ); ?></option>
             </select>
             <?php echo $badge_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- helper returns markup it has already escaped. ?>
         </div>
         <p class="description">
             <?php
             if ( in_array( $platform, [ 'twitter', 'tiktok' ], true ) ) {
-                echo esc_html__( 'Default is Automation Worker to avoid prohibitive API paywalls / rate limits.', 'presshub-social-autopost' );
+                echo esc_html__( 'Default is Automation Worker to avoid prohibitive API paywalls / rate limits.', 'presshub-ai-editor' );
             } else {
-                echo esc_html__( 'Default is Official REST API (Graph API).', 'presshub-social-autopost' );
+                echo esc_html__( 'Default is Official REST API (Graph API).', 'presshub-ai-editor' );
             }
             ?>
         </p>
@@ -293,7 +293,7 @@ class PressHub_Social_Settings_Render {
         ksort( $voices );
         ?>
         <select id="<?php echo esc_attr( $option ); ?>" name="<?php echo esc_attr( $option ); ?>">
-            <option value="" <?php selected( $val, '' ); ?>><?php echo esc_html( sprintf( __( 'Daily Briefing presenter %d voice', 'presshub-social-autopost' ), $narrator ) ); ?></option>
+            <option value="" <?php selected( $val, '' ); ?>><?php echo esc_html( sprintf( /* translators: %d: narrator. */ __( 'Daily Briefing presenter %d voice', 'presshub-ai-editor' ), $narrator ) ); ?></option>
             <?php if ( '' !== $val && ! isset( $voices[ $val ] ) ) : ?>
                 <option value="<?php echo esc_attr( $val ); ?>" selected="selected"><?php echo esc_html( $val ); ?></option>
             <?php endif; ?>
@@ -324,10 +324,10 @@ class PressHub_Social_Settings_Render {
         $mode     = PressHub_Social_Settings_Storage::get_worker_mode();
         ?>
         <select id="presshub_social_worker_mode" name="presshub_social_worker_mode">
-            <option value="pull" <?php selected( $mode, 'pull' ); ?>><?php echo esc_html__( 'Pull Mode — Local Worker Polls WordPress via REST API (Recommended for Local PC)', 'presshub-social-autopost' ); ?></option>
-            <option value="push" <?php selected( $mode, 'push' ); ?>><?php echo esc_html__( 'Push Mode — WordPress Connects Directly to Worker URL', 'presshub-social-autopost' ); ?></option>
+            <option value="pull" <?php selected( $mode, 'pull' ); ?>><?php echo esc_html__( 'Pull Mode — Local Worker Polls WordPress via REST API (Recommended for Local PC)', 'presshub-ai-editor' ); ?></option>
+            <option value="push" <?php selected( $mode, 'push' ); ?>><?php echo esc_html__( 'Push Mode — WordPress Connects Directly to Worker URL', 'presshub-ai-editor' ); ?></option>
         </select>
-        <p class="description"><?php echo esc_html__( 'Pull: the worker on your PC asks this site for jobs and reports when it is running. Push: this site sends each job to the worker address below.', 'presshub-social-autopost' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Pull: the worker on your PC asks this site for jobs and reports when it is running. Push: this site sends each job to the worker address below.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -346,7 +346,7 @@ class PressHub_Social_Settings_Render {
     private function render_push_only_reason( string $field_id ): void {
         $pull = 'pull' === PressHub_Social_Settings_Storage::get_worker_mode();
         ?>
-        <span id="<?php echo esc_attr( $field_id ); ?>-push-reason" class="ph-font-style-italic presshub-push-only-reason description<?php echo $pull ? '' : ' presshub-is-hidden'; ?>"><?php echo esc_html__( 'Used only in Push mode.', 'presshub-social-autopost' ); ?></span>
+        <span id="<?php echo esc_attr( $field_id ); ?>-push-reason" class="ph-font-style-italic presshub-push-only-reason description<?php echo $pull ? '' : ' presshub-is-hidden'; ?>"><?php echo esc_html__( 'Used only in Push mode.', 'presshub-ai-editor' ); ?></span>
         <?php
     }
 
@@ -382,59 +382,59 @@ class PressHub_Social_Settings_Render {
         $issues = [];
         if ( 'pull' !== PressHub_Social_Settings_Storage::get_worker_mode() ) {
             $issues[] = [
-                'text' => __( 'The worker is in Push mode. Shorts and Reels need Pull mode.', 'presshub-social-autopost' ),
+                'text' => __( 'The worker is in Push mode. Shorts and Reels need Pull mode.', 'presshub-ai-editor' ),
                 'url'  => $this->social_tab_url( 'worker', 'presshub_social_worker_mode' ),
-                'link' => __( 'Change worker mode', 'presshub-social-autopost' ),
+                'link' => __( 'Change worker mode', 'presshub-ai-editor' ),
             ];
         }
         if ( ( $tiktok || $slides ) && 'automation' !== PressHub_Social_Settings_Storage::get_platform_engine( 'tiktok' ) ) {
             $issues[] = [
                 'text' => $tiktok
-                    ? __( 'TikTok shorts need the automation engine, but TikTok uses another engine.', 'presshub-social-autopost' )
-                    : __( 'TikTok photo slides need the automation engine, but TikTok uses another engine.', 'presshub-social-autopost' ),
+                    ? __( 'TikTok shorts need the automation engine, but TikTok uses another engine.', 'presshub-ai-editor' )
+                    : __( 'TikTok photo slides need the automation engine, but TikTok uses another engine.', 'presshub-ai-editor' ),
                 'url'  => $this->social_tab_url( 'general', 'presshub_social_engine_tiktok' ),
-                'link' => __( 'Change TikTok engine', 'presshub-social-autopost' ),
+                'link' => __( 'Change TikTok engine', 'presshub-ai-editor' ),
             ];
         }
         if ( $instagram && 'automation' !== PressHub_Social_Settings_Storage::get_platform_engine( 'instagram' ) ) {
             $issues[] = [
-                'text' => __( 'Instagram Reels need the automation engine, but Instagram uses another engine.', 'presshub-social-autopost' ),
+                'text' => __( 'Instagram Reels need the automation engine, but Instagram uses another engine.', 'presshub-ai-editor' ),
                 'url'  => $this->social_tab_url( 'general', 'presshub_social_engine_instagram' ),
-                'link' => __( 'Change Instagram engine', 'presshub-social-autopost' ),
+                'link' => __( 'Change Instagram engine', 'presshub-ai-editor' ),
             ];
         }
         if ( $twitter && 'automation' !== PressHub_Social_Settings_Storage::get_platform_engine( 'twitter' ) ) {
             $issues[] = [
-                'text' => __( 'X video posts need the automation engine, but X uses another engine.', 'presshub-social-autopost' ),
+                'text' => __( 'X video posts need the automation engine, but X uses another engine.', 'presshub-ai-editor' ),
                 'url'  => $this->social_tab_url( 'general', 'presshub_social_engine_twitter' ),
-                'link' => __( 'Change X engine', 'presshub-social-autopost' ),
+                'link' => __( 'Change X engine', 'presshub-ai-editor' ),
             ];
         }
         if ( $facebook && 'api' === PressHub_Social_Settings_Storage::get_platform_engine( 'facebook' ) && ! PressHub_Social_TikTok_Shorts::facebook_reels_via_api() ) {
             $issues[] = [
-                'text' => __( 'Facebook Reels go through the Graph API with the API engine, but the Meta Page ID or access token is not set.', 'presshub-social-autopost' ),
+                'text' => __( 'Facebook Reels go through the Graph API with the API engine, but the Meta Page ID or access token is not set.', 'presshub-ai-editor' ),
                 'url'  => $this->social_tab_url( 'credentials', 'presshub_social_meta_page_id' ),
-                'link' => __( 'Set the Meta Page ID and token', 'presshub-social-autopost' ),
+                'link' => __( 'Set the Meta Page ID and token', 'presshub-ai-editor' ),
             ];
         }
         if ( $youtube && class_exists( 'PressHub_Social_YouTube' ) && '' !== PressHub_Social_YouTube::reconnect_reason() ) {
             $issues[] = [
-                'text' => __( 'YouTube is on, but Google refused the stored sign-in. Connect YouTube again.', 'presshub-social-autopost' ),
+                'text' => __( 'YouTube is on, but Google refused the stored sign-in. Connect YouTube again.', 'presshub-ai-editor' ),
                 'url'  => PressHub_Settings_Sections::url( 'connections', 'presshub-youtube-account' ),
-                'link' => __( 'Connect YouTube', 'presshub-social-autopost' ),
+                'link' => __( 'Connect YouTube', 'presshub-ai-editor' ),
             ];
         } elseif ( $youtube && ! ( class_exists( 'PressHub_Social_YouTube' ) && PressHub_Social_YouTube::is_connected() ) ) {
             $issues[] = [
-                'text' => __( 'YouTube is on, but no YouTube channel is connected.', 'presshub-social-autopost' ),
+                'text' => __( 'YouTube is on, but no YouTube channel is connected.', 'presshub-ai-editor' ),
                 'url'  => PressHub_Settings_Sections::url( 'connections', 'presshub-youtube-account' ),
-                'link' => __( 'Connect YouTube', 'presshub-social-autopost' ),
+                'link' => __( 'Connect YouTube', 'presshub-ai-editor' ),
             ];
         }
         if ( $youtube && ! PressHub_Social_Settings_Storage::is_platform_enabled( 'youtube' ) ) {
             $issues[] = [
-                'text' => __( 'YouTube is off in the platform list, so nothing is queued for it.', 'presshub-social-autopost' ),
+                'text' => __( 'YouTube is off in the platform list, so nothing is queued for it.', 'presshub-ai-editor' ),
                 'url'  => $this->social_tab_url( 'general' ),
-                'link' => __( 'Turn on YouTube', 'presshub-social-autopost' ),
+                'link' => __( 'Turn on YouTube', 'presshub-ai-editor' ),
             ];
         }
         return $issues;
@@ -453,9 +453,9 @@ class PressHub_Social_Settings_Render {
                 $only_episodes = ! PressHub_Social_Settings_Storage::get_tiktok_shorts_enabled() && ! PressHub_Social_Settings_Storage::get_instagram_shorts_enabled() && ! PressHub_Social_Settings_Storage::get_facebook_shorts_enabled() && ! PressHub_Social_Settings_Storage::get_twitter_shorts_enabled() && ! PressHub_Social_Settings_Storage::get_youtube_shorts_enabled();
                 echo esc_html( $only_episodes
                     /* translators: %d: number of things to fix */
-                    ? sprintf( _n( 'YouTube podcast episodes can\'t be uploaded yet. %d thing to fix:', 'YouTube podcast episodes can\'t be uploaded yet. %d things to fix:', count( $issues ), 'presshub-social-autopost' ), count( $issues ) )
+                    ? sprintf( _n( 'YouTube podcast episodes can\'t be uploaded yet. %d thing to fix:', 'YouTube podcast episodes can\'t be uploaded yet. %d things to fix:', count( $issues ), 'presshub-ai-editor' ), count( $issues ) )
                     /* translators: %d: number of things to fix */
-                    : sprintf( _n( 'Shorts can\'t run yet. %d thing to fix:', 'Shorts can\'t run yet. %d things to fix:', count( $issues ), 'presshub-social-autopost' ), count( $issues ) ) );
+                    : sprintf( _n( 'Shorts can\'t run yet. %d thing to fix:', 'Shorts can\'t run yet. %d things to fix:', count( $issues ), 'presshub-ai-editor' ), count( $issues ) ) );
                 ?>
             </h3>
             <ol>
@@ -480,10 +480,10 @@ class PressHub_Social_Settings_Render {
             $engine = PressHub_Social_Settings_Storage::get_platform_engine( $platform );
             $ready  = $pull && 'automation' === $engine;
             echo '<li>' . esc_html( $label ) . ': ' . ( $ready
-                ? '<strong>' . esc_html__( 'Ready', 'presshub-social-autopost' ) . '</strong> ' . esc_html__( '(automation engine, worker in Pull mode)', 'presshub-social-autopost' )
-                : '<strong>' . esc_html__( 'Not ready', 'presshub-social-autopost' ) . '</strong> ' . esc_html( sprintf(
+                ? '<strong>' . esc_html__( 'Ready', 'presshub-ai-editor' ) . '</strong> ' . esc_html__( '(automation engine, worker in Pull mode)', 'presshub-ai-editor' )
+                : '<strong>' . esc_html__( 'Not ready', 'presshub-ai-editor' ) . '</strong> ' . esc_html( sprintf(
                     /* translators: 1: engine, 2: worker mode */
-                    __( '(engine: %1$s, worker: %2$s mode)', 'presshub-social-autopost' ),
+                    __( '(engine: %1$s, worker: %2$s mode)', 'presshub-ai-editor' ),
                     $engine,
                     $pull ? 'Pull' : 'Push'
                 ) ) ) . '</li>';
@@ -493,18 +493,18 @@ class PressHub_Social_Settings_Render {
         $reported  = PressHub_Social_Settings_Storage::is_platform_configured( 'youtube' );
         if ( ! $connected ) {
             $why = class_exists( 'PressHub_Social_YouTube' ) && '' !== PressHub_Social_YouTube::reconnect_reason()
-                ? __( '(Google refused the sign-in: connect YouTube again in Connections)', 'presshub-social-autopost' )
-                : __( '(connect a YouTube channel in Connections)', 'presshub-social-autopost' );
+                ? __( '(Google refused the sign-in: connect YouTube again in Connections)', 'presshub-ai-editor' )
+                : __( '(connect a YouTube channel in Connections)', 'presshub-ai-editor' );
         } elseif ( ! $pull ) {
-            $why = __( '(the worker must be in Pull mode)', 'presshub-social-autopost' );
+            $why = __( '(the worker must be in Pull mode)', 'presshub-ai-editor' );
         } elseif ( ! $reported ) {
-            $why = __( '(the worker has not reported YouTube yet: update and restart it)', 'presshub-social-autopost' );
+            $why = __( '(the worker has not reported YouTube yet: update and restart it)', 'presshub-ai-editor' );
         } else {
             $why = '';
         }
         echo '<li>YouTube: ' . ( '' === $why
-            ? '<strong>' . esc_html__( 'Ready', 'presshub-social-autopost' ) . '</strong> ' . esc_html( sprintf( /* translators: %s: channel name */ __( '(channel %s, worker in Pull mode)', 'presshub-social-autopost' ), $channel ) )
-            : '<strong>' . esc_html__( 'Not ready', 'presshub-social-autopost' ) . '</strong> ' . esc_html( $why ) ) . '</li>';
+            ? '<strong>' . esc_html__( 'Ready', 'presshub-ai-editor' ) . '</strong> ' . esc_html( sprintf( /* translators: %s: channel name */ __( '(channel %s, worker in Pull mode)', 'presshub-ai-editor' ), $channel ) )
+            : '<strong>' . esc_html__( 'Not ready', 'presshub-ai-editor' ) . '</strong> ' . esc_html( $why ) ) . '</li>';
         echo '</ul>';
     }
 
@@ -514,9 +514,9 @@ class PressHub_Social_Settings_Render {
         $url    = PressHub_Settings_Sections::url( 'ai-models', 'model-speech' );
         ?>
         <p>
-            <?php echo esc_html__( 'Speech engine:', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Speech engine:', 'presshub-ai-editor' ); ?>
             <strong><?php echo esc_html( $label ); ?></strong>
-            &mdash; <a href="<?php echo esc_url( $url ); ?>"><?php echo esc_html__( 'change in AI models → Speech', 'presshub-social-autopost' ); ?></a>
+            &mdash; <a href="<?php echo esc_url( $url ); ?>"><?php echo esc_html__( 'change in AI models → Speech', 'presshub-ai-editor' ); ?></a>
         </p>
         <?php
     }
@@ -546,21 +546,21 @@ class PressHub_Social_Settings_Render {
         $online    = $last_seen > 0 && ( time() - $last_seen ) <= PressHub_Setup_Check::WORKER_ONLINE_SECONDS;
         ?>
         <div class="presshub-worker-status" id="presshub-worker-status">
-            <h3><?php echo esc_html__( 'Worker status', 'presshub-social-autopost' ); ?></h3>
+            <h3><?php echo esc_html__( 'Worker status', 'presshub-ai-editor' ); ?></h3>
             <?php if ( 'pull' === $mode ) : ?>
                 <p>
-                    <span class="presshub-conn-pill <?php echo $online ? 'is-ok' : 'is-error'; ?>"><?php echo $online ? esc_html__( 'Running', 'presshub-social-autopost' ) : esc_html__( 'Not running', 'presshub-social-autopost' ); ?></span>
+                    <span class="presshub-conn-pill <?php echo $online ? 'is-ok' : 'is-error'; ?>"><?php echo $online ? esc_html__( 'Running', 'presshub-ai-editor' ) : esc_html__( 'Not running', 'presshub-ai-editor' ); ?></span>
                     <?php
                     if ( $last_seen > 0 ) {
                         /* translators: %s: time of the last heartbeat */
-                        echo ' ' . esc_html( sprintf( __( 'last heard from %s', 'presshub-social-autopost' ), PressHub_Connection_Status::time_label( $last_seen ) ) );
+                        echo ' ' . esc_html( sprintf( __( 'last heard from %s', 'presshub-ai-editor' ), PressHub_Connection_Status::time_label( $last_seen ) ) );
                     } else {
-                        echo ' ' . esc_html__( 'never heard from yet', 'presshub-social-autopost' );
+                        echo ' ' . esc_html__( 'never heard from yet', 'presshub-ai-editor' );
                     }
                     ?>
                 </p>
             <?php else : ?>
-                <p><?php echo esc_html__( 'In Push mode this site calls the worker when it has a job. Use Test below to check that it answers.', 'presshub-social-autopost' ); ?></p>
+                <p><?php echo esc_html__( 'In Push mode this site calls the worker when it has a job. Use Test below to check that it answers.', 'presshub-ai-editor' ); ?></p>
             <?php endif; ?>
             <?php
             $automation = array_values( array_filter( PressHub_Social_Settings_Storage::ENGINE_PLATFORMS, static function ( $p ) {
@@ -569,8 +569,8 @@ class PressHub_Social_Settings_Render {
             if ( $automation ) :
                 ?>
                 <table class="widefat striped presshub-worker-logins">
-                    <caption class="screen-reader-text"><?php echo esc_html__( 'Logins on the worker', 'presshub-social-autopost' ); ?></caption>
-                    <thead><tr><th scope="col"><?php echo esc_html__( 'Platform', 'presshub-social-autopost' ); ?></th><th scope="col"><?php echo esc_html__( 'Login on the worker', 'presshub-social-autopost' ); ?></th></tr></thead>
+                    <caption class="screen-reader-text"><?php echo esc_html__( 'Logins on the worker', 'presshub-ai-editor' ); ?></caption>
+                    <thead><tr><th scope="col"><?php echo esc_html__( 'Platform', 'presshub-ai-editor' ); ?></th><th scope="col"><?php echo esc_html__( 'Login on the worker', 'presshub-ai-editor' ); ?></th></tr></thead>
                     <tbody>
                     <?php foreach ( $automation as $p ) :
                         $known  = array_key_exists( $p, $sessions );
@@ -578,12 +578,12 @@ class PressHub_Social_Settings_Render {
                         ?>
                         <tr>
                             <td><?php echo esc_html( self::platform_label( $p ) ); ?></td>
-                            <td><span class="presshub-conn-pill <?php echo $active ? 'is-ok' : ( $known ? 'is-error' : 'is-unknown' ); ?>"><?php echo $active ? esc_html__( 'Logged in', 'presshub-social-autopost' ) : ( $known ? esc_html__( 'Login needed', 'presshub-social-autopost' ) : esc_html__( 'Not reported yet', 'presshub-social-autopost' ) ); ?></span></td>
+                            <td><span class="presshub-conn-pill <?php echo $active ? 'is-ok' : ( $known ? 'is-error' : 'is-unknown' ); ?>"><?php echo $active ? esc_html__( 'Logged in', 'presshub-ai-editor' ) : ( $known ? esc_html__( 'Login needed', 'presshub-ai-editor' ) : esc_html__( 'Not reported yet', 'presshub-ai-editor' ) ); ?></span></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
-                <p class="description"><?php echo esc_html__( 'The worker reports its logins with every heartbeat. To log in again, run the login step on the PC that runs the worker.', 'presshub-social-autopost' ); ?></p>
+                <p class="description"><?php echo esc_html__( 'The worker reports its logins with every heartbeat. To log in again, run the login step on the PC that runs the worker.', 'presshub-ai-editor' ); ?></p>
             <?php endif; ?>
         </div>
         <?php
@@ -594,7 +594,7 @@ class PressHub_Social_Settings_Render {
         ?>
         <input type="url" id="presshub_social_worker_url" name="presshub_social_worker_url" value="<?php echo esc_attr( $url ); ?>" class="regular-text code presshub-push-only" placeholder="http://127.0.0.1:3456"<?php echo $this->push_only_attrs( 'presshub_social_worker_url' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- helper returns an escaped attribute string. ?> />
         <?php $this->render_push_only_reason( 'presshub_social_worker_url' ); ?>
-        <p class="description"><?php echo esc_html__( 'HTTP endpoint of the local or remote Playwright / Puppeteer automation worker service.', 'presshub-social-autopost' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'HTTP endpoint of the local or remote Playwright / Puppeteer automation worker service.', 'presshub-ai-editor' ); ?></p>
         <?php
         $this->render_test_connection_button( 'worker' );
     }
@@ -611,14 +611,14 @@ class PressHub_Social_Settings_Render {
         ?>
         <p class="description" id="presshub_social_worker_secret-desc"><?php echo sprintf(
             /* translators: 1: the worker setting name, 2: the worker's settings file */
-            esc_html__( 'The worker signs in with this secret. It must match %1$s in the worker’s %2$s file.', 'presshub-social-autopost' ),
+            esc_html__( 'The worker signs in with this secret. It must match %1$s in the worker’s %2$s file.', 'presshub-ai-editor' ),
             '<code>PRESSHUB_WORKER_SECRET</code>',
             '<code>.env</code>'
         ); ?></p>
         <p class="presshub-worker-regenerate">
             <button type="button" class="button" id="presshub-social-regenerate-secret"
-                data-confirm="<?php echo esc_attr__( 'Make a new worker secret? The worker stops posting until you paste the new secret into PRESSHUB_WORKER_SECRET in its .env file and restart it.', 'presshub-social-autopost' ); ?>">
-                <?php echo esc_html__( 'Regenerate secret', 'presshub-social-autopost' ); ?>
+                data-confirm="<?php echo esc_attr__( 'Make a new worker secret? The worker stops posting until you paste the new secret into PRESSHUB_WORKER_SECRET in its .env file and restart it.', 'presshub-ai-editor' ); ?>">
+                <?php echo esc_html__( 'Regenerate secret', 'presshub-ai-editor' ); ?>
             </button>
             <span class="spinner ph-float-none"></span>
             <span class="presshub-worker-new-secret" role="status" aria-live="polite"></span>
@@ -632,7 +632,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_tiktok_narration_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_tiktok_narration_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'For articles without podcast audio, read the TikTok copy aloud with Gemini TTS (hashtags, emojis, links and the presshub.cy sentence are skipped) and end with the outro below.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'For articles without podcast audio, read the TikTok copy aloud with Gemini TTS (hashtags, emojis, links and the presshub.cy sentence are skipped) and end with the outro below.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -643,7 +643,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_post_images_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_post_images_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Post AI-generated images with each article instead of its featured image. The images are made in the background right after publishing with the image generator set in PressHub → Settings → AI Featured Images, and are shared between platforms. A post waits up to 20 minutes for them; if they fail, it goes out with the featured image. Podcast shorts are not affected.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Post AI-generated images with each article instead of its featured image. The images are made in the background right after publishing with the image generator set in PressHub → Settings → AI Featured Images, and are shared between platforms. A post waits up to 20 minutes for them; if they fail, it goes out with the featured image. Podcast shorts are not affected.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -654,7 +654,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_tiktok_shorts_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_tiktok_shorts_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Instead of posting the whole podcast to TikTok, post short vertical videos made from it (a two-minute daily brief, or one 30-60 second video per top story, see Podcast Shorts Format): a hook-first script read by the briefing presenters, with the hook on screen, captions that follow the voice, AI story images and its own caption. With Article Shorts on, each article also becomes one such video. Needs the automation engine in Pull Mode.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Instead of posting the whole podcast to TikTok, post short vertical videos made from it (a two-minute daily brief, or one 30-60 second video per top story, see Podcast Shorts Format): a hook-first script read by the briefing presenters, with the hook on screen, captions that follow the voice, AI story images and its own caption. With Article Shorts on, each article also becomes one such video. Needs the automation engine in Pull Mode.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -665,7 +665,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_instagram_shorts_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_instagram_shorts_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Also post each short (podcast shorts, and article shorts when Article Shorts are on) as an Instagram Reel (reusing the same generated script, voiceover, and story images). Needs Instagram enabled with the automation engine in Pull Mode.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Also post each short (podcast shorts, and article shorts when Article Shorts are on) as an Instagram Reel (reusing the same generated script, voiceover, and story images). Needs Instagram enabled with the automation engine in Pull Mode.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -676,7 +676,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_facebook_shorts_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_facebook_shorts_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Also post each short (podcast stories and, with Article Shorts on, articles) to the Facebook Page as a Reel, with the short\'s own caption. The usual Facebook link post to the article is still made; each Reel follows it by the time between shorts. Needs Facebook enabled and the worker in Pull Mode. With the API engine the worker uploads each Reel through the Graph API (the Meta token needs pages_manage_posts); with the automation engine it posts it with the Facebook browser session.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Also post each short (podcast stories and, with Article Shorts on, articles) to the Facebook Page as a Reel, with the short\'s own caption. The usual Facebook link post to the article is still made; each Reel follows it by the time between shorts. Needs Facebook enabled and the worker in Pull Mode. With the API engine the worker uploads each Reel through the Graph API (the Meta token needs pages_manage_posts); with the automation engine it posts it with the Facebook browser session.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -687,7 +687,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_twitter_shorts_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_twitter_shorts_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Post videos to X. With Article Shorts on, an article\'s X post carries the article short instead of its image, with the same text and link; if the short cannot be made, the usual image post goes out. A podcast\'s daily brief (Podcast Shorts Format: daily brief) goes to X as one extra video post after the usual link post; a brief longer than X\'s 2 minutes 20 seconds is not posted there. Needs X on the automation engine, the worker in Pull Mode and worker 1.12.0 or later.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Post videos to X. With Article Shorts on, an article\'s X post carries the article short instead of its image, with the same text and link; if the short cannot be made, the usual image post goes out. A podcast\'s daily brief (Podcast Shorts Format: daily brief) goes to X as one extra video post after the usual link post; a brief longer than X\'s 2 minutes 20 seconds is not posted there. Needs X on the automation engine, the worker in Pull Mode and worker 1.12.0 or later.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -698,7 +698,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_light_story_enabled_present" value="1" />
         <label>
             <input type="checkbox" id="presshub_social_light_story_enabled" name="presshub_social_light_story_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Once a day, the AI goes through the day\'s harvested news articles and picks a feel-good Cyprus story (people, animals, a quirky find) or, when there is none, good news about Cyprus (achievements, culture, nature, community). It writes a short article about it in its own words with a link to the source and publishes it in the light story category. Its short then goes out like any article\'s, where Article Shorts are on, with a playful hook and upbeat music. On a day with nothing light, nothing is posted. Default: off.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Once a day, the AI goes through the day\'s harvested news articles and picks a feel-good Cyprus story (people, animals, a quirky find) or, when there is none, good news about Cyprus (achievements, culture, nature, community). It writes a short article about it in its own words with a link to the source and publishes it in the light story category. Its short then goes out like any article\'s, where Article Shorts are on, with a playful hook and upbeat music. On a day with nothing light, nothing is posted. Default: off.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
         if ( ! class_exists( 'PressHub_Social_Light_Story' ) ) {
@@ -709,23 +709,23 @@ class PressHub_Social_Settings_Render {
             $status = (string) ( $state['status'] ?? '' );
             if ( 'done' === $status && ! empty( $state['post_id'] ) ) {
                 /* translators: 1: date, 2: post title */
-                $line = sprintf( __( 'Last light story (%1$s): %2$s.', 'presshub-social-autopost' ), $state['date'], get_the_title( (int) $state['post_id'] ) );
+                $line = sprintf( __( 'Last light story (%1$s): %2$s.', 'presshub-ai-editor' ), $state['date'], get_the_title( (int) $state['post_id'] ) );
             } elseif ( 'none' === $status ) {
                 /* translators: 1: date, 2: the AI's reason */
-                $line = sprintf( __( 'No light story on %1$s: %2$s', 'presshub-social-autopost' ), $state['date'], (string) ( $state['reason'] ?? '' ) );
+                $line = sprintf( __( 'No light story on %1$s: %2$s', 'presshub-ai-editor' ), $state['date'], (string) ( $state['reason'] ?? '' ) );
             } elseif ( 'failed' === $status ) {
                 /* translators: 1: date, 2: error */
-                $line = sprintf( __( 'The light story of %1$s failed: %2$s', 'presshub-social-autopost' ), $state['date'], (string) ( $state['error'] ?? '' ) );
+                $line = sprintf( __( 'The light story of %1$s failed: %2$s', 'presshub-ai-editor' ), $state['date'], (string) ( $state['error'] ?? '' ) );
             } else {
                 /* translators: %s: date */
-                $line = sprintf( __( 'The light story of %s is being made.', 'presshub-social-autopost' ), $state['date'] );
+                $line = sprintf( __( 'The light story of %s is being made.', 'presshub-ai-editor' ), $state['date'] );
             }
             echo '<p class="description">' . esc_html( $line ) . '</p>';
         }
         $url = wp_nonce_url( admin_url( 'admin-post.php?action=' . PressHub_Social_Light_Story::RUN_ACTION ), PressHub_Social_Light_Story::RUN_ACTION );
         ?>
-        <p><a class="button" href="<?php echo esc_url( $url ); ?>"><?php echo esc_html__( 'Make today\'s light story now', 'presshub-social-autopost' ); ?></a></p>
-        <p class="description"><?php echo esc_html__( 'Runs once a day: when today\'s light story is already out, or the AI found nothing light today, the button does nothing until tomorrow.', 'presshub-social-autopost' ); ?></p>
+        <p><a class="button" href="<?php echo esc_url( $url ); ?>"><?php echo esc_html__( 'Make today\'s light story now', 'presshub-ai-editor' ); ?></a></p>
+        <p class="description"><?php echo esc_html__( 'Runs once a day: when today\'s light story is already out, or the AI found nothing light today, the button does nothing until tomorrow.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -737,7 +737,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="<?php echo esc_attr( $option ); ?>_present" value="1" />
         <input type="hidden" name="<?php echo esc_attr( $option ); ?>[]" value="" />
         <fieldset>
-            <legend class="screen-reader-text"><?php echo esc_html__( 'Shorts in Other Languages', 'presshub-social-autopost' ); ?></legend>
+            <legend class="screen-reader-text"><?php echo esc_html__( 'Shorts in Other Languages', 'presshub-ai-editor' ); ?></legend>
             <?php foreach ( $labels as $lang => $info ) : ?>
                 <label>
                     <input type="checkbox" name="<?php echo esc_attr( $option ); ?>[]" id="<?php echo esc_attr( $option . '_' . $lang ); ?>" value="<?php echo esc_attr( $lang ); ?>" <?php checked( in_array( $lang, $enabled, true ) ); ?> />
@@ -745,7 +745,7 @@ class PressHub_Social_Settings_Render {
                 </label><br />
             <?php endforeach; ?>
         </fieldset>
-        <p class="description"><?php echo esc_html__( 'Also post every video short (the daily brief, story shorts and article shorts) in these languages, on the same accounts: the Greek short is translated, voiced again with the voices under Daily Briefing, Other languages, and posted after it. Photo slides and TikTok story posts stay in Greek. Needs worker 1.14.0 or later. Default: none.', 'presshub-social-autopost' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Also post every video short (the daily brief, story shorts and article shorts) in these languages, on the same accounts: the Greek short is translated, voiced again with the voices under Daily Briefing, Other languages, and posted after it. Photo slides and TikTok story posts stay in Greek. Needs worker 1.14.0 or later. Default: none.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -755,7 +755,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_tiktok_slides_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_tiktok_slides_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Post a story (a podcast story in one-short-per-story format or, with Article Shorts on, an article) to TikTok as a photo post when TikTok gets no video of it: the hook and the script as text over the story images, with no voice, and a TikTok sound found for the story\'s mood (Sound Searches under Prompts). With TikTok Shorts on, TikTok gets the videos and no photo posts, so a story is not posted twice. Needs TikTok on the automation engine, the worker in Pull Mode and worker 1.10.0 or later.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Post a story (a podcast story in one-short-per-story format or, with Article Shorts on, an article) to TikTok as a photo post when TikTok gets no video of it: the hook and the script as text over the story images, with no voice, and a TikTok sound found for the story\'s mood (Sound Searches under Prompts). With TikTok Shorts on, TikTok gets the videos and no photo posts, so a story is not posted twice. Needs TikTok on the automation engine, the worker in Pull Mode and worker 1.10.0 or later.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -766,7 +766,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_youtube_shorts_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_youtube_shorts_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Also upload each short (podcast stories and, with Article Shorts on, articles) to YouTube. YouTube makes every vertical video of three minutes or less a Short by itself. The title is the short\'s hook and the description is its caption. Needs a connected YouTube channel and the worker in Pull Mode.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Also upload each short (podcast stories and, with Article Shorts on, articles) to YouTube. YouTube makes every vertical video of three minutes or less a Short by itself. The title is the short\'s hook and the description is its caption. Needs a connected YouTube channel and the worker in Pull Mode.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -777,7 +777,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_youtube_podcast_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_youtube_podcast_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Upload every Daily Briefing podcast to YouTube as a full episode: a 16:9 video of the whole audio over the podcast\'s image, titled like the post, with the YouTube description from the YouTube Caption Prompt, added to the podcast playlist below.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Upload every Daily Briefing podcast to YouTube as a full episode: a 16:9 video of the whole audio over the podcast\'s image, titled like the post, with the YouTube description from the YouTube Caption Prompt, added to the podcast playlist below.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -793,14 +793,14 @@ class PressHub_Social_Settings_Render {
                 <label for="<?php echo esc_attr( $id ); ?>"><?php echo esc_html( $info['name'] ); ?></label><br />
                 <input type="text" id="<?php echo esc_attr( $id ); ?>" name="<?php echo esc_attr( $option . '[' . $lang . ']' ); ?>" value="<?php echo esc_attr( PressHub_Social_Settings_Storage::get_youtube_podcast_playlist_id_for( $lang ) ); ?>" class="regular-text" placeholder="PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" />
                 <?php if ( ! in_array( $lang, $on, true ) ) : ?>
-                    <span class="description"><?php echo esc_html__( '(not made: turn this language on under Settings, Daily Briefing, Other languages)', 'presshub-social-autopost' ); ?></span>
+                    <span class="description"><?php echo esc_html__( '(not made: turn this language on under Settings, Daily Briefing, Other languages)', 'presshub-ai-editor' ); ?></span>
                 <?php endif; ?>
             </p>
             <?php
         endforeach;
         ?>
-        <p class="description"><?php echo esc_html__( 'The playlist each language\'s episodes are added to. Make one playlist per language in YouTube Studio, set it as a podcast there, then paste its link or ID. Empty uploads that language\'s episodes without a playlist.', 'presshub-social-autopost' ); ?></p>
-        <p class="description"><?php echo esc_html__( 'Each language adds two uploads a day (morning and midday) to the channel\'s 100 uploads a day, which shorts share. Adding an episode to its playlist uses 50 of the project\'s 10,000 daily API units.', 'presshub-social-autopost' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'The playlist each language\'s episodes are added to. Make one playlist per language in YouTube Studio, set it as a podcast there, then paste its link or ID. Empty uploads that language\'s episodes without a playlist.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Each language adds two uploads a day (morning and midday) to the channel\'s 100 uploads a day, which shorts share. Adding an episode to its playlist uses 50 of the project\'s 10,000 daily API units.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -810,7 +810,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_youtube_episode_enhanced_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_youtube_episode_enhanced" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Show the story images of the podcast\'s shorts, one topic at a time, with captions like the shorts, a title card per topic and a chapter list in the description. Off: the whole audio over the podcast\'s image.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Show the story images of the podcast\'s shorts, one topic at a time, with captions like the shorts, a title card per topic and a chapter list in the description. Off: the whole audio over the podcast\'s image.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -818,8 +818,8 @@ class PressHub_Social_Settings_Render {
     public function render_tiktok_shorts_format_field(): void {
         $current = PressHub_Social_Settings_Storage::get_tiktok_shorts_format();
         $labels  = [
-            'brief'   => __( 'Daily brief: one video of about two minutes with the top stories', 'presshub-social-autopost' ),
-            'stories' => __( 'One short per story (Shorts per Podcast)', 'presshub-social-autopost' ),
+            'brief'   => __( 'Daily brief: one video of about two minutes with the top stories', 'presshub-ai-editor' ),
+            'stories' => __( 'One short per story (Shorts per Podcast)', 'presshub-ai-editor' ),
         ];
         ?>
         <select id="presshub_social_tiktok_shorts_format" name="presshub_social_tiktok_shorts_format">
@@ -827,7 +827,7 @@ class PressHub_Social_Settings_Render {
                 <option value="<?php echo esc_attr( $value ); ?>" <?php selected( $current, $value ); ?>><?php echo esc_html( $labels[ $value ] ?? $value ); ?></option>
             <?php endforeach; ?>
         </select>
-        <p class="description"><?php echo esc_html__( 'What each podcast becomes on the shorts platforms. Daily brief: one video of about two minutes with the day\'s top stories, each with its own image, and no photo slides. One short per story: Shorts per Podcast videos of 30-60 seconds, one story each. Articles are not affected.', 'presshub-social-autopost' ); ?> <?php echo esc_html__( 'Default: Daily brief.', 'presshub-social-autopost' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'What each podcast becomes on the shorts platforms. Daily brief: one video of about two minutes with the day\'s top stories, each with its own image, and no photo slides. One short per story: Shorts per Podcast videos of 30-60 seconds, one story each. Articles are not affected.', 'presshub-ai-editor' ); ?> <?php echo esc_html__( 'Default: Daily brief.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -837,7 +837,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_tiktok_full_podcast_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_tiktok_full_podcast_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'With Podcast Shorts Format on Daily brief and TikTok Shorts on, also post the whole podcast to TikTok as one video over the podcast\'s image, half the Time Between Shorts after the brief.', 'presshub-social-autopost' ); ?> <?php echo esc_html__( 'Default: on.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'With Podcast Shorts Format on Daily brief and TikTok Shorts on, also post the whole podcast to TikTok as one video over the podcast\'s image, half the Time Between Shorts after the brief.', 'presshub-ai-editor' ); ?> <?php echo esc_html__( 'Default: on.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -845,9 +845,9 @@ class PressHub_Social_Settings_Render {
     public function render_tiktok_story_posts_format_field(): void {
         $current = PressHub_Social_Settings_Storage::get_tiktok_story_posts_format();
         $labels  = [
-            'random' => __( 'Random: each post is a video short or photo slides', 'presshub-social-autopost' ),
-            'video'  => __( 'Video shorts only', 'presshub-social-autopost' ),
-            'slides' => __( 'Photo slides only', 'presshub-social-autopost' ),
+            'random' => __( 'Random: each post is a video short or photo slides', 'presshub-ai-editor' ),
+            'video'  => __( 'Video shorts only', 'presshub-ai-editor' ),
+            'slides' => __( 'Photo slides only', 'presshub-ai-editor' ),
         ];
         ?>
         <select id="presshub_social_tiktok_story_posts_format" name="presshub_social_tiktok_story_posts_format">
@@ -855,16 +855,16 @@ class PressHub_Social_Settings_Render {
                 <option value="<?php echo esc_attr( $value ); ?>" <?php selected( $current, $value ); ?>><?php echo esc_html( $labels[ $value ] ?? $value ); ?></option>
             <?php endforeach; ?>
         </select>
-        <p class="description"><?php echo esc_html__( 'What each TikTok Story Post is: a voiced video short with captions, or photo slides with the story as text and a TikTok sound. Photo slides need worker 1.10.0 or later.', 'presshub-social-autopost' ); ?> <?php echo esc_html__( 'Default: Random.', 'presshub-social-autopost' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'What each TikTok Story Post is: a voiced video short with captions, or photo slides with the story as text and a TikTok sound. Photo slides need worker 1.10.0 or later.', 'presshub-ai-editor' ); ?> <?php echo esc_html__( 'Default: Random.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
     public function render_youtube_privacy_field(): void {
         $current = PressHub_Social_Settings_Storage::get_youtube_privacy_status();
         $labels  = [
-            'public'   => __( 'Public', 'presshub-social-autopost' ),
-            'unlisted' => __( 'Unlisted (only people with the link)', 'presshub-social-autopost' ),
-            'private'  => __( 'Private (only you, for testing)', 'presshub-social-autopost' ),
+            'public'   => __( 'Public', 'presshub-ai-editor' ),
+            'unlisted' => __( 'Unlisted (only people with the link)', 'presshub-ai-editor' ),
+            'private'  => __( 'Private (only you, for testing)', 'presshub-ai-editor' ),
         ];
         ?>
         <select id="presshub_social_youtube_privacy_status" name="presshub_social_youtube_privacy_status">
@@ -872,23 +872,23 @@ class PressHub_Social_Settings_Render {
                 <option value="<?php echo esc_attr( $value ); ?>" <?php selected( $current, $value ); ?>><?php echo esc_html( $labels[ $value ] ?? $value ); ?></option>
             <?php endforeach; ?>
         </select>
-        <p class="description"><?php echo esc_html__( 'Who can watch the shorts and episodes once they are uploaded. Use Private for a first test.', 'presshub-social-autopost' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Who can watch the shorts and episodes once they are uploaded. Use Private for a first test.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
     public function render_youtube_category_field(): void {
         $current = PressHub_Social_Settings_Storage::get_youtube_category_id();
         $labels  = [
-            25 => __( 'News & Politics', 'presshub-social-autopost' ),
-            22 => __( 'People & Blogs', 'presshub-social-autopost' ),
-            24 => __( 'Entertainment', 'presshub-social-autopost' ),
-            27 => __( 'Education', 'presshub-social-autopost' ),
-            17 => __( 'Sports', 'presshub-social-autopost' ),
-            28 => __( 'Science & Technology', 'presshub-social-autopost' ),
+            25 => __( 'News & Politics', 'presshub-ai-editor' ),
+            22 => __( 'People & Blogs', 'presshub-ai-editor' ),
+            24 => __( 'Entertainment', 'presshub-ai-editor' ),
+            27 => __( 'Education', 'presshub-ai-editor' ),
+            17 => __( 'Sports', 'presshub-ai-editor' ),
+            28 => __( 'Science & Technology', 'presshub-ai-editor' ),
         ];
         if ( ! isset( $labels[ $current ] ) ) {
             /* translators: %d: YouTube category number */
-            $labels[ $current ] = sprintf( __( 'Category %d', 'presshub-social-autopost' ), $current );
+            $labels[ $current ] = sprintf( __( 'Category %d', 'presshub-ai-editor' ), $current );
         }
         ?>
         <select id="presshub_social_youtube_category_id" name="presshub_social_youtube_category_id">
@@ -896,7 +896,7 @@ class PressHub_Social_Settings_Render {
                 <option value="<?php echo esc_attr( (string) $id ); ?>" <?php selected( $current, $id ); ?>><?php echo esc_html( $label ); ?></option>
             <?php endforeach; ?>
         </select>
-        <p class="description"><?php echo esc_html__( 'YouTube category of every upload.', 'presshub-social-autopost' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'YouTube category of every upload.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -914,36 +914,36 @@ class PressHub_Social_Settings_Render {
                 <div class="notice inline <?php echo ! empty( $notice['ok'] ) ? 'notice-success' : 'notice-error'; ?>"><p><?php echo esc_html( (string) $notice['text'] ); ?></p></div>
             <?php endif; ?>
             <p>
-                <label for="presshub-youtube-redirect-uri"><?php echo esc_html__( 'Authorized redirect URI (paste it into your Google OAuth client):', 'presshub-social-autopost' ); ?></label><br />
+                <label for="presshub-youtube-redirect-uri"><?php echo esc_html__( 'Authorized redirect URI (paste it into your Google OAuth client):', 'presshub-ai-editor' ); ?></label><br />
                 <input type="text" id="presshub-youtube-redirect-uri" class="large-text code" readonly="readonly" value="<?php echo esc_attr( PressHub_Social_YouTube::redirect_uri() ); ?>" />
             </p>
             <p>
                 <?php if ( $connected ) : ?>
                     <?php
                     /* translators: %s: YouTube channel name */
-                    echo esc_html( sprintf( __( 'Connected channel: %s', 'presshub-social-autopost' ), (string) ( $channel['title'] ?? __( 'unknown', 'presshub-social-autopost' ) ) ) );
+                    echo esc_html( sprintf( __( 'Connected channel: %s', 'presshub-ai-editor' ), (string) ( $channel['title'] ?? __( 'unknown', 'presshub-ai-editor' ) ) ) );
                     ?>
-                    <a class="button button-secondary ph-margin-left-8px" href="<?php echo esc_url( PressHub_Social_YouTube::disconnect_link() ); ?>"><?php echo esc_html__( 'Disconnect', 'presshub-social-autopost' ); ?></a>
-                    <a class="button button-secondary" href="<?php echo esc_url( PressHub_Social_YouTube::connect_link() ); ?>"><?php echo esc_html__( 'Connect another channel', 'presshub-social-autopost' ); ?></a>
+                    <a class="button button-secondary ph-margin-left-8px" href="<?php echo esc_url( PressHub_Social_YouTube::disconnect_link() ); ?>"><?php echo esc_html__( 'Disconnect', 'presshub-ai-editor' ); ?></a>
+                    <a class="button button-secondary" href="<?php echo esc_url( PressHub_Social_YouTube::connect_link() ); ?>"><?php echo esc_html__( 'Connect another channel', 'presshub-ai-editor' ); ?></a>
                 <?php elseif ( PressHub_Social_YouTube::has_client() && '' !== PressHub_Social_YouTube::reconnect_reason() ) : ?>
                     <?php
                     /* translators: 1: channel name, 2: Google's error */
-                    echo esc_html( sprintf( __( 'Uploads to %1$s stopped: Google refused the sign-in (%2$s).', 'presshub-social-autopost' ), (string) ( $channel['title'] ?? 'YouTube' ), PressHub_Social_YouTube::reconnect_reason() ) );
+                    echo esc_html( sprintf( __( 'Uploads to %1$s stopped: Google refused the sign-in (%2$s).', 'presshub-ai-editor' ), (string) ( $channel['title'] ?? 'YouTube' ), PressHub_Social_YouTube::reconnect_reason() ) );
                     ?>
-                    <a class="button button-primary ph-margin-left-8px" href="<?php echo esc_url( PressHub_Social_YouTube::connect_link() ); ?>"><?php echo esc_html__( 'Connect YouTube again', 'presshub-social-autopost' ); ?></a>
-                    <a class="button button-secondary" href="<?php echo esc_url( PressHub_Social_YouTube::disconnect_link() ); ?>"><?php echo esc_html__( 'Disconnect', 'presshub-social-autopost' ); ?></a>
+                    <a class="button button-primary ph-margin-left-8px" href="<?php echo esc_url( PressHub_Social_YouTube::connect_link() ); ?>"><?php echo esc_html__( 'Connect YouTube again', 'presshub-ai-editor' ); ?></a>
+                    <a class="button button-secondary" href="<?php echo esc_url( PressHub_Social_YouTube::disconnect_link() ); ?>"><?php echo esc_html__( 'Disconnect', 'presshub-ai-editor' ); ?></a>
                 <?php elseif ( PressHub_Social_YouTube::has_client() ) : ?>
-                    <?php echo esc_html__( 'No channel connected.', 'presshub-social-autopost' ); ?>
-                    <a class="button button-primary ph-margin-left-8px" href="<?php echo esc_url( PressHub_Social_YouTube::connect_link() ); ?>"><?php echo esc_html__( 'Connect YouTube', 'presshub-social-autopost' ); ?></a>
+                    <?php echo esc_html__( 'No channel connected.', 'presshub-ai-editor' ); ?>
+                    <a class="button button-primary ph-margin-left-8px" href="<?php echo esc_url( PressHub_Social_YouTube::connect_link() ); ?>"><?php echo esc_html__( 'Connect YouTube', 'presshub-ai-editor' ); ?></a>
                 <?php else : ?>
-                    <?php echo esc_html__( 'Save the client ID and client secret above, then Connect YouTube appears here.', 'presshub-social-autopost' ); ?>
+                    <?php echo esc_html__( 'Save the client ID and client secret above, then Connect YouTube appears here.', 'presshub-ai-editor' ); ?>
                 <?php endif; ?>
             </p>
-            <p class="description"><?php echo esc_html__( 'Connect signs in with Google as the YouTube channel. Use the Google account that owns the channel; for a Brand Account channel, pick the channel when Google asks.', 'presshub-social-autopost' ); ?></p>
+            <p class="description"><?php echo esc_html__( 'Connect signs in with Google as the YouTube channel. Use the Google account that owns the channel; for a Brand Account channel, pick the channel when Google asks.', 'presshub-ai-editor' ); ?></p>
             <?php if ( $connected && PressHub_Social_YouTube::paused_until() > 0 ) : ?>
                 <p><strong><?php
                 /* translators: %s: UTC date and time */
-                echo esc_html( sprintf( __( 'The daily YouTube upload quota is used up. Uploads resume at %s UTC.', 'presshub-social-autopost' ), gmdate( 'Y-m-d H:i', PressHub_Social_YouTube::paused_until() ) ) );
+                echo esc_html( sprintf( __( 'The daily YouTube upload quota is used up. Uploads resume at %s UTC.', 'presshub-ai-editor' ), gmdate( 'Y-m-d H:i', PressHub_Social_YouTube::paused_until() ) ) );
                 ?></strong></p>
             <?php endif; ?>
             <?php if ( $connected ) { $this->render_test_connection_button( 'youtube' ); } ?>
@@ -957,7 +957,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_tiktok_article_shorts_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_tiktok_article_shorts_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Also turn every article and opinion piece into one short, made like the podcast shorts (narration, captions that follow the voice, AI images, music), on every platform whose own shorts switch is on (TikTok Shorts, Instagram Reels, YouTube Shorts), each independently of the others. The post text is the usual AI caption. If the short cannot be made, the article is posted the classic way on TikTok and Instagram; YouTube takes only videos, so there it is skipped.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Also turn every article and opinion piece into one short, made like the podcast shorts (narration, captions that follow the voice, AI images, music), on every platform whose own shorts switch is on (TikTok Shorts, Instagram Reels, YouTube Shorts), each independently of the others. The post text is the usual AI caption. If the short cannot be made, the article is posted the classic way on TikTok and Instagram; YouTube takes only videos, so there it is skipped.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -968,7 +968,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_tiktok_shorts_music_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_tiktok_shorts_music_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Play quiet background music under each short. The Script Prompt picks a mood for every story (neutral, serious, upbeat, urgent, or none for sad news) and the short uses one of that mood\'s tracks. Generate the tracks below first.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Play quiet background music under each short. The Script Prompt picks a mood for every story (neutral, serious, upbeat, urgent, or none for sad news) and the short uses one of that mood\'s tracks. Generate the tracks below first.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -983,7 +983,7 @@ class PressHub_Social_Settings_Render {
         ?>
         <div class="presshub-social-music-library">
             <?php if ( empty( $status ) ) : ?>
-                <p><?php echo esc_html__( 'No moods: the TikTok Shorts: Music Prompts setting (Social publishing › Shorts) has no "mood: prompt" lines.', 'presshub-social-autopost' ); ?></p>
+                <p><?php echo esc_html__( 'No moods: the TikTok Shorts: Music Prompts setting (Social publishing › Shorts) has no "mood: prompt" lines.', 'presshub-ai-editor' ); ?></p>
             <?php else : ?>
                 <table class="ph-max-width-800px widefat striped">
                     <tbody>
@@ -995,7 +995,7 @@ class PressHub_Social_Settings_Render {
                                     <audio controls preload="none" src="<?php echo esc_url( $track['url'] ); ?>" class="ph-height-32px ph-margin-2px-6px-2px-0 ph-vertical-align-middle"></audio>
                                 <?php endforeach; ?>
                                 <?php if ( empty( $row['tracks'] ) ) : ?>
-                                    <span class="description"><?php echo esc_html__( 'Not generated yet.', 'presshub-social-autopost' ); ?></span>
+                                    <span class="description"><?php echo esc_html__( 'Not generated yet.', 'presshub-ai-editor' ); ?></span>
                                 <?php endif; ?>
                             </td>
                         </tr>
@@ -1005,15 +1005,15 @@ class PressHub_Social_Settings_Render {
             <?php endif; ?>
             <div class="ph-margin-top-8px presshub-social-music-row">
                 <button type="button" class="button button-secondary presshub-social-music-btn" data-reset="0">
-                    <?php echo esc_html( $missing > 0 ? sprintf( __( 'Generate Music Tracks (%d missing)', 'presshub-social-autopost' ), $missing ) : __( 'Generate Music Tracks', 'presshub-social-autopost' ) ); ?>
+                    <?php echo esc_html( $missing > 0 ? sprintf( /* translators: %d: missing. */ __( 'Generate Music Tracks (%d missing)', 'presshub-ai-editor' ), $missing ) : __( 'Generate Music Tracks', 'presshub-ai-editor' ) ); ?>
                 </button>
                 <button type="button" class="button presshub-social-music-btn" data-reset="1">
-                    <?php echo esc_html__( 'Replace All Tracks', 'presshub-social-autopost' ); ?>
+                    <?php echo esc_html__( 'Replace All Tracks', 'presshub-ai-editor' ); ?>
                 </button>
                 <span class="ph-float-none ph-margin-0-0-0-6px spinner"></span>
                 <span class="ph-margin-left-8px ph-font-weight-600 presshub-social-music-status"></span>
             </div>
-            <p class="description"><?php echo esc_html__( 'Makes the instrumental tracks of each mood with Google Lyria (Gemini API key), one at a time, about 30 seconds each. Save changed prompts or settings first. Replace All Tracks deletes the current tracks and makes a new set. Lyria audio carries Google\'s SynthID watermark.', 'presshub-social-autopost' ); ?></p>
+            <p class="description"><?php echo esc_html__( 'Makes the instrumental tracks of each mood with Google Lyria (Gemini API key), one at a time, about 30 seconds each. Save changed prompts or settings first. Replace All Tracks deletes the current tracks and makes a new set. Lyria audio carries Google\'s SynthID watermark.', 'presshub-ai-editor' ); ?></p>
         </div>
         <?php
     }
@@ -1024,7 +1024,7 @@ class PressHub_Social_Settings_Render {
         <input type="hidden" name="presshub_social_alert_email_enabled_present" value="1" />
         <label>
             <input type="checkbox" name="presshub_social_alert_email_enabled" value="1" <?php checked( $enabled, true ); ?> />
-            <?php echo esc_html__( 'Send email alert notifications when a social post permanently fails after maximum retry attempts.', 'presshub-social-autopost' ); ?>
+            <?php echo esc_html__( 'Send email alert notifications when a social post permanently fails after maximum retry attempts.', 'presshub-ai-editor' ); ?>
         </label>
         <?php
     }
@@ -1041,7 +1041,7 @@ class PressHub_Social_Settings_Render {
             <?php echo PressHub_Connection_Status::render_pill( 'worker' === $platform ? 'worker' : 'social:' . sanitize_key( $platform ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
             <button type="button" class="button button-secondary presshub-social-test-btn" data-platform="<?php echo esc_attr( $platform ); ?>">
                 <span class="ph-line-height-1_4 ph-vertical-align-middle ph-font-size-16px dashicons dashicons-update"></span>
-                <?php echo esc_html( 'worker' === $platform ? __( 'Test the worker', 'presshub-social-autopost' ) : sprintf( /* translators: %s: platform name */ __( 'Test %s', 'presshub-social-autopost' ), self::platform_label( $platform ) ) ); ?>
+                <?php echo esc_html( 'worker' === $platform ? __( 'Test the worker', 'presshub-ai-editor' ) : sprintf( /* translators: %s: platform name */ __( 'Test %s', 'presshub-ai-editor' ), self::platform_label( $platform ) ) ); ?>
             </button>
             <span class="ph-float-none ph-margin-0-0-0-6px spinner"></span>
             <span class="ph-margin-left-8px ph-font-weight-600 presshub-social-test-status" data-platform="<?php echo esc_attr( $platform ); ?>"></span>

@@ -2268,7 +2268,7 @@ class PressHub_AI_Settings_Render {
             <div class="ph-display-flex ph-justify-content-space-between ph-align-items-center ph-margin-bottom-12px ph-flex-wrap-wrap ph-gap-10px presshub-sources-toolbar">
                 <div class="ph-display-flex ph-align-items-center ph-gap-8px">
                     <span id="presshub-sources-count-badge" class="presshub-badge">
-                        <?php echo sprintf( esc_html__( '%d Sources (%d Active)', 'presshub-ai-editor' ), absint( $total_count ), absint( $active_count ) ); ?>
+                        <?php echo sprintf( /* translators: 1: total count, 2: active count. */ esc_html__( '%1$d Sources (%2$d Active)', 'presshub-ai-editor' ), absint( $total_count ), absint( $active_count ) ); ?>
                     </span>
                     <label for="presshub-sources-type-filter" class="screen-reader-text"><?php echo esc_html__( 'Show sources of type', 'presshub-ai-editor' ); ?></label>
                     <select id="presshub-sources-type-filter" class="presshub-sources-type-filter presshub-no-dirty">
@@ -2437,8 +2437,8 @@ class PressHub_AI_Settings_Render {
         $html .= '<td class="ph-vertical-align-middle">';
         $html .= '<span class="presshub-category-pill">' . $category . '</span>';
         $priority = PressHub_AI_Settings_Storage::sanitize_source_priority( $source['priority'] ?? PressHub_AI_Settings_Storage::SOURCE_PRIORITY_DEFAULT );
-        $html .= '<div class="ph-margin-top-4px"><span class="ph-font-size-11px ph-color-50575e ph-background-f0f0f1 ph-padding-2px-6px ph-border-radius-3px ph-display-inline-block presshub-source-quota">' . sprintf( esc_html__( 'Quota: %d articles', 'presshub-ai-editor' ), $max_articles ) . '</span>'
-            . ' <span class="ph-font-size-11px ph-color-50575e ph-background-f0f0f1 ph-padding-2px-6px ph-border-radius-3px ph-display-inline-block presshub-source-priority">' . sprintf( esc_html__( 'Priority: %d/5', 'presshub-ai-editor' ), $priority ) . '</span>'
+        $html .= '<div class="ph-margin-top-4px"><span class="ph-font-size-11px ph-color-50575e ph-background-f0f0f1 ph-padding-2px-6px ph-border-radius-3px ph-display-inline-block presshub-source-quota">' . sprintf( /* translators: %d: max articles. */ esc_html__( 'Quota: %d articles', 'presshub-ai-editor' ), $max_articles ) . '</span>'
+            . ' <span class="ph-font-size-11px ph-color-50575e ph-background-f0f0f1 ph-padding-2px-6px ph-border-radius-3px ph-display-inline-block presshub-source-priority">' . sprintf( /* translators: %d: priority. */ esc_html__( 'Priority: %d/5', 'presshub-ai-editor' ), $priority ) . '</span>'
             . self::alignment_badge_html( (string) ( $source['alignment'] ?? '' ) ) . '</div>';
         $html .= '</td>';
 
@@ -2924,7 +2924,7 @@ class PressHub_AI_Settings_Render {
         <h3><?php echo esc_html__( 'Export and import settings', 'presshub-ai-editor' ); ?></h3>
         <p class="description"><?php echo esc_html__( 'Download every PressHub setting (every Settings section) as a JSON file before a big change, and import it to go back. API keys, tokens and passwords are never written to the file; it lists them by name only, and import never changes them. The AI providers you set up (with their keys) are not in the file either, so add them again on a new site.', 'presshub-ai-editor' ); ?></p>
         <?php if ( 'done' === $state ) : ?>
-            <div class="notice notice-success inline"><p><?php echo esc_html( sprintf( __( 'Import finished: %d settings changed.', 'presshub-ai-editor' ), isset( $_GET['presshub_import_count'] ) ? (int) $_GET['presshub_import_count'] : 0 ) ); // phpcs:ignore WordPress.Security.NonceVerification ?></p></div>
+            <div class="notice notice-success inline"><p><?php echo esc_html( sprintf( /* translators: %d: GET. */ __( 'Import finished: %d settings changed.', 'presshub-ai-editor' ), isset( $_GET['presshub_import_count'] ) ? (int) $_GET['presshub_import_count'] : 0 ) ); // phpcs:ignore WordPress.Security.NonceVerification ?></p></div>
         <?php elseif ( 'expired' === $state ) : ?>
             <div class="notice notice-warning inline"><p><?php echo esc_html__( 'Nothing was imported: the preview had expired. Choose the file again.', 'presshub-ai-editor' ); ?></p></div>
         <?php endif; ?>
@@ -2942,7 +2942,7 @@ class PressHub_AI_Settings_Render {
         <?php elseif ( $pending && isset( $pending['options'] ) && class_exists( $T ) ) : ?>
             <?php $preview = $T::preview( (array) $pending['options'] ); ?>
             <div class="ph-border-1px-solid-c3c4c7 ph-background-fff ph-padding-12px ph-margin-8px-0 presshub-import-preview">
-                <p><strong><?php echo esc_html( sprintf( __( 'Import preview: %1$d settings would change, %2$d are already the same, %3$d are skipped.', 'presshub-ai-editor' ), count( $preview['changes'] ), $preview['unchanged'], count( $preview['skipped'] ) ) ); ?></strong></p>
+                <p><strong><?php echo esc_html( sprintf( /* translators: 1: preview, 2: preview, 3: preview. */ __( 'Import preview: %1$d settings would change, %2$d are already the same, %3$d are skipped.', 'presshub-ai-editor' ), count( $preview['changes'] ), $preview['unchanged'], count( $preview['skipped'] ) ) ); ?></strong></p>
                 <?php if ( $preview['changes'] ) : ?>
                     <table class="ph-max-width-100pct widefat striped">
                         <thead><tr><th><?php echo esc_html__( 'Setting', 'presshub-ai-editor' ); ?></th><th><?php echo esc_html__( 'Now', 'presshub-ai-editor' ); ?></th><th><?php echo esc_html__( 'After import', 'presshub-ai-editor' ); ?></th></tr></thead>
@@ -3257,7 +3257,7 @@ class PressHub_AI_Settings_Render {
                     <?php foreach ( $S::context_budget_options() as $option => $defaults ) : ?>
                         <?php $current = $S::get_context_budgets( $option, $defaults ); ?>
                         <tr>
-                            <th scope="row"><?php echo esc_html( sprintf( __( '%s context per AI task (characters)', 'presshub-ai-editor' ), $budget_names[ $option ] ?? $option ) ); ?></th>
+                            <th scope="row"><?php echo esc_html( sprintf( /* translators: %s: option. */ __( '%s context per AI task (characters)', 'presshub-ai-editor' ), $budget_names[ $option ] ?? $option ) ); ?></th>
                             <td>
                                 <?php foreach ( $defaults as $task => $default ) : ?>
                                     <?php $field_id = $option . '_' . trim( $task, '_' ); ?>
@@ -3266,7 +3266,7 @@ class PressHub_AI_Settings_Render {
                                         <input type="number" min="0" max="20000" step="1" name="<?php echo esc_attr( $option . '[' . $task . ']' ); ?>" id="<?php echo esc_attr( $field_id ); ?>" value="<?php echo esc_attr( (string) ( $current[ $task ] ?? $default ) ); ?>" class="ph-width-6em small-text" />
                                     </label>
                                 <?php endforeach; ?>
-                                <p class="description"><?php echo esc_html( sprintf( __( 'Most characters of %s added to each kind of AI call. 0 leaves that task without them.', 'presshub-ai-editor' ), strtolower( $budget_names[ $option ] ?? $option ) ) ); ?></p>
+                                <p class="description"><?php echo esc_html( sprintf( /* translators: %s: option. */ __( 'Most characters of %s added to each kind of AI call. 0 leaves that task without them.', 'presshub-ai-editor' ), strtolower( $budget_names[ $option ] ?? $option ) ) ); ?></p>
                                 <?php if ( 'presshub_ai_policy_fiches_budgets' === $option && class_exists( 'PressHub_AI_Policy_Fiches' ) ) : ?>
                                     <?php echo self::policy_fit_html( PressHub_AI_Policy_Fiches::fit_report(), $task_names ); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in policy_fit_html(). ?>
                                 <?php endif; ?>
@@ -4662,7 +4662,7 @@ class PressHub_AI_Settings_Render {
                     }
                     ?>
                     <div class="presshub-image-pool-item" data-id="<?php echo esc_attr( $id ); ?>">
-                        <img src="<?php echo esc_url( $thumb_url ); ?>" alt="<?php echo esc_attr( sprintf( __( 'Image #%d', 'presshub-ai-editor' ), $id ) ); ?>" />
+                        <img src="<?php echo esc_url( $thumb_url ); ?>" alt="<?php echo esc_attr( sprintf( /* translators: %d: ID. */ __( 'Image #%d', 'presshub-ai-editor' ), $id ) ); ?>" />
                         <span class="presshub-image-pool-badge">#<?php echo esc_html( $id ); ?></span>
                         <button type="button" class="presshub-image-pool-remove" title="<?php echo esc_attr__( 'Remove image from pool', 'presshub-ai-editor' ); ?>" aria-label="<?php echo esc_attr__( 'Remove image', 'presshub-ai-editor' ); ?>">&times;</button>
                     </div>
@@ -5427,7 +5427,7 @@ class PressHub_AI_Settings_Render {
         <p class="ph-margin-bottom-8px description">
             <?php
             if ( $qa_enabled && $qa_briefings ) {
-                echo '<span class="ph-color-46b450 ph-vertical-align-middle dashicons dashicons-yes-alt"></span> <strong>' . esc_html__( 'Active', 'presshub-ai-editor' ) . '</strong> &mdash; ' . sprintf( esc_html__( 'Automated Daily Briefing posts are evaluated by the QA Reviewer and require a minimum score of %d/100 to publish.', 'presshub-ai-editor' ), (int) $min_score );
+                echo '<span class="ph-color-46b450 ph-vertical-align-middle dashicons dashicons-yes-alt"></span> <strong>' . esc_html__( 'Active', 'presshub-ai-editor' ) . '</strong> &mdash; ' . sprintf( /* translators: %d: minimum QA score out of 100. */ esc_html__( 'Automated Daily Briefing posts are evaluated by the QA Reviewer and require a minimum score of %d/100 to publish.', 'presshub-ai-editor' ), (int) $min_score );
             } elseif ( $qa_enabled ) {
                 echo '<span class="ph-color-dba617 ph-vertical-align-middle dashicons dashicons-info"></span> <strong>' . esc_html__( 'Exempt from QA Gate', 'presshub-ai-editor' ) . '</strong> &mdash; ' . esc_html__( 'QA Gate is enabled for author posts, but Daily Briefings are currently set to bypass the gate.', 'presshub-ai-editor' );
             } else {

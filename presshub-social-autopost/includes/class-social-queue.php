@@ -93,11 +93,11 @@ class PressHub_Social_Queue {
         }
 
         if ( ! in_array( $platform, self::VALID_PLATFORMS, true ) ) {
-            return new WP_Error( 'invalid_platform', sprintf( __( 'Platform must be one of: %s', 'presshub-social-autopost' ), implode( ', ', self::VALID_PLATFORMS ) ) );
+            return new WP_Error( 'invalid_platform', sprintf( /* translators: %s: VALID PLATFORMS. */ __( 'Platform must be one of: %s', 'presshub-social-autopost' ), implode( ', ', self::VALID_PLATFORMS ) ) );
         }
 
         if ( ! in_array( $engine, self::VALID_ENGINES, true ) ) {
-            return new WP_Error( 'invalid_engine', sprintf( __( 'Engine must be one of: %s', 'presshub-social-autopost' ), implode( ', ', self::VALID_ENGINES ) ) );
+            return new WP_Error( 'invalid_engine', sprintf( /* translators: %s: VALID ENGINES. */ __( 'Engine must be one of: %s', 'presshub-social-autopost' ), implode( ', ', self::VALID_ENGINES ) ) );
         }
 
         if ( '' === $post_copy ) {
@@ -659,7 +659,7 @@ class PressHub_Social_Queue {
     public static function repost_as_new_job( int $source_job_id, string $custom_copy = '' ): int|WP_Error {
         $source = self::get_job( $source_job_id );
         if ( ! $source ) {
-            return new WP_Error( 'job_not_found', sprintf( __( 'Source job #%d not found.', 'presshub-social-autopost' ), $source_job_id ) );
+            return new WP_Error( 'job_not_found', sprintf( /* translators: %d: source job ID. */ __( 'Source job #%d not found.', 'presshub-social-autopost' ), $source_job_id ) );
         }
 
         $post_copy = trim( $custom_copy );
