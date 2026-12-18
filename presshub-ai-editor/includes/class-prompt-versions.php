@@ -623,7 +623,8 @@ class PressHub_AI_Prompt_Versions {
     /**
      * "Prompt: Podcast script: BBC Broadcasting Standards, 2 presenters v3"
      * lines for a post, each linking to that version in the prompt history
-     * (plain text for users who may not open the history). '' when none.
+     * (plain text for users who may not open the history), and to its
+     * generation record for users who may open Generation records. '' when none.
      */
     public static function render_post_refs( int $post_id, string $kind = '' ): string {
         $refs = array_values( array_filter( self::post_refs( $post_id ), static function ( $ref ) use ( $kind ) {
@@ -642,7 +643,12 @@ class PressHub_AI_Prompt_Versions {
             $html   = $can
                 ? '<a href="' . esc_url( self::history_url( $ref['key'], $ref['version_id'] ) ) . '">' . esc_html( $text ) . '</a>'
                 : esc_html( $text );
-            if ( $can && $ref['record_id'] > 0 && class_exists( 'PressHub_AI_Generation_Recorder' ) && null !== PressHub_AI_Generation_Recorder::get( $ref['record_id'] ) ) {
+            $can_record = $ref['record_id'] > 0
+                && class_exists( 'PressHub_AI_Generation_Inspector' )
+                && class_exists( 'PressHub_AI_Generation_Recorder' )
+                && ( ! function_exists( 'current_user_can' ) || current_user_can( PressHub_AI_Generation_Inspector::CAPABILITY ) )
+                && null !== PressHub_AI_Generation_Recorder::get( $ref['record_id'] );
+            if ( $can_record ) {
                 $records = function_exists( 'add_query_arg' )
                     ? add_query_arg( [ 'page' => 'presshub-ai-generation-records', 'record_id' => $ref['record_id'] ], admin_url( 'admin.php' ) )
                     : admin_url( 'admin.php?page=presshub-ai-generation-records&record_id=' . $ref['record_id'] );
