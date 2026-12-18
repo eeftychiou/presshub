@@ -158,10 +158,19 @@ class SettingsTransferTest {
         if ( false !== strpos( $html, $secret_values['presshub_social_twitter_bearer_token'] ) ) {
             $failures[] = 'Settings must mask a saved token.';
         }
-        // #237 removed everything that was on the list.
-        $removal = substr( $adv, (int) strpos( $adv, 'id="presshub-scheduled-for-removal"' ), 1200 );
-        if ( false === strpos( $removal, 'None.' ) ) {
-            $failures[] = 'Scheduled for removal should say None. after the clean-up release.';
+        // #237 removed its list; #337 schedules the four old trending schedule settings.
+        $removal   = substr( $adv, (int) strpos( $adv, 'id="presshub-scheduled-for-removal"' ), 4000 );
+        $scheduled = array_keys( PressHub_Settings_Registry::unused() );
+        sort( $scheduled );
+        $expect_scheduled = [
+            'presshub_ai_social_trending_interval_hours',
+            'presshub_ai_social_trending_quiet_from_hour',
+            'presshub_ai_social_trending_quiet_until_hour',
+            'presshub_ai_social_trending_share_after_hour',
+        ];
+        sort( $expect_scheduled );
+        if ( $scheduled !== $expect_scheduled || false !== strpos( $removal, 'None.' ) ) {
+            $failures[] = 'Scheduled for removal should list only the four #337 trending settings; got ' . implode( ', ', $scheduled );
         }
         if ( false === strpos( $adv, 'action=' . PressHub_Settings_Transfer::EXPORT_ACTION ) || false === strpos( $html, 'id="presshub-settings-import-form"' ) ) {
             $failures[] = 'Diagnostics should offer Export and Import.';

@@ -2,7 +2,8 @@
 /**
  * Trending in Cyprus: a roundup post of the most engaging recent social posts.
  *
- * Every N hours (setting) a run collects candidate posts about Cyprus:
+ * At the daily go-live times (setting, site time zone) a run starts about
+ * 40 minutes earlier and collects candidate posts about Cyprus:
  *
  *   - X, TikTok, Facebook: the social worker (Pull Mode) asks for a plan,
  *     opens the search / Page URLs below with its reader browser sessions and
@@ -45,6 +46,14 @@ class PressHub_AI_Social_Trending {
     const BRIEFING_TEXT_CHARS = 500;
 
     const CRON_HOOK  = 'presshub_ai_social_trending_tick';
+    /** One-off event at the next slot start, so a run starts on time. */
+    const SLOT_HOOK = 'presshub_ai_social_trending_slot';
+    /** A run starts this long before its go-live slot (40 minutes). */
+    const RUN_LEAD_SEC = 2400;
+    /** A slot is skipped when the run would start more than this long after it (2 hours). */
+    const SLOT_LATE_SEC = 7200;
+    /** One-time upgrade flag: the old interval schedule was copied into the daily times. */
+    const MIGRATED_OPTION = 'presshub_ai_social_trending_times_migrated';
     /** One-off job that draws a roundup's AI featured image outside the worker's request. */
     const AI_IMAGE_HOOK = 'presshub_ai_social_trending_ai_image';
     /** Post meta: the AI image job for this roundup was queued (once per post). */
@@ -109,6 +118,10 @@ class PressHub_AI_Social_Trending {
     public static function register_hooks(): void {
         add_action( 'rest_api_init', [ __CLASS__, 'register_routes' ] );
         add_action( self::CRON_HOOK, [ __CLASS__, 'cron_tick' ] );
+        add_action( self::SLOT_HOOK, [ __CLASS__, 'cron_tick' ] );
+        add_action( 'admin_init', [ __CLASS__, 'maybe_migrate_schedule' ] );
+        add_action( 'update_option_presshub_ai_social_trending_times', [ __CLASS__, 'reschedule_slots' ] );
+        add_action( 'update_option_presshub_ai_social_trending_enabled', [ __CLASS__, 'reschedule_slots' ] );
         add_action( self::AI_IMAGE_HOOK, [ __CLASS__, 'run_ai_featured_image' ], 10, 2 );
         add_action( 'admin_post_' . self::RUN_ACTION, [ __CLASS__, 'handle_run_now' ] );
         add_action( 'wp_enqueue_scripts', [ __CLASS__, 'enqueue_front_assets' ] );
@@ -117,6 +130,12 @@ class PressHub_AI_Social_Trending {
         if ( function_exists( 'wp_next_scheduled' ) && ! wp_next_scheduled( self::CRON_HOOK ) ) {
             wp_schedule_event( time() + 300, 'hourly', self::CRON_HOOK );
         }
+        self::schedule_next_slot();
+    }
+
+    /** Re-schedule the slot event after the schedule settings change. */
+    public static function reschedule_slots(): void {
+        self::schedule_next_slot();
     }
 
     public static function cron_tick(): void {
@@ -152,6 +171,7 @@ class PressHub_AI_Social_Trending {
             'worker_pending' => false,
             'plan_handed'    => 0,
             'last_run'       => 0,
+            'slot'           => 0,
             'last_finished'  => 0,
             'last_post_id'   => 0,
             'last_count'     => 0,
@@ -202,13 +222,13 @@ class PressHub_AI_Social_Trending {
             self::log( 'info', sprintf( 'Social trending: run %s is still being read by the worker; not starting another one.', $state['run_id'] ) );
             return $state;
         }
-        $interval = PressHub_AI_Settings_Storage::get_social_trending_interval_hours() * 3600;
-        if ( ! $force && ( $now - (int) $state['last_run'] ) < $interval ) {
-            return null;
-        }
-        // Quiet hours: no scheduled run overnight ("Refresh now" still works).
-        if ( ! $force && self::in_quiet_hours( $now ) ) {
-            return null;
+        $slot = 0;
+        if ( ! $force ) {
+            $due = self::due_slot( $now, (int) $state['last_run'] );
+            if ( null === $due ) {
+                return null;
+            }
+            $slot = $due;
         }
         $worker = self::worker_platforms();
         $ig     = self::instagram_ready();
@@ -227,9 +247,11 @@ class PressHub_AI_Social_Trending {
         $state['worker_pending'] = ! empty( $worker );
         $state['plan_handed']    = 0;
         $state['last_run']       = $now;
+        $state['slot']           = (int) $slot;
         $state['last_note']      = '';
         self::save_state( $state );
         update_option( self::OPTION_CANDIDATES, [], false );
+        self::schedule_next_slot( $now );
         self::log( 'info', sprintf( 'Social trending: run %s started (worker: %s, Instagram: %s).', $state['run_id'], $worker ? implode( ', ', $worker ) : 'none', $ig ? 'yes' : 'no' ) );
 
         if ( $ig ) {
@@ -253,9 +275,11 @@ class PressHub_AI_Social_Trending {
         if ( ! empty( $state['open'] ) && ( $now - (int) $state['started'] ) >= self::WORKER_WAIT_SEC ) {
             self::log( 'warning', sprintf( 'Social trending: the worker did not report run %s; publishing with what was collected.', $state['run_id'] ) );
             self::finalize_run( $now, 'The worker did not report in time (is it running in Pull Mode?).' );
+            self::schedule_next_slot( $now );
             return;
         }
         self::maybe_start_run( $now );
+        self::schedule_next_slot( $now );
     }
 
     /* ------------------------------------------------------------------
@@ -693,54 +717,226 @@ class PressHub_AI_Social_Trending {
         return max( 1, $n );
     }
 
-    /**
-     * Issue #192: local hour (site time zone) before which a new roundup is held as a
-     * scheduled post, so its social posts go out when people read rather than at 04:00.
-     * Filter: `presshub_social_trending_share_after_hour` (default 8, 0 turns it off).
-     */
-    public static function share_after_hour(): int {
-        $h = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_trending_share_after_hour() : 8;
-        $h = function_exists( 'apply_filters' ) ? (int) apply_filters( 'presshub_social_trending_share_after_hour', $h ) : $h;
-        return max( 0, min( 23, $h ) );
-    }
-
-    /**
-     * Is $now inside the roundup's quiet hours (site time zone)? The window runs
-     * from the "from" hour up to, not including, the "until" hour and may wrap
-     * past midnight (22 → 6). Equal hours mean no quiet hours.
-     */
-    public static function in_quiet_hours( int $now ): bool {
-        $from  = PressHub_AI_Settings_Storage::get_trending_quiet_from_hour();
-        $until = PressHub_AI_Settings_Storage::get_trending_quiet_until_hour();
-        if ( $from === $until ) {
-            return false;
+    /** Seconds before a go-live slot when its run starts. Filter: `presshub_social_trending_run_lead_sec` (default 40 minutes). */
+    public static function run_lead_sec(): int {
+        $sec = self::RUN_LEAD_SEC;
+        if ( function_exists( 'apply_filters' ) ) {
+            $sec = (int) apply_filters( 'presshub_social_trending_run_lead_sec', $sec );
         }
-        $hour = (int) ( function_exists( 'wp_date' ) ? wp_date( 'G', $now ) : gmdate( 'G', $now ) );
-        return $from < $until ? ( $hour >= $from && $hour < $until ) : ( $hour >= $from || $hour < $until );
+        return max( 0, min( 6 * 3600, $sec ) );
+    }
+
+    /** A slot is skipped when it is more than this late. Filter: `presshub_social_trending_slot_late_sec` (default 2 hours). */
+    public static function slot_late_sec(): int {
+        $sec = self::SLOT_LATE_SEC;
+        if ( function_exists( 'apply_filters' ) ) {
+            $sec = (int) apply_filters( 'presshub_social_trending_slot_late_sec', $sec );
+        }
+        return max( 0, min( 12 * 3600, $sec ) );
+    }
+
+    /** The site time zone (WordPress setting), UTC when it cannot be read. */
+    public static function timezone(): DateTimeZone {
+        if ( function_exists( 'wp_timezone' ) ) {
+            return wp_timezone();
+        }
+        $offset = (float) ( function_exists( 'get_option' ) ? get_option( 'gmt_offset', 0 ) : 0 );
+        $secs   = (int) round( $offset * 3600 );
+        if ( 0 === $secs ) {
+            return new DateTimeZone( 'UTC' );
+        }
+        return new DateTimeZone( sprintf( '%s%02d:%02d', $secs < 0 ? '-' : '+', intdiv( abs( $secs ), 3600 ), intdiv( abs( $secs ) % 3600, 60 ) ) );
     }
 
     /**
-     * When a new roundup created at $now should go live, as [ local 'Y-m-d H:i:s', GMT
-     * 'Y-m-d H:i:s' ], or null to publish now.
+     * Slot timestamps for the configured daily times across some local days.
+     * Returns a sorted list of Unix timestamps.
      *
-     * @return array{0:string,1:string}|null
+     * @param string[] $times        'HH:MM' strings.
+     * @return int[]
      */
-    public static function held_publish_time( int $now ): ?array {
-        $hour = self::share_after_hour();
-        if ( $hour <= 0 ) {
+    private static function slot_timestamps( int $now, array $times, int $from_day = 0, int $to_day = 0 ): array {
+        if ( empty( $times ) ) {
+            return [];
+        }
+        $tz       = self::timezone();
+        $midnight = ( new DateTimeImmutable( '@' . $now ) )->setTimezone( $tz )->setTime( 0, 0, 0 );
+        $slots    = [];
+        for ( $d = $from_day; $d <= $to_day; $d++ ) {
+            $day = 0 === $d ? $midnight : $midnight->modify( ( $d > 0 ? '+' : '' ) . $d . ' day' );
+            foreach ( $times as $time ) {
+                $parts = explode( ':', (string) $time );
+                $h     = (int) ( $parts[0] ?? 0 );
+                $m     = (int) ( $parts[1] ?? 0 );
+                $slots[] = $day->setTime( $h, $m, 0 )->getTimestamp();
+            }
+        }
+        $slots = array_values( array_unique( $slots ) );
+        sort( $slots );
+        return $slots;
+    }
+
+    /**
+     * The go-live slot due now: its start (slot minus lead) is at or before
+     * $now, it is no more than the late window past its slot, and its start is
+     * after $last_run (so one slot never starts twice). The earliest due slot
+     * wins. Returns 0 when no slot is due.
+     */
+    public static function due_slot( int $now, int $last_run = 0 ): ?int {
+        $times = PressHub_AI_Settings_Storage::get_social_trending_times();
+        if ( empty( $times ) ) {
             return null;
         }
-        $tz = function_exists( 'wp_timezone' ) ? wp_timezone() : null;
-        if ( ! $tz instanceof DateTimeZone ) {
-            $offset = (float) get_option( 'gmt_offset', 0 );
-            $tz     = new DateTimeZone( sprintf( '%+03d:%02d', (int) $offset, (int) round( abs( $offset - (int) $offset ) * 60 ) ) );
+        $lead = self::run_lead_sec();
+        $late = self::slot_late_sec();
+        foreach ( self::slot_timestamps( $now, $times, -1, 1 ) as $slot ) {
+            $start = $slot - $lead;
+            if ( $start <= $now && $now <= $slot + $late && $start > $last_run ) {
+                return $slot;
+            }
         }
-        $local = ( new DateTimeImmutable( '@' . $now ) )->setTimezone( $tz );
-        if ( (int) $local->format( 'G' ) >= $hour ) {
-            return null;
+        return null;
+    }
+
+    /** Unix timestamp when the next scheduled run should start (the next slot minus lead), or 0. */
+    public static function next_slot_start( int $now ): int {
+        $times = PressHub_AI_Settings_Storage::get_social_trending_times();
+        if ( empty( $times ) ) {
+            return 0;
         }
-        $at = $local->setTime( $hour, 0, 0 );
-        return [ $at->format( 'Y-m-d H:i:s' ), gmdate( 'Y-m-d H:i:s', $at->getTimestamp() ) ];
+        $lead = self::run_lead_sec();
+        foreach ( self::slot_timestamps( $now, $times, 0, 4 ) as $slot ) {
+            $start = $slot - $lead;
+            if ( $start > $now ) {
+                return $start;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * The next go-live times after $now (for the settings page).
+     *
+     * @return int[] Unix timestamps.
+     */
+    public static function next_slot_times( int $now, int $count = 3 ): array {
+        $times = PressHub_AI_Settings_Storage::get_social_trending_times();
+        if ( empty( $times ) || $count <= 0 ) {
+            return [];
+        }
+        $out = [];
+        foreach ( self::slot_timestamps( $now, $times, 0, 8 ) as $slot ) {
+            if ( $slot > $now ) {
+                $out[] = $slot;
+                if ( count( $out ) >= $count ) {
+                    break;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** The next go-live times in site time, e.g. ['14/11 14:00', ...]. */
+    public static function next_slot_labels( int $now, int $count = 3 ): array {
+        $tz = self::timezone();
+        return array_map( static function ( int $ts ) use ( $tz ): string {
+            return ( new DateTimeImmutable( '@' . $ts ) )->setTimezone( $tz )->format( 'j/n H:i' );
+        }, self::next_slot_times( $now, $count ) );
+    }
+
+    /**
+     * When a roundup for go-live $slot should be published, as [ local 'Y-m-d H:i:s',
+     * GMT 'Y-m-d H:i:s' ].
+     *
+     * @return array{0:string,1:string}
+     */
+    public static function slot_publish_time( int $slot ): array {
+        $local = ( new DateTimeImmutable( '@' . $slot ) )->setTimezone( self::timezone() );
+        return [ $local->format( 'Y-m-d H:i:s' ), gmdate( 'Y-m-d H:i:s', $slot ) ];
+    }
+
+    /**
+     * Keep one single cron event at the next slot start so a run starts on
+     * time, alongside the hourly tick and the worker's plan polling. A due
+     * event is left alone so WP-Cron can fire it. Returns the timestamp now
+     * scheduled, or 0 when none is scheduled (roundup off).
+     */
+    public static function schedule_next_slot( ?int $now = null ): int {
+        $now = $now ?? time();
+        if ( ! function_exists( 'wp_next_scheduled' ) || ! function_exists( 'wp_schedule_single_event' ) ) {
+            return 0;
+        }
+        $enabled = class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_social_trending_enabled();
+        $next    = $enabled ? self::next_slot_start( $now ) : 0;
+        $current = (int) wp_next_scheduled( self::SLOT_HOOK );
+        if ( $next <= 0 ) {
+            if ( $current > 0 && function_exists( 'wp_clear_scheduled_hook' ) ) {
+                wp_clear_scheduled_hook( self::SLOT_HOOK );
+            }
+            return 0;
+        }
+        if ( $current === $next ) {
+            return $next;
+        }
+        if ( $current > 0 && $current <= $now ) {
+            return $current; // Due now: let the event fire instead of moving it out.
+        }
+        if ( $current > 0 && function_exists( 'wp_clear_scheduled_hook' ) ) {
+            wp_clear_scheduled_hook( self::SLOT_HOOK );
+        }
+        wp_schedule_single_event( $next, self::SLOT_HOOK );
+        return $next;
+    }
+
+    /**
+     * Copy the old interval + quiet hours + share-after behaviour into daily
+     * go-live times once on upgrade: runs start at quiet_until every interval
+     * hours until quiet_from, and each go-live hour is raised to at least
+     * share_after. Live values (8 h, quiet 0 to 6, share after 8) give
+     * 08:00, 14:00, 22:00.
+     */
+    public static function times_from_legacy_schedule( int $interval_hours, int $quiet_from, int $quiet_until, int $share_after ): string {
+        $interval = max( 1, min( 48, $interval_hours ) );
+        $from     = max( 0, min( 23, $quiet_from ) );
+        $until    = max( 0, min( 23, $quiet_until ) );
+        $share    = max( 0, min( 23, $share_after ) );
+        $end      = $from > $until ? $from : $from + 24;
+        $out      = [];
+        for ( $h = $until; $h < $end; $h += $interval ) {
+            $out[ sprintf( '%02d:00', max( $h % 24, $share ) ) ] = true;
+            if ( count( $out ) >= 24 ) {
+                break;
+            }
+        }
+        if ( ! $out ) {
+            return PressHub_AI_Settings_Storage::SOCIAL_TRENDING_DEFAULT_TIMES;
+        }
+        $times = array_keys( $out );
+        sort( $times );
+        return implode( ', ', $times );
+    }
+
+    /**
+     * One-time upgrade of the old interval schedule. Writes the daily times
+     * setting only when it is missing, then sets the migration flag; never
+     * overwrites a times setting the editor already saved.
+     */
+    public static function maybe_migrate_schedule(): void {
+        if ( '1' === (string) get_option( self::MIGRATED_OPTION, '0' ) ) {
+            return;
+        }
+        if ( false !== get_option( 'presshub_ai_social_trending_times', false ) ) {
+            update_option( self::MIGRATED_OPTION, '1', false );
+            return;
+        }
+        $legacy = self::times_from_legacy_schedule(
+            PressHub_AI_Settings_Storage::get_social_trending_interval_hours(),
+            PressHub_AI_Settings_Storage::get_trending_quiet_from_hour(),
+            PressHub_AI_Settings_Storage::get_trending_quiet_until_hour(),
+            PressHub_AI_Settings_Storage::get_trending_share_after_hour()
+        );
+        update_option( 'presshub_ai_social_trending_times', PressHub_AI_Settings_Storage::sanitize_social_trending_times( $legacy ), false );
+        update_option( self::MIGRATED_OPTION, '1', false );
     }
 
     /**
@@ -938,6 +1134,7 @@ class PressHub_AI_Social_Trending {
 
         $state['open']           = false;
         $state['worker_pending'] = false;
+        $state['slot']           = 0;
         $state['last_finished']  = $now;
         $state['last_count']     = count( $picked );
         $state['last_note']      = $note;
@@ -1295,12 +1492,15 @@ class PressHub_AI_Social_Trending {
         if ( $cat > 0 ) {
             $postarr['post_category'] = [ $cat ];
         }
-        $held = 'publish' === $status ? self::held_publish_time( $now ) : null;
+        // #337: a run finished early is saved as a future post for its go-live slot;
+        // one finished at or after the slot (or from Refresh now) publishes at once.
+        $slot = (int) ( self::get_state()['slot'] ?? 0 );
+        $held = ( 'publish' === $status && $slot > 0 && $now < $slot ) ? self::slot_publish_time( $slot ) : null;
         if ( null !== $held ) {
             $postarr['post_status']   = 'future';
             $postarr['post_date']     = $held[0];
             $postarr['post_date_gmt'] = $held[1];
-            self::log( 'info', sprintf( 'Social trending: roundup scheduled for %s (site time) so its social posts go out then.', $held[0] ) );
+            self::log( 'info', sprintf( 'Social trending: roundup scheduled for %s (site time) for its slot.', $held[0] ) );
         }
         // QA gate: saved as pending and released once the summary and image are in place.
         if ( class_exists( 'PressHub_AI_Publish_Gate' ) ) {

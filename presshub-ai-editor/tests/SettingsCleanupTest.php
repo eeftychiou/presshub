@@ -74,8 +74,17 @@ class SettingsCleanupTest {
                 $failures[] = "{$key} is still rendered on a Settings section.";
             }
         }
-        if ( PressHub_Settings_Registry::unused() ) {
-            $failures[] = 'Nothing should be left in Scheduled for removal; got ' . implode( ', ', array_keys( PressHub_Settings_Registry::unused() ) );
+        $scheduled = array_keys( PressHub_Settings_Registry::unused() );
+        sort( $scheduled );
+        $expect_scheduled = [
+            'presshub_ai_social_trending_interval_hours',
+            'presshub_ai_social_trending_quiet_from_hour',
+            'presshub_ai_social_trending_quiet_until_hour',
+            'presshub_ai_social_trending_share_after_hour',
+        ];
+        sort( $expect_scheduled );
+        if ( $scheduled !== $expect_scheduled ) {
+            $failures[] = 'Scheduled for removal should hold only the #337 retired trending settings; got ' . implode( ', ', $scheduled );
         }
         $src = '';
         foreach ( glob( dirname( __DIR__ ) . '/includes/*.php' ) as $f ) {

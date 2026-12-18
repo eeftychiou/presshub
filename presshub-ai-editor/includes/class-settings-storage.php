@@ -3103,6 +3103,8 @@ class PressHub_AI_Settings_Storage {
     /** Starter list of Cypriot news Pages (each checked to exist on Facebook, 14/11/2026). */
     const SOCIAL_TRENDING_DEFAULT_FACEBOOK_PAGES = "https://www.facebook.com/philenews\nhttps://www.facebook.com/SigmaLive\nhttps://www.facebook.com/Kathimerini.com.cy\nhttps://www.facebook.com/alphanews.live\nhttps://www.facebook.com/omegalivecy\nhttps://www.facebook.com/rik.cybc\nhttps://www.facebook.com/24hcomcy\nhttps://www.facebook.com/cyprus.times\nhttps://www.facebook.com/CyprusMail\nhttps://www.facebook.com/inCYPRUS";
     const SOCIAL_TRENDING_DEFAULT_EXCLUDED = "crypto\nbitcoin\nforex\nairdrop\ncasino\nbetting\nonlyfans\nescort\n#realestate";
+    /** Daily go-live times of the trending roundup (site time zone). */
+    const SOCIAL_TRENDING_DEFAULT_TIMES = '08:00, 14:00, 22:00';
 
     /**
      * @return array<string, callable>
@@ -3110,6 +3112,7 @@ class PressHub_AI_Settings_Storage {
     public static function get_social_trending_options_map(): array {
         return [
             'presshub_ai_social_trending_enabled'           => [ __CLASS__, 'sanitize_boolean' ],
+            'presshub_ai_social_trending_times'             => [ __CLASS__, 'sanitize_social_trending_times' ],
             'presshub_ai_social_trending_interval_hours'    => [ __CLASS__, 'sanitize_social_trending_interval_hours' ],
             'presshub_ai_social_trending_platform_x'        => [ __CLASS__, 'sanitize_boolean' ],
             'presshub_ai_social_trending_platform_tiktok'   => [ __CLASS__, 'sanitize_boolean' ],
@@ -3147,6 +3150,61 @@ class PressHub_AI_Settings_Storage {
 
     public static function sanitize_social_trending_interval_hours( $value ): int {
         return self::clamp_int_option( $value, 1, 48, 6 );
+    }
+
+    /**
+     * Daily go-live times of the trending roundup: comma-separated 24-hour
+     * times in the site time zone, normalised, de-duplicated, sorted and capped
+     * at 24. Anything unreadable falls back to the default times.
+     */
+    public static function sanitize_social_trending_times( $value ): string {
+        $value  = is_array( $value ) ? implode( ', ', array_map( 'strval', $value ) ) : (string) $value;
+        $value  = trim( (string) wp_unslash( $value ) );
+        $tokens = preg_split( '/[\s,;]+/', $value );
+        $out    = [];
+        foreach ( (array) $tokens as $token ) {
+            if ( preg_match( '/^([01]?\d|2[0-3]):([0-5]\d)$/', (string) $token, $m ) ) {
+                $out[ sprintf( '%02d:%02d', (int) $m[1], (int) $m[2] ) ] = true;
+                if ( count( $out ) >= 24 ) {
+                    break;
+                }
+            }
+        }
+        if ( ! $out ) {
+            return self::SOCIAL_TRENDING_DEFAULT_TIMES;
+        }
+        $times = array_keys( $out );
+        sort( $times );
+        return implode( ', ', $times );
+    }
+
+    /**
+     * A field error for the daily roundup times, or '' when the value is valid.
+     * The section Save refuses bad times with this before writing anything (#337).
+     */
+    public static function trending_times_error( $value ): string {
+        $value = is_array( $value ) ? '' : trim( (string) wp_unslash( (string) $value ) );
+        if ( '' === $value ) {
+            return __( 'Add at least one time, for example 08:00, 14:00, 22:00.', 'presshub-ai-editor' );
+        }
+        $seen = [];
+        foreach ( (array) preg_split( '/[\s,;]+/', $value ) as $token ) {
+            if ( '' === $token ) {
+                continue;
+            }
+            if ( ! preg_match( '/^([01]?\d|2[0-3]):([0-5]\d)$/', (string) $token, $m ) ) {
+                return sprintf(
+                    /* translators: %s: the invalid time typed by the editor */
+                    __( '"%s" is not a time like 08:00.', 'presshub-ai-editor' ),
+                    $token
+                );
+            }
+            $seen[ sprintf( '%02d:%02d', (int) $m[1], (int) $m[2] ) ] = true;
+        }
+        if ( count( $seen ) > 24 ) {
+            return __( 'Use at most 24 times a day.', 'presshub-ai-editor' );
+        }
+        return '';
     }
 
     public static function sanitize_social_trending_max_items( $value ): int {
@@ -3268,6 +3326,17 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_social_trending_interval_hours(): int {
         return self::sanitize_social_trending_interval_hours( get_option( 'presshub_ai_social_trending_interval_hours', 6 ) );
+    }
+
+    /**
+     * Daily roundup go-live times in the site time zone, as a sorted list of
+     * 'HH:MM' strings. Default: 08:00, 14:00, 22:00.
+     *
+     * @return string[]
+     */
+    public static function get_social_trending_times(): array {
+        $raw = self::sanitize_social_trending_times( get_option( 'presshub_ai_social_trending_times', self::SOCIAL_TRENDING_DEFAULT_TIMES ) );
+        return '' === $raw ? [] : explode( ', ', $raw );
     }
 
     /**

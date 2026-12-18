@@ -3581,7 +3581,7 @@ class PressHub_AI_Settings_Render {
     public function render_social_trending_rows() {
         $S         = 'PressHub_AI_Settings_Storage';
         $enabled   = $S::get_social_trending_enabled();
-        $interval  = $S::get_social_trending_interval_hours();
+        $times_val = implode( ', ', $S::get_social_trending_times() );
         $platforms = $S::get_social_trending_platforms();
         $keywords  = implode( "\n", $S::get_social_trending_keywords() );
         $hashtags  = implode( "\n", $S::get_social_trending_hashtags() );
@@ -3599,9 +3599,9 @@ class PressHub_AI_Settings_Render {
         $summary_on = $S::get_social_trending_summary_enabled();
         $brief_n   = $S::get_social_trending_briefing_count();
         $per_acct  = $S::get_trending_max_per_account();
-        $after_h   = $S::get_trending_share_after_hour();
-        $quiet_from  = $S::get_trending_quiet_from_hour();
-        $quiet_until = $S::get_trending_quiet_until_hour();
+        $tz_name   = class_exists( 'PressHub_AI_Social_Trending' ) ? PressHub_AI_Social_Trending::timezone()->getName() : 'UTC';
+        $lead_min  = (int) round( ( class_exists( 'PressHub_AI_Social_Trending' ) ? PressHub_AI_Social_Trending::run_lead_sec() : 2400 ) / 60 );
+        $next_slots = class_exists( 'PressHub_AI_Social_Trending' ) ? PressHub_AI_Social_Trending::next_slot_labels( time(), 3 ) : [];
 
         $state    = class_exists( 'PressHub_AI_Social_Trending' ) ? PressHub_AI_Social_Trending::get_state() : [];
         $fmt      = static function ( $ts ) {
@@ -3621,7 +3621,7 @@ class PressHub_AI_Settings_Render {
         ?>
         <tr class="presshub-social-trending-heading">
             <th scope="row" colspan="2"><h3 class="ph-margin-1em-0-0"><?php echo esc_html__( 'Trending in Cyprus: Social Roundup Post', 'presshub-ai-editor' ); ?></h3>
-                <p class="ph-font-weight-normal description"><?php echo esc_html__( 'Every few hours, collect the most engaging recent posts about Cyprus and publish them as a roundup post in their own category. X, TikTok and Facebook are read by the social worker (Pull Mode, reader sessions); Instagram uses the Instagram account and Meta token from PressHub › Settings › Connections › Social accounts.', 'presshub-ai-editor' ); ?></p>
+                <p class="ph-font-weight-normal description"><?php echo esc_html__( 'At the daily times below, collect the most engaging recent posts about Cyprus and publish them as a roundup post in their own category. X, TikTok and Facebook are read by the social worker (Pull Mode, reader sessions); Instagram uses the Instagram account and Meta token from PressHub › Settings › Connections › Social accounts.', 'presshub-ai-editor' ); ?></p>
                 <p class="ph-font-weight-normal description"><?php
                     echo esc_html( sprintf(
                         /* translators: 1: last run, 2: posts in last roundup, 3: run status */
@@ -3643,11 +3643,25 @@ class PressHub_AI_Settings_Render {
             <th scope="row"><label for="presshub_ai_social_trending_enabled"><?php echo esc_html__( 'Publish Trending Roundup', 'presshub-ai-editor' ); ?></label></th>
             <td>
                 <label><input type="checkbox" name="presshub_ai_social_trending_enabled" id="presshub_ai_social_trending_enabled" value="1" <?php checked( $enabled ); ?> /> <?php echo esc_html__( 'Collect trending Cyprus posts and publish the roundup', 'presshub-ai-editor' ); ?></label>
-                &nbsp; <label><?php echo esc_html__( 'Refresh every (hours)', 'presshub-ai-editor' ); ?> <input type="number" min="1" max="48" name="presshub_ai_social_trending_interval_hours" id="presshub_ai_social_trending_interval_hours" value="<?php echo self::esc_attr_safe( (string) $interval ); ?>" class="small-text" /></label>
                 <?php if ( $enabled && '' !== $run_url ) : ?>
                     &nbsp; <a class="button" href="<?php echo esc_url( $run_url ); ?>"><?php echo esc_html__( 'Refresh now', 'presshub-ai-editor' ); ?></a>
                 <?php endif; ?>
-                <p class="description"><?php echo esc_html__( 'Each refresh is a handful of page visits per platform on the reader accounts. Keep it at 3 hours or more.', 'presshub-ai-editor' ); ?></p>
+                <p class="description"><?php echo esc_html__( 'Each refresh is a handful of page visits per platform on the reader accounts. "Refresh now" starts a run at once and publishes it at once.', 'presshub-ai-editor' ); ?></p>
+            </td>
+        </tr>
+        <tr>
+            <th scope="row"><label for="presshub_ai_social_trending_times"><?php echo esc_html__( 'Daily roundup times', 'presshub-ai-editor' ); ?></label></th>
+            <td>
+                <input type="text" class="regular-text" name="presshub_ai_social_trending_times" id="presshub_ai_social_trending_times" value="<?php echo self::esc_attr_safe( $times_val ); ?>" />
+                <p class="description"><?php
+                    echo esc_html( sprintf(
+                        /* translators: 1: site time zone name, 2: minutes before a slot */
+                        __( 'Comma-separated times when the roundup post should go live each day, in the site time zone (%1$s), for example 08:00, 14:00, 22:00. The run starts about %2$d minutes before each time so the post is ready at its slot; a post finished early is scheduled for its time, and a late one goes out at once. Slots missed by more than 2 hours are skipped. Default: 08:00, 14:00, 22:00.', 'presshub-ai-editor' ),
+                        $tz_name,
+                        $lead_min
+                    ) );
+                ?></p>
+                <p class="description"><strong><?php echo esc_html__( 'Next roundups:', 'presshub-ai-editor' ); ?></strong> <?php echo esc_html( $next_slots ? implode( ', ', $next_slots ) . ' (' . $tz_name . ')' : __( 'none scheduled', 'presshub-ai-editor' ) ); ?></p>
             </td>
         </tr>
         <tr>
@@ -3696,21 +3710,6 @@ class PressHub_AI_Settings_Render {
                 &nbsp; <label><?php echo esc_html__( 'Minimum engagement', 'presshub-ai-editor' ); ?> <input type="number" min="0" max="100000" name="presshub_ai_social_trending_min_engagement" id="presshub_ai_social_trending_min_engagement" value="<?php echo self::esc_attr_safe( (string) $min_eng ); ?>" class="small-text" /></label>
                 <br /><label for="presshub_ai_social_trending_max_per_account"><?php echo esc_html__( 'Trending posts per account', 'presshub-ai-editor' ); ?></label> <input type="number" min="1" max="10" name="presshub_ai_social_trending_max_per_account" id="presshub_ai_social_trending_max_per_account" value="<?php echo self::esc_attr_safe( (string) $per_acct ); ?>" class="small-text" />
                 <p class="description"><?php echo esc_html__( 'Engagement is likes + 2 × comments + 3 × shares. Posts are ranked within each platform by engagement and freshness, then the platforms take turns so the roundup stays mixed. "Trending posts per account" caps how many posts one account gets on each platform (default 1), and a story that several posts share (same link or same opening text) is shown once.', 'presshub-ai-editor' ); ?></p>
-            </td>
-        </tr>
-        <tr>
-            <th scope="row"><label for="presshub_ai_social_trending_share_after_hour"><?php echo esc_html__( 'Publish trending roundups from (hour)', 'presshub-ai-editor' ); ?></label></th>
-            <td>
-                <input type="number" min="0" max="23" name="presshub_ai_social_trending_share_after_hour" id="presshub_ai_social_trending_share_after_hour" value="<?php echo self::esc_attr_safe( (string) $after_h ); ?>" class="small-text" />
-                <p class="description"><?php echo esc_html__( 'A roundup made before this local hour is scheduled for that hour, so its social posts go out when people read. 0 publishes at once. Default: 8.', 'presshub-ai-editor' ); ?></p>
-            </td>
-        </tr>
-        <tr>
-            <th scope="row"><label for="presshub_ai_social_trending_quiet_from_hour"><?php echo esc_html__( 'Quiet hours (no roundup runs)', 'presshub-ai-editor' ); ?></label></th>
-            <td>
-                <?php echo esc_html__( 'From', 'presshub-ai-editor' ); ?> <input type="number" min="0" max="23" name="presshub_ai_social_trending_quiet_from_hour" id="presshub_ai_social_trending_quiet_from_hour" value="<?php echo self::esc_attr_safe( (string) $quiet_from ); ?>" class="small-text" />
-                <label for="presshub_ai_social_trending_quiet_until_hour"><?php echo esc_html__( 'until', 'presshub-ai-editor' ); ?></label> <input type="number" min="0" max="23" name="presshub_ai_social_trending_quiet_until_hour" id="presshub_ai_social_trending_quiet_until_hour" value="<?php echo self::esc_attr_safe( (string) $quiet_until ); ?>" class="small-text" />
-                <p class="description"><?php echo esc_html__( 'Local hours in which no scheduled roundup runs, so the worker does not read X, TikTok and Facebook overnight. The first run after the window happens at the "until" hour. "Refresh now" still works. The same hour twice turns quiet hours off. Default: 0 until 6.', 'presshub-ai-editor' ); ?></p>
             </td>
         </tr>
         <tr>

@@ -95,6 +95,8 @@ __( 'Each refresh is a handful of page visits per platform on the reader account
 __( 'Publish Trending Roundup', 'presshub-ai-editor' );
 __( 'Roundup featured image', 'presshub-ai-editor' );
 __( "The picture of the roundup's top post, or an AI image drawn from the roundup with the Trending in Cyprus prompt template (Writing & QA, Featured images, Automatic images; Editorial cartoon by default, so a picture drawn from social posts is not taken for a news photo). An AI image needs Generate featured images on. It is drawn in the background: the roundup is held as pending, then it and its social posts go out with the AI image, or with the top post's picture if drawing fails or takes over 15 minutes. Default: the top post's picture.", 'presshub-ai-editor' );
+__( 'Daily roundup times', 'presshub-ai-editor' );
+__( 'Comma-separated times when the roundup post should go live each day, in the site time zone (for example 08:00, 14:00, 22:00). The run starts 40 minutes before each time. Default: 08:00, 14:00, 22:00.', 'presshub-ai-editor' );
 __( 'Trending roundup interval (h)', 'presshub-ai-editor' );
 __( 'Trending from X', 'presshub-ai-editor' );
 __( 'Collects trending posts from X through the social worker. Default: on.', 'presshub-ai-editor' );

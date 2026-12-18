@@ -311,6 +311,7 @@ class SettingsPageTest
             'presshub_ai_fact_check_days',
             'presshub_ai_fact_checks_budgets',
             'presshub_ai_social_trending_max_per_account',
+            'presshub_ai_social_trending_times',
             'presshub_ai_social_trending_share_after_hour',
             'presshub_ai_social_trending_quiet_from_hour',
             'presshub_ai_social_trending_quiet_until_hour',

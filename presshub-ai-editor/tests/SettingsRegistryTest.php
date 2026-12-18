@@ -121,10 +121,17 @@ class SettingsRegistryTest {
             $failures[] = 'The qa tab alias should return only the presshub_ai_qa_* options.';
         }
 
-        // 6. #237 removed everything on the Scheduled for removal list.
+        // 6. #237 removed everything on the Scheduled for removal list. #337
+        // schedules the old interval, quiet hours and share-after hour for removal.
         $unused = array_keys( PressHub_Settings_Registry::unused() );
         sort( $unused );
-        $expected = [];
+        $expected = [
+            'presshub_ai_social_trending_interval_hours',
+            'presshub_ai_social_trending_quiet_from_hour',
+            'presshub_ai_social_trending_quiet_until_hour',
+            'presshub_ai_social_trending_share_after_hour',
+        ];
+        sort( $expected );
         if ( $unused !== $expected ) {
             $failures[] = 'Unused options: expected ' . implode( ', ', $expected ) . '; got ' . implode( ', ', $unused );
         }

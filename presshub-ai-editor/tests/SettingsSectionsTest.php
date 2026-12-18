@@ -139,7 +139,8 @@ foreach ( $slugs as $slug ) {
     $payload = [];
     foreach ( $all as $key => $entry ) {
         if ( empty( $entry['removes'] ) ) {
-            $payload[ $key ] = 'CHANGED';
+            // #337: the daily roundup times are validated as HH:MM times before saving.
+            $payload[ $key ] = 'presshub_ai_social_trending_times' === $key ? '09:30, 21:00' : 'CHANGED';
         }
     }
     $r = sst_ajax( [ $ajax, 'save_settings_section' ], [ 'tab' => $slug, 'payload_b64' => base64_encode( (string) json_encode( $payload ) ) ] );

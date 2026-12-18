@@ -222,6 +222,7 @@ $presshub_ai_options = array_merge( $presshub_ai_options, [
     'presshub_ai_migrated_source_unicode',
     'presshub_ai_migrated_provider_store_precedence',
     'presshub_ai_migrated_deprecated_gemini',
+    'presshub_ai_social_trending_times_migrated',
     'presshub_social_upgraded_prompts_v284',
     'presshub_social_upgraded_prompts_v269',
     'presshub_social_repaired_v263',
