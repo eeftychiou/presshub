@@ -558,8 +558,8 @@ class PressHub_Settings_Cleanup {
             $release = self::RELEASES[ (int) ( self::REMOVED[ $option ]['since'] ?? 1 ) ] ?? self::REMOVED_IN;
             _doing_it_wrong(
                 'get_option',
-                sprintf( 'PressHub removed the %s option in %s; it is no longer saved or read.', esc_html( $option ), $release ),
-                $release
+                sprintf( 'PressHub removed the %s option in %s; it is no longer saved or read.', esc_html( $option ), esc_html( $release ) ),
+                esc_html( $release )
             );
         }
         return $pre;

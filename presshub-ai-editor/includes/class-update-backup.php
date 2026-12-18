@@ -956,8 +956,8 @@ class PressHub_AI_Update_Backup {
         if ( ! $gz ) {
             throw new RuntimeException( sprintf(
                 /* translators: %s: file name. */
-                __( 'The file %s could not be opened.', 'presshub-ai-editor' ),
-                basename( $file )
+                __( 'The file %s could not be opened.', 'presshub-ai-editor' ), // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- exception message, not output; escaped where it is printed.
+                basename( $file ) // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- exception message, not output; escaped where it is printed.
             ) );
         }
         $number = 0;
@@ -1523,7 +1523,7 @@ class PressHub_AI_Update_Backup {
             $type  = (string) ( $notice['type'] ?? '' );
             $error = 'error' === $type;
             $class = $error ? 'notice-error' : ( 'warning' === $type ? 'notice-warning' : 'notice-success' );
-            echo '<div class="notice ' . $class . '" role="' . ( $error ? 'alert' : 'status' ) . '"><p>' . esc_html( (string) $notice['message'] ) . '</p></div>';
+            echo '<div class="notice ' . esc_attr( $class ) . '" role="' . ( $error ? 'alert' : 'status' ) . '"><p>' . esc_html( (string) $notice['message'] ) . '</p></div>';
         }
 
         if ( $can_act && '' !== $confirm && self::is_valid_id( $confirm ) ) {
@@ -1625,8 +1625,8 @@ class PressHub_AI_Update_Backup {
                 echo '<td class="presshub-backups-actions"><div class="presshub-backups-actions-inner">';
                 /* translators: 1: date and time the backup was taken, 2: PressHub version, 3: why. Read after "Restore…" or "Delete…". */
                 $which = '<span class="screen-reader-text"> ' . esc_html( sprintf( __( '(%1$s, PressHub %2$s, %3$s)', 'presshub-ai-editor' ), self::format_time( (int) $backup['created_ts'], true ), (string) $backup['plugin_version'], self::reason_label( $backup ) ) ) . '</span>';
-                echo '<a class="button button-secondary" href="' . esc_url( self::page_url( [ 'confirm' => $backup['id'] ] ) ) . '">' . esc_html__( 'Restore…', 'presshub-ai-editor' ) . $which . '</a> ';
-                echo '<a class="button-link button-link-delete presshub-backups-delete" href="' . esc_url( self::page_url( [ 'confirm' => $backup['id'], 'do' => 'delete' ] ) ) . '">' . esc_html__( 'Delete…', 'presshub-ai-editor' ) . $which . '</a>';
+                echo '<a class="button button-secondary" href="' . esc_url( self::page_url( [ 'confirm' => $backup['id'] ] ) ) . '">' . esc_html__( 'Restore…', 'presshub-ai-editor' ) . $which . '</a> '; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $which is built from escaped parts above.
+                echo '<a class="button-link button-link-delete presshub-backups-delete" href="' . esc_url( self::page_url( [ 'confirm' => $backup['id'], 'do' => 'delete' ] ) ) . '">' . esc_html__( 'Delete…', 'presshub-ai-editor' ) . $which . '</a>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $which is built from escaped parts above.
                 echo '</div></td>';
             }
             echo '</tr>';

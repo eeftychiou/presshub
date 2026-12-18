@@ -708,6 +708,19 @@ if ( ! function_exists( 'esc_html' ) ) {
     }
 }
 
+if ( ! function_exists( 'wp_kses' ) ) {
+    function wp_kses( $content, $allowed_html = [] ) {
+        $tags = '<' . implode( '><', array_keys( (array) $allowed_html ) ) . '>';
+        return strip_tags( (string) $content, '<>' === $tags ? '' : $tags );
+    }
+}
+
+if ( ! function_exists( 'absint' ) ) {
+    function absint( $maybeint ) {
+        return abs( (int) $maybeint );
+    }
+}
+
 if ( ! function_exists( 'esc_attr' ) ) {
     function esc_attr( $text ) {
         return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' );

@@ -251,7 +251,7 @@ if ( file_put_contents( OUT_FILE, $out ) === false ) {
 }
 
 $count = count( $strings );
-echo "Wrote " . OUT_FILE . " (" . $count . " entries)\n";
+echo "Wrote " . OUT_FILE . " (" . $count . " entries)\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CLI script output, not rendered in a browser.
 exit( 0 );
 
 // ---------------------------------------------------------------------------

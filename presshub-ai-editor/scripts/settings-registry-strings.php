@@ -71,5 +71,5 @@ if ( PHP_SAPI === 'cli' && isset( $argv ) && realpath( $argv[0] ) === realpath( 
         exit( 0 );
     }
     file_put_contents( $target, $source );
-    echo 'Wrote ' . substr_count( $source, "\n__( " ) . " strings to includes/settings-registry-strings.php\n";
+    echo 'Wrote ' . substr_count( $source, "\n__( " ) . " strings to includes/settings-registry-strings.php\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CLI script output, not rendered in a browser.
 }
