@@ -62,14 +62,14 @@ if ( PHP_SAPI === 'cli' && isset( $argv ) && realpath( $argv[0] ) === realpath( 
     $target = dirname( __DIR__ ) . '/includes/settings-registry-strings.php';
     $source = presshub_settings_registry_strings_source();
     if ( in_array( '--check', $argv, true ) ) {
-        $current = is_readable( $target ) ? str_replace( "\r\n", "\n", (string) file_get_contents( $target ) ) : '';
+        $current = is_readable( $target ) ? str_replace( "\r\n", "\n", (string) file_get_contents( $target ) ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local plugin file, not a remote URL.
         if ( $current !== $source ) {
-            fwrite( STDERR, "includes/settings-registry-strings.php is stale. Run: php presshub-ai-editor/scripts/settings-registry-strings.php\n" );
+            fwrite( STDERR, "includes/settings-registry-strings.php is stale. Run: php presshub-ai-editor/scripts/settings-registry-strings.php\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
             exit( 1 );
         }
         echo "settings-registry-strings.php is up to date.\n";
         exit( 0 );
     }
-    file_put_contents( $target, $source );
-    echo 'Wrote ' . substr_count( $source, "\n__( " ) . " strings to includes/settings-registry-strings.php\n";
+    file_put_contents( $target, $source ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- writes the generated file in a CLI script.
+    echo 'Wrote ' . substr_count( $source, "\n__( " ) . " strings to includes/settings-registry-strings.php\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CLI script output, not rendered in a browser.
 }

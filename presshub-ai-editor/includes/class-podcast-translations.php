@@ -468,16 +468,16 @@ class PressHub_AI_Podcast_Translations {
         $raw_a = preg_match_all( '/\[TOPIC_START\s*:/u', $greek );
         $raw_b = preg_match_all( '/\[TOPIC_START\s*:/u', $translated );
         if ( $raw_a !== $raw_b ) {
-            return sprintf( __( 'The translated script has %1$d topics; the Greek one has %2$d.', 'presshub-ai-editor' ), $raw_b, $raw_a );
+            return sprintf( /* translators: 1: raw b, 2: raw a. */ __( 'The translated script has %1$d topics; the Greek one has %2$d.', 'presshub-ai-editor' ), $raw_b, $raw_a );
         }
         if ( count( $a ) !== count( $b ) ) {
-            return sprintf( __( 'The translated script has %1$d topics with speaker turns; the Greek one has %2$d (a topic lost its turns or its markers).', 'presshub-ai-editor' ), count( $b ), count( $a ) );
+            return sprintf( /* translators: 1: b, 2: a. */ __( 'The translated script has %1$d topics with speaker turns; the Greek one has %2$d (a topic lost its turns or its markers).', 'presshub-ai-editor' ), count( $b ), count( $a ) );
         }
         preg_match_all( '/^\s*\[SPEAKER_(\d+)\]\s*:/mu', $greek, $la_m );
         preg_match_all( '/^\s*\[SPEAKER_(\d+)\]\s*:/mu', $translated, $lb_m );
         $odd = array_diff( array_unique( $lb_m[1] ), array_unique( $la_m[1] ) );
         if ( ! empty( $odd ) ) {
-            return sprintf( __( 'The translated script has speaker labels the Greek one does not have: %s.', 'presshub-ai-editor' ), implode( ', ', array_map( static fn( $n ) => '[SPEAKER_' . $n . ']', $odd ) ) );
+            return sprintf( /* translators: %s: odd. */ __( 'The translated script has speaker labels the Greek one does not have: %s.', 'presshub-ai-editor' ), implode( ', ', array_map( static fn( $n ) => '[SPEAKER_' . $n . ']', $odd ) ) );
         }
         $len       = static fn( array $turns ): int => array_sum( array_map( static fn( $t ) => mb_strlen( trim( (string) ( $t['text'] ?? '' ) ) ), $turns ) );
         $total_a   = 0;
@@ -489,12 +489,12 @@ class PressHub_AI_Podcast_Translations {
             $turns_b = (array) ( $b[ $i ]['turns'] ?? [] );
             $n       = $i + 1;
             if ( count( $turns_b ) < max( 1, (int) ceil( count( $turns_a ) * self::MIN_TURN_SHARE - 1e-9 ) ) ) {
-                return sprintf( __( 'Topic %1$d of the translated script has %2$d turns; the Greek one has %3$d.', 'presshub-ai-editor' ), $n, count( $turns_b ), count( $turns_a ) );
+                return sprintf( /* translators: 1: n, 2: turns b, 3: turns a. */ __( 'Topic %1$d of the translated script has %2$d turns; the Greek one has %3$d.', 'presshub-ai-editor' ), $n, count( $turns_b ), count( $turns_a ) );
             }
             $la = $len( $turns_a );
             $lb = $len( $turns_b );
             if ( $la > 0 && $lb < $la * self::MIN_LENGTH_SHARE ) {
-                return sprintf( __( 'Topic %1$d of the translated script is much shorter than the Greek one (%2$d characters against %3$d): it looks summarised.', 'presshub-ai-editor' ), $n, $lb, $la );
+                return sprintf( /* translators: 1: n, 2: lb, 3: la. */ __( 'Topic %1$d of the translated script is much shorter than the Greek one (%2$d characters against %3$d): it looks summarised.', 'presshub-ai-editor' ), $n, $lb, $la );
             }
             $total_a += $la;
             $total_b += $lb;
@@ -506,15 +506,15 @@ class PressHub_AI_Podcast_Translations {
             }
         }
         if ( $total_a > 0 && $total_b < $total_a * self::MIN_TOTAL_LENGTH_SHARE ) {
-            return sprintf( __( 'The translated script is much shorter than the Greek one (%1$d characters against %2$d): it looks summarised.', 'presshub-ai-editor' ), $total_b, $total_a );
+            return sprintf( /* translators: 1: total b, 2: total a. */ __( 'The translated script is much shorter than the Greek one (%1$d characters against %2$d): it looks summarised.', 'presshub-ai-editor' ), $total_b, $total_a );
         }
         $extra   = array_diff( array_keys( $speakers_b ), array_keys( $speakers_a ) );
         $missing = array_diff( array_keys( $speakers_a ), array_keys( $speakers_b ) );
         if ( ! empty( $extra ) ) {
-            return sprintf( __( 'The translated script has speakers the Greek one does not have: %s.', 'presshub-ai-editor' ), implode( ', ', $extra ) );
+            return sprintf( /* translators: %s: extra. */ __( 'The translated script has speakers the Greek one does not have: %s.', 'presshub-ai-editor' ), implode( ', ', $extra ) );
         }
         if ( ! empty( $missing ) ) {
-            return sprintf( __( 'The translated script lost speakers of the Greek one: %s.', 'presshub-ai-editor' ), implode( ', ', $missing ) );
+            return sprintf( /* translators: %s: missing. */ __( 'The translated script lost speakers of the Greek one: %s.', 'presshub-ai-editor' ), implode( ', ', $missing ) );
         }
         return '';
     }

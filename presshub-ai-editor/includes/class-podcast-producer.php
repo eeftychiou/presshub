@@ -420,7 +420,7 @@ class PressHub_AI_Podcast_Producer {
                     'host_count' => $host_count,
                 ] );
             }
-            throw new InvalidArgumentException( sprintf( __( 'No dialogue prompt configured for style "%1$s" and %2$d presenter(s). Please configure the prompt in PressHub -> Settings -> Daily Briefing Hub -> Podcast script.', 'presshub-ai-editor' ), $style, $host_count ) );
+            throw new InvalidArgumentException( sprintf( /* translators: 1: style, 2: host count. */ __( 'No dialogue prompt configured for style "%1$s" and %2$d presenter(s). Please configure the prompt in PressHub -> Settings -> Daily Briefing Hub -> Podcast script.', 'presshub-ai-editor' ), $style, $host_count ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- exception message, not output; escaped where it is printed.
         }
 
         // 2.99.0: the prompt studio version this script is written with.
@@ -965,7 +965,7 @@ class PressHub_AI_Podcast_Producer {
                 $script_parts[] = "[{$name}]: " . $turn['text'];
             }
             $topics[] = [
-                'title'  => sprintf( __( 'Ενότητα %d', 'presshub-ai-editor' ), $num ),
+                'title'  => sprintf( /* translators: %d: num. */ __( 'Ενότητα %d', 'presshub-ai-editor' ), $num ),
                 'script' => implode( "\n\n", $script_parts ),
                 'turns'  => $chunk_turns,
             ];
@@ -1005,13 +1005,13 @@ class PressHub_AI_Podcast_Producer {
             if ( function_exists( 'wp_mkdir_p' ) ) {
                 wp_mkdir_p( $dir );
             } else {
-                @mkdir( $dir, 0755, true );
+                @mkdir( $dir, 0755, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- failure is handled by the return value.
             }
         }
 
         $filename = ( 'noon' === $edition ) ? 'podcast-script-noon.txt' : 'podcast-script.txt';
         $path     = trailingslashit( $dir ) . $filename;
-        $saved    = ( false !== @file_put_contents( $path, $script ) );
+        $saved    = ( false !== @file_put_contents( $path, $script ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
 
         // Issue #79 — persist execution lifecycle metadata for the Briefing
         // Hub stage card. Kept in a sibling JSON file (no WP post) so the
@@ -1038,7 +1038,7 @@ class PressHub_AI_Podcast_Producer {
                 'edition'        => $edition,
                 'generation_record_id' => max( 0, $generation_record_id ),
             ];
-            @file_put_contents( $meta_path, wp_json_encode( $meta, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) );
+            @file_put_contents( $meta_path, wp_json_encode( $meta, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
         }
 
         // Issue #134: deterministic podcast opening/closing line capture for editorial memory
@@ -1104,7 +1104,7 @@ class PressHub_AI_Podcast_Producer {
             return $defaults;
         }
 
-        $content = @file_get_contents( $path );
+        $content = @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- failure is handled by the return value.
         if ( false === $content || '' === trim( $content ) ) {
             return $defaults;
         }
@@ -1149,7 +1149,7 @@ class PressHub_AI_Podcast_Producer {
             return null;
         }
 
-        $content = @file_get_contents( $path );
+        $content = @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- failure is handled by the return value.
         if ( false === $content || '' === trim( $content ) ) {
             return null;
         }
@@ -1180,6 +1180,12 @@ class PressHub_AI_Podcast_Producer {
         $snapshot  = $harvester->load_snapshot( $date, $edition );
         $articles  = ( ! empty( $snapshot ) && ! empty( $snapshot['articles'] ) && is_array( $snapshot['articles'] ) ) ? $snapshot['articles'] : [];
 
+        // 2.115.4: every harvested article ticked in the Hub is no selection,
+        // so the daily dossier is used.
+        if ( PressHub_AI_News_Curator::selection_is_whole_pool( $selected_article_ids, $articles ) ) {
+            $selected_article_ids = [];
+        }
+
         if ( empty( $articles ) ) {
             $briefing_content = null;
             if ( 'curated_briefing' === $context_mode ) {
@@ -1190,7 +1196,7 @@ class PressHub_AI_Podcast_Producer {
             if ( empty( $briefing_content ) ) {
                 return new WP_Error(
                     'no_articles',
-                    sprintf( __( 'No harvested articles found for date: %s (%s edition)', 'presshub-ai-editor' ), $date, $edition )
+                    sprintf( /* translators: 1: date, 2: edition. */ __( 'No harvested articles found for date: %1$s (%2$s edition)', 'presshub-ai-editor' ), $date, $edition )
                 );
             }
         }

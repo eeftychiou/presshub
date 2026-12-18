@@ -33,7 +33,7 @@
  */
 
 if ( PHP_SAPI !== 'cli' ) {
-    fwrite( STDERR, "This script must be run from the command line.\n" );
+    fwrite( STDERR, "This script must be run from the command line.\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
     exit( 1 );
 }
 
@@ -113,7 +113,7 @@ $add = function ( string $msgid, string $context, string $location ) use ( &$str
 };
 
 foreach ( $php_sources as $file ) {
-    $contents = file_get_contents( $file );
+    $contents = file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local plugin file, not a remote URL.
     $rel      = str_replace( PLUGIN_ROOT . '/', '', $file );
     // Strip line comments (// ...) and block comments (/* ... */) so a
     // developer comment in source never lands in the catalogue. The "//" of
@@ -167,7 +167,7 @@ foreach ( $js_files as $file ) {
     if ( ! is_file( $file ) ) {
         continue;
     }
-    $contents = file_get_contents( $file );
+    $contents = file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local plugin file, not a remote URL.
     $rel      = str_replace( PLUGIN_ROOT . '/', '', $file );
     // Strip block + line comments so developer notes don't end up in POT.
     $stripped = preg_replace( '#//[^\n]*#', '', $contents );
@@ -184,7 +184,7 @@ foreach ( $js_files as $file ) {
 }
 
 if ( empty( $strings ) ) {
-    fwrite( STDERR, "No translatable strings found — aborting.\n" );
+    fwrite( STDERR, "No translatable strings found — aborting.\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
     exit( 1 );
 }
 
@@ -192,13 +192,21 @@ if ( empty( $strings ) ) {
 // 2. Emit a GNU gettext POT file.
 // ---------------------------------------------------------------------------
 
-if ( ! is_dir( OUT_DIR ) && ! mkdir( OUT_DIR, 0755, true ) && ! is_dir( OUT_DIR ) ) {
-    fwrite( STDERR, "Failed to create " . OUT_DIR . "\n" );
+if ( ! is_dir( OUT_DIR ) && ! mkdir( OUT_DIR, 0755, true ) && ! is_dir( OUT_DIR ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
+    fwrite( STDERR, "Failed to create " . OUT_DIR . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
     exit( 1 );
 }
 
 $now = gmdate( 'Y-m-d H:i' ) . '+0000';
-$version = '1.1.0';
+// Read the version from the plugin header so the catalogue never goes stale.
+$version  = '1.1.0';
+$root_php = PLUGIN_ROOT . '/' . DOMAIN . '.php';
+if ( is_file( $root_php ) ) {
+    $header = (string) file_get_contents( $root_php, false, null, 0, 2048 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local file in a CLI script.
+    if ( preg_match( '/^\s*\*\s*Version:\s*(\S+)/m', $header, $version_match ) ) {
+        $version = $version_match[1];
+    }
+}
 
 $out  = "msgid \"\"\n";
 $out .= "msgstr \"\"\n";
@@ -245,13 +253,13 @@ foreach ( $strings as $entry ) {
     }
 }
 
-if ( file_put_contents( OUT_FILE, $out ) === false ) {
-    fwrite( STDERR, "Failed to write " . OUT_FILE . "\n" );
+if ( file_put_contents( OUT_FILE, $out ) === false ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- writes a plugin-owned log, cache or export file.
+    fwrite( STDERR, "Failed to write " . OUT_FILE . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
     exit( 1 );
 }
 
 $count = count( $strings );
-echo "Wrote " . OUT_FILE . " (" . $count . " entries)\n";
+echo "Wrote " . OUT_FILE . " (" . $count . " entries)\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CLI script output, not rendered in a browser.
 exit( 0 );
 
 // ---------------------------------------------------------------------------

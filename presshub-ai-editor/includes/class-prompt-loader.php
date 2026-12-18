@@ -78,11 +78,11 @@ class PressHub_AI_Prompt_Loader {
                 );
             }
             throw new RuntimeException(
-                sprintf( 'Prompt template asset file missing or unreadable: %s', $clean_path )
+                sprintf( 'Prompt template asset file missing or unreadable: %s', $clean_path ) // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- exception message, not output; escaped where it is printed.
             );
         }
 
-        $content = file_get_contents( $full_path );
+        $content = file_get_contents( $full_path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local plugin file, not a remote URL.
         if ( false === $content || '' === trim( $content ) ) {
             if ( class_exists( 'PressHub_AI_Logger' ) ) {
                 PressHub_AI_Logger::error(
@@ -94,7 +94,7 @@ class PressHub_AI_Prompt_Loader {
                 );
             }
             throw new RuntimeException(
-                sprintf( 'Prompt template asset file is empty: %s', $clean_path )
+                sprintf( 'Prompt template asset file is empty: %s', $clean_path ) // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- exception message, not output; escaped where it is printed.
             );
         }
 

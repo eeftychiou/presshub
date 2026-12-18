@@ -382,7 +382,7 @@ class PressHub_AI_News_Curator {
             // Defensive fallback: replicate the codepoints/3 heuristic so the
             // metric is always present even if the estimator is unavailable.
             $cp = function_exists( 'mb_strlen' )
-                ? (int) mb_strlen( strip_tags( $rendered ), 'UTF-8' )
+                ? (int) mb_strlen( strip_tags( $rendered ), 'UTF-8' ) // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
                 : (int) strlen( $rendered );
             self::$last_capped_tokens_estimate = $cp > 0 ? max( 1, intdiv( $cp, 3 ) ) : 0;
         }
@@ -413,7 +413,7 @@ class PressHub_AI_News_Curator {
             || in_array( $article['source_type'] ?? '', [ 'press_release', 'social_post' ], true ) ) {
             return $default;
         }
-        $host = strtolower( preg_replace( '/^www\./i', '', (string) parse_url( (string) ( $article['url'] ?? '' ), PHP_URL_HOST ) ) );
+        $host = strtolower( preg_replace( '/^www\./i', '', (string) wp_parse_url( (string) ( $article['url'] ?? '' ), PHP_URL_HOST ) ) );
         if ( '' === $host ) {
             return $default;
         }
@@ -450,7 +450,7 @@ class PressHub_AI_News_Curator {
             || in_array( $article['source_type'] ?? '', [ 'press_release', 'social_post' ], true ) ) {
             return '';
         }
-        $host = strtolower( preg_replace( '/^www\./i', '', (string) parse_url( (string) ( $article['url'] ?? '' ), PHP_URL_HOST ) ) );
+        $host = strtolower( preg_replace( '/^www\./i', '', (string) wp_parse_url( (string) ( $article['url'] ?? '' ), PHP_URL_HOST ) ) );
         if ( '' === $host ) {
             return '';
         }
@@ -787,7 +787,7 @@ class PressHub_AI_News_Curator {
         foreach ( $candidates as $file ) {
             $path = trailingslashit( $dir ) . $file;
             if ( file_exists( $path ) ) {
-                $content = @file_get_contents( $path );
+                $content = @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- failure is handled by the return value.
                 if ( false !== $content && '' !== trim( $content ) ) {
                     return $content;
                 }
@@ -1544,6 +1544,32 @@ class PressHub_AI_News_Curator {
     }
 
     /**
+     * True when a selection names every article of the pool (by index, id or
+     * URL). The Briefing Hub ticks all harvested articles by default, so such a
+     * selection means "no choice made" and the daily dossier is used (2.115.4).
+     */
+    public static function selection_is_whole_pool( array $selected_article_ids, array $articles ): bool {
+        if ( empty( $selected_article_ids ) || empty( $articles ) ) {
+            return false;
+        }
+        $targets = [];
+        foreach ( $selected_article_ids as $target ) {
+            if ( is_scalar( $target ) ) {
+                $targets[ (string) $target ] = true;
+            }
+        }
+        foreach ( $articles as $idx => $article ) {
+            $id  = is_array( $article ) && isset( $article['id'] ) ? (string) $article['id'] : null;
+            $url = is_array( $article ) && isset( $article['url'] ) ? (string) $article['url'] : null;
+            if ( isset( $targets[ (string) $idx ] ) || ( null !== $id && isset( $targets[ $id ] ) ) || ( null !== $url && '' !== $url && isset( $targets[ $url ] ) ) ) {
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /**
      * Generate daily briefing story from harvested snapshot, format to HTML, and create post.
      *
      * @param string                       $date                 Target date (YYYY-MM-DD).
@@ -1565,11 +1591,17 @@ class PressHub_AI_News_Curator {
         if ( empty( $snapshot ) || empty( $snapshot['articles'] ) || ! is_array( $snapshot['articles'] ) ) {
             return new WP_Error(
                 'no_articles',
-                sprintf( __( 'No harvested articles found for date: %s', 'presshub-ai-editor' ), $date )
+                sprintf( /* translators: %s: date. */ __( 'No harvested articles found for date: %s', 'presshub-ai-editor' ), $date )
             );
         }
 
         $articles = $snapshot['articles'];
+
+        // 2.115.4: the Hub ticks every harvested article by default, so a
+        // selection of the whole pool is no selection: the dossier is used.
+        if ( self::selection_is_whole_pool( $selected_article_ids, $articles ) ) {
+            $selected_article_ids = [];
+        }
 
         // 2.93.0: the daily dossier, brought up to date with what arrived since,
         // replaces the raw pool. An editor's own article selection, or no
@@ -1771,11 +1803,11 @@ class PressHub_AI_News_Curator {
             if ( function_exists( 'wp_mkdir_p' ) ) {
                 wp_mkdir_p( $dir );
             } else {
-                @mkdir( $dir, 0755, true );
+                @mkdir( $dir, 0755, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- failure is handled by the return value.
             }
         }
         $file_name = 'noon' === $edition ? 'briefing-text-noon.md' : 'briefing-text.md';
-        @file_put_contents( trailingslashit( $dir ) . $file_name, $response );
+        @file_put_contents( trailingslashit( $dir ) . $file_name, $response ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
 
         // 4. Convert Markdown to HTML
         $html_content = PressHub_AI_Markdown::to_html( $response );

@@ -59,7 +59,7 @@ class PressHub_Social_Worker_Client {
         ];
 
         if ( 'GET' !== strtoupper( $method ) && ! empty( $data ) ) {
-            $args['body'] = function_exists( 'wp_json_encode' ) ? wp_json_encode( $data ) : json_encode( $data );
+            $args['body'] = function_exists( 'wp_json_encode' ) ? wp_json_encode( $data ) : json_encode( $data ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
         }
 
         $response = wp_remote_request( $endpoint, $args );
@@ -80,7 +80,7 @@ class PressHub_Social_Worker_Client {
 
         if ( $code >= 400 || ( is_array( $body ) && isset( $body['success'] ) && false === $body['success'] ) ) {
             $err_msg = is_array( $body ) && ! empty( $body['error'] )
-                ? ( is_array( $body['error'] ) ? ( $body['error']['message'] ?? json_encode( $body['error'] ) ) : (string) $body['error'] )
+                ? ( is_array( $body['error'] ) ? ( $body['error']['message'] ?? wp_json_encode( $body['error'] ) ) : (string) $body['error'] )
                 : sprintf( 'Social Worker responded with HTTP %d: %s', $code, substr( $raw, 0, 300 ) );
 
             if ( class_exists( 'PressHub_Social_Logger' ) && method_exists( 'PressHub_Social_Logger', 'error' ) ) {
@@ -119,7 +119,7 @@ class PressHub_Social_Worker_Client {
                 return [
                     'ok'      => true,
                     'status'  => 'healthy',
-                    'message' => sprintf( __( 'Local Pull Worker Online (last heartbeat %ds ago)', 'presshub-social-autopost' ), time() - $last_seen ),
+                    'message' => sprintf( /* translators: %d: last seen. */ __( 'Local Pull Worker Online (last heartbeat %ds ago)', 'presshub-social-autopost' ), time() - $last_seen ),
                 ];
             }
             return new WP_Error(
@@ -174,13 +174,13 @@ class PressHub_Social_Worker_Client {
                 return [
                     'ok'      => true,
                     'valid'   => true,
-                    'message' => sprintf( __( 'Active %s session verified on local pull worker.', 'presshub-social-autopost' ), ucfirst( $platform ) ),
+                    'message' => sprintf( /* translators: %s: platform. */ __( 'Active %s session verified on local pull worker.', 'presshub-social-autopost' ), ucfirst( $platform ) ),
                 ];
             }
 
             return new WP_Error(
                 'session_missing',
-                sprintf( __( 'No active %s session reported by local worker. Run: npm run login -- %s', 'presshub-social-autopost' ), $platform, $platform )
+                sprintf( /* translators: 1: platform, 2: platform. */ __( 'No active %1$s session reported by local worker. Run: npm run login -- %2$s', 'presshub-social-autopost' ), $platform, $platform )
             );
         }
 
@@ -197,8 +197,8 @@ class PressHub_Social_Worker_Client {
             'platform'      => $platform,
             'authenticated' => $is_authenticated,
             'message'       => $is_authenticated
-                ? sprintf( __( 'Browser automation session active for %s.', 'presshub-social-autopost' ), ucfirst( $platform ) )
-                : sprintf( __( 'No valid browser session found for %s on worker.', 'presshub-social-autopost' ), ucfirst( $platform ) ),
+                ? sprintf( /* translators: %s: platform. */ __( 'Browser automation session active for %s.', 'presshub-social-autopost' ), ucfirst( $platform ) )
+                : sprintf( /* translators: %s: platform. */ __( 'No valid browser session found for %s on worker.', 'presshub-social-autopost' ), ucfirst( $platform ) ),
             'data'          => $result,
         ];
     }

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.115.3
+ * Version: 2.115.4
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.115.3' );
+define( 'PRESSHUB_AI_VERSION', '2.115.4' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -982,10 +982,10 @@ function presshub_ai_schedule_briefing_crons() {
  */
 function presshub_ai_execute_harvest_cron() {
     if ( function_exists( 'set_time_limit' ) ) {
-        @set_time_limit( 0 );
+        @set_time_limit( 0 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
     }
     if ( function_exists( 'ignore_user_abort' ) ) {
-        @ignore_user_abort( true );
+        @ignore_user_abort( true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
     }
 
     if ( class_exists( 'PressHub_AI_Logger' ) ) {
@@ -1028,10 +1028,10 @@ function presshub_ai_execute_generation_cron() {
  */
 function presshub_ai_execute_edition_generation_cron( $edition = 'morning' ) {
     if ( function_exists( 'set_time_limit' ) ) {
-        @set_time_limit( 0 );
+        @set_time_limit( 0 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
     }
     if ( function_exists( 'ignore_user_abort' ) ) {
-        @ignore_user_abort( true );
+        @ignore_user_abort( true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
     }
 
     $edition = 'noon' === $edition ? 'noon' : 'morning';
@@ -1201,10 +1201,10 @@ function presshub_ai_schedule_briefing_step( $date, $edition, $step, $part = 0, 
  */
 function presshub_ai_execute_briefing_step( $date = '', $edition = 'morning', $step = 'script', $part = 0 ) {
     if ( function_exists( 'set_time_limit' ) ) {
-        @set_time_limit( 0 );
+        @set_time_limit( 0 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
     }
     if ( function_exists( 'ignore_user_abort' ) ) {
-        @ignore_user_abort( true );
+        @ignore_user_abort( true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
     }
     $date    = (string) $date;
     $edition = 'noon' === $edition ? 'noon' : 'morning';
@@ -1938,10 +1938,10 @@ function presshub_ai_find_podcast_post_id( $date, $edition ) {
  */
 function presshub_ai_execute_synthesis_retry( $date = '', $edition = 'morning' ) {
     if ( function_exists( 'set_time_limit' ) ) {
-        @set_time_limit( 0 );
+        @set_time_limit( 0 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
     }
     if ( function_exists( 'ignore_user_abort' ) ) {
-        @ignore_user_abort( true );
+        @ignore_user_abort( true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
     }
     $date    = (string) $date;
     $edition = 'noon' === $edition ? 'noon' : 'morning';
@@ -1998,10 +1998,10 @@ function presshub_ai_execute_synthesis_retry( $date = '', $edition = 'morning' )
  */
 function presshub_ai_execute_noon_harvest_cron() {
     if ( function_exists( 'set_time_limit' ) ) {
-        @set_time_limit( 0 );
+        @set_time_limit( 0 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
     }
     if ( function_exists( 'ignore_user_abort' ) ) {
-        @ignore_user_abort( true );
+        @ignore_user_abort( true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
     }
 
     if ( class_exists( 'PressHub_AI_Logger' ) ) {

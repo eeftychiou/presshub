@@ -89,7 +89,7 @@ class PressHub_Social_REST_Controller {
         if ( '' === trim( $expected ) ) {
             return new WP_Error(
                 'missing_worker_secret',
-                __( 'Worker secret is not configured in WordPress settings.', 'presshub-social-autopost' ),
+                __( 'Worker secret is not configured in WordPress settings.', 'presshub-ai-editor' ),
                 [ 'status' => 401 ]
             );
         }
@@ -99,7 +99,7 @@ class PressHub_Social_REST_Controller {
         if ( '' === $provided || ! hash_equals( $expected, $provided ) ) {
             return new WP_Error(
                 'invalid_worker_secret',
-                __( 'Invalid worker secret.', 'presshub-social-autopost' ),
+                __( 'Invalid worker secret.', 'presshub-ai-editor' ),
                 [ 'status' => 403 ]
             );
         }
@@ -168,11 +168,14 @@ class PressHub_Social_REST_Controller {
         // Server header fallback
         if ( '' === $provided ) {
             if ( ! empty( $_SERVER['HTTP_X_PRESSHUB_SECRET'] ) ) {
-                $provided = (string) $_SERVER['HTTP_X_PRESSHUB_SECRET'];
+                // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- shared secret compared with hash_equals(); sanitising would alter it.
+                $provided = (string) wp_unslash( $_SERVER['HTTP_X_PRESSHUB_SECRET'] );
             } elseif ( ! empty( $_SERVER['HTTP_X_WORKER_SECRET'] ) ) {
-                $provided = (string) $_SERVER['HTTP_X_WORKER_SECRET'];
+                // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- shared secret compared with hash_equals(); sanitising would alter it.
+                $provided = (string) wp_unslash( $_SERVER['HTTP_X_WORKER_SECRET'] );
             } elseif ( ! empty( $_SERVER['HTTP_AUTHORIZATION'] ) ) {
-                if ( preg_match( '/Bearer\s+(.+)$/i', (string) $_SERVER['HTTP_AUTHORIZATION'], $matches ) ) {
+                // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- bearer token is matched by regex and compared with hash_equals().
+                if ( preg_match( '/Bearer\s+(.+)$/i', (string) wp_unslash( $_SERVER['HTTP_AUTHORIZATION'] ), $matches ) ) {
                     $provided = trim( $matches[1] );
                 }
             }
@@ -650,7 +653,7 @@ class PressHub_Social_REST_Controller {
         if ( $job_id <= 0 ) {
             return new WP_Error(
                 'invalid_job_id',
-                __( 'A valid positive job_id is required.', 'presshub-social-autopost' ),
+                __( 'A valid positive job_id is required.', 'presshub-ai-editor' ),
                 [ 'status' => 400 ]
             );
         }
@@ -662,7 +665,7 @@ class PressHub_Social_REST_Controller {
             if ( ! $is_test ) {
                 return new WP_Error(
                     'not_a_test_render',
-                    __( 'Only a TikTok short test render can be completed as test_rendered.', 'presshub-social-autopost' ),
+                    __( 'Only a TikTok short test render can be completed as test_rendered.', 'presshub-ai-editor' ),
                     [ 'status' => 400 ]
                 );
             }

@@ -57,7 +57,7 @@ class PressHub_AI_Briefing_Admin {
             $id = 'src_' . substr( md5( $norm_url . microtime() ), 0, 8 );
         }
 
-        $host      = (string) parse_url( $url, PHP_URL_HOST );
+        $host      = (string) wp_parse_url( $url, PHP_URL_HOST );
         $host_name = ucfirst( preg_replace( '/^www\./i', '', $host ) );
         $name      = sanitize_text_field( (string) ( $data['name'] ?? '' ) );
         if ( '' === trim( $name ) ) {
@@ -410,33 +410,33 @@ class PressHub_AI_Briefing_Admin {
                     // Issue #65 — Bug B: localized "WP Status: %s" label used
                     // by updateUIFromStatus() to refresh the subtitle after a
                     // curation completes without a page reload.
-                    'wp_status_label'    => __( 'WP Status: %s', 'presshub-ai-editor' ),
+                    'wp_status_label'    => /* translators: %s: WordPress post status. */ __( 'WP Status: %s', 'presshub-ai-editor' ),
                     // Issue #79 — labels for the new stage-status boxes. The
                     // JS updateUIFromStatus() renderer uses these to compose
                     // timestamp chips, source chips, and audio stat pills.
-                    'ts_attempted'       => __( 'Attempted: %s', 'presshub-ai-editor' ),
-                    'ts_completed'       => __( 'Completed: %s', 'presshub-ai-editor' ),
-                    'ts_duration_sec'    => __( 'Duration: %ss', 'presshub-ai-editor' ),
-                    'ts_duration_hms'    => __( 'Duration: %s', 'presshub-ai-editor' ),
+                    'ts_attempted'       => /* translators: %s: date and time. */ __( 'Attempted: %s', 'presshub-ai-editor' ),
+                    'ts_completed'       => /* translators: %s: date and time. */ __( 'Completed: %s', 'presshub-ai-editor' ),
+                    'ts_duration_sec'    => /* translators: %s: number of seconds. */ __( 'Duration: %ss', 'presshub-ai-editor' ),
+                    'ts_duration_hms'    => /* translators: %s: duration. */ __( 'Duration: %s', 'presshub-ai-editor' ),
                     'stage_in_progress'  => __( 'In Progress', 'presshub-ai-editor' ),
                     'stage_completed'    => __( 'Completed', 'presshub-ai-editor' ),
                     'stage_failed'       => __( 'Failed', 'presshub-ai-editor' ),
                     'stage_pending'      => __( 'Awaiting previous stage', 'presshub-ai-editor' ),
-                    'source_type_curated'=> __( 'All Harvested Articles (%d)', 'presshub-ai-editor' ),
-                    'source_type_filter' => __( 'Selected Articles Filter (%d)', 'presshub-ai-editor' ),
+                    'source_type_curated'=> /* translators: %d: number of articles. */ __( 'All Harvested Articles (%d)', 'presshub-ai-editor' ),
+                    'source_type_filter' => /* translators: %d: number of articles. */ __( 'Selected Articles Filter (%d)', 'presshub-ai-editor' ),
                     'source_type_manual' => __( 'Manual Notes / Uploads', 'presshub-ai-editor' ),
                     'script_mode_curated'=> __( 'Curated Morning Briefing', 'presshub-ai-editor' ),
                     'script_mode_harvest'=> __( 'Direct Harvested Articles', 'presshub-ai-editor' ),
-                    'audio_duration'     => __( '%s min', 'presshub-ai-editor' ),
-                    'audio_filesize'     => __( '%s', 'presshub-ai-editor' ),
-                    'audio_format'       => __( '%s / %s Hz', 'presshub-ai-editor' ),
+                    'audio_duration'     => /* translators: %s: number of minutes. */ __( '%s min', 'presshub-ai-editor' ),
+                    'audio_filesize'     => '%s',
+                    'audio_format'       => /* translators: 1: audio encoding, 2: sample rate. */ __( '%1$s / %2$s Hz', 'presshub-ai-editor' ),
                     'audio_engine_ms_gemini'    => __( 'Gemini Multi-Speaker', 'presshub-ai-editor' ),
                     'audio_engine_solo_gemini'  => __( 'Gemini Single-Voice', 'presshub-ai-editor' ),
                     'audio_engine_google_cloud' => __( 'Google Cloud TTS', 'presshub-ai-editor' ),
-                    'audio_mode_topic'         => __( 'Topic-Stitched (%d topics)', 'presshub-ai-editor' ),
+                    'audio_mode_topic'         => /* translators: %d: number of topics. */ __( 'Topic-Stitched (%d topics)', 'presshub-ai-editor' ),
                     'audio_mode_single_pass'   => __( 'Single-Pass', 'presshub-ai-editor' ),
-                    'voice_female_chip'  => __( '%s (Female)', 'presshub-ai-editor' ),
-                    'voice_male_chip'    => __( '%s (Male)', 'presshub-ai-editor' ),
+                    'voice_female_chip'  => /* translators: %s: voice name. */ __( '%s (Female)', 'presshub-ai-editor' ),
+                    'voice_male_chip'    => /* translators: %s: voice name. */ __( '%s (Male)', 'presshub-ai-editor' ),
                     'voice_separator'    => __( ' + ', 'presshub-ai-editor' ),
                 ],
             ]
@@ -787,7 +787,7 @@ class PressHub_AI_Briefing_Admin {
         // 1. Resolve blocked source labels first so the active filter below
         //    has a fully-populated blocklist to compare against.
         foreach ( $blocked_sources as $blocked_url ) {
-            $host = (string) parse_url( (string) $blocked_url, PHP_URL_HOST );
+            $host = (string) wp_parse_url( (string) $blocked_url, PHP_URL_HOST );
             if ( '' !== $host ) {
                 $blocked_source_labels[] = ucfirst( preg_replace( '/^www\./i', '', $host ) );
             }
@@ -797,7 +797,7 @@ class PressHub_AI_Briefing_Admin {
         //    from the same host and excluding any host that appears in the
         //    already-populated blocklist.
         foreach ( $snapshot['sources'] ?? [] as $src ) {
-            $host  = (string) parse_url( (string) $src, PHP_URL_HOST );
+            $host  = (string) wp_parse_url( (string) $src, PHP_URL_HOST );
             if ( '' === $host ) {
                 continue;
             }
@@ -900,6 +900,7 @@ class PressHub_AI_Briefing_Admin {
                     return [];
                 }
                 $table = PressHub_AI_Memory_Store::get_entries_table();
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
                 $rows  = $wpdb->get_results( "SELECT id, scope, period_start, edition, error_message, updated_at FROM {$table} WHERE scope = 'daily' AND status = 'failed' ORDER BY period_start DESC LIMIT 10", ARRAY_A );
                 return is_array( $rows ) ? $rows : [];
             } )(),
@@ -915,11 +916,11 @@ class PressHub_AI_Briefing_Admin {
      */
     public function render_hub_page( string $date = '', string $edition = '' ) {
         if ( ! current_user_can( self::capability() ) ) {
-            wp_die( __( 'You do not have permission to access the Daily Briefing Hub.', 'presshub-ai-editor' ) );
+            wp_die( esc_html__( 'You do not have permission to access the Daily Briefing Hub.', 'presshub-ai-editor' ) );
         }
 
         if ( empty( $date ) ) {
-            $raw_date = isset( $_GET['briefing_date'] ) ? sanitize_text_field( wp_unslash( $_GET['briefing_date'] ) ) : '';
+            $raw_date = isset( $_GET['briefing_date'] ) ? sanitize_text_field( wp_unslash( $_GET['briefing_date'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only date filter.
             // Issue #83 — anchor the page-default in the WP-local timezone
             // used by the token-log writer so the page does not open on
             // yesterday's UTC date for operators east of UTC.
@@ -927,7 +928,7 @@ class PressHub_AI_Briefing_Admin {
         }
 
         if ( empty( $edition ) ) {
-            $raw_edition = isset( $_GET['edition'] ) ? sanitize_key( wp_unslash( $_GET['edition'] ) ) : 'morning';
+            $raw_edition = isset( $_GET['edition'] ) ? sanitize_key( wp_unslash( $_GET['edition'] ) ) : 'morning'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only edition filter.
             $edition     = ( 'noon' === $raw_edition ) ? 'noon' : 'morning';
         }
 
@@ -1077,7 +1078,7 @@ class PressHub_AI_Briefing_Admin {
                     <strong><?php echo esc_html__( 'Daily Memory Digest Notice', 'presshub-ai-editor' ); ?></strong>
                     <?php if ( $current_digest_failed ) : ?>
                         <p>
-                            <?php echo esc_html( sprintf( __( 'The daily memory digest for %s (%s) failed: %s', 'presshub-ai-editor' ), $date, $edition, $current_mem_digest['error_message'] ?? '' ) ); ?>
+                            <?php echo esc_html( sprintf( /* translators: 1: date, 2: edition, 3: current mem digest. */ __( 'The daily memory digest for %1$s (%2$s) failed: %3$s', 'presshub-ai-editor' ), $date, $edition, $current_mem_digest['error_message'] ?? '' ) ); ?>
                         </p>
                         <p class="presshub-alert-action-text">
                             <button type="button" class="button button-primary button-small" id="btn-retry-memory-digest" data-post-id="<?php echo esc_attr( $status['text_post_id'] ?? 0 ); ?>" data-date="<?php echo esc_attr( $date ); ?>" data-edition="<?php echo esc_attr( $edition ); ?>">
@@ -1086,7 +1087,7 @@ class PressHub_AI_Briefing_Admin {
                         </p>
                     <?php elseif ( ! empty( $failed_digests_list ) ) : ?>
                         <p>
-                            <?php echo esc_html( sprintf( __( 'There are %d failed daily memory digest(s) requiring attention:', 'presshub-ai-editor' ), count( $failed_digests_list ) ) ); ?>
+                            <?php echo esc_html( sprintf( /* translators: %d: failed digests list. */ __( 'There are %d failed daily memory digest(s) requiring attention:', 'presshub-ai-editor' ), count( $failed_digests_list ) ) ); ?>
                         </p>
                         <ul style="margin: 5px 0 10px 20px; list-style-type: disc;">
                             <?php foreach ( array_slice( $failed_digests_list, 0, 5 ) as $fitem ) : ?>
@@ -1217,7 +1218,7 @@ class PressHub_AI_Briefing_Admin {
                             <strong><span id="count-harvested-articles"><?php echo (int) $status['article_count']; ?></span></strong> <?php echo esc_html__( 'articles in daily pool', 'presshub-ai-editor' ); ?>
                         </p>
                         <?php if ( ! empty( $status['harvested_at'] ) ) : ?>
-                            <p class="card-subtext"><?php echo sprintf( esc_html__( 'Scraped: %s', 'presshub-ai-editor' ), esc_html( $status['harvested_at'] ) ); ?></p>
+                            <p class="card-subtext"><?php echo sprintf( /* translators: %s: status. */ esc_html__( 'Scraped: %s', 'presshub-ai-editor' ), esc_html( $status['harvested_at'] ) ); ?></p>
                         <?php endif; ?>
 
                         <?php
@@ -1241,12 +1242,12 @@ class PressHub_AI_Briefing_Admin {
                             <div class="presshub-status-row">
                                 <?php if ( '' !== $harv_attempted ) : ?>
                                     <span class="presshub-timestamp-chip" title="<?php echo esc_attr__( 'Pipeline stage start timestamp', 'presshub-ai-editor' ); ?>">
-                                        ⏱ <?php echo esc_html( sprintf( __( 'Attempted: %s', 'presshub-ai-editor' ), $harv_attempted ) ); ?>
+                                        ⏱ <?php echo esc_html( sprintf( /* translators: %s: date and time. */ __( 'Attempted: %s', 'presshub-ai-editor' ), $harv_attempted ) ); ?>
                                     </span>
                                 <?php endif; ?>
                                 <?php if ( '' !== $harv_completed ) : ?>
                                     <span class="presshub-timestamp-chip" title="<?php echo esc_attr__( 'Pipeline stage completion timestamp', 'presshub-ai-editor' ); ?>">
-                                        ✅ <?php echo esc_html( sprintf( __( 'Completed: %s', 'presshub-ai-editor' ), $harv_completed ) ); ?>
+                                        ✅ <?php echo esc_html( sprintf( /* translators: %s: date and time. */ __( 'Completed: %s', 'presshub-ai-editor' ), $harv_completed ) ); ?>
                                     </span>
                                 <?php endif; ?>
                                 <?php if ( $harv_duration > 0 ) : ?>
@@ -1289,8 +1290,8 @@ class PressHub_AI_Briefing_Admin {
                                     printf(
                                         /* translators: 1: selected count, 2: total count */
                                         esc_html__( 'Selected: %1$d / %2$d', 'presshub-ai-editor' ),
-                                        $total_articles,
-                                        $total_articles
+                                        absint( $total_articles ),
+                                        absint( $total_articles )
                                     );
                                     ?>
                                 </span>
@@ -1355,7 +1356,7 @@ class PressHub_AI_Briefing_Admin {
                                 // clear this is the post's position in the WP
                                 // editorial-review queue (pending/draft/publish),
                                 // not the pipeline step.
-                                echo sprintf( esc_html__( 'WP Status: %s', 'presshub-ai-editor' ), '<code>' . esc_html( $status['text_post_status'] ) . '</code>' );
+                                echo sprintf( /* translators: %s: WordPress post status. */ esc_html__( 'WP Status: %s', 'presshub-ai-editor' ), '<code>' . esc_html( $status['text_post_status'] ) . '</code>' );
                                 ?>
                             </p>
                         <?php else : ?>
@@ -1368,10 +1369,10 @@ class PressHub_AI_Briefing_Admin {
                             <?php else : ?>
                             <div class="presshub-status-row">
                                 <?php if ( '' !== $cur_attempted ) : ?>
-                                    <span class="presshub-timestamp-chip">⏱ <?php echo esc_html( sprintf( __( 'Attempted: %s', 'presshub-ai-editor' ), $cur_attempted ) ); ?></span>
+                                    <span class="presshub-timestamp-chip">⏱ <?php echo esc_html( sprintf( /* translators: %s: date and time. */ __( 'Attempted: %s', 'presshub-ai-editor' ), $cur_attempted ) ); ?></span>
                                 <?php endif; ?>
                                 <?php if ( '' !== $cur_completed ) : ?>
-                                    <span class="presshub-timestamp-chip">✅ <?php echo esc_html( sprintf( __( 'Completed: %s', 'presshub-ai-editor' ), $cur_completed ) ); ?></span>
+                                    <span class="presshub-timestamp-chip">✅ <?php echo esc_html( sprintf( /* translators: %s: date and time. */ __( 'Completed: %s', 'presshub-ai-editor' ), $cur_completed ) ); ?></span>
                                 <?php endif; ?>
                                 <?php if ( $cur_duration_ms > 0 ) : ?>
                                     <span class="presshub-stat-pill">⏳ <?php echo esc_html( sprintf( '%01.1fs', $cur_duration_ms / 1000 ) ); ?></span>
@@ -1391,16 +1392,16 @@ class PressHub_AI_Briefing_Admin {
                                 }
                                 if ( '' !== $wp_status_label ) : ?>
                                     <span class="presshub-status-pill <?php echo esc_attr( $wp_status_cls ); ?>" id="presshub-curation-post-status-pill">
-                                        📰 <?php echo esc_html( sprintf( __( 'Post #%1$d · %2$s', 'presshub-ai-editor' ), (int) $status['text_post_id'], $wp_status_label ) ); ?>
+                                        📰 <?php echo esc_html( sprintf( /* translators: 1: status, 2: wp status label. */ __( 'Post #%1$d · %2$s', 'presshub-ai-editor' ), (int) $status['text_post_id'], $wp_status_label ) ); ?>
                                     </span>
                                 <?php endif; ?>
                                 <?php if ( 'curated_briefing' === $tsc_type ) : ?>
                                     <span class="presshub-source-tag" title="<?php echo esc_attr__( 'Source material fed to the LLM', 'presshub-ai-editor' ); ?>">
-                                        📦 <?php echo esc_html( sprintf( __( 'All Harvested Articles (%d)', 'presshub-ai-editor' ), max( 0, $tsc_count ) ) ); ?>
+                                        📦 <?php echo esc_html( sprintf( /* translators: %d: number of articles. */ __( 'All Harvested Articles (%d)', 'presshub-ai-editor' ), max( 0, $tsc_count ) ) ); ?>
                                     </span>
                                 <?php elseif ( 'harvested_articles' === $tsc_type ) : ?>
                                     <span class="presshub-source-tag" title="<?php echo esc_attr__( 'Source material fed to the LLM', 'presshub-ai-editor' ); ?>">
-                                        🔎 <?php echo esc_html( sprintf( __( 'Selected Articles Filter (%d)', 'presshub-ai-editor' ), max( 0, $tsc_count ) ) ); ?>
+                                        🔎 <?php echo esc_html( sprintf( /* translators: %d: number of articles. */ __( 'Selected Articles Filter (%d)', 'presshub-ai-editor' ), max( 0, $tsc_count ) ) ); ?>
                                     </span>
                                 <?php elseif ( 'daily_dossier' === $tsc_type ) : ?>
                                     <span class="presshub-source-tag" title="<?php echo esc_attr__( 'Source material fed to the LLM', 'presshub-ai-editor' ); ?>">
@@ -1469,10 +1470,10 @@ class PressHub_AI_Briefing_Admin {
                             <?php else : ?>
                             <div class="presshub-status-row">
                                 <?php if ( '' !== $sc_attempted ) : ?>
-                                    <span class="presshub-timestamp-chip">⏱ <?php echo esc_html( sprintf( __( 'Attempted: %s', 'presshub-ai-editor' ), $sc_attempted ) ); ?></span>
+                                    <span class="presshub-timestamp-chip">⏱ <?php echo esc_html( sprintf( /* translators: %s: date and time. */ __( 'Attempted: %s', 'presshub-ai-editor' ), $sc_attempted ) ); ?></span>
                                 <?php endif; ?>
                                 <?php if ( '' !== $sc_completed ) : ?>
-                                    <span class="presshub-timestamp-chip">✅ <?php echo esc_html( sprintf( __( 'Completed: %s', 'presshub-ai-editor' ), $sc_completed ) ); ?></span>
+                                    <span class="presshub-timestamp-chip">✅ <?php echo esc_html( sprintf( /* translators: %s: date and time. */ __( 'Completed: %s', 'presshub-ai-editor' ), $sc_completed ) ); ?></span>
                                 <?php endif; ?>
                                 <?php if ( $sc_duration > 0 ) : ?>
                                     <span class="presshub-stat-pill">⏳ <?php echo esc_html( sprintf( '%01.1fs', $sc_duration / 1000 ) ); ?></span>
@@ -1591,13 +1592,13 @@ class PressHub_AI_Briefing_Admin {
                             <?php else : ?>
                             <div class="presshub-status-row">
                                 <?php if ( '' !== $au_attempted ) : ?>
-                                    <span class="presshub-timestamp-chip">⏱ <?php echo esc_html( sprintf( __( 'Attempted: %s', 'presshub-ai-editor' ), $au_attempted ) ); ?></span>
+                                    <span class="presshub-timestamp-chip">⏱ <?php echo esc_html( sprintf( /* translators: %s: date and time. */ __( 'Attempted: %s', 'presshub-ai-editor' ), $au_attempted ) ); ?></span>
                                 <?php endif; ?>
                                 <?php if ( '' !== $au_completed ) : ?>
                                     <?php if ( 'error' === $au_status ) : // Issue #154: a failed last run says so. ?>
-                                    <span class="presshub-timestamp-chip">❌ <?php echo esc_html( sprintf( __( 'Failed: %s', 'presshub-ai-editor' ), $au_completed ) ); ?></span>
+                                    <span class="presshub-timestamp-chip">❌ <?php echo esc_html( sprintf( /* translators: %s: au completed. */ __( 'Failed: %s', 'presshub-ai-editor' ), $au_completed ) ); ?></span>
                                     <?php else : ?>
-                                    <span class="presshub-timestamp-chip">✅ <?php echo esc_html( sprintf( __( 'Completed: %s', 'presshub-ai-editor' ), $au_completed ) ); ?></span>
+                                    <span class="presshub-timestamp-chip">✅ <?php echo esc_html( sprintf( /* translators: %s: date and time. */ __( 'Completed: %s', 'presshub-ai-editor' ), $au_completed ) ); ?></span>
                                     <?php endif; ?>
                                 <?php endif; ?>
                                 <?php if ( $au_duration_ms > 0 ) : ?>
@@ -1612,13 +1613,13 @@ class PressHub_AI_Briefing_Admin {
                             <?php endif; ?>
                             <div class="presshub-status-row" style="margin-top: 4px; flex-wrap: wrap;">
                                 <?php if ( '' !== $audio_min_secs ) : ?>
-                                    <span class="presshub-stat-pill" title="<?php echo esc_attr__( 'Playback duration', 'presshub-ai-editor' ); ?>">⏱ <?php echo esc_html( sprintf( __( '%s min', 'presshub-ai-editor' ), $audio_min_secs ) ); ?></span>
+                                    <span class="presshub-stat-pill" title="<?php echo esc_attr__( 'Playback duration', 'presshub-ai-editor' ); ?>">⏱ <?php echo esc_html( sprintf( /* translators: %s: number of minutes. */ __( '%s min', 'presshub-ai-editor' ), $audio_min_secs ) ); ?></span>
                                 <?php endif; ?>
                                 <?php if ( '' !== $audio_filesize_str ) : ?>
                                     <span class="presshub-stat-pill" title="<?php echo esc_attr__( 'File size', 'presshub-ai-editor' ); ?>">📦 <?php echo esc_html( $audio_filesize_str ); ?></span>
                                 <?php endif; ?>
                                 <?php if ( '' !== $au_format && $au_sample_rate > 0 ) : ?>
-                                    <span class="presshub-stat-pill" title="<?php echo esc_attr__( 'Audio format & sample rate', 'presshub-ai-editor' ); ?>">🎚 <?php echo esc_html( sprintf( __( '%1$s / %2$s Hz', 'presshub-ai-editor' ), $au_format, number_format_i18n( $au_sample_rate ) ) ); ?></span>
+                                    <span class="presshub-stat-pill" title="<?php echo esc_attr__( 'Audio format & sample rate', 'presshub-ai-editor' ); ?>">🎚 <?php echo esc_html( sprintf( /* translators: 1: audio encoding, 2: sample rate. */ __( '%1$s / %2$s Hz', 'presshub-ai-editor' ), $au_format, number_format_i18n( $au_sample_rate ) ) ); ?></span>
                                 <?php endif; ?>
                                 <?php if ( '' !== $audio_engine_label ) : ?>
                                     <span class="presshub-source-tag" title="<?php echo esc_attr__( 'Synthesis engine', 'presshub-ai-editor' ); ?>">⚙ <?php echo esc_html( $audio_engine_label ); ?></span>
@@ -1649,11 +1650,11 @@ class PressHub_AI_Briefing_Admin {
                                     }
                                     ?>
                                     <span class="presshub-status-pill <?php echo esc_attr( $pod_status_cls ); ?>" id="presshub-podcast-post-status-pill">
-                                        🎙 <?php echo esc_html( sprintf( __( 'Post #%1$d · %2$s', 'presshub-ai-editor' ), (int) $status['podcast_post_id'], $pod_status_label ) ); ?>
+                                        🎙 <?php echo esc_html( sprintf( /* translators: 1: status, 2: pod status label. */ __( 'Post #%1$d · %2$s', 'presshub-ai-editor' ), (int) $status['podcast_post_id'], $pod_status_label ) ); ?>
                                     </span>
                                     <?php if ( ! empty( $status['audio_attachment_id'] ) ) : ?>
                                         <span class="presshub-status-pill" id="presshub-podcast-attachment-pill">
-                                            📎 <?php echo esc_html( sprintf( __( 'Attachment #%d', 'presshub-ai-editor' ), (int) $status['audio_attachment_id'] ) ); ?>
+                                            📎 <?php echo esc_html( sprintf( /* translators: %d: status. */ __( 'Attachment #%d', 'presshub-ai-editor' ), (int) $status['audio_attachment_id'] ) ); ?>
                                         </span>
                                     <?php endif; ?>
                                 </div>
@@ -1748,8 +1749,8 @@ class PressHub_AI_Briefing_Admin {
                             printf(
                                 /* translators: 1: selected count, 2: total count */
                                 esc_html__( 'Selected: %1$d / %2$d', 'presshub-ai-editor' ),
-                                $total_articles,
-                                $total_articles
+                                absint( $total_articles ),
+                                absint( $total_articles )
                             );
                             ?>
                         </span>
@@ -1797,15 +1798,15 @@ class PressHub_AI_Briefing_Admin {
                             }
                             $capped_token_count = (int) PressHub_AI_Context_Estimator::estimate_tokens( $capped_card_text );
                         ?>
-                            <div class="presshub-inspector-card" data-index="<?php echo esc_attr( $index ); ?>" data-source="<?php echo esc_attr( strtolower( $art_source ) ); ?>" data-title="<?php echo esc_attr( strtolower( $art_title ) ); ?>" data-text="<?php echo esc_attr( strtolower( mb_substr( strip_tags( $art_content ), 0, 500 ) ) ); ?>" data-words="<?php echo esc_attr( $word_count ); ?>" data-tokens="<?php echo esc_attr( $token_count ); ?>" data-capped-tokens="<?php echo esc_attr( $capped_token_count ); ?>" data-cap-chars="<?php echo esc_attr( (int) $cap_chars_per_article_server ); ?>">
+                            <div class="presshub-inspector-card" data-index="<?php echo esc_attr( $index ); ?>" data-source="<?php echo esc_attr( strtolower( $art_source ) ); ?>" data-title="<?php echo esc_attr( strtolower( $art_title ) ); ?>" data-text="<?php echo esc_attr( strtolower( mb_substr( wp_strip_all_tags( $art_content ), 0, 500 ) ) ); ?>" data-words="<?php echo esc_attr( $word_count ); ?>" data-tokens="<?php echo esc_attr( $token_count ); ?>" data-capped-tokens="<?php echo esc_attr( $capped_token_count ); ?>" data-cap-chars="<?php echo esc_attr( (int) $cap_chars_per_article_server ); ?>">
                                 <div class="presshub-inspector-card-header">
                                     <div class="inspector-card-check">
                                         <input type="checkbox" class="presshub-article-checkbox" value="<?php echo esc_attr( $index ); ?>" checked="checked" id="inspector-check-<?php echo esc_attr( $index ); ?>" />
                                     </div>
                                     <div class="inspector-card-meta">
                                         <span class="presshub-article-source-pill"><?php echo esc_html( $art_source ); ?></span>
-                                        <span class="presshub-article-words-pill"><?php echo sprintf( esc_html__( '%d words', 'presshub-ai-editor' ), $word_count ); ?></span>
-                                        <span class="presshub-article-tokens-pill"><?php echo sprintf( esc_html__( '~%d tokens', 'presshub-ai-editor' ), $token_count ); ?></span>
+                                        <span class="presshub-article-words-pill"><?php echo sprintf( /* translators: %d: word count. */ esc_html__( '%d words', 'presshub-ai-editor' ), absint( $word_count ) ); ?></span>
+                                        <span class="presshub-article-tokens-pill"><?php echo sprintf( /* translators: %d: token count. */ esc_html__( '~%d tokens', 'presshub-ai-editor' ), absint( $token_count ) ); ?></span>
                                     </div>
                                     <div class="inspector-card-title">
                                         <label for="inspector-check-<?php echo esc_attr( $index ); ?>">
@@ -1825,7 +1826,7 @@ class PressHub_AI_Briefing_Admin {
                                 <div class="presshub-inspector-card-drawer" id="inspector-drawer-<?php echo esc_attr( $index ); ?>" style="display: none;">
                                     <div class="inspector-drawer-meta-bar">
                                         <div class="drawer-stats">
-                                            <span><strong><?php echo esc_html__( 'Length:', 'presshub-ai-editor' ); ?></strong> <?php echo sprintf( esc_html__( '%1$d words / %2$d characters', 'presshub-ai-editor' ), $word_count, $char_count ); ?></span>
+                                            <span><strong><?php echo esc_html__( 'Length:', 'presshub-ai-editor' ); ?></strong> <?php echo sprintf( /* translators: 1: number of words, 2: number of characters. */ esc_html__( '%1$d words / %2$d characters', 'presshub-ai-editor' ), absint( $word_count ), absint( $char_count ) ); ?></span>
                                             <?php if ( ! empty( $art_url ) ) : ?>
                                                 <span class="drawer-url"><strong><?php echo esc_html__( 'URL:', 'presshub-ai-editor' ); ?></strong> <a href="<?php echo esc_url( $art_url ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( $art_url ); ?></a></span>
                                             <?php endif; ?>

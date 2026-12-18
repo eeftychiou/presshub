@@ -727,6 +727,19 @@ if ( ! function_exists( 'esc_html' ) ) {
     }
 }
 
+if ( ! function_exists( 'wp_kses' ) ) {
+    function wp_kses( $content, $allowed_html = [] ) {
+        $tags = '<' . implode( '><', array_keys( (array) $allowed_html ) ) . '>';
+        return strip_tags( (string) $content, '<>' === $tags ? '' : $tags );
+    }
+}
+
+if ( ! function_exists( 'absint' ) ) {
+    function absint( $maybeint ) {
+        return abs( (int) $maybeint );
+    }
+}
+
 if ( ! function_exists( 'esc_attr' ) ) {
     function esc_attr( $text ) {
         return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' );
@@ -1751,5 +1764,19 @@ if ( ! function_exists( 'presshub_test_providers' ) ) {
         $out   = presshub_test_provider_keys( $key, $types );
         $out[0] = array_merge( $out[0], $fields );
         return $out;
+    }
+}
+
+if ( ! function_exists( 'wp_parse_url' ) ) {
+    function wp_parse_url( $url, $component = -1 ) {
+        return parse_url( $url, $component ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- test stub.
+    }
+}
+
+if ( ! function_exists( 'wp_delete_file' ) ) {
+    function wp_delete_file( $file ) {
+        if ( is_file( $file ) ) {
+            unlink( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- test stub.
+        }
     }
 }

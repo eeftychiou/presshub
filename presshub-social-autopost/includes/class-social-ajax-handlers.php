@@ -105,8 +105,7 @@ class PressHub_Social_Ajax_Handlers {
         // Persist selected platforms if passed from metabox
         $platforms = [];
         if ( isset( $_POST['platforms'] ) && is_array( $_POST['platforms'] ) ) {
-            foreach ( $_POST['platforms'] as $p ) {
-                $sanitized = sanitize_key( wp_unslash( $p ) );
+            foreach ( array_map( 'sanitize_key', (array) wp_unslash( $_POST['platforms'] ) ) as $sanitized ) {
                 if ( in_array( $sanitized, PressHub_Social_Queue::VALID_PLATFORMS, true ) ) {
                     $platforms[] = $sanitized;
                 }
@@ -136,7 +135,7 @@ class PressHub_Social_Ajax_Handlers {
         }
 
         wp_send_json_success( [
-            'message' => sprintf( __( 'Successfully queued %d social post(s).', 'presshub-social-autopost' ), count( $job_ids ) ),
+            'message' => sprintf( /* translators: %d: job ids. */ __( 'Successfully queued %d social post(s).', 'presshub-social-autopost' ), count( $job_ids ) ),
             'post_id' => $post_id,
             'job_ids' => $job_ids,
         ] );
@@ -217,7 +216,7 @@ class PressHub_Social_Ajax_Handlers {
                     ] );
                 }
                 wp_send_json_error( [
-                    'message' => sprintf( __( 'Job retried but dispatch failed: %s', 'presshub-social-autopost' ), $dispatch_result->get_error_message() ),
+                    'message' => sprintf( /* translators: %s: error message. */ __( 'Job retried but dispatch failed: %s', 'presshub-social-autopost' ), $dispatch_result->get_error_message() ),
                     'job_id'  => $job_id,
                 ], 400 );
             }
@@ -295,7 +294,7 @@ class PressHub_Social_Ajax_Handlers {
         } else {
             $summary = PressHub_Social_Dispatcher::process_due_queue();
             wp_send_json_success( [
-                'message' => sprintf( __( 'Processed %d due job(s): %d succeeded, %d failed.', 'presshub-social-autopost' ), $summary['total_due'], $summary['succeeded'], $summary['failed'] ),
+                'message' => sprintf( /* translators: 1: number of jobs processed, 2: number of successes, 3: number of failures. */ __( 'Processed %1$d due job(s): %2$d succeeded, %3$d failed.', 'presshub-social-autopost' ), $summary['total_due'], $summary['succeeded'], $summary['failed'] ),
                 'summary' => $summary,
             ] );
         }
@@ -352,7 +351,7 @@ class PressHub_Social_Ajax_Handlers {
         update_post_meta( $post_id, '_presshub_social_copy_' . $platform, $new_copy_str );
 
         wp_send_json_success( [
-            'message'  => sprintf( __( 'AI copy regenerated for %s.', 'presshub-social-autopost' ), ucfirst( $platform ) ),
+            'message'  => sprintf( /* translators: %s: platform. */ __( 'AI copy regenerated for %s.', 'presshub-social-autopost' ), ucfirst( $platform ) ),
             'job_id'   => $job_id,
             'post_id'  => $post_id,
             'platform' => $platform,
@@ -438,12 +437,12 @@ class PressHub_Social_Ajax_Handlers {
         if ( $dispatch_now ) {
             $dispatch_result = PressHub_Social_Dispatcher::dispatch_job( $new_job_id );
             if ( is_wp_error( $dispatch_result ) ) {
-                $dispatch_message = sprintf( __( ' (Warning: dispatch encountered: %s)', 'presshub-social-autopost' ), $dispatch_result->get_error_message() );
+                $dispatch_message = sprintf( /* translators: %s: error message. */ __( ' (Warning: dispatch encountered: %s)', 'presshub-social-autopost' ), $dispatch_result->get_error_message() );
             }
         }
 
         wp_send_json_success( [
-            'message'    => sprintf( __( 'New social post #%d created and queued.%s', 'presshub-social-autopost' ), $new_job_id, $dispatch_message ),
+            'message'    => sprintf( /* translators: 1: new job ID, 2: dispatch message. */ __( 'New social post #%1$d created and queued.%2$s', 'presshub-social-autopost' ), $new_job_id, $dispatch_message ),
             'new_job_id' => $new_job_id,
             'source_id'  => $source_job_id,
         ] );

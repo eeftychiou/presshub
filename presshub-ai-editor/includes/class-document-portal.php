@@ -293,7 +293,7 @@ class PressHub_AI_Document_Portal {
                 $errors[]     = "Empty payload for {$url}";
                 continue;
             }
-            $bytes = base64_decode( $b64, true );
+            $bytes = base64_decode( $b64, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
             if ( false === $bytes || '' === $bytes ) {
                 $seen[ $url ] = $now;
                 $seen_dirty   = true;
@@ -370,7 +370,7 @@ class PressHub_AI_Document_Portal {
 
             $title = self::clean_text( $item['title'] ?? '', 250 );
             if ( '' === $title ) {
-                $path  = (string) ( function_exists( 'wp_parse_url' ) ? wp_parse_url( $url, PHP_URL_PATH ) : parse_url( $url, PHP_URL_PATH ) );
+                $path  = (string) ( function_exists( 'wp_parse_url' ) ? wp_parse_url( $url, PHP_URL_PATH ) : parse_url( $url, PHP_URL_PATH ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- fallback for when WordPress is not loaded (unit tests).
                 $title = '' !== $path ? ( function_exists( 'wp_basename' ) ? wp_basename( $path ) : basename( $path ) ) : $url;
             }
 

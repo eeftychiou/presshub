@@ -104,6 +104,7 @@ class PressHub_AI_Generation_Inspector {
             return 0;
         }
         $table  = PressHub_AI_Generation_Recorder::get_table_name();
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
         $json   = $wpdb->get_var( $wpdb->prepare( "SELECT config_json FROM {$table} WHERE id = %d", $id ) );
         $config = ( null !== $json && '' !== (string) $json ) ? json_decode( (string) $json, true ) : [];
         return is_array( $config ) ? max( 0, (int) ( $config['user_id'] ?? 0 ) ) : 0;
@@ -223,7 +224,7 @@ class PressHub_AI_Generation_Inspector {
                 'copy'         => __( 'Copy', 'presshub-ai-editor' ),
                 'copied'       => __( 'Copied', 'presshub-ai-editor' ),
                 'copy_failed'  => __( 'Copy failed', 'presshub-ai-editor' ),
-                'characters'   => __( '%s characters', 'presshub-ai-editor' ),
+                'characters'   => /* translators: %s: number of characters. */ __( '%s characters', 'presshub-ai-editor' ),
                 'empty'        => __( '(empty)', 'presshub-ai-editor' ),
                 'raw_intro'    => __( 'Download the complete record (settings, inputs, memory, prompts, response, usage, TTS) as JSON.', 'presshub-ai-editor' ),
                 'raw_download' => __( 'Download raw JSON', 'presshub-ai-editor' ),
@@ -244,6 +245,7 @@ class PressHub_AI_Generation_Inspector {
             return null;
         }
         $table = PressHub_AI_Generation_Recorder::get_table_name();
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
         $row   = $wpdb->get_row( $wpdb->prepare( 'SELECT ' . self::LIGHT_COLUMNS . " FROM {$table} WHERE id = %d", $id ), ARRAY_A );
         if ( ! is_array( $row ) || empty( $row ) ) {
             return null;
@@ -272,6 +274,7 @@ class PressHub_AI_Generation_Inspector {
             return null;
         }
         $table = PressHub_AI_Generation_Recorder::get_table_name();
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
         $row   = $wpdb->get_row( $wpdb->prepare( 'SELECT ' . self::JSON_COLUMNS . " FROM {$table} WHERE id = %d", $id ), ARRAY_A );
         $row   = is_array( $row ) ? $row : [];
         foreach ( PressHub_AI_Generation_Recorder::JSON_COLUMNS as $column => $key ) {
@@ -293,6 +296,7 @@ class PressHub_AI_Generation_Inspector {
             return null;
         }
         $table = PressHub_AI_Generation_Recorder::get_table_name();
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
         $value = $wpdb->get_var( $wpdb->prepare( "SELECT {$field} FROM {$table} WHERE id = %d", $id ) );
         return null === $value ? '' : (string) $value;
     }
@@ -405,6 +409,7 @@ class PressHub_AI_Generation_Inspector {
         $sql .= $where ? ' WHERE ' . implode( ' AND ', $where ) : '';
         $sql .= ' ORDER BY created_at DESC, id DESC LIMIT ' . max( 1, (int) $limit );
 
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL is built from internal table names and prepared placeholders upstream.
         $results = $wpdb->get_results( $sql, ARRAY_A );
         $rows    = [];
         foreach ( is_array( $results ) ? $results : [] as $row ) {
@@ -970,7 +975,7 @@ class PressHub_AI_Generation_Inspector {
             $html .= '</tbody></table>';
         }
 
-        $html .= self::section_heading( sprintf( __( 'Articles dropped (%d)', 'presshub-ai-editor' ), count( $dropped ) ) );
+        $html .= self::section_heading( sprintf( /* translators: %d: dropped. */ __( 'Articles dropped (%d)', 'presshub-ai-editor' ), count( $dropped ) ) );
         if ( empty( $dropped ) ) {
             $html .= self::notice( __( 'No articles were dropped.', 'presshub-ai-editor' ) );
         } else {
@@ -1043,11 +1048,11 @@ class PressHub_AI_Generation_Inspector {
         if ( empty( $entries ) ) {
             $html .= self::notice( __( 'Memory was enabled but no entries were included in this generation (memory was empty).', 'presshub-ai-editor' ) );
         } else {
-            $html .= self::section_heading( sprintf( __( 'Entries included (%d)', 'presshub-ai-editor' ), count( $entries ) ) )
+            $html .= self::section_heading( sprintf( /* translators: %d: entries. */ __( 'Entries included (%d)', 'presshub-ai-editor' ), count( $entries ) ) )
                 . self::render_memory_entries( $entries );
         }
         if ( ! empty( $trimmed ) ) {
-            $html .= self::section_heading( sprintf( __( 'Entries trimmed (%d)', 'presshub-ai-editor' ), count( $trimmed ) ) )
+            $html .= self::section_heading( sprintf( /* translators: %d: trimmed. */ __( 'Entries trimmed (%d)', 'presshub-ai-editor' ), count( $trimmed ) ) )
                 . self::render_memory_entries( $trimmed );
         }
 
@@ -1375,11 +1380,11 @@ class PressHub_AI_Generation_Inspector {
                     . esc_html( self::kind_label( $row['kind'] ) ) . '</td><td>' . self::cell( $row['edition'] ) . '</td><td>'
                     . esc_html( $row['status'] ) . '</td><td>' . self::post_link_html( (int) $row['post_id'] ) . '</td><td>'
                     . self::cell( $row['model'] ) . '</td><td>' . self::cell( $row['tts_model'] ?? '' ) . '</td><td>' . self::prompt_versions_cell( [ 'prompt_versions' => $row['prompt_versions'] ?? [] ] ) . '</td><td><a href="' . esc_url( $open_url ) . '">'
-                    . esc_html( sprintf( __( 'Open #%d', 'presshub-ai-editor' ), $row['id'] ) ) . '</a></td></tr>';
+                    . esc_html( sprintf( /* translators: %d: row. */ __( 'Open #%d', 'presshub-ai-editor' ), $row['id'] ) ) . '</a></td></tr>';
             }
             $html .= '</tbody></table>';
             if ( count( $rows ) >= self::LIST_LIMIT ) {
-                $html .= '<p class="description">' . esc_html( sprintf( __( 'Showing the newest %d records. Narrow the filters to see others.', 'presshub-ai-editor' ), self::LIST_LIMIT ) ) . '</p>';
+                $html .= '<p class="description">' . esc_html( sprintf( /* translators: %d: LIST LIMIT. */ __( 'Showing the newest %d records. Narrow the filters to see others.', 'presshub-ai-editor' ), self::LIST_LIMIT ) ) . '</p>';
             }
         }
         return $html . '</div>';

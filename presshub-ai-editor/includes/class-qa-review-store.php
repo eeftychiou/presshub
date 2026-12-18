@@ -257,7 +257,7 @@ class PressHub_AI_QA_Review_Store {
     }
 
     private static function encode( $value ): string {
-        $json = function_exists( 'wp_json_encode' ) ? wp_json_encode( $value, self::JSON_FLAGS ) : json_encode( $value, self::JSON_FLAGS );
+        $json = function_exists( 'wp_json_encode' ) ? wp_json_encode( $value, self::JSON_FLAGS ) : json_encode( $value, self::JSON_FLAGS ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
         return is_string( $json ) ? $json : '{}';
     }
 

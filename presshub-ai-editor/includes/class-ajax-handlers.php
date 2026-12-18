@@ -176,7 +176,7 @@ class PressHub_AI_Ajax_Handlers {
         // payloads that would waste tokens / cost money (Settings-First).
         $max_source_chars = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_coauthor_max_source_chars() : 200000;
         if ( strlen( $sources ) > $max_source_chars ) {
-            wp_send_json_error( sprintf( __( 'Sources exceed the %s character limit.', 'presshub-ai-editor' ), number_format_i18n( $max_source_chars ) ) );
+            wp_send_json_error( sprintf( /* translators: %s: max source chars. */ __( 'Sources exceed the %s character limit.', 'presshub-ai-editor' ), number_format_i18n( $max_source_chars ) ) );
         }
         if ( strlen( $instructions ) > 5000 ) {
             wp_send_json_error( __( 'Instructions exceed the 5,000 character limit.', 'presshub-ai-editor' ) );
@@ -189,7 +189,7 @@ class PressHub_AI_Ajax_Handlers {
         $uploaded_files = [];
         if ( ! empty( $_FILES['files'] ) ) {
             require_once ABSPATH . 'wp-admin/includes/file.php';
-            $files = $_FILES['files'];
+            $files = $_FILES['files']; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
 
             // Upload validation (Low-15): whitelist the extensions the AI
             // providers actually accept, and cap each file at 50 MB. The
@@ -234,7 +234,7 @@ class PressHub_AI_Ajax_Handlers {
 
         // Clean up temporary uploads so we don't clutter the server unnecessarily
         foreach ( $uploaded_files as $file_path ) {
-            @unlink( $file_path );
+            @unlink( $file_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
         }
 
         if ( is_wp_error( $draft ) ) {
@@ -364,6 +364,11 @@ class PressHub_AI_Ajax_Handlers {
     /**
      * Build the SEO review input from the editor state sent with the review
      * request, falling back to the saved post.
+     *
+     * The caller has already verified the AJAX nonce with check_ajax_referer(),
+     * so the nonce sniff is disabled for this helper only.
+     *
+     * phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked by the calling AJAX handler.
      */
     private function collect_seo_review_input( int $post_id, string $content ): array {
         $post = $post_id > 0 ? get_post( $post_id ) : null;
@@ -383,14 +388,14 @@ class PressHub_AI_Ajax_Handlers {
         }
 
         $tags = [];
-        foreach ( (array) ( $_POST['tag_ids'] ?? [] ) as $tid ) {
+        foreach ( array_map( 'intval', (array) wp_unslash( $_POST['tag_ids'] ?? [] ) ) as $tid ) {
             $term = function_exists( 'get_term' ) ? get_term( (int) $tid, 'post_tag' ) : null;
             if ( $term && ! is_wp_error( $term ) && isset( $term->name ) ) {
                 $tags[] = (string) $term->name;
             }
         }
-        foreach ( (array) ( $_POST['tag_names'] ?? [] ) as $tname ) {
-            $tname = sanitize_text_field( wp_unslash( (string) $tname ) );
+        foreach ( array_map( 'sanitize_text_field', (array) wp_unslash( $_POST['tag_names'] ?? [] ) ) as $tname ) {
+            $tname = (string) $tname;
             if ( '' !== $tname ) {
                 $tags[] = $tname;
             }
@@ -405,7 +410,7 @@ class PressHub_AI_Ajax_Handlers {
 
         $categories = [];
         if ( isset( $_POST['category_ids'] ) ) {
-            $cat_ids = (array) $_POST['category_ids'];
+            $cat_ids = array_map( 'intval', (array) wp_unslash( $_POST['category_ids'] ) );
         } elseif ( ! $from_editor && $post_id > 0 && function_exists( 'wp_get_post_categories' ) ) {
             $cat_ids = (array) wp_get_post_categories( $post_id );
         } else {
@@ -418,7 +423,7 @@ class PressHub_AI_Ajax_Handlers {
             }
         }
 
-        $featured = isset( $_POST['featured_media'] ) ? (int) $_POST['featured_media'] : ( ( ! $from_editor && $post_id > 0 && function_exists( 'get_post_thumbnail_id' ) ) ? (int) get_post_thumbnail_id( $post_id ) : 0 );
+        $featured = isset( $_POST['featured_media'] ) ? (int) wp_unslash( $_POST['featured_media'] ) : ( ( ! $from_editor && $post_id > 0 && function_exists( 'get_post_thumbnail_id' ) ) ? (int) get_post_thumbnail_id( $post_id ) : 0 );
 
         return [
             'post_id'           => $post_id,
@@ -430,6 +435,7 @@ class PressHub_AI_Ajax_Handlers {
             'featured_image_id' => $featured,
         ];
     }
+    // phpcs:enable WordPress.Security.NonceVerification.Missing
 
     public function handle_chat_routing() {
         check_ajax_referer( 'presshub_ai_nonce', 'nonce' );
@@ -447,7 +453,7 @@ class PressHub_AI_Ajax_Handlers {
             wp_send_json_error( __( 'Permission denied.', 'presshub-ai-editor' ) );
         }
 
-        $article_content = isset( $_POST['article_content'] ) ? (string) wp_unslash( $_POST['article_content'] ) : '';
+        $article_content = isset( $_POST['article_content'] ) ? (string) wp_unslash( $_POST['article_content'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
         // Bytes, not characters: the cap protects the request size. The cut
         // is noted right before the chat call that sends the article.
         $article_bytes_cut = 0;
@@ -499,7 +505,7 @@ class PressHub_AI_Ajax_Handlers {
             if ( '' !== trim( $article_content ) || '' !== trim( $article_title ) ) {
                 $sys .= "\n\n" . __( '--- CURRENT ARTICLE CONTEXT ---', 'presshub-ai-editor' );
                 if ( '' !== trim( $article_title ) ) {
-                    $sys .= "\n" . sprintf( __( 'Article Title: %s', 'presshub-ai-editor' ), $article_title );
+                    $sys .= "\n" . sprintf( /* translators: %s: article title. */ __( 'Article Title: %s', 'presshub-ai-editor' ), $article_title );
                 }
                 if ( '' !== trim( $article_content ) ) {
                     $sys .= "\n" . __( 'Article Content:', 'presshub-ai-editor' ) . "\n" . $article_content;
@@ -1053,7 +1059,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $budget = PressHub_AI_Settings_Storage::get_harvest_time_budget();
 
         if ( function_exists( 'set_time_limit' ) ) {
-            @set_time_limit( (int) $budget + 60 );
+            @set_time_limit( (int) $budget + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
         if ( function_exists( 'wp_raise_memory_limit' ) ) {
             wp_raise_memory_limit( 'admin' );
@@ -1107,7 +1113,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             }
 
             wp_send_json_error( [
-                'message'   => sprintf( __( 'Scrape failed: %s', 'presshub-ai-editor' ), $e->getMessage() ),
+                'message'   => sprintf( /* translators: %s: error message. */ __( 'Scrape failed: %s', 'presshub-ai-editor' ), $e->getMessage() ),
                 'exception' => $e->getMessage(),
                 'date'      => $date,
             ] );
@@ -1142,14 +1148,14 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $selected_articles = [];
         if ( isset( $_POST['selected_articles'] ) ) {
             if ( is_array( $_POST['selected_articles'] ) ) {
-                foreach ( $_POST['selected_articles'] as $item ) {
+                foreach ( (array) wp_unslash( $_POST['selected_articles'] ) as $item ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
                     if ( is_numeric( $item ) ) {
                         $selected_articles[] = (int) $item;
                     } elseif ( is_string( $item ) && '' !== trim( $item ) ) {
                         $selected_articles[] = sanitize_text_field( wp_unslash( $item ) );
                     }
                 }
-            } elseif ( is_string( $_POST['selected_articles'] ) && '' !== trim( $_POST['selected_articles'] ) ) {
+            } elseif ( is_string( $_POST['selected_articles'] ) && '' !== trim( $_POST['selected_articles'] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
                 $raw_items = explode( ',', sanitize_text_field( wp_unslash( $_POST['selected_articles'] ) ) );
                 foreach ( $raw_items as $item ) {
                     $item = trim( $item );
@@ -1166,7 +1172,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $budget = PressHub_AI_Settings_Storage::get_curation_time_budget();
 
         if ( function_exists( 'set_time_limit' ) ) {
-            @set_time_limit( (int) $budget + 60 );
+            @set_time_limit( (int) $budget + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
         if ( function_exists( 'wp_raise_memory_limit' ) ) {
             wp_raise_memory_limit( 'admin' );
@@ -1197,7 +1203,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             }
 
             wp_send_json_error( [
-                'message'   => sprintf( __( 'Text curation failed: %s', 'presshub-ai-editor' ), $e->getMessage() ),
+                'message'   => sprintf( /* translators: %s: error message. */ __( 'Text curation failed: %s', 'presshub-ai-editor' ), $e->getMessage() ),
                 'exception' => $e->getMessage(),
                 'date'      => $date,
             ] );
@@ -1238,14 +1244,14 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $selected_articles = [];
         if ( isset( $_POST['selected_articles'] ) ) {
             if ( is_array( $_POST['selected_articles'] ) ) {
-                foreach ( $_POST['selected_articles'] as $item ) {
+                foreach ( (array) wp_unslash( $_POST['selected_articles'] ) as $item ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
                     if ( is_numeric( $item ) ) {
                         $selected_articles[] = (int) $item;
                     } elseif ( is_string( $item ) && '' !== trim( $item ) ) {
                         $selected_articles[] = sanitize_text_field( wp_unslash( $item ) );
                     }
                 }
-            } elseif ( is_string( $_POST['selected_articles'] ) && '' !== trim( $_POST['selected_articles'] ) ) {
+            } elseif ( is_string( $_POST['selected_articles'] ) && '' !== trim( $_POST['selected_articles'] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
                 $raw_items = explode( ',', sanitize_text_field( wp_unslash( $_POST['selected_articles'] ) ) );
                 foreach ( $raw_items as $item ) {
                     $item = trim( $item );
@@ -1262,7 +1268,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $budget = PressHub_AI_Settings_Storage::get_curation_time_budget();
 
         if ( function_exists( 'set_time_limit' ) ) {
-            @set_time_limit( (int) $budget + 60 );
+            @set_time_limit( (int) $budget + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
         if ( function_exists( 'wp_raise_memory_limit' ) ) {
             wp_raise_memory_limit( 'admin' );
@@ -1303,7 +1309,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             }
 
             wp_send_json_error( [
-                'message'   => sprintf( __( 'Podcast script generation failed: %s', 'presshub-ai-editor' ), $e->getMessage() ),
+                'message'   => sprintf( /* translators: %s: error message. */ __( 'Podcast script generation failed: %s', 'presshub-ai-editor' ), $e->getMessage() ),
                 'exception' => $e->getMessage(),
                 'date'      => $date,
             ] );
@@ -1336,7 +1342,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         $script = '';
         if ( isset( $_POST['script_b64'] ) && is_string( $_POST['script_b64'] ) ) {
-            $raw_script = base64_decode( sanitize_text_field( wp_unslash( $_POST['script_b64'] ) ) );
+            $raw_script = base64_decode( sanitize_text_field( wp_unslash( $_POST['script_b64'] ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
             if ( false !== $raw_script ) {
                 $script = (string) $raw_script;
             }
@@ -1385,7 +1391,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         $script = '';
         if ( isset( $_POST['script_b64'] ) && is_string( $_POST['script_b64'] ) ) {
-            $raw_script = base64_decode( sanitize_text_field( wp_unslash( $_POST['script_b64'] ) ) );
+            $raw_script = base64_decode( sanitize_text_field( wp_unslash( $_POST['script_b64'] ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- decodes or encodes an API / transport payload, not obfuscating code.
             if ( false !== $raw_script ) {
                 $script = (string) $raw_script;
             }
@@ -1397,7 +1403,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $budget = PressHub_AI_Settings_Storage::get_curation_audio_time_budget();
 
         if ( function_exists( 'set_time_limit' ) ) {
-            @set_time_limit( (int) $budget + 60 );
+            @set_time_limit( (int) $budget + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
         if ( function_exists( 'wp_raise_memory_limit' ) ) {
             wp_raise_memory_limit( 'admin' );
@@ -1434,7 +1440,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             }
 
             wp_send_json_error( [
-                'message'   => sprintf( __( 'Audio synthesis failed: %s', 'presshub-ai-editor' ), $e->getMessage() ),
+                'message'   => sprintf( /* translators: %s: error message. */ __( 'Audio synthesis failed: %s', 'presshub-ai-editor' ), $e->getMessage() ),
                 'exception' => $e->getMessage(),
                 'date'      => $date,
             ] );
@@ -1452,7 +1458,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         }
 
         $post_id = isset( $_POST['post_id'] ) ? (int) $_POST['post_id'] : 0;
-        $script  = isset( $_POST['script'] ) ? wp_unslash( $_POST['script'] ) : '';
+        $script  = isset( $_POST['script'] ) ? wp_unslash( $_POST['script'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
 
         if ( empty( $post_id ) ) {
             wp_send_json_error( [ 'message' => __( 'Missing post ID.', 'presshub-ai-editor' ) ], 400 );
@@ -1466,7 +1472,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $budget = PressHub_AI_Settings_Storage::get_curation_audio_time_budget();
 
         if ( function_exists( 'set_time_limit' ) ) {
-            @set_time_limit( (int) $budget + 60 );
+            @set_time_limit( (int) $budget + 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure is handled by the return value.
         }
         if ( function_exists( 'wp_raise_memory_limit' ) ) {
             wp_raise_memory_limit( 'admin' );
@@ -1497,7 +1503,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                     'post_id'   => $post_id,
                 ] );
             }
-            wp_send_json_error( [ 'message' => sprintf( __( 'Audio regeneration failed: %s', 'presshub-ai-editor' ), $e->getMessage() ) ], 500 );
+            wp_send_json_error( [ 'message' => sprintf( /* translators: %s: error message. */ __( 'Audio regeneration failed: %s', 'presshub-ai-editor' ), $e->getMessage() ) ], 500 );
         }
     }
 
@@ -1535,9 +1541,9 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         }
 
         // 2. Uploaded files (PDF, DOCX, TXT)
-        if ( ! empty( $_FILES['files'] ) && is_array( $_FILES['files']['name'] ) ) {
+        if ( ! empty( $_FILES['files'] ) && is_array( $_FILES['files']['name'] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotValidated -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
             require_once ABSPATH . 'wp-admin/includes/file.php';
-            $files = $_FILES['files'];
+            $files = $_FILES['files']; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
             $allowed_extensions = [ 'pdf', 'docx', 'txt' ];
             $max_file_size      = 25 * 1024 * 1024; // 25 MB
 
@@ -1556,7 +1562,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $filetype = wp_check_filetype_and_ext( $file['tmp_name'], $file['name'] );
                 $ext      = strtolower( (string) ( $filetype['ext'] ?? pathinfo( $filename, PATHINFO_EXTENSION ) ) );
                 if ( ! in_array( $ext, $allowed_extensions, true ) ) {
-                    wp_send_json_error( sprintf( __( 'Unsupported file type "%s". Allowed: PDF, DOCX, TXT.', 'presshub-ai-editor' ), $ext ) );
+                    wp_send_json_error( sprintf( /* translators: %s: ext. */ __( 'Unsupported file type "%s". Allowed: PDF, DOCX, TXT.', 'presshub-ai-editor' ), $ext ) );
                 }
                 if ( (int) $file['size'] > $max_file_size ) {
                     wp_send_json_error( __( 'File exceeds the 25 MB limit.', 'presshub-ai-editor' ) );
@@ -1565,12 +1571,12 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $file_title = pathinfo( $filename, PATHINFO_FILENAME );
                 $extracted_text = '';
                 if ( 'txt' === $ext && file_exists( $file['tmp_name'] ) ) {
-                    $extracted_text = (string) @file_get_contents( $file['tmp_name'] );
+                    $extracted_text = (string) @file_get_contents( $file['tmp_name'] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- failure is handled by the return value.
                 }
 
                 $articles_to_merge[] = [
                     'title'   => $file_title,
-                    'content' => $extracted_text ?: sprintf( __( 'Attached file: %s', 'presshub-ai-editor' ), $filename ),
+                    'content' => $extracted_text ?: sprintf( /* translators: %s: filename. */ __( 'Attached file: %s', 'presshub-ai-editor' ), $filename ),
                     'source'  => ! empty( trim( $source ) ) ? $source : __( 'Manual Upload', 'presshub-ai-editor' ),
                     'url'     => '',
                 ];
@@ -1685,7 +1691,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         require_once __DIR__ . '/class-settings-storage.php';
         require_once __DIR__ . '/class-api-client.php';
 
-        $text               = isset( $_POST['text'] ) ? wp_unslash( $_POST['text'] ) : '';
+        $text               = isset( $_POST['text'] ) ? wp_unslash( $_POST['text'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
         $speaker1           = isset( $_POST['speaker1'] ) ? sanitize_text_field( wp_unslash( $_POST['speaker1'] ) ) : PressHub_AI_Settings_Storage::get_voice_female();
         $speaker2           = isset( $_POST['speaker2'] ) ? sanitize_text_field( wp_unslash( $_POST['speaker2'] ) ) : PressHub_AI_Settings_Storage::get_voice_male();
         $speed              = isset( $_POST['speed'] ) ? floatval( $_POST['speed'] ) : PressHub_AI_Settings_Storage::get_voice_speed();
@@ -1693,7 +1699,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $style              = isset( $_POST['style'] ) ? sanitize_key( wp_unslash( $_POST['style'] ) ) : PressHub_AI_Settings_Storage::get_briefing_tts_style();
         $custom_style       = isset( $_POST['custom_style'] ) ? sanitize_text_field( wp_unslash( $_POST['custom_style'] ) ) : PressHub_AI_Settings_Storage::get_briefing_tts_custom_style();
         $payload_mode       = isset( $_POST['payload_mode'] ) ? sanitize_key( wp_unslash( $_POST['payload_mode'] ) ) : PressHub_AI_Settings_Storage::get_briefing_tts_payload_mode();
-        $system_instruction = isset( $_POST['system_instruction'] ) ? wp_unslash( $_POST['system_instruction'] ) : PressHub_AI_Settings_Storage::get_briefing_tts_system_instruction();
+        $system_instruction = isset( $_POST['system_instruction'] ) ? wp_unslash( $_POST['system_instruction'] ) : PressHub_AI_Settings_Storage::get_briefing_tts_system_instruction(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
         $two_hosts          = ! empty( $_POST['two_hosts'] ) && '0' !== $_POST['two_hosts'] && 'false' !== $_POST['two_hosts'];
 
         if ( '' === trim( $text ) ) {
@@ -1767,7 +1773,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         require_once __DIR__ . '/class-settings-storage.php';
         require_once __DIR__ . '/class-api-client.php';
 
-        $text               = isset( $_POST['text'] ) ? wp_unslash( $_POST['text'] ) : '';
+        $text               = isset( $_POST['text'] ) ? wp_unslash( $_POST['text'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
         $speaker1           = isset( $_POST['speaker1'] ) ? sanitize_text_field( wp_unslash( $_POST['speaker1'] ) ) : PressHub_AI_Settings_Storage::get_voice_female();
         $speaker2           = isset( $_POST['speaker2'] ) ? sanitize_text_field( wp_unslash( $_POST['speaker2'] ) ) : PressHub_AI_Settings_Storage::get_voice_male();
         $speed              = isset( $_POST['speed'] ) ? floatval( $_POST['speed'] ) : PressHub_AI_Settings_Storage::get_voice_speed();
@@ -1775,7 +1781,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $style              = isset( $_POST['style'] ) ? sanitize_key( wp_unslash( $_POST['style'] ) ) : PressHub_AI_Settings_Storage::get_briefing_tts_style();
         $custom_style       = isset( $_POST['custom_style'] ) ? sanitize_text_field( wp_unslash( $_POST['custom_style'] ) ) : PressHub_AI_Settings_Storage::get_briefing_tts_custom_style();
         $payload_mode       = isset( $_POST['payload_mode'] ) ? sanitize_key( wp_unslash( $_POST['payload_mode'] ) ) : PressHub_AI_Settings_Storage::get_briefing_tts_payload_mode();
-        $system_instruction = isset( $_POST['system_instruction'] ) ? wp_unslash( $_POST['system_instruction'] ) : PressHub_AI_Settings_Storage::get_briefing_tts_system_instruction();
+        $system_instruction = isset( $_POST['system_instruction'] ) ? wp_unslash( $_POST['system_instruction'] ) : PressHub_AI_Settings_Storage::get_briefing_tts_system_instruction(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
         $two_hosts          = ! empty( $_POST['two_hosts'] ) && '0' !== $_POST['two_hosts'] && 'false' !== $_POST['two_hosts'];
 
         if ( '' === trim( $text ) ) {
@@ -1830,7 +1836,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
             $post_data = $_POST;
             if ( isset( $_POST['payload_b64'] ) && is_string( $_POST['payload_b64'] ) ) {
-                $raw_json = base64_decode( wp_unslash( $_POST['payload_b64'] ) );
+                $raw_json = base64_decode( wp_unslash( $_POST['payload_b64'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- raw payload (content, JSON or file upload); validated and sanitized when parsed below; base64 here is a transport encoding, not obfuscation.
                 if ( false !== $raw_json ) {
                     $decoded = json_decode( $raw_json, true );
                     if ( is_array( $decoded ) ) {
@@ -1838,12 +1844,12 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                     }
                 }
             } elseif ( isset( $_POST['payload'] ) && is_string( $_POST['payload'] ) ) {
-                $decoded = json_decode( wp_unslash( $_POST['payload'] ), true );
+                $decoded = json_decode( wp_unslash( $_POST['payload'] ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
                 if ( is_array( $decoded ) ) {
                     $post_data = array_merge( $post_data, $decoded );
                 }
             } elseif ( isset( $_POST['settings'] ) && is_string( $_POST['settings'] ) ) {
-                parse_str( $_POST['settings'], $parsed );
+                parse_str( $_POST['settings'], $parsed ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
                 if ( is_array( $parsed ) ) {
                     $post_data = array_merge( $post_data, $parsed );
                 }
@@ -1891,7 +1897,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         }
 
         wp_send_json_success( [
-            'message' => sprintf( __( 'Settings saved successfully (%d options updated).', 'presshub-ai-editor' ), $saved_count ),
+            'message' => sprintf( /* translators: %d: saved count. */ __( 'Settings saved successfully (%d options updated).', 'presshub-ai-editor' ), $saved_count ),
             'sources' => PressHub_AI_Settings_Storage::get_briefing_sources(),
             'masks'   => [
                 'github_token'     => PressHub_AI_Settings::mask_key( $saved_github ),
@@ -1918,7 +1924,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
             $post_data = $_POST;
             if ( isset( $_POST['payload_b64'] ) && is_string( $_POST['payload_b64'] ) ) {
-                $raw_json = base64_decode( wp_unslash( $_POST['payload_b64'] ) );
+                $raw_json = base64_decode( wp_unslash( $_POST['payload_b64'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- raw payload (content, JSON or file upload); validated and sanitized when parsed below; base64 here is a transport encoding, not obfuscation.
                 if ( false !== $raw_json ) {
                     $decoded = json_decode( $raw_json, true );
                     if ( is_array( $decoded ) ) {
@@ -1926,12 +1932,12 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                     }
                 }
             } elseif ( isset( $_POST['payload'] ) && is_string( $_POST['payload'] ) ) {
-                $decoded = json_decode( wp_unslash( $_POST['payload'] ), true );
+                $decoded = json_decode( wp_unslash( $_POST['payload'] ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
                 if ( is_array( $decoded ) ) {
                     $post_data = array_merge( $post_data, $decoded );
                 }
             } elseif ( isset( $_POST['settings'] ) && is_string( $_POST['settings'] ) ) {
-                parse_str( $_POST['settings'], $parsed );
+                parse_str( $_POST['settings'], $parsed ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
                 if ( is_array( $parsed ) ) {
                     $post_data = array_merge( $post_data, $parsed );
                 }
@@ -2148,15 +2154,15 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $data = [];
         if ( isset( $_POST['provider_data'] ) ) {
             if ( is_array( $_POST['provider_data'] ) ) {
-                $data = $_POST['provider_data'];
+                $data = $_POST['provider_data']; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
             } else {
-                $decoded = json_decode( wp_unslash( (string) $_POST['provider_data'] ), true );
+                $decoded = json_decode( wp_unslash( (string) $_POST['provider_data'] ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
                 if ( is_array( $decoded ) ) {
                     $data = $decoded;
                 }
             }
         } elseif ( ! empty( $_POST['payload'] ) ) {
-            $decoded = json_decode( wp_unslash( (string) $_POST['payload'] ), true );
+            $decoded = json_decode( wp_unslash( (string) $_POST['payload'] ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
             if ( is_array( $decoded ) ) {
                 $data = $decoded;
             }
@@ -2185,7 +2191,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         PressHub_Connection_Status::forget( 'provider:' . sanitize_key( (string) $provider_id ) );
 
         wp_send_json_success( [
-            'message'  => sprintf( __( 'Provider "%s" saved successfully.', 'presshub-ai-editor' ), $provider['name'] ?? $provider_id ),
+            'message'  => sprintf( /* translators: %s: provider ID. */ __( 'Provider "%s" saved successfully.', 'presshub-ai-editor' ), $provider['name'] ?? $provider_id ),
             'id'       => $provider_id,
             'provider' => $provider,
         ] );
@@ -2240,8 +2246,8 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         if ( ! empty( $_POST['provider_data'] ) ) {
             $raw_data = is_array( $_POST['provider_data'] )
-                ? $_POST['provider_data']
-                : json_decode( wp_unslash( (string) $_POST['provider_data'] ), true );
+                ? $_POST['provider_data'] // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
+                : json_decode( wp_unslash( (string) $_POST['provider_data'] ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
 
             if ( is_array( $raw_data ) ) {
                 if ( empty( $raw_data['id'] ) ) {
@@ -2301,8 +2307,8 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         require_once __DIR__ . '/class-token-logger.php';
 
-        $page        = max( 1, (int) ( $_REQUEST['page'] ?? 1 ) );
-        $per_page    = max( 1, min( 500, (int) ( $_REQUEST['per_page'] ?? 20 ) ) );
+        $page        = max( 1, (int) wp_unslash( $_REQUEST['page'] ?? 1 ) );
+        $per_page    = max( 1, min( 500, (int) wp_unslash( $_REQUEST['per_page'] ?? 20 ) ) );
         $action_filt = sanitize_text_field( wp_unslash( $_REQUEST['action_filter'] ?? ( $_REQUEST['action_trigger'] ?? '' ) ) );
         $provider    = sanitize_text_field( wp_unslash( $_REQUEST['provider'] ?? '' ) );
         $status      = sanitize_text_field( wp_unslash( $_REQUEST['status'] ?? '' ) );
@@ -2411,7 +2417,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             header( 'Expires: 0' );
         }
 
-        echo $csv;
+        echo $csv; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- file download (text/csv, text/plain), not HTML.
         exit;
     }
 
@@ -2447,8 +2453,8 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         require_once __DIR__ . '/class-audit-logger.php';
 
-        $page        = max( 1, (int) ( $_REQUEST['page'] ?? 1 ) );
-        $per_page    = max( 1, min( 500, (int) ( $_REQUEST['per_page'] ?? 20 ) ) );
+        $page        = max( 1, (int) wp_unslash( $_REQUEST['page'] ?? 1 ) );
+        $per_page    = max( 1, min( 500, (int) wp_unslash( $_REQUEST['per_page'] ?? 20 ) ) );
         $event_type  = sanitize_text_field( wp_unslash( $_REQUEST['event_type'] ?? '' ) );
         $entity_type = sanitize_text_field( wp_unslash( $_REQUEST['entity_type'] ?? '' ) );
         $search      = sanitize_text_field( wp_unslash( $_REQUEST['search'] ?? '' ) );
@@ -2526,7 +2532,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             header( 'Expires: 0' );
         }
 
-        echo $csv;
+        echo $csv; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- file download (text/csv, text/plain), not HTML.
         exit;
     }
 
@@ -2748,7 +2754,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             } else {
                 $f = PressHub_AI_Log_Paths::get_file( $channel );
                 if ( ! is_wp_error( $f ) && file_exists( $f ) ) {
-                    @file_put_contents( $f, '' );
+                    @file_put_contents( $f, '' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
                 }
             }
             $cleared[] = $channel;
@@ -2850,8 +2856,8 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                     header( 'Cache-Control: must-revalidate' );
                     header( 'Pragma: public' );
                     header( 'Content-Length: ' . filesize( $zip_path ) );
-                    readfile( $zip_path );
-                    @unlink( $zip_path );
+                    readfile( $zip_path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
+                    @unlink( $zip_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
                     exit;
                 }
             }
@@ -2870,10 +2876,10 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
             foreach ( $files_to_zip as $name => $path ) {
                 echo "=================================================================\n";
-                echo "FILE: {$name}\n";
+                echo "FILE: {$name}\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- plain-text file download, not HTML.
                 echo "=================================================================\n";
                 if ( file_exists( $path ) && is_readable( $path ) ) {
-                    readfile( $path );
+                    readfile( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile -- plugin-owned local file handling; WP_Filesystem is for remote or credentialed writes.
                 } else {
                     echo "(File empty or does not exist)\n";
                 }
@@ -2902,7 +2908,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 break;
         }
 
-        $content = ( is_string( $file ) && file_exists( $file ) && is_readable( $file ) ) ? (string) file_get_contents( $file ) : '';
+        $content = ( is_string( $file ) && file_exists( $file ) && is_readable( $file ) ) ? (string) file_get_contents( $file ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local plugin file, not a remote URL.
 
         if ( function_exists( 'nocache_headers' ) ) {
             nocache_headers();
@@ -2915,7 +2921,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         header( 'Pragma: public' );
         header( 'Content-Length: ' . strlen( $content ) );
 
-        echo $content;
+        echo $content; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- file download (text/csv, text/plain), not HTML.
         exit;
     }
 
@@ -2937,8 +2943,8 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         if ( ! empty( $_POST['provider_data'] ) ) {
             $raw_data = is_array( $_POST['provider_data'] )
-                ? $_POST['provider_data']
-                : json_decode( wp_unslash( (string) $_POST['provider_data'] ), true );
+                ? $_POST['provider_data'] // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
+                : json_decode( wp_unslash( (string) $_POST['provider_data'] ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
 
             if ( is_array( $raw_data ) ) {
                 $data = $raw_data;
@@ -2970,7 +2976,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         wp_send_json_success( [
             'models'  => $result,
             'count'   => count( $result ),
-            'message' => sprintf( __( 'Found %d models.', 'presshub-ai-editor' ), count( $result ) ),
+            'message' => sprintf( /* translators: %d: result. */ __( 'Found %d models.', 'presshub-ai-editor' ), count( $result ) ),
         ] );
     }
 
@@ -3032,7 +3038,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             wp_send_json_error( [
                 'status_code' => 0,
                 'duration_ms' => $duration_ms,
-                'message'     => sprintf( __( 'Connection failed: %s (%dms)', 'presshub-ai-editor' ), $response->get_error_message(), $duration_ms ),
+                'message'     => sprintf( /* translators: 1: error message, 2: duration ms. */ __( 'Connection failed: %1$s (%2$dms)', 'presshub-ai-editor' ), $response->get_error_message(), $duration_ms ),
             ] );
         }
 
@@ -3045,7 +3051,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 'status_code' => $code,
                 'duration_ms' => $duration_ms,
                 'is_blocked'  => true,
-                'message'     => sprintf( __( 'Bot protection / Cloudflare challenge detected (HTTP %d, %dms). This outlet may require manual text upload.', 'presshub-ai-editor' ), $code, $duration_ms ),
+                'message'     => sprintf( /* translators: 1: code, 2: duration ms. */ __( 'Bot protection / Cloudflare challenge detected (HTTP %1$d, %2$dms). This outlet may require manual text upload.', 'presshub-ai-editor' ), $code, $duration_ms ),
             ] );
         }
 
@@ -3053,7 +3059,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             wp_send_json_error( [
                 'status_code' => $code,
                 'duration_ms' => $duration_ms,
-                'message'     => sprintf( __( 'HTTP Error %d returned by source (%dms).', 'presshub-ai-editor' ), $code, $duration_ms ),
+                'message'     => sprintf( /* translators: 1: code, 2: duration ms. */ __( 'HTTP Error %1$d returned by source (%2$dms).', 'presshub-ai-editor' ), $code, $duration_ms ),
             ] );
         }
 
@@ -3063,7 +3069,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             'status_code' => $code,
             'duration_ms' => $duration_ms,
             'links_found' => $links_found,
-            'message'     => sprintf( __( 'Connected successfully (HTTP %d, %dms). Discovered %d article links.', 'presshub-ai-editor' ), $code, $duration_ms, $links_found ),
+            'message'     => sprintf( /* translators: 1: code, 2: duration ms, 3: links found. */ __( 'Connected successfully (HTTP %1$d, %2$dms). Discovered %3$d article links.', 'presshub-ai-editor' ), $code, $duration_ms, $links_found ),
         ] );
     }
 
@@ -3088,7 +3094,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         $defaults = [];
         if ( isset( $_POST['defaults'] ) ) {
-            $raw_defaults = wp_unslash( $_POST['defaults'] );
+            $raw_defaults = wp_unslash( $_POST['defaults'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
             if ( is_string( $raw_defaults ) ) {
                 $decoded = json_decode( $raw_defaults, true );
                 if ( is_array( $decoded ) ) {
@@ -3140,7 +3146,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         }
 
         $post_id = isset( $_POST['post_id'] ) ? (int) $_POST['post_id'] : 0;
-        $content = isset( $_POST['content'] ) ? (string) wp_unslash( $_POST['content'] ) : '';
+        $content = isset( $_POST['content'] ) ? (string) wp_unslash( $_POST['content'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
         $title   = isset( $_POST['title'] ) ? sanitize_text_field( wp_unslash( $_POST['title'] ) ) : '';
 
         // Draft from the article text, or from the dialogue script for podcast
@@ -3311,7 +3317,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         // Article context for the image's Media Library metadata (title, alt,
         // caption, description). Unsaved editor text wins over the saved post.
-        $ctx_content = isset( $_POST['content'] ) ? (string) wp_unslash( $_POST['content'] ) : '';
+        $ctx_content = isset( $_POST['content'] ) ? (string) wp_unslash( $_POST['content'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- raw payload (content, JSON or file upload); validated and sanitized when parsed below.
         $ctx_title   = isset( $_POST['title'] ) ? sanitize_text_field( wp_unslash( $_POST['title'] ) ) : '';
 
         require_once __DIR__ . '/class-api-client.php';

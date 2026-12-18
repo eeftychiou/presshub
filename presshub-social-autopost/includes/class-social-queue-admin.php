@@ -53,9 +53,11 @@ class PressHub_Social_Queue_Admin {
             wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'presshub-social-autopost' ) );
         }
 
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only list filters.
         $current_status   = isset( $_GET['status'] ) ? sanitize_key( wp_unslash( $_GET['status'] ) ) : '';
         $current_platform = isset( $_GET['platform'] ) ? sanitize_key( wp_unslash( $_GET['platform'] ) ) : '';
-        $paged            = isset( $_GET['paged'] ) ? max( 1, (int) $_GET['paged'] ) : 1;
+        $paged            = isset( $_GET['paged'] ) ? max( 1, (int) wp_unslash( $_GET['paged'] ) ) : 1;
+        // phpcs:enable WordPress.Security.NonceVerification.Recommended
         $per_page         = 25;
         $offset           = ( $paged - 1 ) * $per_page;
 
@@ -169,7 +171,7 @@ class PressHub_Social_Queue_Admin {
                             <?php foreach ( $jobs as $job ) :
                                 $job_id     = (int) $job['id'];
                                 $post_id    = (int) $job['post_id'];
-                                $post_title = get_the_title( $post_id ) ?: sprintf( __( 'Post #%d', 'presshub-social-autopost' ), $post_id );
+                                $post_title = get_the_title( $post_id ) ?: sprintf( /* translators: %d: post ID. */ __( 'Post #%d', 'presshub-social-autopost' ), $post_id );
                                 $status     = (string) ( $job['status'] ?? 'pending' );
                                 $engine     = (string) ( $job['engine'] ?? 'api' );
                                 $platform   = (string) ( $job['platform'] ?? 'twitter' );

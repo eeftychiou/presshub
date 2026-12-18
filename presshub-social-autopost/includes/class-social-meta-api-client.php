@@ -30,7 +30,7 @@ class PressHub_Social_Meta_API_Client {
             'instagram' => self::publish_instagram( $job ),
             'twitter'   => self::publish_twitter( $job ),
             'tiktok'    => self::publish_tiktok( $job ),
-            default     => new WP_Error( 'unsupported_platform', sprintf( __( 'Unsupported platform for API client: %s', 'presshub-social-autopost' ), $platform ) ),
+            default     => new WP_Error( 'unsupported_platform', sprintf( /* translators: %s: platform. */ __( 'Unsupported platform for API client: %s', 'presshub-social-autopost' ), $platform ) ),
         };
     }
 
@@ -264,7 +264,7 @@ class PressHub_Social_Meta_API_Client {
                 'Authorization' => 'Bearer ' . $bearer_token,
                 'Content-Type'  => 'application/json',
             ],
-            'body'      => function_exists( 'wp_json_encode' ) ? wp_json_encode( $body ) : json_encode( $body ),
+            'body'      => function_exists( 'wp_json_encode' ) ? wp_json_encode( $body ) : json_encode( $body ), // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
             'sslverify' => true,
         ] );
 
@@ -340,7 +340,7 @@ class PressHub_Social_Meta_API_Client {
                 'Authorization' => 'Bearer ' . $access_token,
                 'Content-Type'  => 'application/json; charset=UTF-8',
             ],
-            'body'      => function_exists( 'wp_json_encode' ) ? wp_json_encode( $payload ) : json_encode( $payload ),
+            'body'      => function_exists( 'wp_json_encode' ) ? wp_json_encode( $payload ) : json_encode( $payload ), // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- fallback for when WordPress is not loaded (unit tests).
             'sslverify' => true,
         ] );
 
@@ -403,7 +403,7 @@ class PressHub_Social_Meta_API_Client {
                 return [
                     'success'  => true,
                     'platform' => 'facebook',
-                    'message'  => sprintf( __( 'Connected to Facebook Page: %s (ID: %s)', 'presshub-social-autopost' ), $data['name'] ?? '', $data['id'] ?? '' ),
+                    'message'  => sprintf( /* translators: 1: Page name, 2: Page ID. */ __( 'Connected to Facebook Page: %1$s (ID: %2$s)', 'presshub-social-autopost' ), $data['name'] ?? '', $data['id'] ?? '' ),
                 ];
 
             case 'instagram':
@@ -430,7 +430,7 @@ class PressHub_Social_Meta_API_Client {
                 return [
                     'success'  => true,
                     'platform' => 'instagram',
-                    'message'  => sprintf( __( 'Connected to Instagram Account: @%s (ID: %s)', 'presshub-social-autopost' ), $data['username'] ?? '', $data['id'] ?? '' ),
+                    'message'  => sprintf( /* translators: 1: Instagram username, 2: account ID. */ __( 'Connected to Instagram Account: @%1$s (ID: %2$s)', 'presshub-social-autopost' ), $data['username'] ?? '', $data['id'] ?? '' ),
                 ];
 
             case 'twitter':
@@ -454,7 +454,7 @@ class PressHub_Social_Meta_API_Client {
                 return [
                     'success'  => true,
                     'platform' => 'twitter',
-                    'message'  => sprintf( __( 'Connected to Twitter/X user: @%s', 'presshub-social-autopost' ), $data['data']['username'] ?? 'authenticated' ),
+                    'message'  => sprintf( /* translators: %s: Twitter/X username. */ __( 'Connected to Twitter/X user: @%s', 'presshub-social-autopost' ), $data['data']['username'] ?? 'authenticated' ),
                 ];
 
             case 'tiktok':

@@ -345,8 +345,8 @@ class PressHub_AI_Knowledge_Cuts {
                 case 'max_items':
                     /* translators: 1: item, 2: maximum number of items, 3: number of items there were */
                     $lines[] = isset( $c['needed'] ) && $c['needed'] > ( $c['limit'] ?? 0 )
-                        ? sprintf( __( '%1$s: only %2$d of %3$d sent, the rest left out', 'presshub-ai-editor' ), $item, $c['limit'] ?? 0, $c['needed'] )
-                        : sprintf( __( '%1$s: left out, only %2$d are sent per call', 'presshub-ai-editor' ), $item, $c['limit'] ?? 0 );
+                        ? sprintf( /* translators: 1: item name, 2: number sent, 3: number needed. */ __( '%1$s: only %2$d of %3$d sent, the rest left out', 'presshub-ai-editor' ), $item, $c['limit'] ?? 0, $c['needed'] )
+                        : sprintf( /* translators: 1: item name, 2: number sent per call. */ __( '%1$s: left out, only %2$d are sent per call', 'presshub-ai-editor' ), $item, $c['limit'] ?? 0 );
                     break;
                 case 'shortened':
                     /* translators: 1: item, 2: parts left out, 3: characters needed in full, 4: budget */
@@ -362,8 +362,8 @@ class PressHub_AI_Knowledge_Cuts {
                 default:
                     /* translators: 1: item, 2: characters needed, 3: characters left, 4: budget */
                     $lines[] = isset( $c['room'] )
-                        ? sprintf( __( '%1$s: left out, needed %2$d characters, %3$d left (limit %4$d)', 'presshub-ai-editor' ), $item, $c['needed'] ?? 0, $c['room'], $c['limit'] ?? 0 )
-                        : sprintf( __( '%1$s: left out, needed %2$d characters (limit %3$d)', 'presshub-ai-editor' ), $item, $c['needed'] ?? 0, $c['limit'] ?? 0 );
+                        ? sprintf( /* translators: 1: item name, 2: characters needed, 3: characters left, 4: character limit. */ __( '%1$s: left out, needed %2$d characters, %3$d left (limit %4$d)', 'presshub-ai-editor' ), $item, $c['needed'] ?? 0, $c['room'], $c['limit'] ?? 0 )
+                        : sprintf( /* translators: 1: item name, 2: characters needed, 3: character limit. */ __( '%1$s: left out, needed %2$d characters (limit %3$d)', 'presshub-ai-editor' ), $item, $c['needed'] ?? 0, $c['limit'] ?? 0 );
             }
         }
         return $lines;

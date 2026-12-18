@@ -246,7 +246,7 @@ class PressHub_Social_Post_Gate {
         $post    = function_exists( 'get_post' ) ? get_post( $post_id ) : null;
         $excerpt = $post ? trim( (string) ( is_object( $post ) ? ( $post->post_excerpt ?? '' ) : ( $post['post_excerpt'] ?? '' ) ) ) : '';
         $content = $post ? (string) ( is_object( $post ) ? ( $post->post_content ?? '' ) : ( $post['post_content'] ?? '' ) ) : '';
-        $content = trim( (string) preg_replace( '/\s+/u', ' ', function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $content ) : strip_tags( $content ) ) );
+        $content = trim( (string) preg_replace( '/\s+/u', ' ', function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $content ) : strip_tags( $content ) ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback for when WordPress is not loaded (unit tests), or plain tag removal where wp_strip_all_tags() would also drop content.
         $content = function_exists( 'mb_substr' ) ? mb_substr( $content, 0, self::TAG_TEXT_CHARS ) : substr( $content, 0, self::TAG_TEXT_CHARS );
         $block   = PressHub_Social_Story_Check::prompt_block( $told, $memory, PressHub_Social_Settings_Storage::get_story_repeat_hours(), 'στην απάντησή σου' );
         $user    = strtr( $template, [

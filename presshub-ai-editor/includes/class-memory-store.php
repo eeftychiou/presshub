@@ -139,7 +139,9 @@ class PressHub_AI_Memory_Store {
             dbDelta( $entries_sql );
             dbDelta( $links_sql );
         } elseif ( isset( $wpdb ) && method_exists( $wpdb, 'query' ) ) {
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL is built from internal table names and prepared placeholders upstream.
             $wpdb->query( $entries_sql );
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL is built from internal table names and prepared placeholders upstream.
             $wpdb->query( $links_sql );
         }
 
@@ -202,7 +204,7 @@ class PressHub_AI_Memory_Store {
             if ( ! is_array( $story ) ) {
                 return new WP_Error(
                     'invalid_story_item',
-                    sprintf( __( 'Story item at index %d is not an array.', 'presshub-ai-editor' ), $idx )
+                    sprintf( /* translators: %d: idx. */ __( 'Story item at index %d is not an array.', 'presshub-ai-editor' ), $idx )
                 );
             }
 
@@ -210,7 +212,7 @@ class PressHub_AI_Memory_Store {
             if ( '' === $key ) {
                 return new WP_Error(
                     'missing_story_key',
-                    sprintf( __( 'Story item at index %d requires a non-empty key slug.', 'presshub-ai-editor' ), $idx )
+                    sprintf( /* translators: %d: idx. */ __( 'Story item at index %d requires a non-empty key slug.', 'presshub-ai-editor' ), $idx )
                 );
             }
 
@@ -218,7 +220,7 @@ class PressHub_AI_Memory_Store {
             if ( '' === $title ) {
                 return new WP_Error(
                     'missing_story_title',
-                    sprintf( __( 'Story item "%s" requires a non-empty title.', 'presshub-ai-editor' ), $key )
+                    sprintf( /* translators: %s: key. */ __( 'Story item "%s" requires a non-empty title.', 'presshub-ai-editor' ), $key )
                 );
             }
 
@@ -226,28 +228,28 @@ class PressHub_AI_Memory_Store {
             if ( '' === $development ) {
                 return new WP_Error(
                     'missing_story_development',
-                    sprintf( __( 'Story item "%s" requires a non-empty development summary.', 'presshub-ai-editor' ), $key )
+                    sprintf( /* translators: %s: key. */ __( 'Story item "%s" requires a non-empty development summary.', 'presshub-ai-editor' ), $key )
                 );
             }
 
             if ( ! isset( $story['status'] ) ) {
                 return new WP_Error(
                     'missing_story_status',
-                    sprintf( __( 'Story item "%s" requires a status (%s).', 'presshub-ai-editor' ), $key, implode( ', ', self::STORY_STATUSES ) )
+                    sprintf( /* translators: 1: key, 2: STORY STATUSES. */ __( 'Story item "%1$s" requires a status (%2$s).', 'presshub-ai-editor' ), $key, implode( ', ', self::STORY_STATUSES ) )
                 );
             }
             $status = sanitize_key( (string) $story['status'] );
             if ( ! in_array( $status, self::STORY_STATUSES, true ) ) {
                 return new WP_Error(
                     'invalid_story_status',
-                    sprintf( __( 'Story item "%s" has invalid status "%s". Allowed: %s.', 'presshub-ai-editor' ), $key, $status, implode( ', ', self::STORY_STATUSES ) )
+                    sprintf( /* translators: 1: key, 2: status, 3: STORY STATUSES. */ __( 'Story item "%1$s" has invalid status "%2$s". Allowed: %3$s.', 'presshub-ai-editor' ), $key, $status, implode( ', ', self::STORY_STATUSES ) )
                 );
             }
 
             if ( ! isset( $story['entities'] ) || ! is_array( $story['entities'] ) ) {
                 return new WP_Error(
                     'invalid_story_entities',
-                    sprintf( __( 'Story item "%s" requires an entities array.', 'presshub-ai-editor' ), $key )
+                    sprintf( /* translators: %s: key. */ __( 'Story item "%s" requires an entities array.', 'presshub-ai-editor' ), $key )
                 );
             }
             $entities = [];
@@ -261,7 +263,7 @@ class PressHub_AI_Memory_Store {
             if ( ! isset( $story['source_urls'] ) || ! is_array( $story['source_urls'] ) ) {
                 return new WP_Error(
                     'invalid_story_source_urls',
-                    sprintf( __( 'Story item "%s" requires a source_urls array.', 'presshub-ai-editor' ), $key )
+                    sprintf( /* translators: %s: key. */ __( 'Story item "%s" requires a source_urls array.', 'presshub-ai-editor' ), $key )
                 );
             }
             $source_urls = [];
@@ -275,7 +277,7 @@ class PressHub_AI_Memory_Store {
             if ( ! array_key_exists( 'include', $story ) ) {
                 return new WP_Error(
                     'missing_story_include',
-                    sprintf( __( 'Story item "%s" requires an include boolean.', 'presshub-ai-editor' ), $key )
+                    sprintf( /* translators: %s: key. */ __( 'Story item "%s" requires an include boolean.', 'presshub-ai-editor' ), $key )
                 );
             }
             $include = (bool) $story['include'];
@@ -431,7 +433,7 @@ class PressHub_AI_Memory_Store {
             }
             $edition = sanitize_key( $args['edition'] );
             if ( ! in_array( $edition, [ 'morning', 'noon' ], true ) ) {
-                return new WP_Error( 'invalid_edition', sprintf( __( 'Invalid edition "%s". Allowed: morning, noon.', 'presshub-ai-editor' ), $edition ) );
+                return new WP_Error( 'invalid_edition', sprintf( /* translators: %s: edition. */ __( 'Invalid edition "%s". Allowed: morning, noon.', 'presshub-ai-editor' ), $edition ) );
             }
         }
 
@@ -447,7 +449,7 @@ class PressHub_AI_Memory_Store {
         if ( isset( $args['status'] ) ) {
             $status = sanitize_key( $args['status'] );
             if ( ! in_array( $status, self::STATUSES, true ) ) {
-                return new WP_Error( 'invalid_status', sprintf( __( 'Invalid status "%s".', 'presshub-ai-editor' ), $status ) );
+                return new WP_Error( 'invalid_status', sprintf( /* translators: %s: status. */ __( 'Invalid status "%s".', 'presshub-ai-editor' ), $status ) );
             }
         } else {
             $status = 'active';
@@ -459,6 +461,7 @@ class PressHub_AI_Memory_Store {
         // Check if an existing entry exists for (scope, period_start, edition)
         $existing = $wpdb->get_row(
             $wpdb->prepare(
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
                 "SELECT * FROM {$entries_table} WHERE scope = %s AND period_start = %s AND edition = %s LIMIT 1",
                 $scope,
                 $period_start,
@@ -770,7 +773,7 @@ class PressHub_AI_Memory_Store {
 
         $status = sanitize_key( $status );
         if ( ! in_array( $status, self::STATUSES, true ) ) {
-            return new WP_Error( 'invalid_status', sprintf( __( 'Invalid status "%s".', 'presshub-ai-editor' ), $status ) );
+            return new WP_Error( 'invalid_status', sprintf( /* translators: %s: status. */ __( 'Invalid status "%s".', 'presshub-ai-editor' ), $status ) );
         }
 
         $old_status    = (string) $entry['status'];
@@ -828,6 +831,7 @@ class PressHub_AI_Memory_Store {
         global $wpdb;
         $table = self::get_entries_table();
         $row = $wpdb->get_row(
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
             $wpdb->prepare( "SELECT * FROM {$table} WHERE id = %d LIMIT 1", $entry_id ),
             ARRAY_A
         );
@@ -846,6 +850,7 @@ class PressHub_AI_Memory_Store {
         $table = self::get_entries_table();
         $row   = $wpdb->get_row(
             $wpdb->prepare(
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
                 "SELECT * FROM {$table} WHERE scope = 'daily' AND period_start = %s AND edition = %s LIMIT 1",
                 $date,
                 $edition
@@ -1076,6 +1081,7 @@ class PressHub_AI_Memory_Store {
         }
 
         $sql = "SELECT * FROM {$table} WHERE " . implode( ' AND ', $where ) . ' ORDER BY period_start ASC, edition ASC, id ASC';
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL is built from internal table names and prepared placeholders upstream.
         $rows = $wpdb->get_results( $wpdb->prepare( $sql, ...$params ), ARRAY_A );
 
         return is_array( $rows ) ? $rows : [];
@@ -1092,6 +1098,7 @@ class PressHub_AI_Memory_Store {
         $table = self::get_entries_table();
         $row = $wpdb->get_row(
             $wpdb->prepare(
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
                 "SELECT * FROM {$table} WHERE source_post_id = %d AND scope = 'daily' LIMIT 1",
                 $post_id
             ),
@@ -1111,6 +1118,7 @@ class PressHub_AI_Memory_Store {
         $table = self::get_entries_table();
         $row   = $wpdb->get_row(
             $wpdb->prepare(
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
                 "SELECT * FROM {$table} WHERE scope = 'weekly' AND period_start = %s AND edition = '' LIMIT 1",
                 $week_start
             ),
@@ -1277,6 +1285,7 @@ class PressHub_AI_Memory_Store {
                 INNER JOIN {$links_table} l ON r.id = l.rollup_id
                 WHERE l.digest_id = %d AND r.scope = 'weekly' AND r.status = 'active'";
 
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL is built from internal table names and prepared placeholders upstream.
         $rows = $wpdb->get_results( $wpdb->prepare( $sql, $digest_id ), ARRAY_A );
         if ( empty( $rows ) ) {
             return 0;
@@ -1330,6 +1339,7 @@ class PressHub_AI_Memory_Store {
         // Check if there are daily digest entries pointing to this post
         $rows = $wpdb->get_results(
             $wpdb->prepare(
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
                 "SELECT id FROM {$entries_table} WHERE source_post_id = %d AND scope = 'daily'",
                 $post_id
             ),
@@ -1384,6 +1394,7 @@ class PressHub_AI_Memory_Store {
         // Find entries where period_end < cutoff_date
         $rows = $wpdb->get_results(
             $wpdb->prepare(
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
                 "SELECT id FROM {$entries_table} WHERE period_end < %s",
                 $cutoff_date
             ),
