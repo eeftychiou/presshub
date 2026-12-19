@@ -231,6 +231,12 @@ class PressHub_AI_Document_Portal {
         return substr( md5( $url ), 0, 16 );
     }
 
+    private static function log_info( string $message, array $context = [] ): void {
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::info( $message, $context );
+        }
+    }
+
     private static function clean_text( $value, int $max ): string {
         $text = trim( (string) $value );
         if ( '' === $text ) {
@@ -349,7 +355,17 @@ class PressHub_AI_Document_Portal {
                 continue;
             }
 
-            $text = self::clean_text( $text, self::MAX_CHARS_PER_DOC );
+            $extracted_len = function_exists( 'mb_strlen' ) ? mb_strlen( (string) $text ) : strlen( (string) $text );
+            $text          = self::clean_text( $text, self::MAX_CHARS_PER_DOC );
+            if ( $extracted_len > self::MAX_CHARS_PER_DOC ) {
+                self::log_info( 'Document portal: the document text limit cut the extracted text.', [
+                    'reason' => 'clipped',
+                    'limit'  => self::MAX_CHARS_PER_DOC,
+                    'needed' => $extracted_len,
+                    'kept'   => function_exists( 'mb_strlen' ) ? mb_strlen( $text ) : strlen( $text ),
+                    'url'    => $url,
+                ] );
+            }
             if ( '' === $text ) {
                 $seen[ $url ] = $now;
                 $seen_dirty   = true;
@@ -485,7 +501,17 @@ class PressHub_AI_Document_Portal {
         $now         = $now ?? time();
         $store       = self::load();
         $edition_tag = $date . ':' . $edition;
-        $ready       = array_slice( self::ready_docs( $store, $now, false ), 0, self::MAX_DOCS_PER_HARVEST, true );
+        $all_ready   = self::ready_docs( $store, $now, false );
+        $ready       = array_slice( $all_ready, 0, self::MAX_DOCS_PER_HARVEST, true );
+        if ( count( $all_ready ) > count( $ready ) ) {
+            self::log_info( 'Document portal: the per-harvest document limit left documents for the next harvest.', [
+                'reason'   => 'max_items',
+                'picked'   => count( $ready ),
+                'left_out' => count( $all_ready ) - count( $ready ),
+                'limit'    => self::MAX_DOCS_PER_HARVEST,
+                'needed'   => count( $all_ready ),
+            ] );
+        }
         if ( empty( $ready ) ) {
             return [];
         }

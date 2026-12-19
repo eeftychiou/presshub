@@ -113,6 +113,8 @@ Never write a separate `presshub_ai_migrate_*` routine or `delete_option()` call
 
 **7.6 Uninstall removes what PressHub stored.** `presshub-ai-editor/uninstall.php` deletes every registry setting (read from `settings-registry-data.php`), plus the stores and state listed in it, on every site of a multisite network. A new store or state option outside the registry is added to that list.
 
+**7.7 Cuts made by a limit are recorded.** When a limit cuts or leaves out content before an AI call, the call's generation record says what was cut, the reason, the limit and how much room the text needed (under "Left out because of limits" → Material), and one log line is written. Material a caller shortens goes through `PressHub_AI_Knowledge_Cuts::clip_material()` / `note_material()`, naming the action of the call that sends it; the notes belong only to that action and are dropped when the text fits, after the call, or when a path ends without its AI call. A limit that is not followed by an AI call (harvest, inbox, storage) logs its cut with the class's logger instead. A new limit on content follows this rule; `agents.md` rule 13 has the full detail. Tests: `MaterialCutsTest`, `KnowledgeCutsTest`.
+
 ## 8. Enforcement
 
 These tests and checks guard the rules. A change that has to edit one of them to pass must say why in the PR.
@@ -136,6 +138,7 @@ These tests and checks guard the rules. A change that has to edit one of them to
 | 7.2 | `SettingsTransferTest` |
 | 7.5 | `SettingsTranslationSafetyTest` (block-level HTML in translatable strings of every settings renderer, inline `code`/`strong`/`em`/`br`/`a` allowed), `SettingsRegistryStringsTest` (registry strings listed for translators and translated in search) |
 | 7.6 | `UninstallTest` (registry settings, Social settings, stores and multisite) |
+| 7.7 | `MaterialCutsTest`, `KnowledgeCutsTest` (every cut of material goes through the recorder and reaches the generation record; non-AI cuts log) |
 | This document | `SettingsPrinciplesDocTest` (section table, guards, links, PR checklist) |
 
 ---

@@ -1525,7 +1525,7 @@ class PressHub_AI_News_Curator {
         if ( null === $dossier || ! class_exists( 'PressHub_AI_Memory_Bridge' ) || ! method_exists( 'PressHub_AI_Memory_Bridge', 'recall_block' ) ) {
             return '';
         }
-        $history = PressHub_AI_Memory_Bridge::recall_block( $date, (array) ( $dossier['stories'] ?? [] ) );
+        $history = PressHub_AI_Memory_Bridge::recall_block( $date, (array) ( $dossier['stories'] ?? [] ), 'briefing_curation' );
         if ( '' === $history ) {
             return '';
         }

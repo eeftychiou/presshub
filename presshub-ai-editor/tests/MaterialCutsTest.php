@@ -348,6 +348,117 @@ mc_check( 'trending image: the image prompt call takes both cuts', is_array( $tr
 $C::start_call( 'generate_image_prompt' );
 mc_check( 'trending image: the next image prompt call starts clean', null === $C::last_material() );
 
+// 6. Long-term memory recall cuts go to the call that sends the remembered text (#418).
+$MB   = 'PressHub_AI_Memory_Bridge';
+$date = '2026-12-20';
+update_option( 'presshub_ai_dossier_enabled', 1 );
+update_option( 'presshub_ai_memory_bridge_enabled', 1 );
+$C::clear_pending();
+$mem_log = sys_get_temp_dir() . '/presshub-mem-cuts-' . getmypid() . '.log';
+@unlink( $mem_log );
+PressHub_AI_Logger::set_log_file_path( $mem_log );
+$raw_mem = [];
+for ( $i = 0; $i < 7; $i++ ) {
+    $raw_mem[] = [ 'id' => 'm' . $i, 'text' => str_repeat( 'λ', 700 ) . ' ' . $i, 'date' => sprintf( '2026-10-%02d', $i + 1 ) ];
+}
+$cuts_mem = null;
+$clean    = $MB::clean_memories( $raw_mem, $date, 'vasiliko', $cuts_mem );
+$has_clip = array_filter( (array) $cuts_mem, static fn( $c ) => 'clipped' === ( $c['reason'] ?? '' ) && $MB::MEMORY_CHARS === (int) ( $c['limit'] ?? 0 ) && (int) ( $c['needed'] ?? 0 ) > $MB::MEMORY_CHARS && $MB::MEMORY_CHARS === (int) ( $c['kept'] ?? 0 ) );
+$has_cap  = array_filter( (array) $cuts_mem, static fn( $c ) => 'max_items' === ( $c['reason'] ?? '' ) && $MB::MAX_PER_STORY === (int) ( $c['limit'] ?? 0 ) && 7 === (int) ( $c['needed'] ?? 0 ) );
+mc_check( 'memory cache: clipped memories and the per-story cap are recorded', 5 === count( $clean ) && count( $has_clip ) >= 1 && 1 === count( $has_cap ) );
+$mem_log_text = (string) @file_get_contents( $mem_log );
+mc_check( 'memory cache: the storage cut is logged with its limits', false !== strpos( $mem_log_text, 'Memory recall cache' ) && false !== strpos( $mem_log_text, '"clipped":5' ) && false !== strpos( $mem_log_text, '"limit_chars":' . $MB::MEMORY_CHARS ) );
+PressHub_AI_Logger::set_log_file_path( null );
+@unlink( $mem_log );
+
+delete_option( $MB::QUEUE_OPTION );
+$MB::set_now( time() );
+$MB::queue_recall( $date, 'vasiliko', 'Βασιλικό' );
+$mem_job = $MB::claim_next();
+$stored  = $mem_job ? $MB::complete( (string) $mem_job['id'], [ 'memories' => $raw_mem ], (int) $mem_job['attempt'] ) : false;
+$cache   = $MB::get_cache( $date );
+mc_check( 'memory cache: the recall cache stores its cuts', true === $stored && ! empty( $cache['vasiliko']['cuts'] ) && 5 === count( $cache['vasiliko']['memories'] ?? [] ) );
+
+$C::clear_pending();
+$block = $MB::recall_block( $date, [ 'vasiliko' => [ 'title' => 'Τίτλος Βασιλικού' ] ], 'daily_dossier' );
+$C::start_call( 'classify_intent' );
+$wrong = $C::last_material();
+$C::start_call( 'daily_dossier' );
+$m = (array) $C::last_material();
+$mem_clip = array_filter( $m, static fn( $c ) => 'clipped' === ( $c['reason'] ?? '' ) && $MB::MEMORY_CHARS === (int) ( $c['limit'] ?? 0 ) && (int) ( $c['needed'] ?? 0 ) > $MB::MEMORY_CHARS && false !== strpos( (string) ( $c['item'] ?? '' ), 'Τίτλος Βασιλικού' ) );
+$mem_cap  = array_filter( $m, static fn( $c ) => 'max_items' === ( $c['reason'] ?? '' ) && $MB::MAX_PER_STORY === (int) ( $c['limit'] ?? 0 ) && 7 === (int) ( $c['needed'] ?? 0 ) );
+mc_check( 'memory recall: cuts belong only to the sending action', false !== strpos( $block, 'ΤΙ ΕΧΟΥΜΕ ΓΡΑΨΕΙ ΠΡΙΝ' ) && null === $wrong && count( $mem_clip ) >= 1 && 1 === count( $mem_cap ) );
+$C::clear_pending();
+
+$date_cap = '2026-12-21';
+$cache_cap = [];
+$stories_cap = [];
+for ( $i = 0; $i < 16; $i++ ) {
+    $stories_cap[ 's' . $i ] = [ 'title' => 'Θέμα ' . $i ];
+    $cache_cap[ 's' . $i ]   = [ 'at' => time(), 'memories' => array_fill( 0, 5, [ 'date' => '2026-10-01', 'text' => str_repeat( 'α', 600 ) ] ) ];
+}
+update_option( $MB::CACHE_PREFIX . $date_cap, $cache_cap, false );
+$C::clear_pending();
+$cap_block = $MB::recall_block( $date_cap, $stories_cap, 'podcast_script' );
+$C::start_call( 'podcast_script' );
+$m = (array) $C::last_material();
+$left = array_filter( $m, static fn( $c ) => 'no_room' === ( $c['reason'] ?? '' ) && $MB::BLOCK_CHARS === (int) ( $c['limit'] ?? 0 ) && (int) ( $c['needed'] ?? 0 ) > 0 && array_key_exists( 'room', $c ) && (int) $c['room'] <= $MB::BLOCK_CHARS );
+mc_check( 'memory recall: stories past the block limit are recorded as left out', false !== strpos( $cap_block, 'Θέμα 0' ) && false === strpos( $cap_block, 'Θέμα 15' ) && count( $left ) >= 1 );
+$C::clear_pending();
+delete_option( $MB::CACHE_PREFIX . $date_cap );
+delete_option( $MB::CACHE_PREFIX . $date );
+delete_option( 'presshub_ai_memory_bridge_enabled' );
+delete_option( 'presshub_ai_dossier_enabled' );
+
+// 7. Document portal ingest and harvest cuts are logged (#418).
+$DP       = 'PressHub_AI_Document_Portal';
+$log_file = sys_get_temp_dir() . '/presshub-doc-cuts-' . getmypid() . '.log';
+@unlink( $log_file );
+PressHub_AI_Logger::set_log_file_path( $log_file );
+foreach ( [ $DP::OPTION_DOCS, $DP::OPTION_SEEN, $DP::OPTION_SEEN_FAILURES, $DP::OPTION_LAST_SCAN, $DP::OPTION_SCAN_STARTED ] as $opt ) {
+    delete_option( $opt );
+}
+$long_doc = str_repeat( 'έγγραφο ', 1600 );
+$long_len = function_exists( 'mb_strlen' ) ? mb_strlen( $long_doc ) : strlen( $long_doc );
+$ing = $DP::ingest_items( [
+    [
+        'url'         => 'https://example.test/long.pdf',
+        'title'       => 'Μακρύ έγγραφο',
+        'source_name' => 'Βουλή',
+        'mime'        => 'application/pdf',
+        'content_b64' => base64_encode( '%PDF-1.4 long' ),
+    ],
+], static function () use ( $long_doc ) {
+    return $long_doc;
+}, time() );
+$log = (string) @file_get_contents( $log_file );
+$did = $DP::doc_id( 'https://example.test/long.pdf' );
+$body = (string) get_option( $DP::OPTION_BODY_PREFIX . $did, '' );
+$doc_cut_log = false !== strpos( $log, 'Document portal' ) && false !== strpos( $log, '"limit":' . $DP::MAX_CHARS_PER_DOC ) && false !== strpos( $log, '"needed":' . $long_len );
+mc_check( 'document portal: extracted text cut to MAX_CHARS_PER_DOC is logged', 1 === (int) $ing['added'] && $long_len > $DP::MAX_CHARS_PER_DOC && $DP::MAX_CHARS_PER_DOC === mb_strlen( $body ) && $doc_cut_log );
+
+foreach ( [ $DP::OPTION_DOCS, $DP::OPTION_SEEN, $DP::OPTION_SEEN_FAILURES, $DP::OPTION_LAST_SCAN, $DP::OPTION_SCAN_STARTED ] as $opt ) {
+    delete_option( $opt );
+}
+$batch = [];
+for ( $i = 1; $i <= 12; $i++ ) {
+    $batch[] = [
+        'url'         => 'https://example.test/cap-' . $i . '.pdf',
+        'title'       => 'Doc ' . $i,
+        'mime'        => 'application/pdf',
+        'content_b64' => base64_encode( '%PDF-1.4 cap ' . $i ),
+    ];
+}
+$DP::ingest_items( $batch, static function ( $b ) {
+    return 'Κείμενο ' . md5( $b );
+}, time() );
+@unlink( $log_file );
+$taken = $DP::take_for_harvest( '2026-12-20', 'morning', time() );
+$log   = (string) @file_get_contents( $log_file );
+mc_check( 'document portal: the per-harvest cap logs documents left for the next harvest', 10 === count( $taken ) && false !== strpos( $log, 'Document portal' ) && false !== strpos( $log, '"left_out":2' ) && false !== strpos( $log, '"limit":10' ) );
+PressHub_AI_Logger::set_log_file_path( null );
+@unlink( $log_file );
+
 if ( $failures ) {
     echo "MaterialCutsTest: {$failures} of {$checks} checks failed\n";
     exit( 1 );
