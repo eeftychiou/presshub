@@ -1124,7 +1124,7 @@ class PressHub_AI_Prompt_Versions {
             /* translators: %d: version number */
             $new_label = sprintf( __( 'v%d', 'presshub-ai-editor' ), $to['version'] );
         } else {
-            // phpcs:ignore WordPress.Security.NonceVerification -- checked in guard().
+            // phpcs:ignore WordPress.Security.NonceVerification,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce checked in guard(); raw prompt text is compared verbatim, never stored here, and escaped in diff_html().
             $raw       = isset( $_POST['text'] ) && is_string( $_POST['text'] ) ? (string) wp_unslash( $_POST['text'] ) : '';
             $new_text  = self::effective_text( $from['prompt_key'], $raw );
             $new_label = __( 'the text in the editor', 'presshub-ai-editor' );
