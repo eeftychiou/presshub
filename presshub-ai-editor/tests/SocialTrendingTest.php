@@ -75,6 +75,7 @@ function st_reset( array $opts = [] ) {
     $GLOBALS['WP_UPDATE_POST_CALLS'] = 0;
     PressHub_AI_Social_Trending::$http_get = null;
     PressHub_AI_Social_Trending::$summary_caller = null;
+    PressHub_AI_Social_Trending::$clock = null;
 }
 
 function st_post( string $platform, string $id, int $likes, int $age_min, array $extra = [] ) {
@@ -569,7 +570,13 @@ st_check( 'tick: no new run before the interval', empty( $T::get_state()['open']
 // 10. REST and render
 // =========================================================================
 st_reset();
-$GLOBALS['ST_NOW'] = time();
+// Fixed clock (#423): rest_plan/rest_posts take no $now, so without the
+// injected clock the REST checks depend on the real time of day and only
+// pass while a go-live slot happens to be due.
+$GLOBALS['ST_NOW'] = $now;
+$T::$clock = static function () {
+    return $GLOBALS['ST_NOW'] ?? time();
+};
 $plan = $T::rest_plan( [] );
 $plan = $plan instanceof WP_REST_Response ? $plan->get_data() : $plan;
 st_check( 'rest: plan', true === $plan['due'] );
