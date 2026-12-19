@@ -2024,7 +2024,7 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 return $out;
             }
             foreach ( $post_data as $k => $v ) {
-                if ( is_string( $k ) && ! isset( $_POST[ $k ] ) ) {
+                if ( is_string( $k ) && ! isset( $_POST[ $k ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonces are verified in save_settings_section() and handle_section_post() before calling perform_section_save().
                     $_POST[ $k ] = $v;
                 }
             }

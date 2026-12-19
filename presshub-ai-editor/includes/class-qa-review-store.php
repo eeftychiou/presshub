@@ -200,7 +200,7 @@ class PressHub_AI_QA_Review_Store {
             return 0;
         }
         $table = self::get_table_name();
-        return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" . self::where( $filters ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- where() prepares every value.
+        return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" . self::where( $filters ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- where() prepares every value; table name from the prefix.
     }
 
     /** The reviews of one post, newest first. */
