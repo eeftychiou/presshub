@@ -63,12 +63,12 @@ class PressHub_AI_QA_Reviews_Admin {
     }
 
     public function handle_publish_anyway(): void {
-        $post_id = (int) ( $_POST['post_id'] ?? 0 ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked below.
+        $post_id = intval( wp_unslash( $_POST['post_id'] ?? 0 ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked below.
         check_admin_referer( self::OVERRIDE_ACTION . '_' . $post_id );
         if ( ! self::can_override( $post_id ) ) {
             wp_die( esc_html__( 'You do not have permission to publish this post.', 'presshub-ai-editor' ) );
         }
-        $reason = isset( $_POST['reason'] ) && is_string( $_POST['reason'] ) ? (string) wp_unslash( $_POST['reason'] ) : '';
+        $reason = isset( $_POST['reason'] ) && is_string( $_POST['reason'] ) ? sanitize_textarea_field( wp_unslash( $_POST['reason'] ) ) : '';
         $result = PressHub_AI_Publish_Gate::publish_anyway( $post_id, $reason );
         $args   = is_wp_error( $result )
             ? [ 'override' => $post_id, 'override_error' => $result->get_error_code() ]
@@ -156,7 +156,7 @@ class PressHub_AI_QA_Reviews_Admin {
         }
         // Read-only filters on a GET screen; no state changes.
         $filters = PressHub_AI_QA_Review_Store::sanitize_filters( wp_unslash( $_GET ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-        $paged   = max( 1, (int) ( $_GET['paged'] ?? 1 ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        $paged   = max( 1, intval( wp_unslash( $_GET['paged'] ?? 1 ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
         $total   = PressHub_AI_QA_Review_Store::count( $filters );
         $rows    = PressHub_AI_QA_Review_Store::query( $filters, self::PER_PAGE, ( $paged - 1 ) * self::PER_PAGE );
 
@@ -164,7 +164,7 @@ class PressHub_AI_QA_Reviews_Admin {
         echo '<h1>' . esc_html( PressHub_Admin_Menu::page_title( __( 'QA reviews', 'presshub-ai-editor' ) ) ) . '</h1>';
         echo '<p>' . esc_html__( 'Every review the QA gate made before a post was published: the editorial score, the legal risk and the SEO score, each with the feedback the reviewer gave. Thresholds are set in Settings → Writing & QA.', 'presshub-ai-editor' ) . '</p>';
 
-        $override = (int) ( $_GET['override'] ?? 0 ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        $override = intval( wp_unslash( $_GET['override'] ?? 0 ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
         if ( $override > 0 ) {
             self::render_override_form( $override, sanitize_key( (string) ( $_GET['override_error'] ?? '' ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
         }

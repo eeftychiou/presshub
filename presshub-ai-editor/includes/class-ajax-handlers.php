@@ -423,7 +423,7 @@ class PressHub_AI_Ajax_Handlers {
             }
         }
 
-        $featured = isset( $_POST['featured_media'] ) ? (int) wp_unslash( $_POST['featured_media'] ) : ( ( ! $from_editor && $post_id > 0 && function_exists( 'get_post_thumbnail_id' ) ) ? (int) get_post_thumbnail_id( $post_id ) : 0 );
+        $featured = isset( $_POST['featured_media'] ) ? intval( wp_unslash( $_POST['featured_media'] ) ) : ( ( ! $from_editor && $post_id > 0 && function_exists( 'get_post_thumbnail_id' ) ) ? (int) get_post_thumbnail_id( $post_id ) : 0 );
 
         return [
             'post_id'           => $post_id,
@@ -2307,8 +2307,8 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         require_once __DIR__ . '/class-token-logger.php';
 
-        $page        = max( 1, (int) wp_unslash( $_REQUEST['page'] ?? 1 ) );
-        $per_page    = max( 1, min( 500, (int) wp_unslash( $_REQUEST['per_page'] ?? 20 ) ) );
+        $page        = max( 1, intval( wp_unslash( $_REQUEST['page'] ?? 1 ) ) );
+        $per_page    = max( 1, min( 500, intval( wp_unslash( $_REQUEST['per_page'] ?? 20 ) ) ) );
         $action_filt = sanitize_text_field( wp_unslash( $_REQUEST['action_filter'] ?? ( $_REQUEST['action_trigger'] ?? '' ) ) );
         $provider    = sanitize_text_field( wp_unslash( $_REQUEST['provider'] ?? '' ) );
         $status      = sanitize_text_field( wp_unslash( $_REQUEST['status'] ?? '' ) );
@@ -2453,8 +2453,8 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
 
         require_once __DIR__ . '/class-audit-logger.php';
 
-        $page        = max( 1, (int) wp_unslash( $_REQUEST['page'] ?? 1 ) );
-        $per_page    = max( 1, min( 500, (int) wp_unslash( $_REQUEST['per_page'] ?? 20 ) ) );
+        $page        = max( 1, intval( wp_unslash( $_REQUEST['page'] ?? 1 ) ) );
+        $per_page    = max( 1, min( 500, intval( wp_unslash( $_REQUEST['per_page'] ?? 20 ) ) ) );
         $event_type  = sanitize_text_field( wp_unslash( $_REQUEST['event_type'] ?? '' ) );
         $entity_type = sanitize_text_field( wp_unslash( $_REQUEST['entity_type'] ?? '' ) );
         $search      = sanitize_text_field( wp_unslash( $_REQUEST['search'] ?? '' ) );

@@ -307,7 +307,7 @@ class PressHub_AI_QA_Held_Admin {
         $ids   = self::held_ids();
         $total = count( $ids );
         $pages = max( 1, (int) ceil( $total / self::PER_PAGE ) );
-        $paged = min( $pages, max( 1, (int) ( $_GET['paged'] ?? 1 ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only paging.
+        $paged = min( $pages, max( 1, intval( wp_unslash( $_GET['paged'] ?? 1 ) ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only paging.
         echo self::page_html( self::held_posts( array_slice( $ids, ( $paged - 1 ) * self::PER_PAGE, self::PER_PAGE ) ), $total, $paged ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in page_html().
     }
 
@@ -510,7 +510,7 @@ class PressHub_AI_QA_Held_Admin {
     /** admin-ajax: the panel's HTML after a block editor save. */
     public static function ajax_panel(): void {
         check_ajax_referer( self::PANEL_ACTION );
-        $post_id = (int) ( $_POST['post_id'] ?? 0 ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked above.
+        $post_id = intval( wp_unslash( $_POST['post_id'] ?? 0 ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked above.
         if ( $post_id <= 0 || ! current_user_can( 'edit_post', $post_id ) ) {
             wp_send_json_error( [ 'message' => 'forbidden' ], 403 );
             return;

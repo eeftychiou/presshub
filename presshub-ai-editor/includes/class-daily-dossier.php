@@ -1253,7 +1253,7 @@ class PressHub_AI_Daily_Dossier {
                 </p>
             <?php else : ?>
                 <?php if ( isset( $_GET['dossier_queued'] ) ) : // phpcs:ignore WordPress.Security.NonceVerification.Recommended ?>
-                    <p class="notice notice-info inline"><?php echo esc_html( '1' === (string) $_GET['dossier_queued'] ? __( 'Dossier update queued. Reload this page in a minute or two.', 'presshub-ai-editor' ) : __( 'The dossier update could not be queued.', 'presshub-ai-editor' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended ?></p>
+                    <p class="notice notice-info inline"><?php echo esc_html( '1' === sanitize_key( wp_unslash( $_GET['dossier_queued'] ) ) ? __( 'Dossier update queued. Reload this page in a minute or two.', 'presshub-ai-editor' ) : __( 'The dossier update could not be queued.', 'presshub-ai-editor' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended ?></p>
                 <?php endif; ?>
                 <?php if ( null === $dossier || ( empty( $dossier['stories'] ) && empty( $dossier['history'] ) ) ) : ?>
                     <p><?php echo esc_html__( 'No dossier for this day yet. It is built after the harvest.', 'presshub-ai-editor' ); ?></p>

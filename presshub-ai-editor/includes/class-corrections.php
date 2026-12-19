@@ -763,7 +763,7 @@ class PressHub_AI_Corrections {
     }
 
     private static function posted( string $key ): string {
-        return isset( $_POST[ $key ] ) && is_scalar( $_POST[ $key ] ) ? (string) wp_unslash( $_POST[ $key ] ) : ''; // phpcs:ignore WordPress.Security.NonceVerification -- guard() checked it.
+        return isset( $_POST[ $key ] ) && is_scalar( $_POST[ $key ] ) ? sanitize_textarea_field( wp_unslash( $_POST[ $key ] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification -- guard() checked it.
     }
 
     private static function back( array $args ): void {
@@ -806,7 +806,7 @@ class PressHub_AI_Corrections {
 
     public static function handle_invalidate(): void {
         self::guard();
-        $ids = isset( $_POST['memory_ids'] ) && is_array( $_POST['memory_ids'] ) ? array_map( 'strval', wp_unslash( $_POST['memory_ids'] ) ) : []; // phpcs:ignore WordPress.Security.NonceVerification -- guard() checked it.
+        $ids = isset( $_POST['memory_ids'] ) && is_array( $_POST['memory_ids'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['memory_ids'] ) ) : []; // phpcs:ignore WordPress.Security.NonceVerification -- guard() checked it.
         self::back_with( self::invalidate( sanitize_key( self::posted( 'correction_id' ) ), $ids ), 'invalidated' );
     }
 
