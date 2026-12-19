@@ -1386,7 +1386,7 @@ class PressHub_AI_Podcast_Producer {
                 'post_type'      => 'post',
                 'post_status'    => 'any',
                 'posts_per_page' => 1,
-                'meta_query'     => $meta_query,
+                'meta_query'     => $meta_query, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded lookup for one briefing post.
             ] );
             if ( ! empty( $briefing_posts ) ) {
                 $briefing_source_post_id = (int) $briefing_posts[0]->ID;

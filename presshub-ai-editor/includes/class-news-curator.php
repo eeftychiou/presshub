@@ -736,7 +736,7 @@ class PressHub_AI_News_Curator {
                 'post_type'      => 'post',
                 'post_status'    => [ 'publish', 'pending', 'draft', 'future', 'private', 'any' ],
                 'posts_per_page' => 1,
-                'meta_query'     => [
+                'meta_query'     => [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded lookup for one briefing post.
                     [
                         'key'     => '_presshub_briefing_date',
                         'value'   => $date,

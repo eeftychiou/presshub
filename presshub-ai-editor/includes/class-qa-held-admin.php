@@ -126,7 +126,7 @@ class PressHub_AI_QA_Held_Admin {
             'order'            => 'DESC',
             'fields'           => 'ids',
             'no_found_rows'    => true,
-            'meta_key'         => PressHub_AI_Publish_Gate::META_TARGET_STATUS, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_key -- pending posts only.
+            'meta_key'         => PressHub_AI_Publish_Gate::META_TARGET_STATUS, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- pending posts only for the Held by QA page.
             'suppress_filters' => false,
         ] );
         $ids = [];

@@ -79,7 +79,7 @@ register_deactivation_hook( __FILE__, [ 'PressHub_Social_Activator', 'deactivate
 /**
  * Register custom cron schedule interval.
  */
-add_filter( 'cron_schedules', function( array $schedules ): array {
+add_filter( 'cron_schedules', function( array $schedules ): array { // phpcs:ignore WordPress.WP.CronInterval.CronSchedulesInterval -- the social queue needs a one-minute interval.
     if ( ! isset( $schedules['presshub_social_interval'] ) ) {
         $schedules['presshub_social_interval'] = [
             'interval' => 60,

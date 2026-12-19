@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.117.3
+ * Version: 2.117.4
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.117.3' );
+define( 'PRESSHUB_AI_VERSION', '2.117.4' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -318,7 +318,7 @@ add_action( 'rest_api_init', [ 'PressHub_AI_Social_Monitor', 'register_routes' ]
 add_action( 'rest_api_init', [ 'PressHub_AI_Document_Portal', 'register_routes' ] );
 
 // Register Social custom cron schedule interval
-add_filter( 'cron_schedules', function( array $schedules ): array {
+add_filter( 'cron_schedules', function( array $schedules ): array { // phpcs:ignore WordPress.WP.CronInterval.CronSchedulesInterval -- the social queue needs a one-minute interval.
     if ( ! isset( $schedules['presshub_social_interval'] ) ) {
         $schedules['presshub_social_interval'] = [
             'interval' => 60,
@@ -1923,7 +1923,7 @@ function presshub_ai_find_podcast_post_id( $date, $edition ) {
         'post_status'    => [ 'publish', 'pending', 'draft', 'future', 'private' ],
         'posts_per_page' => 1,
         'fields'         => 'ids',
-        'meta_query'     => $meta_query,
+        'meta_query'     => $meta_query, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded lookup for the day's podcast post.
     ] );
     $first = is_array( $posts ) && ! empty( $posts ) ? reset( $posts ) : 0;
     return is_object( $first ) ? (int) ( $first->ID ?? 0 ) : (int) $first;

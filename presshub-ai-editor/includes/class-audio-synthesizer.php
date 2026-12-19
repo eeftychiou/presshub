@@ -1744,7 +1744,7 @@ class PressHub_AI_Audio_Synthesizer {
             'post_status'      => $statuses,
             'numberposts'      => 1,
             'suppress_filters' => true,
-            'meta_query'       => [
+            'meta_query'       => [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded lookup for one written brief.
                 [ 'key' => '_presshub_briefing_date', 'value' => $date ],
                 [ 'key' => '_presshub_briefing_type', 'value' => 'text' ],
                 [ 'key' => '_presshub_briefing_edition', 'value' => $edition ],
