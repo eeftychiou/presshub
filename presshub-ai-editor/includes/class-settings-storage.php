@@ -4306,7 +4306,7 @@ class PressHub_AI_Settings_Storage {
                 'post_type'      => 'post',
                 'post_status'    => [ 'publish', 'draft', 'future', 'pending', 'private' ],
                 'posts_per_page' => 50,
-                'meta_query'     => [
+                'meta_query'     => [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded lookup for one day's briefing posts.
                     [
                         'key'     => '_presshub_briefing_date',
                         'value'   => $date,

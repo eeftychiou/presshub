@@ -300,7 +300,7 @@ class PressHub_AI_Pool_Cleaner {
             'orderby'        => 'date',
             'order'          => 'DESC',
             'date_query'     => [ [ 'after' => gmdate( 'Y-m-d H:i:s', $now - max( self::max_age_hours(), self::TOLD_DAYS * 24 ) * 3600 ), 'column' => 'post_date_gmt', 'inclusive' => true ] ],
-            'meta_query'     => [ [ 'key' => '_presshub_briefing_type', 'value' => [ 'text', 'podcast' ], 'compare' => 'IN' ] ],
+            'meta_query'     => [ [ 'key' => '_presshub_briefing_type', 'value' => [ 'text', 'podcast' ], 'compare' => 'IN' ] ], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded recent-posts lookup for told URLs.
             'no_found_rows'          => true,
             'update_post_term_cache' => false,
         ] );

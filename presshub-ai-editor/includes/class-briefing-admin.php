@@ -661,7 +661,7 @@ class PressHub_AI_Briefing_Admin {
             'post_type'      => 'post',
             'post_status'    => 'any',
             'posts_per_page' => 1,
-            'meta_query'     => $meta_query,
+            'meta_query'     => $meta_query, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded lookup for one briefing post.
         ] );
 
         return ! empty( $posts ) ? (object) $posts[0] : null;
