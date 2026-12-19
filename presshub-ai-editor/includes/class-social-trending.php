@@ -109,6 +109,20 @@ class PressHub_AI_Social_Trending {
     /** @var callable|null fn( string $url ): array|WP_Error — HTTP GET override for tests. */
     public static $http_get = null;
 
+    /** @var callable|null fn(): int — clock override for tests (default time()). */
+    public static $clock = null;
+
+    /** Current time: the given timestamp, the test clock, or time(). */
+    private static function now( ?int $now = null ): int {
+        if ( null !== $now ) {
+            return $now;
+        }
+        if ( is_callable( self::$clock ) ) {
+            return (int) call_user_func( self::$clock );
+        }
+        return time();
+    }
+
     /* ------------------------------------------------------------------
      * Hooks
      * ---------------------------------------------------------------- */
@@ -205,7 +219,7 @@ class PressHub_AI_Social_Trending {
      * Start a run when one is due (or forced). Returns the open run's state, or null.
      */
     public static function maybe_start_run( ?int $now = null, bool $force = false ): ?array {
-        $now   = $now ?? time();
+        $now   = self::now( $now );
         $state = self::get_state();
         if ( ! PressHub_AI_Settings_Storage::get_social_trending_enabled() ) {
             return null;
@@ -266,7 +280,7 @@ class PressHub_AI_Social_Trending {
      * Hourly cron: start a due run; publish an open run whose worker never reported.
      */
     public static function tick( ?int $now = null ): void {
-        $now   = $now ?? time();
+        $now   = self::now( $now );
         self::release_stale_ai_waits( $now );
         $state = self::get_state();
         if ( ! empty( $state['open'] ) && ( $now - (int) $state['started'] ) >= self::WORKER_WAIT_SEC ) {
@@ -287,7 +301,7 @@ class PressHub_AI_Social_Trending {
      * What the worker should read now.
      */
     public static function get_worker_plan( bool $force = false, ?int $now = null ): array {
-        $now   = $now ?? time();
+        $now   = self::now( $now );
         $state = $force ? self::maybe_start_run( $now, true ) : self::maybe_start_run( $now );
         $plan  = [
             'enabled'          => PressHub_AI_Settings_Storage::get_social_trending_enabled(),
@@ -317,7 +331,7 @@ class PressHub_AI_Social_Trending {
      * @return array<int, array{platform:string, url:string, label:string}>
      */
     public static function build_targets( ?int $now = null ): array {
-        $now      = $now ?? time();
+        $now      = self::now( $now );
         $worker   = self::worker_platforms();
         $keywords = PressHub_AI_Settings_Storage::get_social_trending_keywords();
         $min      = PressHub_AI_Settings_Storage::get_social_trending_min_engagement();
@@ -437,7 +451,7 @@ class PressHub_AI_Social_Trending {
      * @return array|WP_Error {accepted:int, rejected:int, published:int}
      */
     public static function ingest_worker_posts( string $run_id, array $posts, array $errors = [], ?int $now = null ) {
-        $now   = $now ?? time();
+        $now   = self::now( $now );
         $state = self::get_state();
         if ( empty( $state['open'] ) || '' === $run_id || $run_id !== (string) $state['run_id'] ) {
             $why = empty( $state['open'] )
@@ -859,7 +873,7 @@ class PressHub_AI_Social_Trending {
      * scheduled, or 0 when none is scheduled (roundup off).
      */
     public static function schedule_next_slot( ?int $now = null ): int {
-        $now = $now ?? time();
+        $now = self::now( $now );
         if ( ! function_exists( 'wp_next_scheduled' ) || ! function_exists( 'wp_schedule_single_event' ) ) {
             return 0;
         }
@@ -1053,7 +1067,7 @@ class PressHub_AI_Social_Trending {
      * @return int Post id (0 when nothing was published).
      */
     public static function finalize_run( ?int $now = null, string $note = '' ): int {
-        $now        = $now ?? time();
+        $now        = self::now( $now );
         $state      = self::get_state();
         $candidates = get_option( self::OPTION_CANDIDATES, [] );
         $candidates = is_array( $candidates ) ? $candidates : [];
@@ -1173,7 +1187,7 @@ class PressHub_AI_Social_Trending {
         if ( ! PressHub_AI_Settings_Storage::get_social_trending_briefing_enabled() ) {
             return [];
         }
-        $now   = $now ?? time();
+        $now   = self::now( $now );
         $pool  = get_option( self::OPTION_BRIEFING_POOL, [] );
         $pool  = is_array( $pool ) ? $pool : [];
         $floor = $now - PressHub_AI_Settings_Storage::get_social_trending_max_age_hours() * 3600;
@@ -1492,7 +1506,7 @@ class PressHub_AI_Social_Trending {
         if ( ! self::release_waits_for_ai_image( $post_id ) ) {
             return false;
         }
-        $now    = $now ?? time();
+        $now    = self::now( $now );
         $queued = (int) get_post_meta( $post_id, self::AI_IMAGE_META, true );
         if ( $queued > 0 && ( $now - $queued ) < self::AI_IMAGE_MAX_WAIT ) {
             return false;
