@@ -127,7 +127,7 @@ class PressHub_AI_Prompt_Versions {
             if ( function_exists( 'dbDelta' ) ) {
                 dbDelta( $statement );
             } elseif ( isset( $wpdb ) && method_exists( $wpdb, 'query' ) ) {
-                $wpdb->query( $statement );
+                $wpdb->query( $statement ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- static DDL for the plugin's own tables.
             }
         }
         update_option( self::DB_VERSION_OPTION, self::DB_VERSION );
@@ -432,8 +432,8 @@ class PressHub_AI_Prompt_Versions {
         if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! self::is_tracked( $key ) ) {
             return [];
         }
-        $sql  = $wpdb->prepare( 'SELECT * FROM ' . self::versions_table() . ' WHERE prompt_key = %s ORDER BY version DESC', $key );
-        $rows = $wpdb->get_results( $sql, ARRAY_A );
+        $sql  = $wpdb->prepare( 'SELECT * FROM ' . self::versions_table() . ' WHERE prompt_key = %s ORDER BY version DESC', $key ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
+        $rows = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL is built from internal table names and prepared placeholders upstream.
         return array_map( [ __CLASS__, 'normalize_row' ], is_array( $rows ) ? $rows : [] );
     }
 
@@ -457,7 +457,7 @@ class PressHub_AI_Prompt_Versions {
         if ( $id <= 0 || ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
             return null;
         }
-        $row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . self::versions_table() . ' WHERE id = %d', $id ), ARRAY_A );
+        $row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . self::versions_table() . ' WHERE id = %d', $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
         return is_array( $row ) && ! empty( $row ) ? self::normalize_row( $row ) : null;
     }
 
@@ -690,11 +690,11 @@ class PressHub_AI_Prompt_Versions {
         if ( $version_id <= 0 || ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
             return [];
         }
-        $sql = $wpdb->prepare( 'SELECT record_id FROM ' . self::uses_table() . ' WHERE version_id = %d ORDER BY record_id DESC', $version_id );
+        $sql = $wpdb->prepare( 'SELECT record_id FROM ' . self::uses_table() . ' WHERE version_id = %d ORDER BY record_id DESC', $version_id ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
         if ( $limit > 0 ) {
             $sql .= ' LIMIT ' . (int) $limit;
         }
-        $rows = $wpdb->get_results( $sql, ARRAY_A );
+        $rows = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL is built from internal table names and prepared placeholders upstream.
         $ids  = [];
         foreach ( is_array( $rows ) ? $rows : [] as $row ) {
             $id = (int) ( is_array( $row ) ? ( $row['record_id'] ?? 0 ) : ( $row->record_id ?? 0 ) );
@@ -711,7 +711,7 @@ class PressHub_AI_Prompt_Versions {
         if ( $version_id <= 0 || ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
             return 0;
         }
-        return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . self::uses_table() . ' WHERE version_id = %d', $version_id ) );
+        return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . self::uses_table() . ' WHERE version_id = %d', $version_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
     }
 
     /** Drop links older than the generation records they point to. */
@@ -720,7 +720,7 @@ class PressHub_AI_Prompt_Versions {
         if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
             return 0;
         }
-        $deleted = $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . self::uses_table() . ' WHERE created_at < %s', $cutoff ) );
+        $deleted = $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . self::uses_table() . ' WHERE created_at < %s', $cutoff ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix / internal constant, not user input.
         return is_numeric( $deleted ) ? (int) $deleted : 0;
     }
 
