@@ -988,3 +988,52 @@ describe('shortBadge', () => {
     expect(shortBadge({ index: 0, count: 0, badge: '' })).toBe('ΕΙΔΗΣΗ 1');
   });
 });
+
+describe('PressHubPoller job timeout', () => {
+  test('times out a hung posterHandler, reports failed, and unlocks subsequent polls', async () => {
+    const { PressHubPoller } = require('../src/poller');
+    const reported: any[] = [];
+    let claimCount = 0;
+    const fetchMock = jest.fn(async (url: string, init: any = {}) => {
+      if (url.includes('/worker/claim')) {
+        claimCount++;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            jobs: claimCount === 1
+              ? [{ id: 999, platform: 'twitter', post_id: 1, post_copy: 'Hello' }]
+              : []
+          })
+        } as any;
+      }
+      if (url.includes('/worker/complete')) {
+        reported.push(JSON.parse(init.body));
+        return { ok: true, status: 200, json: async () => ({ ok: true }) } as any;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as any;
+    });
+
+    const poller = new PressHubPoller({
+      wpUrl: 'https://presshub.test',
+      workerSecret: 'secret123',
+      fetchFn: fetchMock as unknown as typeof fetch,
+      posterHandler: jest.fn(() => new Promise(() => {})),
+      jobTimeoutMs: 50,
+      reportRetryDelayMs: 0
+    });
+
+    const stats1 = await poller.pollOnce();
+    expect(stats1).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(reported[0]).toMatchObject({
+      job_id: 999,
+      status: 'failed',
+      error: expect.stringContaining('timed out')
+    });
+
+    // Subsequent poll is not stuck behind isPolling.
+    const stats2 = await poller.pollOnce();
+    expect(stats2).toEqual({ claimed: 0, succeeded: 0, failed: 0 });
+    expect(claimCount).toBe(2);
+  });
+});
