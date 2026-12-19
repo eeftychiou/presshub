@@ -21,6 +21,8 @@ import { uploadFacebookReel, FacebookReelOptions, FacebookReelResult } from './f
 
 /** Longest video X takes from a standard (non-Premium) account: 2 minutes 20 seconds. */
 export const TWITTER_VIDEO_MAX_SECONDS = 140;
+/** Overall timeout for a single browser automation post so a hung Chrome/Playwright call cannot freeze the poller forever. */
+export const DEFAULT_JOB_TIMEOUT_MS = 600_000;
 
 export interface ClaimedJob {
   id: number | string;
@@ -137,6 +139,8 @@ export interface PollerOptions {
   reportTries?: number;
   reportRetryDelayMs?: number;
   reportSleepFn?: (ms: number) => Promise<void>;
+  /** Overall timeout (ms) for a single browser automation poster call (default 600_000 ms / 10 min; 0 disables). */
+  jobTimeoutMs?: number;
   /** Social Monitor run alongside job polling (WordPress decides when a scan is due). */
   monitor?: SocialMonitor;
   /** Trending in Cyprus roundup reader, run after the monitor (WordPress decides when a run is due). */
@@ -186,6 +190,7 @@ export class PressHubPoller {
   private readonly reportTries: number;
   private readonly reportRetryDelayMs: number;
   private readonly reportSleepFn: (ms: number) => Promise<void>;
+  private readonly jobTimeoutMs: number;
   private readonly monitor?: SocialMonitor;
   private readonly trending?: TrendingClient;
   private readonly documents?: DocumentPortalClient;
@@ -225,6 +230,12 @@ export class PressHubPoller {
     this.reportTries = Math.max(1, options.reportTries ?? 5);
     this.reportRetryDelayMs = Math.max(0, options.reportRetryDelayMs ?? 2000);
     this.reportSleepFn = options.reportSleepFn || ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const envTimeout = Number(process.env.PRESSHUB_JOB_TIMEOUT_MS);
+    this.jobTimeoutMs = typeof options.jobTimeoutMs === 'number'
+      ? Math.max(0, options.jobTimeoutMs)
+      : Number.isFinite(envTimeout) && envTimeout >= 0 && process.env.PRESSHUB_JOB_TIMEOUT_MS
+      ? envTimeout
+      : DEFAULT_JOB_TIMEOUT_MS;
     this.monitor = options.monitor;
     this.trending = options.trending;
     this.documents = options.documents;
@@ -622,7 +633,7 @@ export class PressHubPoller {
             }
             let slideResult: PostResult;
             try {
-              slideResult = await this.posterHandler({
+              slideResult = await this.dispatchPosterWithTimeout({
                 platform: 'tiktok',
                 copy,
                 mediaPath: rendered.files[0],
@@ -975,7 +986,7 @@ export class PressHubPoller {
           WorkerLogger.info('Poller', `${jobTag} Dispatching browser automation poster...`);
           let result: PostResult;
           try {
-            result = await this.posterHandler({
+            result = await this.dispatchPosterWithTimeout({
               platform: platform as Platform,
               copy,
               mediaPath,
@@ -1096,6 +1107,25 @@ export class PressHubPoller {
     this.memory.runOnce().catch((err: any) => {
       WorkerLogger.warn('Poller', `Memory cycle failed: ${err.message}`);
     });
+  }
+
+  private async dispatchPosterWithTimeout(options: Parameters<PosterHandler>[0]): Promise<PostResult> {
+    if (this.jobTimeoutMs <= 0) {
+      return this.posterHandler(options);
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        this.posterHandler(options),
+        new Promise<PostResult>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`Browser automation timed out after ${Math.round(this.jobTimeoutMs / 1000)}s`));
+          }, this.jobTimeoutMs);
+        })
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /**
