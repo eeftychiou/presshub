@@ -261,6 +261,14 @@ class PressHub_Social_Light_Story {
         // Both harvests get a fair share: half each, and what one leaves goes to the other.
         $morning = $by_edition['morning'];
         $noon    = $by_edition['noon'];
+        $total   = count( $morning ) + count( $noon );
+        if ( $total > self::MAX_CANDIDATES ) {
+            if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, __( 'Candidate articles', 'presshub-ai-editor' ), 'max_items', self::MAX_CANDIDATES, $total );
+            }
+        } elseif ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+            PressHub_AI_Knowledge_Cuts::forget_material( self::ACTION, __( 'Candidate articles', 'presshub-ai-editor' ) );
+        }
         $half    = intdiv( self::MAX_CANDIDATES, 2 );
         $take_m  = min( count( $morning ), max( $half, self::MAX_CANDIDATES - count( $noon ) ) );
         $take_n  = min( count( $noon ), self::MAX_CANDIDATES - $take_m );
@@ -286,7 +294,15 @@ class PressHub_Social_Light_Story {
             // The opening of each article: enough to judge it. The article is then
             // written from the picked one's whole text (build_write_prompt()).
             $text = (string) $c['content'];
-            if ( mb_strlen( $text ) > self::CANDIDATE_TEXT_CHARS ) {
+            if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                $text = PressHub_AI_Knowledge_Cuts::clip_material(
+                    self::ACTION,
+                    $text,
+                    self::CANDIDATE_TEXT_CHARS,
+                    sprintf( /* translators: 1: article number, 2: article title. */ __( 'Article %1$d (%2$s)', 'presshub-ai-editor' ), $i + 1, (string) $c['title'] ),
+                    '…'
+                );
+            } elseif ( mb_strlen( $text ) > self::CANDIDATE_TEXT_CHARS ) {
                 $text = mb_substr( $text, 0, self::CANDIDATE_TEXT_CHARS ) . '…';
             }
             $lines[] = sprintf( '%d. [%s] %s: %s', $i + 1, $c['source'], $c['title'], $text );
@@ -364,7 +380,15 @@ class PressHub_Social_Light_Story {
     public static function build_write_prompt( string $template, string $date, array $source ): string {
         $site = function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'name' ) : '';
         $text = (string) $source['content'];
-        if ( mb_strlen( $text ) > self::WRITE_TEXT_CHARS ) {
+        if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+            $text = PressHub_AI_Knowledge_Cuts::clip_material(
+                self::ACTION,
+                $text,
+                self::WRITE_TEXT_CHARS,
+                sprintf( /* translators: %s: picked article title. */ __( 'Picked article (%s)', 'presshub-ai-editor' ), (string) $source['title'] ),
+                '…'
+            );
+        } elseif ( mb_strlen( $text ) > self::WRITE_TEXT_CHARS ) {
             $text = mb_substr( $text, 0, self::WRITE_TEXT_CHARS ) . '…';
         }
         return strtr( $template, [
@@ -385,23 +409,30 @@ class PressHub_Social_Light_Story {
     private static function ask( string $sys, string $user, string $prompt_key, string $template, callable $parse, array &$record_ids, string $what ) {
         $parsed     = null;
         $prompt_now = $user;
-        for ( $attempt = 1; $attempt <= 2; $attempt++ ) {
-            [ $raw, $record_id, $log_id ] = self::call_ai( $sys, $prompt_now, $prompt_key, $template );
-            if ( $record_id > 0 ) {
-                $record_ids[] = $record_id;
+        try {
+            for ( $attempt = 1; $attempt <= 2; $attempt++ ) {
+                [ $raw, $record_id, $log_id ] = self::call_ai( $sys, $prompt_now, $prompt_key, $template );
+                if ( $record_id > 0 ) {
+                    $record_ids[] = $record_id;
+                }
+                if ( is_wp_error( $raw ) && 'empty_ai_response' !== $raw->get_error_code() ) {
+                    return $raw;
+                }
+                $parsed = is_wp_error( $raw ) ? $raw : $parse( (string) $raw );
+                if ( ! is_wp_error( $parsed ) ) {
+                    return $parsed;
+                }
+                PressHub_Social_AI_Json::mark_unusable( $record_id, $log_id, $parsed );
+                PressHub_Social_Logger::warning( sprintf( 'Daily light story: the %s is not usable (attempt %d of 2): %s', $what, $attempt, $parsed->get_error_message() ) );
+                $prompt_now = PressHub_Social_AI_Json::retry_prompt( $user, $parsed );
             }
-            if ( is_wp_error( $raw ) && 'empty_ai_response' !== $raw->get_error_code() ) {
-                return $raw;
+            return new WP_Error( $parsed->get_error_code(), $parsed->get_error_message() . PressHub_Social_AI_Json::records_suffix( $record_ids ) );
+        } finally {
+            // Taken by the call, or the path ended without one.
+            if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                PressHub_AI_Knowledge_Cuts::forget_material( self::ACTION );
             }
-            $parsed = is_wp_error( $raw ) ? $raw : $parse( (string) $raw );
-            if ( ! is_wp_error( $parsed ) ) {
-                return $parsed;
-            }
-            PressHub_Social_AI_Json::mark_unusable( $record_id, $log_id, $parsed );
-            PressHub_Social_Logger::warning( sprintf( 'Daily light story: the %s is not usable (attempt %d of 2): %s', $what, $attempt, $parsed->get_error_message() ) );
-            $prompt_now = PressHub_Social_AI_Json::retry_prompt( $user, $parsed );
         }
-        return new WP_Error( $parsed->get_error_code(), $parsed->get_error_message() . PressHub_Social_AI_Json::records_suffix( $record_ids ) );
     }
 
     /**

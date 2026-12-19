@@ -650,7 +650,7 @@ class PressHub_AI_Daily_Dossier {
         $user = sprintf( "Ημερομηνία: %s\n", $date );
         if ( 'update' === $mode ) {
             $user .= "\nΤρέχοντα θέματα του φακέλου (" . count( $dossier['stories'] ) . "):\n\n" . self::render_current( $dossier ) . "\n";
-            $history = class_exists( 'PressHub_AI_Memory_Bridge' ) ? PressHub_AI_Memory_Bridge::recall_block( $date, (array) $dossier['stories'] ) : '';
+            $history = class_exists( 'PressHub_AI_Memory_Bridge' ) ? PressHub_AI_Memory_Bridge::recall_block( $date, (array) $dossier['stories'], self::ACTION ) : '';
             if ( '' !== $history ) {
                 $user .= "\n" . $history . "\n";
             }
@@ -1190,7 +1190,7 @@ class PressHub_AI_Daily_Dossier {
             $text = mb_substr( $text, 0, $limit ) . '…';
         }
         $updated = strtotime( (string) ( $dossier['updated_at'] ?? '' ) );
-        $history = class_exists( 'PressHub_AI_Memory_Bridge' ) ? PressHub_AI_Memory_Bridge::recall_block( (string) ( $dossier['date'] ?? '' ), (array) ( $dossier['stories'] ?? [] ) ) : '';
+        $history = class_exists( 'PressHub_AI_Memory_Bridge' ) ? PressHub_AI_Memory_Bridge::recall_block( (string) ( $dossier['date'] ?? '' ), (array) ( $dossier['stories'] ?? [] ), $for ) : '';
         if ( '' !== $history ) {
             if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
                 $history = PressHub_AI_Knowledge_Cuts::clip_material( $for, $history, max( 2000, (int) ( $limit / 4 ) ), 'long-term memory', '…' );

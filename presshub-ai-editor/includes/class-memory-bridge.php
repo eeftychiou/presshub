@@ -991,9 +991,14 @@ class PressHub_AI_Memory_Bridge {
                 self::queue_correction_retain( $cid ); // Edited while the job was out.
             }
         } elseif ( 'recall' === $job['kind'] ) {
-            $memories = self::clean_memories( (array) ( $result['memories'] ?? [] ), (string) $job['date'], (string) $job['key'] );
+            $cuts     = [];
+            $memories = self::clean_memories( (array) ( $result['memories'] ?? [] ), (string) $job['date'], (string) $job['key'], $cuts );
             $cache    = self::get_cache( (string) $job['date'] );
-            $cache[ (string) $job['key'] ] = [ 'at' => self::now(), 'memories' => $memories ];
+            $entry    = [ 'at' => self::now(), 'memories' => $memories ];
+            if ( ! empty( $cuts ) ) {
+                $entry['cuts'] = $cuts;
+            }
+            $cache[ (string) $job['key'] ] = $entry;
             update_option( self::CACHE_PREFIX . $job['date'], $cache, false );
             $status['last_recall'] = self::now();
             $status['recalls']     = (int) ( $status['recalls'] ?? 0 ) + 1;
@@ -1083,10 +1088,14 @@ class PressHub_AI_Memory_Bridge {
      * Memories as the prompt uses them: text cut to MEMORY_CHARS, older than
      * SKIP_RECENT_DAYS before the day, not the story's own document of that day,
      * newest first, at most MAX_PER_STORY (MAX_PER_FICHE for a policy fiche).
+     * $cuts receives the cuts made here (clipped text and the item cap) so the
+     * prompt that uses the cache can record them in the generation record (#418).
      *
+     * @param array|null $cuts Output: cuts made while cleaning this cache entry.
      * @return array<int, array{text: string, date: string}>
      */
-    public static function clean_memories( array $raw, string $date, string $key ): array {
+    public static function clean_memories( array $raw, string $date, string $key, ?array &$cuts = null ): array {
+        $cuts    = [];
         $person  = 0 === strpos( $key, self::PERSON_PREFIX );
         // A person's latest positions matter as much as old ones: only the day itself
         // (already in the material) is left out.
@@ -1096,6 +1105,7 @@ class PressHub_AI_Memory_Bridge {
         $seen    = [];
         $fixes   = [];
         $dropped = class_exists( 'PressHub_AI_Corrections' ) ? PressHub_AI_Corrections::invalidated_ids() : [];
+        $seq     = 0;
         foreach ( $raw as $m ) {
             if ( ! is_array( $m ) ) {
                 continue;
@@ -1116,7 +1126,16 @@ class PressHub_AI_Memory_Bridge {
                 if ( ! isset( $seen[ $norm ] ) ) {
                     $seen[ $norm ] = true;
                     $when          = substr( (string) ( $m['metadata']['date'] ?? '' ), 0, 10 );
-                    $fixes[]       = array_filter( [ 'text' => mb_substr( $text, 0, self::MEMORY_CHARS ), 'date' => self::valid_date( $when ) ? $when : $date, 'correction' => true, 'id' => $mid ] );
+                    $when          = self::valid_date( $when ) ? $when : $date;
+                    ++$seq;
+                    $len = function_exists( 'mb_strlen' ) ? mb_strlen( $text ) : strlen( $text );
+                    $fix = array_filter( [ 'text' => mb_substr( $text, 0, self::MEMORY_CHARS ), 'date' => $when, 'correction' => true, 'id' => $mid ] );
+                    if ( $len > self::MEMORY_CHARS ) {
+                        $fix['_clip_needed'] = $len;
+                        $fix['_clip_when']   = $when;
+                        $fix['_clip_n']      = $seq;
+                    }
+                    $fixes[] = $fix;
                 }
                 continue;
             }
@@ -1136,17 +1155,57 @@ class PressHub_AI_Memory_Bridge {
                 continue;
             }
             $seen[ $norm ] = true;
-            $item          = [ 'text' => mb_substr( $text, 0, self::MEMORY_CHARS ), 'date' => $when ];
+            ++$seq;
+            $len  = function_exists( 'mb_strlen' ) ? mb_strlen( $text ) : strlen( $text );
+            $item = [ 'text' => mb_substr( $text, 0, self::MEMORY_CHARS ), 'date' => $when ];
             if ( '' !== $mid ) {
                 $item['id'] = $mid; // So an editor's invalidation can drop it from the cache.
+            }
+            if ( $len > self::MEMORY_CHARS ) {
+                $item['_clip_needed'] = $len;
+                $item['_clip_when']   = $when;
+                $item['_clip_n']      = $seq;
             }
             $out[] = $item;
         }
         usort( $out, static function ( $a, $b ) {
             return strcmp( $b['date'], $a['date'] );
         } );
-        $max = $person ? self::MAX_PER_PERSON : ( 0 === strpos( $key, self::FICHE_PREFIX ) ? self::MAX_PER_FICHE : self::MAX_PER_STORY );
-        return array_slice( array_merge( $fixes, $out ), 0, $max );
+        $max  = $person ? self::MAX_PER_PERSON : ( 0 === strpos( $key, self::FICHE_PREFIX ) ? self::MAX_PER_FICHE : self::MAX_PER_STORY );
+        $all  = array_merge( $fixes, $out );
+        $kept = array_slice( $all, 0, $max );
+        $clipped = 0;
+        foreach ( $kept as $k => $it ) {
+            if ( ! isset( $it['_clip_needed'] ) ) {
+                continue;
+            }
+            $cuts[] = [
+                'reason' => 'clipped',
+                'limit'  => self::MEMORY_CHARS,
+                'needed' => (int) $it['_clip_needed'],
+                'kept'   => self::MEMORY_CHARS,
+                'when'   => (string) ( $it['_clip_when'] ?? $it['date'] ?? '' ),
+                'n'      => (int) ( $it['_clip_n'] ?? ( $k + 1 ) ),
+            ];
+            unset( $kept[ $k ]['_clip_needed'], $kept[ $k ]['_clip_when'], $kept[ $k ]['_clip_n'] );
+            ++$clipped;
+        }
+        $over = max( 0, count( $all ) - $max );
+        if ( $over > 0 ) {
+            $cuts[] = [ 'reason' => 'max_items', 'limit' => $max, 'needed' => count( $all ) ];
+        }
+        if ( $cuts ) {
+            self::log( 'info', sprintf( 'Memory recall cache for %s cut memories by its limits: %d clipped to %d characters, %d over the %d-item cap.', $key, $clipped, self::MEMORY_CHARS, $over, $max ), [
+                'key'         => $key,
+                'date'        => $date,
+                'clipped'     => $clipped,
+                'limit_chars' => self::MEMORY_CHARS,
+                'left_out'    => $over,
+                'items_cap'   => $max,
+                'items_found' => count( $all ),
+            ] );
+        }
+        return $kept;
     }
 
     /** Recall keys that span weeks of coverage (a policy fiche, a person). */
@@ -1172,34 +1231,93 @@ class PressHub_AI_Memory_Bridge {
 
     /**
      * The "what we wrote before" block for a day's stories, '' when the switch is
-     * off or nothing older was found.
+     * off or nothing older was found. $for is the action of the AI call the
+     * block goes into ('daily_dossier', 'briefing_curation', 'podcast_script',
+     * 'social_tiktok_shorts'); the cuts made by the memory limits and the block
+     * limit are recorded for that call (#418).
      *
-     * @param array $stories key => story (title used as the heading).
+     * @param array  $stories key => story (title used as the heading).
+     * @param string $for     Action of the sending call.
      */
-    public static function recall_block( string $date, array $stories ): string {
+    public static function recall_block( string $date, array $stories, string $for = '' ): string {
         if ( ! self::enabled() ) {
             return '';
         }
-        $cache = self::get_cache( $date );
-        $parts = [];
-        $used  = 0;
+        $cache   = self::get_cache( $date );
+        $entries = [];
         foreach ( $stories as $key => $story ) {
-            $memories = (array) ( $cache[ (string) $key ]['memories'] ?? [] );
+            $key      = (string) $key;
+            $entry    = $cache[ $key ] ?? null;
+            $memories = is_array( $entry ) ? (array) ( $entry['memories'] ?? [] ) : [];
             if ( empty( $memories ) || ! is_array( $story ) ) {
                 continue;
             }
-            $lines = [ '### ' . (string) ( $story['title'] ?? $key ) ];
+            $title = (string) ( $story['title'] ?? $key );
+            $lines = [ '### ' . $title ];
             foreach ( $memories as $m ) {
                 $lines[] = ! empty( $m['correction'] )
                     ? sprintf( '- ΔΙΟΡΘΩΣΗ ΤΗΣ ΣΥΝΤΑΞΗΣ (%s, υπερισχύει): %s', (string) ( $m['date'] ?? '' ), (string) ( $m['text'] ?? '' ) )
                     : sprintf( '- %s: %s', (string) ( $m['date'] ?? '' ), (string) ( $m['text'] ?? '' ) );
             }
-            $part = implode( "\n", $lines );
-            if ( ! empty( $parts ) && $used + mb_strlen( $part ) > self::BLOCK_CHARS ) {
+            $entries[] = [
+                'title' => $title,
+                'part'  => implode( "\n", $lines ),
+                'cuts'  => is_array( $entry['cuts'] ?? null ) ? $entry['cuts'] : [],
+            ];
+        }
+        $parts = [];
+        $used  = 0;
+        $count = count( $entries );
+        for ( $i = 0; $i < $count; $i++ ) {
+            $entry = $entries[ $i ];
+            $len   = function_exists( 'mb_strlen' ) ? mb_strlen( $entry['part'] ) : strlen( $entry['part'] );
+            if ( ! empty( $parts ) && $used + $len > self::BLOCK_CHARS ) {
+                if ( '' !== $for && class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                    $room = max( 0, self::BLOCK_CHARS - $used );
+                    for ( $j = $i; $j < $count; $j++ ) {
+                        $left = function_exists( 'mb_strlen' ) ? mb_strlen( $entries[ $j ]['part'] ) : strlen( $entries[ $j ]['part'] );
+                        PressHub_AI_Knowledge_Cuts::note_material(
+                            $for,
+                            sprintf( /* translators: %s: story title. */ __( 'Recall story %s', 'presshub-ai-editor' ), $entries[ $j ]['title'] ),
+                            'no_room',
+                            self::BLOCK_CHARS,
+                            $left,
+                            -1,
+                            '',
+                            $room
+                        );
+                    }
+                }
                 break;
             }
-            $used   += mb_strlen( $part ) + 2;
-            $parts[] = $part;
+            if ( '' !== $for && class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                foreach ( $entry['cuts'] as $cut ) {
+                    if ( ! is_array( $cut ) ) {
+                        continue;
+                    }
+                    $reason = (string) ( $cut['reason'] ?? '' );
+                    if ( 'clipped' === $reason ) {
+                        PressHub_AI_Knowledge_Cuts::note_material(
+                            $for,
+                            sprintf( /* translators: 1: memory date, 2: story title, 3: memory number. */ __( 'Memory from %1$s in %2$s (#%3$d)', 'presshub-ai-editor' ), (string) ( $cut['when'] ?? '' ), $entry['title'], (int) ( $cut['n'] ?? 0 ) ),
+                            'clipped',
+                            (int) ( $cut['limit'] ?? self::MEMORY_CHARS ),
+                            (int) ( $cut['needed'] ?? 0 ),
+                            (int) ( $cut['kept'] ?? self::MEMORY_CHARS )
+                        );
+                    } elseif ( 'max_items' === $reason ) {
+                        PressHub_AI_Knowledge_Cuts::note_material(
+                            $for,
+                            sprintf( /* translators: %s: story title. */ __( 'Memories in %s', 'presshub-ai-editor' ), $entry['title'] ),
+                            'max_items',
+                            (int) ( $cut['limit'] ?? 0 ),
+                            (int) ( $cut['needed'] ?? 0 )
+                        );
+                    }
+                }
+            }
+            $used  += $len + 2;
+            $parts[] = $entry['part'];
         }
         if ( empty( $parts ) ) {
             return '';
@@ -1572,9 +1690,9 @@ class PressHub_AI_Memory_Bridge {
         self::log( 'warning', $message );
     }
 
-    private static function log( string $level, string $message ): void {
+    private static function log( string $level, string $message, array $context = [] ): void {
         if ( class_exists( 'PressHub_AI_Logger' ) ) {
-            'warning' === $level ? PressHub_AI_Logger::warning( $message ) : PressHub_AI_Logger::info( $message );
+            'warning' === $level ? PressHub_AI_Logger::warning( $message, $context ) : PressHub_AI_Logger::info( $message, $context );
         }
     }
 
