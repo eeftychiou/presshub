@@ -350,6 +350,44 @@ ls_harvest( $day, $many_m, array_slice( $many_n, 0, 5 ) );
 $c = $L::candidates( $day );
 ls_check( 'a small noon harvest leaves the rest to the morning', $L::MAX_CANDIDATES === count( $c ) && 5 === count( array_filter( $c, static fn( $x ) => false !== strpos( $x['url'], '/news/n' ) ) ) );
 
+// 5b. Material cuts are recorded for the light story calls (#418).
+$C = 'PressHub_AI_Knowledge_Cuts';
+$C::clear_pending();
+ls_reset();
+$over = [];
+for ( $i = 0; $i < 205; $i++ ) {
+    $over[] = ls_article( 'cap' . $i, 'Θέμα ' . $i, 'κείμενο' );
+}
+ls_harvest( $day, $over );
+$capped = $L::candidates( $day );
+$C::start_call( $L::ACTION );
+$m = (array) $C::last_material();
+ls_check( 'cut: candidate list cap is noted for the pick call', $L::MAX_CANDIDATES === count( $capped ) && 1 === count( array_filter( $m, static fn( $x ) => 'max_items' === ( $x['reason'] ?? '' ) && $L::MAX_CANDIDATES === (int) ( $x['limit'] ?? 0 ) && 205 === (int) ( $x['needed'] ?? 0 ) ) ) );
+
+$C::clear_pending();
+$L::articles_block( [ ls_article( 'long', 'Μεγάλος τίτλος', str_repeat( 'α', 450 ), 'Πηγή' ) ] );
+$C::start_call( $L::ACTION );
+$m = (array) $C::last_material();
+ls_check( 'cut: candidate article text is clipped and noted', 1 === count( $m ) && 'clipped' === ( $m[0]['reason'] ?? '' ) && $L::CANDIDATE_TEXT_CHARS === (int) ( $m[0]['limit'] ?? 0 ) && 450 === (int) ( $m[0]['needed'] ?? 0 ) && $L::CANDIDATE_TEXT_CHARS === (int) ( $m[0]['kept'] ?? 0 ) && false !== strpos( (string) ( $m[0]['item'] ?? '' ), 'Μεγάλος τίτλος' ) );
+
+$C::clear_pending();
+$L::build_write_prompt( '{content}', $day, ls_article( 'huge', 'Μεγάλο θέμα', str_repeat( 'β', $L::WRITE_TEXT_CHARS + 500 ), 'Πηγή' ) );
+$C::start_call( $L::ACTION );
+$m = (array) $C::last_material();
+ls_check( 'cut: picked article text is clipped and noted for the write call', 1 === count( $m ) && 'clipped' === ( $m[0]['reason'] ?? '' ) && $L::WRITE_TEXT_CHARS === (int) ( $m[0]['limit'] ?? 0 ) && $L::WRITE_TEXT_CHARS + 500 === (int) ( $m[0]['needed'] ?? 0 ) && $L::WRITE_TEXT_CHARS === (int) ( $m[0]['kept'] ?? 0 ) && false !== strpos( (string) ( $m[0]['item'] ?? '' ), 'Μεγάλο θέμα' ) );
+
+$C::clear_pending();
+ls_reset();
+update_option( 'presshub_social_light_story_enabled', true );
+update_option( 'presshub_ai_image_feature_enabled', 0 );
+update_option( 'presshub_ai_qa_enabled', 0 );
+ls_harvest( $day, [ ls_article( 'runlong', 'Τίτλος', str_repeat( 'α', 600 ), 'Πηγή' ) ] );
+$L::$ai_caller = ls_ai( 1 );
+$L::run( $at19 );
+$C::start_call( $L::ACTION );
+ls_check( 'cut: a light story run leaves no pending material note behind', null === $C::last_material() );
+$C::clear_pending();
+
 // 6. The short of a light story.
 $block = $L::short_prompt_block();
 ls_check( 'light story block asks for upbeat', false !== strpos( $block, 'upbeat' ) && false === strpos( $block, '{site_name}' ) );

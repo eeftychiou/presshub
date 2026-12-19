@@ -102,7 +102,7 @@ class PressHub_AI_Knowledge_Cuts {
      * 'max_items' ($needed items, only $limit sent). $unit 'bytes' when a
      * clipped length counts bytes, not characters.
      */
-    public static function note_material( string $for, string $what, string $reason, int $limit, int $needed, int $kept = -1, string $unit = '' ): void {
+    public static function note_material( string $for, string $what, string $reason, int $limit, int $needed, int $kept = -1, string $unit = '', ?int $room = null ): void {
         $key = $for . '|' . $what;
         if ( ! isset( self::$pending[ $key ] ) && count( self::$pending ) >= 50 ) {
             return;
@@ -113,6 +113,9 @@ class PressHub_AI_Knowledge_Cuts {
         }
         if ( 'bytes' === $unit ) {
             $row['unit'] = 'bytes';
+        }
+        if ( null !== $room ) {
+            $row['room'] = $room;
         }
         self::$pending[ $key ] = $row;
     }
