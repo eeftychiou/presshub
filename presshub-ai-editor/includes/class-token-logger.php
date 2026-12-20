@@ -229,6 +229,7 @@ class PressHub_AI_Token_Logger {
             'daily_dossier'           => function_exists( '__' ) ? __( 'Daily dossier', 'presshub-ai-editor' ) : 'Daily dossier',
             'research_web_search'     => function_exists( '__' ) ? __( 'Research web search', 'presshub-ai-editor' ) : 'Research web search',
             'research_topic_selection' => function_exists( '__' ) ? __( 'Research topic selection', 'presshub-ai-editor' ) : 'Research topic selection',
+            'research_article'        => function_exists( '__' ) ? __( 'Research article', 'presshub-ai-editor' ) : 'Research article',
             'podcast_script'          => function_exists( '__' ) ? __( 'Podcast script', 'presshub-ai-editor' ) : 'Podcast script',
             'podcast_audio'           => function_exists( '__' ) ? __( 'Podcast audio synthesis', 'presshub-ai-editor' ) : 'Podcast audio synthesis',
             'scrape_harvest'          => function_exists( '__' ) ? __( 'News harvester', 'presshub-ai-editor' ) : 'News harvester',
@@ -845,7 +846,7 @@ class PressHub_AI_Token_Logger {
             if ( $cost['estimated'] ) {
                 $cost_estimated_usd += $usd;
             }
-            if ( '' !== $action && in_array( $cost['basis'], [ 'text', 'tts', 'cloud_tts', 'image', 'unpriced' ], true ) ) {
+            if ( '' !== $action && in_array( $cost['basis'], [ 'text', 'tts', 'cloud_tts', 'image', 'request', 'unpriced' ], true ) ) {
                 if ( ! isset( $cost_by_action[ $action ] ) ) {
                     $cost_by_action[ $action ] = [ 'action' => $action, 'label' => self::action_label( $action ), 'usd' => 0.0, 'calls' => 0, 'unpriced' => 0, 'estimated' => 0 ];
                 }
