@@ -7,11 +7,21 @@
  * Nothing is stored and nothing is sent anywhere.
  *
  * Prices are the Gemini Developer API paid tier, Standard (not Batch or Flex), from
- * https://ai.google.dev/gemini-api/docs/pricing as last updated on 2026-06-02, and the
- * Google Cloud Text-to-Speech per-character prices. They are list prices: free-tier
- * allowances, credits and taxes are not taken into account, so the provider's billing
- * page stays the real bill. Change or add prices with the `presshub_ai_cost_prices`
- * filter (same shape as default_prices()).
+ * https://ai.google.dev/gemini-api/docs/pricing as last updated on 2026-06-02, the
+ * Google Cloud Text-to-Speech per-character prices, and (since 2.121.0 / #436) the
+ * research web search and DeepSeek prices checked on 2026-12-20:
+ * - Google Search grounding: $14 per 1,000 queries ($0.014 per query); the 5,000 free
+ *   queries/month shared across the Gemini key are not deducted (list prices).
+ * - DeepSeek Search API and Fetch API: $0.75 per 1,000 successful requests
+ *   ($0.00075 each); failed requests are not billed.
+ * - DeepSeek text models, peak list prices from https://api-docs.deepseek.com/quick_start/pricing/
+ *   (accessed 2026-12-20): deepseek-flash $0.30 input / $1.20 output / $0.006 cache hit
+ *   per 1M; deepseek-v4-pro $1.32 / $3.96 / $0.044 per 1M. Off-peak half-price hours
+ *   are not applied. deepseek-chat and deepseek-reasoner are retired and the current
+ *   page publishes no price for them, so they stay unpriced.
+ * They are list prices: free-tier allowances, credits and taxes are not taken into
+ * account, so the provider's billing page stays the real bill. Change or add prices
+ * with the `presshub_ai_cost_prices` filter (same shape as default_prices()).
  *
  * What is counted:
  * - Text calls: prompt tokens at the input price, cached prompt tokens
@@ -34,6 +44,10 @@
  *   priced as the full model.
  * - Podcast audio rows logged under a Gemini voice name (Kore, Charon...) before 2.72.0
  *   repeat calls already logged under the model, and cost nothing here.
+ * - Research web search (2.121.0 / #436): Gemini Search Grounding rows add
+ *   $0.014 per query in metadata.queries_run (model tokens are priced separately);
+ *   DeepSeek Search/Fetch rows cost $0.00075 per successful request; failed requests
+ *   cost nothing.
  * - Free: the web scraper, the podcast_audio_run summary row and the "stitched" podcast
  *   audio rows (their characters are already on the per-turn rows).
  *
@@ -47,8 +61,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class PressHub_AI_Cost_Estimator {
 
-    /** Date of the price list in default_prices(). */
-    const PRICES_AS_OF = '2026-06-02';
+    /** Date of the price list in default_prices() (DeepSeek and grounding prices checked 2026-12-20). */
+    const PRICES_AS_OF = '2026-12-20';
 
     /** Prompt size above which models with long-context prices cost more. */
     const LONG_CONTEXT_TOKENS = 200000;
@@ -99,6 +113,15 @@ class PressHub_AI_Cost_Estimator {
     public static function default_prices(): array {
         return [
             'text'  => [
+                // DeepSeek text models (#436), peak list prices per 1M tokens from
+                // https://api-docs.deepseek.com/quick_start/pricing/ (accessed 2026-12-20).
+                // Off-peak half-price hours are not applied; deepseek-v4-flash is the
+                // compatibility name still routed to and billed at the Flash price.
+                // deepseek-chat and deepseek-reasoner are retired with no published
+                // current price and intentionally stay unpriced.
+                'deepseek-flash'        => [ 'in' => 0.30, 'out' => 1.20, 'cache' => 0.006 ],
+                'deepseek-v4-flash'     => [ 'in' => 0.30, 'out' => 1.20, 'cache' => 0.006 ],
+                'deepseek-v4-pro'       => [ 'in' => 1.32, 'out' => 3.96, 'cache' => 0.044 ],
                 'gemini-3.5-flash'      => [ 'in' => 1.50, 'out' => 9.00, 'cache' => 0.15 ],
                 'gemini-3.1-pro'        => [ 'in' => 2.00, 'out' => 12.00, 'cache' => 0.20, 'in_long' => 4.00, 'out_long' => 18.00, 'cache_long' => 0.40 ],
                 'gemini-3-pro'          => [ 'in' => 2.00, 'out' => 12.00, 'cache' => 0.20, 'in_long' => 4.00, 'out_long' => 18.00, 'cache_long' => 0.40 ],
@@ -118,6 +141,16 @@ class PressHub_AI_Cost_Estimator {
                 'gemini-2.5-flash-tts'        => [ 'in' => 0.50, 'out' => 10.00 ],
                 'gemini-2.5-pro-preview-tts'  => [ 'in' => 1.00, 'out' => 20.00 ],
                 'gemini-2.5-pro-tts'          => [ 'in' => 1.00, 'out' => 20.00 ],
+            ],
+            // Per single successful billable request/query, USD (#436):
+            // DeepSeek Search/Fetch $0.75 per 1,000 successful requests
+            // (https://api-docs.deepseek.com/quick_start/pricing/, accessed 2026-12-20);
+            // Google Search grounding $14 per 1,000 queries
+            // (https://ai.google.dev/gemini-api/docs/pricing, accessed 2026-12-20).
+            'request' => [
+                'gemini_search_grounding' => 0.014,
+                'deepseek_search'         => 0.00075,
+                'deepseek_fetch'          => 0.00075,
             ],
             'image' => [
                 'gemini-3.1-flash-image' => 0.067,
@@ -168,7 +201,7 @@ class PressHub_AI_Cost_Estimator {
      *
      * @param array $row Row of the token-log table (metadata as JSON text or array).
      * @return array{usd: float, priced: bool, estimated: bool, basis: string, thoughts_tokens: int, tier: string, saved_usd: float}
-     *               basis: text | tts | cloud_tts | image | free | none (nothing billed) | unpriced.
+     *               basis: text | tts | cloud_tts | image | request | free | none (nothing billed) | unpriced.
      *               thoughts_tokens: Gemini thinking tokens billed on a text row (0 otherwise).
      *               tier: the Gemini serving tier with its own price ('flex'), '' for Standard.
      *               saved_usd: what the tier saved against the Standard price.
@@ -188,6 +221,12 @@ class PressHub_AI_Cost_Estimator {
         if ( 'scraper' === $provider || 'run' === $model || '_run' === substr( $action, -4 )
             || 'topic_stitched' === $model || 'whole_script_stitched' === $note || preg_match( '/^\d+_topics$/', $note ) ) {
             return self::result( 0.0, true, false, 'free' );
+        }
+
+        // Research web search (#436): per successful request/query billing, with
+        // Gemini grounding model tokens priced separately.
+        if ( self::is_web_search_row( $action, $provider, $meta ) ) {
+            return self::web_search( $provider, $model, $prompt, $output, $is_ok, $meta );
         }
 
         // Images: one price per image that came back.
@@ -264,6 +303,82 @@ class PressHub_AI_Cost_Estimator {
             return self::result( $tiered, true, $guess, 'text', $thoughts, $tier, $usd - $tiered );
         }
         return self::result( $usd, true, $guess, 'text', $thoughts );
+    }
+
+    /**
+     * Whether a token-log row is a research web search call that bills per request.
+     */
+    private static function is_web_search_row( string $action, string $provider, array $meta ): bool {
+        if ( 'research_web_search' !== $action ) {
+            return false;
+        }
+        if ( 'deepseek' === $provider ) {
+            $operation = strtolower( (string) ( $meta['operation'] ?? 'search' ) );
+            return in_array( $operation, [ 'search', 'fetch' ], true );
+        }
+        if ( 'gemini' === $provider ) {
+            $operation = strtolower( (string) ( $meta['operation'] ?? 'grounding' ) );
+            return in_array( $operation, [ 'grounding', '' ], true );
+        }
+        return false;
+    }
+
+    /**
+     * Per-request research web search cost (#436).
+     *
+     * DeepSeek Search and Fetch bill $0.75 per 1,000 successful requests; a failed
+     * request costs nothing. Gemini Search Grounding bills $14 per 1,000 queries
+     * (metadata.queries_run, else metadata.queries, else one query) plus the
+     * model's own token price when the grounded response logged tokens. The shared
+     * 5,000 free grounding queries a month are not deducted here.
+     */
+    private static function web_search( string $provider, string $model, int $prompt, int $output, bool $is_ok, array $meta ): array {
+        if ( ! $is_ok ) {
+            return self::result( 0.0, true, false, 'none' );
+        }
+        if ( 'deepseek' === $provider ) {
+            $operation = strtolower( (string) ( $meta['operation'] ?? 'search' ) );
+            if ( 'fetch' !== $operation ) {
+                $operation = 'search';
+            }
+            $price = self::prices()['request'][ 'deepseek_' . $operation ] ?? null;
+            if ( null === $price ) {
+                return self::result( 0.0, false, false, 'unpriced' );
+            }
+            return self::result( (float) $price, true, false, 'request' );
+        }
+
+        $rate = self::prices()['request']['gemini_search_grounding'] ?? null;
+        if ( null === $rate ) {
+            return self::result( 0.0, false, false, 'unpriced' );
+        }
+        $queries = 1;
+        if ( isset( $meta['queries_run'] ) && is_array( $meta['queries_run'] ) ) {
+            $queries = count( $meta['queries_run'] );
+        } elseif ( isset( $meta['queries'] ) && is_array( $meta['queries'] ) ) {
+            $queries = count( $meta['queries'] );
+        }
+        $usd      = max( 0, $queries ) * (float) $rate;
+        $thoughts = 0;
+        $guess    = false;
+        if ( $prompt > 0 || $output > 0 ) {
+            $price = self::match( self::prices()['text'] ?? [], $model );
+            if ( null === $price && null !== ( $family = self::family_model( $model ) ) ) {
+                $price = self::match( self::prices()['text'] ?? [], $family );
+                $guess = null !== $price;
+            }
+            if ( null === $price ) {
+                return self::result( 0.0, false, false, 'unpriced' );
+            }
+            $cached   = min( $prompt, max( 0, (int) ( $meta['cached_tokens'] ?? 0 ) ) );
+            $thoughts = max( 0, (int) ( $meta['thoughts_tokens'] ?? 0 ) );
+            $long     = $prompt > self::LONG_CONTEXT_TOKENS;
+            $in_rate  = (float) ( $long && isset( $price['in_long'] ) ? $price['in_long'] : ( $price['in'] ?? 0 ) );
+            $out_rate = (float) ( $long && isset( $price['out_long'] ) ? $price['out_long'] : ( $price['out'] ?? 0 ) );
+            $cache_rate = (float) ( $long && isset( $price['cache_long'] ) ? $price['cache_long'] : ( $price['cache'] ?? $in_rate ) );
+            $usd += ( ( $prompt - $cached ) * $in_rate + $cached * $cache_rate + ( $output + $thoughts ) * $out_rate ) / 1000000;
+        }
+        return self::result( $usd, true, $guess, 'request', $thoughts );
     }
 
     /**
