@@ -129,7 +129,7 @@ $has_bridge = class_exists( 'PressHub_AI_Memory_Bridge' ) && method_exists( 'Pre
 rev_check( 'research memory recall methods exist', $has_bridge );
 if ( $has_bridge ) {
     $B = 'PressHub_AI_Memory_Bridge';
-    $GLOBALS['OPTIONS_STORE'] = [ 'presshub_ai_memory_bridge_enabled' => 1 ];
+    $GLOBALS['OPTIONS_STORE'] = [ 'presshub_ai_memory_bridge_enabled' => 1, 'presshub_ai_dossier_enabled' => 1 ];
     PressHub_AI_Knowledge_Cuts::clear_pending();
     PressHub_AI_Knowledge_Cuts::clear_last_material();
     $t = strtotime( '2026-12-20 08:00:00 UTC' );
@@ -259,6 +259,7 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
         'presshub_ai_research_max_sources_per_topic' => '3',
         'presshub_ai_research_deepseek_fetch_top' => '3',
         'presshub_ai_memory_bridge_enabled' => 1,
+        'presshub_ai_dossier_enabled' => 1,
         'presshub_ai_memory_recall_research_2026-12-20' => [
             'research:2026-12-20:budget' => [
                 'at' => 100,
@@ -466,6 +467,7 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
         'presshub_ai_research_max_sources_per_topic' => '2',
         'presshub_ai_research_deepseek_fetch_top' => '2',
         'presshub_ai_memory_bridge_enabled' => 1,
+        'presshub_ai_dossier_enabled' => 1,
     ];
     $GLOBALS['CAPTURE_FILTER'] = rev_deepseek_filter( [
         [ 'title' => 'MOne', 'url' => 'https://93.184.216.61/1', 'snippet' => 'S1', 'score' => 2.5 ],

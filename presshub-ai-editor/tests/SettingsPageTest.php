@@ -319,6 +319,7 @@ class SettingsPageTest
             'presshub_ai_research_search_provider',
             'presshub_ai_research_search_model',
             'presshub_ai_research_search_timeout',
+            'presshub_ai_research_memory_wait_min',
             // #428/#430 slice 1 — AI journalist team settings, prompts, model rows and Corrections budget.
             'presshub_ai_journalist_team_fact_checker_enabled',
             'presshub_ai_journalist_team_copy_editor_enabled',

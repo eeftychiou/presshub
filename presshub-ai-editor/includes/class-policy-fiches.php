@@ -99,6 +99,8 @@ class PressHub_AI_Policy_Fiches {
         'journalist_copy_editor'      => 500,
         'journalist_legal_reviewer'   => 1500,
         'journalist_seo_editor'       => 500,
+        // #411/#433 research article writer.
+        'research_article'            => 3000,
     ];
 
     /** Social budgets before 2.52.0; a stored value still equal to this is raised once (see presshub_ai_migrate_social_fiche_budgets()). */

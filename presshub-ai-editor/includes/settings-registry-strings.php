@@ -814,3 +814,5 @@ __( 'Web research model', 'presshub-ai-editor' );
 __( "Gemini model that runs grounded web search for research articles. Empty: the provider's default model.", 'presshub-ai-editor' );
 __( 'Web research timeout (s)', 'presshub-ai-editor' );
 __( "Seconds to wait for a web search request before giving up (10 to 600). Empty: the provider's timeout.", 'presshub-ai-editor' );
+__( 'Wait for long-term memory (minutes)', 'presshub-ai-editor' );
+__( 'How long PressHub waits for the cached long-term memory recall before building the evidence pack from cached memories and local material (0 to 30). 0 uses whatever is cached now. Default: 10.', 'presshub-ai-editor' );

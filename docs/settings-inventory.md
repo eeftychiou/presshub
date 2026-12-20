@@ -13,12 +13,12 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Connections (`connections`) | 23 | 2 | 8 |
 | AI models (`ai-models`) | 61 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 29 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 108 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 109 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **380** | | |
+| **Total** | **381** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 43 option(s); both lists are at the end.
 
@@ -150,7 +150,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 108)
+## Daily Briefing (`daily-briefing`, 109)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -262,6 +262,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_max_queries_per_topic` | Web search queries per topic | integer | queries | ai / briefing |  |
 | `presshub_ai_research_max_sources_per_topic` | External sources kept per topic | integer | sources | ai / briefing |  |
 | `presshub_ai_research_deepseek_fetch_top` | Full pages fetched per topic (DeepSeek API only) | integer | pages | ai / briefing |  |
+| `presshub_ai_research_memory_wait_min` | Wait for long-term memory (minutes) | integer | minutes | ai / briefing |  |
 
 ## Editorial knowledge (`editorial-knowledge`, 18)
 

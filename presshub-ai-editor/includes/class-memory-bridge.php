@@ -57,6 +57,19 @@ class PressHub_AI_Memory_Bridge {
     /** Recall cache of one day: CACHE_PREFIX . Y-m-d. */
     public const CACHE_PREFIX = 'presshub_ai_memory_recall_';
 
+    /**
+     * Research-only recall cache of one day: RESEARCH_CACHE_PREFIX . Y-m-d.
+     * Kept apart from the day cache because research recall keeps recent
+     * developments (it does not skip the last SKIP_RECENT_DAYS days).
+     */
+    public const RESEARCH_CACHE_PREFIX = self::CACHE_PREFIX . 'research_';
+
+    /** Research recall namespace: research:<date>:<slug>. */
+    public const RESEARCH_NAMESPACE = 'research:';
+
+    /** Memories kept per research recall answer (documented cap; cuts recorded). */
+    public const RESEARCH_MAX_MEMORIES = 6;
+
     /** Default retain mission: PressHub_AI_Settings_Storage::MEMORY_BRIDGE_MISSION_DEFAULT. */
     public const DEFAULT_MISSION = PressHub_AI_Settings_Storage::MEMORY_BRIDGE_MISSION_DEFAULT;
 
@@ -135,8 +148,15 @@ class PressHub_AI_Memory_Bridge {
     /** Clock override for tests. */
     private static ?int $now = null;
 
+    /** Sleeper override for tests (the memory wait loop). */
+    private static $sleeper = null;
+
     public static function set_now( ?int $now ): void {
         self::$now = $now;
+    }
+
+    public static function set_sleeper( ?callable $sleeper ): void {
+        self::$sleeper = $sleeper;
     }
 
     private static function now(): int {
@@ -234,6 +254,38 @@ class PressHub_AI_Memory_Bridge {
             'kind'      => 'recall',
             'date'      => $date,
             'key'       => $key,
+            'query'     => mb_substr( $query, 0, 500 ),
+            'queued_at' => self::now(),
+            'attempts'  => 0,
+        ];
+        self::save_queue( $queue );
+        return true;
+    }
+
+    /**
+     * Queue the recall of older coverage for one research topic question.
+     * Uses the existing recall job kind and worker payload (no worker change);
+     * the job carries source=research and the namespace research:<date>:<slug>
+     * so complete() stores it in the separate research cache, not the day cache.
+     */
+    public static function queue_research_recall( string $date, string $key, string $query ): bool {
+        $key   = trim( $key );
+        $query = trim( $query );
+        if ( ! self::valid_date( $date ) || '' === $key || '' === $query ) {
+            return false;
+        }
+        $key = mb_substr( $key, 0, 120 );
+        $id  = 'recall:' . self::RESEARCH_NAMESPACE . $date . ':' . $key;
+        $queue = self::get_queue();
+        if ( isset( $queue[ $id ] ) ) {
+            return true;
+        }
+        $queue[ $id ] = [
+            'id'        => $id,
+            'kind'      => 'recall',
+            'source'    => 'research',
+            'date'      => $date,
+            'key'       => self::RESEARCH_NAMESPACE . $date . ':' . $key,
             'query'     => mb_substr( $query, 0, 500 ),
             'queued_at' => self::now(),
             'attempts'  => 0,
@@ -379,6 +431,22 @@ class PressHub_AI_Memory_Bridge {
             }
             if ( $dirty ) {
                 update_option( self::CACHE_PREFIX . $date, $cache, false );
+            }
+            $research = self::get_research_cache( $date );
+            $rdirty   = false;
+            foreach ( $research as $key => $entry ) {
+                $memories = (array) ( $entry['memories'] ?? [] );
+                $kept     = array_values( array_filter( $memories, static function ( $m ) use ( $drop ) {
+                    return ! isset( $drop[ (string) ( $m['id'] ?? '' ) ] );
+                } ) );
+                if ( count( $kept ) !== count( $memories ) ) {
+                    $n                           += count( $memories ) - count( $kept );
+                    $research[ $key ]['memories'] = $kept;
+                    $rdirty                       = true;
+                }
+            }
+            if ( $rdirty ) {
+                update_option( self::RESEARCH_CACHE_PREFIX . $date, $research, false );
             }
         }
         return $n;
@@ -990,6 +1058,18 @@ class PressHub_AI_Memory_Bridge {
             if ( ! empty( $job['requeue'] ) ) {
                 self::queue_correction_retain( $cid ); // Edited while the job was out.
             }
+        } elseif ( 'recall' === $job['kind'] && 'research' === ( $job['source'] ?? '' ) ) {
+            $cuts     = [];
+            $memories = self::clean_research_memories( (array) ( $result['memories'] ?? [] ), (string) $job['date'], (string) $job['key'], $cuts );
+            $cache    = self::get_research_cache( (string) $job['date'] );
+            $entry    = [ 'at' => self::now(), 'memories' => $memories ];
+            if ( ! empty( $cuts ) ) {
+                $entry['cuts'] = $cuts;
+            }
+            $cache[ (string) $job['key'] ] = $entry;
+            update_option( self::RESEARCH_CACHE_PREFIX . $job['date'], $cache, false );
+            $status['last_recall'] = self::now();
+            $status['recalls']     = (int) ( $status['recalls'] ?? 0 ) + 1;
         } elseif ( 'recall' === $job['kind'] ) {
             $cuts     = [];
             $memories = self::clean_memories( (array) ( $result['memories'] ?? [] ), (string) $job['date'], (string) $job['key'], $cuts );
@@ -1208,6 +1288,122 @@ class PressHub_AI_Memory_Bridge {
         return $kept;
     }
 
+    /**
+     * Memories for a research topic from the research recall cache entry:
+     * keeps recent developments (no SKIP_RECENT_DAYS), drops memories dated
+     * after the target day, its own retained article document, invalidated
+     * memories, inactive corrections and duplicates; clips each memory to
+     * MEMORY_CHARS and caps at RESEARCH_MAX_MEMORIES. $cuts receives the cuts
+     * made here (clipped text and the item cap), recorded by the caller.
+     *
+     * @param array|null $cuts Output: cuts made while cleaning this answer.
+     * @return array<int, array{text: string, date: string}>
+     */
+    public static function clean_research_memories( array $raw, string $date, string $key, ?array &$cuts = null ): array {
+        $cuts    = [];
+        $own     = $key;
+        $out     = [];
+        $seen    = [];
+        $fixes   = [];
+        $dropped = class_exists( 'PressHub_AI_Corrections' ) ? PressHub_AI_Corrections::invalidated_ids() : [];
+        $seq     = 0;
+        foreach ( $raw as $m ) {
+            if ( ! is_array( $m ) ) {
+                continue;
+            }
+            $text = trim( preg_replace( '/\s+/u', ' ', wp_strip_all_tags( (string) ( $m['text'] ?? '' ) ) ) );
+            $doc  = (string) ( $m['document_id'] ?? '' );
+            $mid  = is_scalar( $m['id'] ?? null ) ? (string) $m['id'] : '';
+            if ( '' === $text || $doc === $own || ( '' !== $mid && isset( $dropped[ $mid ] ) ) ) {
+                continue;
+            }
+            if ( class_exists( 'PressHub_AI_Corrections' ) && PressHub_AI_Corrections::is_correction_document( $doc ) ) {
+                if ( ! PressHub_AI_Corrections::is_active( substr( $doc, strlen( PressHub_AI_Corrections::DOCUMENT_PREFIX ) ) ) ) {
+                    continue;
+                }
+                $norm = mb_strtolower( $text );
+                if ( ! isset( $seen[ $norm ] ) ) {
+                    $seen[ $norm ] = true;
+                    $when          = substr( (string) ( $m['metadata']['date'] ?? '' ), 0, 10 );
+                    $when          = self::valid_date( $when ) ? $when : $date;
+                    ++$seq;
+                    $len = function_exists( 'mb_strlen' ) ? mb_strlen( $text ) : strlen( $text );
+                    $fix = array_filter( [ 'text' => mb_substr( $text, 0, self::MEMORY_CHARS ), 'date' => $when, 'correction' => true, 'id' => $mid ] );
+                    if ( $len > self::MEMORY_CHARS ) {
+                        $fix['_clip_needed'] = $len;
+                        $fix['_clip_when']   = $when;
+                        $fix['_clip_n']      = $seq;
+                    }
+                    $fixes[] = $fix;
+                }
+                continue;
+            }
+            $when = substr( (string) ( $m['date'] ?? ( $m['metadata']['date'] ?? '' ) ), 0, 10 );
+            if ( ! self::valid_date( $when ) && preg_match( '/^research:(\d{4}-\d{2}-\d{2}):/', (string) ( $m['document_id'] ?? '' ), $mm ) ) {
+                $when = $mm[1];
+            }
+            // Research recall keeps recent coverage too, but never material dated after the target day.
+            if ( ! self::valid_date( $when ) || $when > $date ) {
+                continue;
+            }
+            $norm = mb_strtolower( $text );
+            if ( isset( $seen[ $norm ] ) ) {
+                continue;
+            }
+            $seen[ $norm ] = true;
+            ++$seq;
+            $len  = function_exists( 'mb_strlen' ) ? mb_strlen( $text ) : strlen( $text );
+            $item = [ 'text' => mb_substr( $text, 0, self::MEMORY_CHARS ), 'date' => $when ];
+            if ( '' !== $mid ) {
+                $item['id'] = $mid;
+            }
+            if ( $len > self::MEMORY_CHARS ) {
+                $item['_clip_needed'] = $len;
+                $item['_clip_when']   = $when;
+                $item['_clip_n']      = $seq;
+            }
+            $out[] = $item;
+        }
+        usort( $out, static function ( $a, $b ) {
+            return strcmp( $b['date'], $a['date'] );
+        } );
+        $max  = self::RESEARCH_MAX_MEMORIES;
+        $all  = array_merge( $fixes, $out );
+        $kept = array_slice( $all, 0, $max );
+        $clipped = 0;
+        foreach ( $kept as $k => $it ) {
+            if ( ! isset( $it['_clip_needed'] ) ) {
+                continue;
+            }
+            $cuts[] = [
+                'reason' => 'clipped',
+                'limit'  => self::MEMORY_CHARS,
+                'needed' => (int) $it['_clip_needed'],
+                'kept'   => self::MEMORY_CHARS,
+                'when'   => (string) ( $it['_clip_when'] ?? $it['date'] ?? '' ),
+                'n'      => (int) ( $it['_clip_n'] ?? ( $k + 1 ) ),
+            ];
+            unset( $kept[ $k ]['_clip_needed'], $kept[ $k ]['_clip_when'], $kept[ $k ]['_clip_n'] );
+            ++$clipped;
+        }
+        $over = max( 0, count( $all ) - $max );
+        if ( $over > 0 ) {
+            $cuts[] = [ 'reason' => 'max_items', 'limit' => $max, 'needed' => count( $all ) ];
+        }
+        if ( $cuts ) {
+            self::log( 'info', sprintf( 'Research memory recall cache for %s cut memories by its limits: %d clipped to %d characters, %d over the %d-item cap.', $key, $clipped, self::MEMORY_CHARS, $over, $max ), [
+                'key'         => $key,
+                'date'        => $date,
+                'clipped'     => $clipped,
+                'limit_chars' => self::MEMORY_CHARS,
+                'left_out'    => $over,
+                'items_cap'   => $max,
+                'items_found' => count( $all ),
+            ] );
+        }
+        return array_values( $kept );
+    }
+
     /** Recall keys that span weeks of coverage (a policy fiche, a person). */
     private static function is_wide_key( string $key ): bool {
         return 0 === strpos( $key, self::FICHE_PREFIX ) || 0 === strpos( $key, self::PERSON_PREFIX );
@@ -1227,6 +1423,160 @@ class PressHub_AI_Memory_Bridge {
         }
         $cache = get_option( self::CACHE_PREFIX . $date, [] );
         return is_array( $cache ) ? $cache : [];
+    }
+
+    /** @return array<string, array{at: int, memories: array}> Research recall cache for a day. */
+    public static function get_research_cache( string $date ): array {
+        if ( ! self::valid_date( $date ) ) {
+            return [];
+        }
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( self::RESEARCH_CACHE_PREFIX . $date, 'options' );
+        }
+        $cache = get_option( self::RESEARCH_CACHE_PREFIX . $date, [] );
+        return is_array( $cache ) ? $cache : [];
+    }
+
+    /** Namespace key of a research recall: research:<date>:<slug> (idempotent). */
+    public static function research_namespace( string $date, string $key ): string {
+        $key = trim( $key );
+        if ( 0 === strpos( $key, self::RESEARCH_NAMESPACE ) ) {
+            return $key;
+        }
+        return self::RESEARCH_NAMESPACE . $date . ':' . $key;
+    }
+
+    /**
+     * Cached research memories for one topic (read-only: never calls Hindsight
+     * or the worker). When $for names an AI action, the cache entry's cuts are
+     * noted for that call through PressHub_AI_Knowledge_Cuts.
+     *
+     * @param string[]   $keys Cache keys (slugs or namespaces).
+     * @param array|null $cuts Output: cuts noted for the caller (same shape as Knowledge_Cuts rows).
+     * @return array<int, array{text: string, date: string, key: string}>
+     */
+    public static function research_memories( string $date, array $keys, string $for = '', ?array &$cuts = null ): array {
+        $cuts  = [];
+        $cache = self::get_research_cache( $date );
+        $out   = [];
+        $seen  = [];
+        foreach ( $keys as $key ) {
+            $ns    = self::research_namespace( $date, (string) $key );
+            $entry = $cache[ $ns ] ?? null;
+            if ( ! is_array( $entry ) ) {
+                continue;
+            }
+            if ( '' !== $for && class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                foreach ( (array) ( $entry['cuts'] ?? [] ) as $cut ) {
+                    if ( ! is_array( $cut ) ) {
+                        continue;
+                    }
+                    $reason = (string) ( $cut['reason'] ?? '' );
+                    if ( 'clipped' === $reason ) {
+                        $item = sprintf( /* translators: 1: memory date, 2: namespace, 3: memory number. */ __( 'Memory from %1$s in %2$s (#%3$d)', 'presshub-ai-editor' ), (string) ( $cut['when'] ?? '' ), $ns, (int) ( $cut['n'] ?? 0 ) );
+                        PressHub_AI_Knowledge_Cuts::note_material( $for, $item, 'clipped', (int) ( $cut['limit'] ?? self::MEMORY_CHARS ), (int) ( $cut['needed'] ?? 0 ), (int) ( $cut['kept'] ?? self::MEMORY_CHARS ) );
+                        $cuts[] = [ 'item' => $item, 'reason' => 'clipped', 'limit' => (int) ( $cut['limit'] ?? self::MEMORY_CHARS ), 'needed' => (int) ( $cut['needed'] ?? 0 ), 'kept' => (int) ( $cut['kept'] ?? self::MEMORY_CHARS ) ];
+                    } elseif ( 'max_items' === $reason ) {
+                        $item = sprintf( /* translators: %s: namespace. */ __( 'Memories in %s', 'presshub-ai-editor' ), $ns );
+                        PressHub_AI_Knowledge_Cuts::note_material( $for, $item, 'max_items', (int) ( $cut['limit'] ?? 0 ), (int) ( $cut['needed'] ?? 0 ) );
+                        $cuts[] = [ 'item' => $item, 'reason' => 'max_items', 'limit' => (int) ( $cut['limit'] ?? 0 ), 'needed' => (int) ( $cut['needed'] ?? 0 ) ];
+                    }
+                }
+            }
+            foreach ( (array) ( $entry['memories'] ?? [] ) as $m ) {
+                if ( ! is_array( $m ) ) {
+                    continue;
+                }
+                $text = (string) ( $m['text'] ?? '' );
+                if ( '' === $text ) {
+                    continue;
+                }
+                $norm = mb_strtolower( trim( preg_replace( '/\s+/u', ' ', $text ) ) );
+                if ( isset( $seen[ $norm ] ) ) {
+                    continue;
+                }
+                $seen[ $norm ] = true;
+                $row = [ 'text' => $text, 'date' => (string) ( $m['date'] ?? '' ), 'key' => $ns ];
+                if ( ! empty( $m['correction'] ) ) {
+                    $row['correction'] = true;
+                }
+                if ( ! empty( $m['id'] ) ) {
+                    $row['id'] = (string) $m['id'];
+                }
+                $out[] = $row;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Wait for the worker to fill the cached research recalls: only reads the
+     * cache and the local job queue (never calls Hindsight). Returns true when
+     * every key has a cache entry; on timeout/offline it logs a WARNING and
+     * reports the missing keys so the caller uses cached and local evidence.
+     *
+     * @param string[]   $keys Cache keys (slugs or namespaces).
+     * @param array|null $missing Output: keys still missing after the wait.
+     */
+    public static function wait_for_research_recall( string $date, array $keys, int $wait_seconds, ?array &$missing = null ): bool {
+        $keys    = array_values( array_unique( array_map( 'strval', $keys ) ) );
+        $missing = $keys;
+        if ( empty( $keys ) ) {
+            $missing = [];
+            return true;
+        }
+        if ( ! self::enabled() ) {
+            return false;
+        }
+        $deadline = self::now() + max( 0, $wait_seconds );
+        while ( true ) {
+            $cache = self::get_research_cache( $date );
+            $still = [];
+            foreach ( $keys as $key ) {
+                if ( ! array_key_exists( self::research_namespace( $date, $key ), $cache ) ) {
+                    $still[] = $key;
+                }
+            }
+            $missing = $still;
+            if ( empty( $still ) ) {
+                return true;
+            }
+            if ( self::now() >= $deadline || ! self::research_jobs_pending( $date, $still ) ) {
+                break;
+            }
+            if ( null !== self::$sleeper ) {
+                call_user_func( self::$sleeper, 1 );
+            } else {
+                sleep( 1 );
+            }
+        }
+        self::log( 'warning', sprintf( 'Research memory recall was not ready after %d second(s); using cached and local evidence.', max( 0, $wait_seconds ) ), [
+            'date'         => $date,
+            'missing'      => $missing,
+            'wait_seconds' => max( 0, $wait_seconds ),
+        ] );
+        return false;
+    }
+
+    /** Whether any research recall job for these keys is still waiting or out with the worker. */
+    private static function research_jobs_pending( string $date, array $keys ): bool {
+        $wanted = [];
+        foreach ( $keys as $key ) {
+            $wanted[ self::research_namespace( $date, (string) $key ) ] = true;
+        }
+        $now = self::now();
+        foreach ( self::get_queue() as $job ) {
+            if ( 'recall' !== ( $job['kind'] ?? '' ) || 'research' !== ( $job['source'] ?? '' ) || (string) ( $job['date'] ?? '' ) !== $date ) {
+                continue;
+            }
+            if ( ! isset( $wanted[ (string) ( $job['key'] ?? '' ) ] ) ) {
+                continue;
+            }
+            if ( (int) ( $job['queued_at'] ?? 0 ) + self::RECALL_TTL >= $now ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1672,8 +2022,11 @@ class PressHub_AI_Memory_Bridge {
         if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'get_col' ) ) {
             $names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( self::CACHE_PREFIX ) . '%' ) );
             foreach ( (array) $names as $name ) {
-                $date = substr( (string) $name, strlen( self::CACHE_PREFIX ) );
-                if ( self::valid_date( $date ) && $date < $cutoff ) {
+                $tail = substr( (string) $name, strlen( self::CACHE_PREFIX ) );
+                if ( 0 === strpos( $tail, 'research_' ) ) {
+                    $tail = substr( $tail, strlen( 'research_' ) );
+                }
+                if ( self::valid_date( $tail ) && $tail < $cutoff ) {
                     delete_option( (string) $name );
                     $done++;
                 }
