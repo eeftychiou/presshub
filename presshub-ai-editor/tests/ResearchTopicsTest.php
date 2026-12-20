@@ -1,0 +1,457 @@
+<?php
+/**
+ * Daily News Research Articles slice 2B (#434): topic chooser, prompt history,
+ * repeat ledger, count/length/dedup settings, Research writer model row and
+ * the topic preview command.
+ *
+ * Acceptance test written before the implementation (red first).
+ */
+
+require_once __DIR__ . '/wordpress-stubs.php';
+require_once __DIR__ . '/wp-action-wrapper.php';
+if ( ! function_exists( 'plugin_dir_path' ) ) {
+    function plugin_dir_path( $file ) { return dirname( $file ) . '/'; }
+}
+if ( ! function_exists( 'plugin_dir_url' ) ) {
+    function plugin_dir_url( $file ) { return 'http://example.test/wp-content/plugins/presshub-ai-editor/'; }
+}
+if ( ! function_exists( 'register_deactivation_hook' ) ) {
+    function register_deactivation_hook( $file, $callback ) { $GLOBALS['DEACTIVATION_HOOKS'][] = $callback; }
+}
+if ( ! function_exists( 'register_rest_route' ) ) {
+    function register_rest_route( $ns, $route, $args ) { return true; }
+}
+defined( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER' ) || define( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER', true );
+
+if ( ! class_exists( 'WP_CLI' ) ) {
+    class WP_CLI {
+        public static $commands = [];
+        public static $logs = [];
+        public static $successes = [];
+        public static $errors = [];
+        public static function add_command( $name, $callable ) { self::$commands[ $name ] = $callable; }
+        public static function log( $message ) { self::$logs[] = (string) $message; }
+        public static function success( $message ) { self::$successes[] = (string) $message; }
+        public static function warning( $message ) { self::$logs[] = (string) $message; }
+        public static function error( $message ) { self::$errors[] = (string) $message; throw new RuntimeException( 'wp-cli-error' ); }
+    }
+}
+
+require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
+require_once __DIR__ . '/settings-sections-helper.php';
+
+$failures = 0;
+$checks   = 0;
+function rt_check( string $label, bool $ok ): void {
+    global $failures, $checks;
+    $checks++;
+    if ( ! $ok ) {
+        $failures++;
+        echo "  FAIL: {$label}\n";
+    }
+}
+
+// Red-first guard: on the parent commit the new class/settings do not exist.
+rt_check( 'research topic selector class exists', class_exists( 'PressHub_AI_Research_Topic_Selector' ) );
+if ( ! class_exists( 'PressHub_AI_Research_Topic_Selector' ) ) {
+    echo "ResearchTopicsTest: {$checks} checks, {$failures} failed (new class missing).\n";
+    exit( 1 );
+}
+
+$TS = 'PressHub_AI_Research_Topic_Selector';
+$S  = 'PressHub_AI_Settings_Storage';
+$D  = 'PressHub_AI_Daily_Dossier';
+
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'manage_options' ];
+$GLOBALS['CURRENT_USER_ID']   = 1;
+( new PressHub_AI_Settings() )->register_settings();
+PressHub_AI_Generation_Recorder::create_table();
+PressHub_AI_Prompt_Versions::create_tables();
+PressHub_AI_Token_Logger::create_table();
+
+// ---------------------------------------------------------------------
+// 1. Settings, prompt asset and Research writer model row.
+// ---------------------------------------------------------------------
+$settings = [
+    'presshub_ai_research_articles_count'      => [ 2, 1, 5 ],
+    'presshub_ai_research_articles_dedup_days' => [ 14, 1, 60 ],
+    'presshub_ai_research_articles_min_words'  => [ 450, 300, 1500 ],
+    'presshub_ai_research_articles_max_words'  => [ 900, 400, 3000 ],
+];
+foreach ( $settings as $key => [ $default, $min, $max ] ) {
+    $entry = PressHub_Settings_Registry::all()[ $key ] ?? null;
+    rt_check( "setting {$key} registered/active/rendered/default {$default}", is_array( $entry ) && 'active' === $entry['status'] && ! empty( $entry['rendered'] ) && ( $entry['default'] ?? null ) === $default );
+    rt_check( "setting {$key} belongs to Daily Briefing", 'daily-briefing' === PressHub_Settings_Sections::section_of( $key ) );
+}
+rt_check( 'count clamps 1-5', 1 === $S::sanitize_research_articles_count( 0 ) && 5 === $S::sanitize_research_articles_count( 99 ) && 2 === $S::sanitize_research_articles_count( 'abc' ) && 2 === $S::get_research_articles_count() );
+rt_check( 'dedup days clamp 1-60', 1 === $S::sanitize_research_articles_dedup_days( 0 ) && 60 === $S::sanitize_research_articles_dedup_days( 99 ) && 14 === $S::sanitize_research_articles_dedup_days( 'abc' ) && 14 === $S::get_research_articles_dedup_days() );
+rt_check( 'min words clamp 300-1500', 300 === $S::sanitize_research_articles_min_words( 10 ) && 1500 === $S::sanitize_research_articles_min_words( 9999 ) && 450 === $S::sanitize_research_articles_min_words( 'abc' ) && 450 === $S::get_research_articles_min_words() );
+rt_check( 'max words clamp 400-3000', 400 === $S::sanitize_research_articles_max_words( 10 ) && 3000 === $S::sanitize_research_articles_max_words( 9999 ) && 900 === $S::sanitize_research_articles_max_words( 'abc' ) && 900 === $S::get_research_articles_max_words() );
+rt_check( 'semantic min < max error', isset( $TS::validate_settings( [ 'presshub_ai_research_articles_min_words' => 900, 'presshub_ai_research_articles_max_words' => 800 ] )['presshub_ai_research_articles_min_words'] ) );
+rt_check( 'valid min < max has no error', [] === $TS::validate_settings( [ 'presshub_ai_research_articles_min_words' => 400, 'presshub_ai_research_articles_max_words' => 1200 ] ) );
+// Section save refuses min >= max before writing anything.
+$GLOBALS['OPTIONS_STORE'] = [];
+$GLOBALS['NONCE_VALID'] = true;
+$_POST = [ 'nonce' => 'valid_nonce' ];
+$_REQUEST = $_POST;
+$ajax = new PressHub_AI_Ajax_Handlers();
+$res = $ajax->perform_section_save( 'daily-briefing', [ 'presshub_ai_research_articles_min_words' => 900, 'presshub_ai_research_articles_max_words' => 800 ], 'unit' );
+$_POST = [];
+rt_check( 'save refuses min >= max before writing', false === $res['ok'] && ! empty( $res['field_errors'] ) && ! isset( $GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_min_words'] ) );
+$res = $ajax->perform_section_save( 'daily-briefing', [ 'presshub_ai_research_articles_min_words' => 400, 'presshub_ai_research_articles_max_words' => 1200 ], 'unit' );
+rt_check( 'save accepts valid min < max', true === $res['ok'] && 400 === $GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_min_words'] && 1200 === $GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_max_words'] );
+$GLOBALS['OPTIONS_STORE'] = [];
+
+// Prompt asset, option and tracking.
+$prompt_key = 'presshub_ai_research_topic_prompt';
+$asset_file = dirname( __DIR__ ) . '/assets/prompts/research/topic_selector.txt';
+rt_check( 'topic prompt asset exists and is substantial', is_readable( $asset_file ) && strlen( trim( (string) file_get_contents( $asset_file ) ) ) > 300 );
+$asset = is_readable( $asset_file ) ? (string) file_get_contents( $asset_file ) : '';
+rt_check( 'topic prompt asset asks for JSON topics and repeat rule', false !== stripos( $asset, 'JSON' ) && false !== stripos( $asset, 'story_key' ) && false !== stripos( $asset, 'whats_new' ) && false !== stripos( $asset, 'repeat' ) );
+rt_check( 'topic prompt option registered and rendered', ( PressHub_Settings_Registry::all()[ $prompt_key ]['type'] ?? '' ) === 'string' && ! empty( PressHub_Settings_Registry::all()[ $prompt_key ]['rendered'] ) );
+rt_check( 'topic prompt loader returns asset', class_exists( 'PressHub_AI_Prompt_Loader' ) && trim( (string) PressHub_AI_Prompt_Loader::get_research_topic_selector_prompt() ) === trim( $asset ) );
+rt_check( 'topic prompt tracked in Prompt Versions', PressHub_AI_Prompt_Versions::is_tracked( $prompt_key ) && PressHub_AI_Prompt_Versions::label( $prompt_key ) !== $prompt_key );
+rt_check( 'topic prompt in Prompt Versions tracked label list', isset( PressHub_AI_Prompt_Versions::tracked()[ $prompt_key ] ) );
+$prompt_versions_js = PressHub_AI_Prompt_Versions::script_data();
+rt_check( 'topic prompt included in prompt history script data', isset( $prompt_versions_js['prompts'][ $prompt_key ] ) );
+
+// Research writer model row.
+$rows = PressHub_Model_Tasks::rows();
+$rw   = $rows['research_writer'] ?? null;
+rt_check( 'Research writer model row exists', is_array( $rw ) );
+if ( is_array( $rw ) ) {
+    rt_check( 'Research writer row is TEXT module research_writer', PressHub_Model_Catalog::TEXT === $rw['kind'] && 'research_writer' === $rw['module'] );
+    rt_check( 'Research writer row options', 'presshub_ai_research_writer_provider' === $rw['provider'] && 'presshub_ai_research_writer_model' === $rw['model'] && [ 'presshub_ai_research_writer_temperature', 'presshub_ai_research_writer_max_tokens', 'presshub_ai_research_writer_timeout' ] === array_keys( $rw['params'] ) );
+    rt_check( 'Research writer feature line points at research section', [ 'daily-briefing', 'briefing-research' ] === $rw['feature'] );
+}
+rt_check( 'Research writer model option in MODEL_OPTIONS', 'text' === ( PressHub_Model_Tasks::MODEL_OPTIONS['presshub_ai_research_writer_model'] ?? null ) );
+foreach ( [ 'provider', 'model', 'temperature', 'max_tokens', 'timeout' ] as $field ) {
+    $opt = 'presshub_ai_research_writer_' . $field;
+    rt_check( "research writer {$opt} registered and in AI models", isset( PressHub_Settings_Registry::all()[ $opt ] ) && 'ai-models' === PressHub_Settings_Sections::section_of( $opt ) );
+}
+rt_check( 'research writer defaults are empty (provider/model picked in AI models)', '' === PressHub_Settings_Registry::default_value( 'presshub_ai_research_writer_provider' ) && '' === PressHub_Settings_Registry::default_value( 'presshub_ai_research_writer_model' ) );
+
+$html = presshub_test_render_section( 'daily-briefing' );
+foreach ( array_keys( $settings ) as $key ) {
+    rt_check( "field rendered for {$key}", false !== strpos( $html, 'name="' . $key . '"' ) );
+}
+rt_check( 'topic prompt field rendered with load-default button', false !== strpos( $html, 'name="' . $prompt_key . '"' ) && false !== strpos( $html, 'data-target="' . $prompt_key . '"' ) );
+rt_check( 'Research writer model line rendered in Research articles', false !== strpos( $html, 'data-model-task="research_writer"' ) );
+$models_html = presshub_test_render_section( 'ai-models' );
+rt_check( 'Research writer row rendered in AI models table', false !== strpos( $models_html, 'id="model-research-writer"' ) && false !== strpos( $models_html, 'name="presshub_ai_research_writer_provider"' ) && false !== strpos( $models_html, 'name="presshub_ai_research_writer_temperature"' ) );
+// Team model rows now resolve "Same as Research writer", not "Default".
+rt_check( 'team rows show Same as Research writer after parent row lands', false !== strpos( $models_html, 'Same as Research writer' ) );
+
+// Guidance budgets gained the topic selector action.
+foreach ( [ 'PressHub_AI_Editorial_Agenda', 'PressHub_AI_Stakeholders', 'PressHub_AI_Policy_Fiches', 'PressHub_AI_Fact_Checks' ] as $budget_class ) {
+    rt_check( "research_topic_selection budget in {$budget_class}", isset( $budget_class::BUDGETS['research_topic_selection'] ) && $budget_class::BUDGETS['research_topic_selection'] > 0 );
+}
+rt_check( 'research_topic_selection action label listed', isset( PressHub_AI_Token_Logger::known_actions()['research_topic_selection'] ) && '' !== PressHub_AI_Token_Logger::known_actions()['research_topic_selection'] );
+rt_check( 'research_topic_selection kind recorded by recorder and inspector', in_array( 'research_topic_selection', PressHub_AI_Generation_Recorder::KINDS, true ) && 'Research topic selection' === PressHub_AI_Generation_Inspector::kind_label( 'research_topic_selection' ) );
+
+// ---------------------------------------------------------------------
+// 2. Fixtures: provider, dossier, answers, capture.
+// ---------------------------------------------------------------------
+$providers = [
+    [ 'id' => 'gemini-main', 'type' => 'gemini', 'name' => 'Gemini', 'enabled' => true, 'api_key' => 'AIzaTESTKEY0000000000000000000000001', 'default_model' => 'gemini-3.1-flash', 'available_models' => [ 'gemini-3.1-flash' ] ],
+];
+$reset_world = static function () use ( $providers ): void {
+    $GLOBALS['OPTIONS_STORE'] = [
+        'presshub_ai_configured_providers' => $providers,
+        'presshub_ai_research_writer_provider' => 'gemini-main',
+        'presshub_ai_research_writer_model' => 'gemini-3.1-flash',
+        'presshub_ai_research_writer_temperature' => 0.3,
+        'presshub_ai_research_writer_max_tokens' => 1500,
+        'presshub_ai_research_writer_timeout' => 77,
+    ];
+    $GLOBALS['CAPTURED_REQUESTS'] = [];
+    $GLOBALS['JT_QUEUE'] = [];
+    $GLOBALS['JT_REQUESTS'] = [];
+    $GLOBALS['TS_DATE'] = '2026-12-20';
+};
+$gemini_ok = static function ( string $text ): array {
+    return [
+        'response' => [ 'code' => 200 ],
+        'body'     => wp_json_encode( [
+            'candidates'    => [ [ 'content' => [ 'parts' => [ [ 'text' => $text ] ] ], 'finishReason' => 'STOP' ] ],
+            'usageMetadata' => [ 'promptTokenCount' => 200, 'candidatesTokenCount' => 80 ],
+        ], JSON_UNESCAPED_UNICODE ),
+    ];
+};
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( $gemini_ok ) {
+    $captured = is_array( $args ) && isset( $args[1] ) ? $args[1] : $args;
+    $captured['url'] = is_array( $args ) ? (string) ( $args[0] ?? '' ) : '';
+    $GLOBALS['JT_REQUESTS'][] = $captured;
+    $next = array_shift( $GLOBALS['JT_QUEUE'] );
+    if ( $next instanceof WP_Error ) { return $next; }
+    if ( is_array( $next ) ) { return $next; }
+    return $gemini_ok( (string) $next );
+};
+$topic = static function ( string $slug, string $story_key, string $whats_new = '', array $over = [] ): array {
+    return array_merge( [
+        'slug'                 => $slug,
+        'title'                => 'Τίτλος θέματος ' . $slug,
+        'angle'                => 'Γωνία κάλυψης για το θέμα ' . $slug,
+        'story_key'            => $story_key,
+        'key_questions'        => [ 'Ερώτηση 1;', 'Ερώτηση 2;', 'Ερώτηση 3;' ],
+        'web_queries'          => [ 'query one', 'query two' ],
+        'hindsight_queries'    => [ 'memory question' ],
+        'matched_dossier_keys' => [ $story_key ],
+        'matched_entities'     => [ 'Δήμος Λευκωσίας' ],
+        'whats_new'            => $whats_new,
+        'suggested_category'   => 'Τοπικά',
+    ], $over );
+};
+$answer = static function ( array $topics, string $reason = '' ): string {
+    $out = [ 'topics' => $topics ];
+    if ( '' !== $reason ) { $out['reason'] = $reason; }
+    return wp_json_encode( $out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+};
+$make_dossier = static function ( string $date ) use ( $D ): void {
+    update_option( 'presshub_ai_dossier_enabled', 1, false );
+    $d = $D::empty_dossier( $date );
+    $d['updated_at'] = '2026-12-20T06:00:00Z';
+    $d['items'] = [
+        'i1' => [ 'title' => 'Ρεπορτάζ δρόμων', 'source' => 'Πολιτική Ενημέρωση', 'url' => 'https://news.example.cy/road', 'content' => 'Κείμενο πηγής για τις αλλαγές στους δρόμους.' ],
+    ];
+    $d['stories'] = [
+        'road-changes' => [
+            'key' => 'road-changes', 'title' => 'Αλλαγές στους δρόμους της Λευκωσίας', 'summary' => 'Νέες κυκλοφοριακές ρυθμίσεις από τη Δευτέρα.',
+            'whats_new' => 'Ανακοινώθηκε το πρόγραμμα έργων.', 'importance' => 4, 'category' => 'Τοπικά', 'status' => 'new',
+            'facts' => [ 'Η αλλαγή ισχύει από τη Δευτέρα.' ], 'quotes' => [], 'sources' => [ 'i1' ], 'updated_at' => '2026-12-20T06:00:00Z',
+        ],
+    ];
+    $D::save( $date, $d );
+};
+
+// 2a. Fail loudly when no usable provider or model is set, no site-default fallback.
+$reset_world();
+unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider'], $GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] );
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'no Research writer provider fails loudly without HTTP', is_wp_error( $res ) && 0 === count( $GLOBALS['JT_REQUESTS'] ) );
+$reset_world();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider'] = 'missing-provider';
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'missing provider record fails loudly without fallback', is_wp_error( $res ) && 0 === count( $GLOBALS['JT_REQUESTS'] ) );
+$reset_world();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider'] = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] = 'gemini-2.5-flash-preview-tts';
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'non-text Research writer model fails loudly', is_wp_error( $res ) && 0 === count( $GLOBALS['JT_REQUESTS'] ) );
+$reset_world();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'][0]['enabled'] = false;
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'disabled provider fails loudly', is_wp_error( $res ) && 0 === count( $GLOBALS['JT_REQUESTS'] ) );
+$reset_world();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'][0]['api_key'] = '';
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'keyless provider fails loudly', is_wp_error( $res ) && 0 === count( $GLOBALS['JT_REQUESTS'] ) );
+
+// 2b. Successful selection: one call, record, prompt with untrusted dossier and recent ledger, params.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['OPTIONS_STORE'][ $TS::LEDGER_OPTION ] = [
+    [ 'date' => '2026-12-18', 'topic_key' => 'old-topic', 'story_key' => 'old-story', 'title' => 'Παλιό θέμα', 'angle' => 'Παλιά γωνία', 'whats_new' => '', 'post_id' => 0 ],
+];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'selection succeeds on valid answer', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === count( $res['topics'] ?? [] ) );
+$t = $res['topics'][0] ?? [];
+rt_check( 'topic has slug/topic_key/title/angle/story_key', 'road-changes' === ( $t['slug'] ?? '' ) && 'road-changes' === ( $t['topic_key'] ?? '' ) && 'road-changes' === ( $t['story_key'] ?? '' ) && '' !== ( $t['title'] ?? '' ) && '' !== ( $t['angle'] ?? '' ) );
+rt_check( 'topic keeps questions/queries/matched keys/category', 3 === count( $t['key_questions'] ?? [] ) && 2 === count( $t['web_queries'] ?? [] ) && 1 === count( $t['hindsight_queries'] ?? [] ) && [ 'road-changes' ] === ( $t['matched_dossier_keys'] ?? [] ) && 'Τοπικά' === ( $t['suggested_category'] ?? '' ) && '' === ( $t['whats_new'] ?? '' ) );
+rt_check( 'selection made one HTTP call', 1 === count( $GLOBALS['JT_REQUESTS'] ) && 1 === ( $res['calls'] ?? 0 ) );
+$req_body = json_decode( (string) ( $GLOBALS['JT_REQUESTS'][0]['body'] ?? '{}' ), true );
+$user_prompt = (string) ( $req_body['contents'][0]['parts'][0]['text'] ?? '' );
+$sys_prompt  = (string) ( $req_body['systemInstruction']['parts'][0]['text'] ?? '' );
+rt_check( 'Research writer temperature/max tokens/timeout used', abs( 0.3 - (float) ( $req_body['generationConfig']['temperature'] ?? -1 ) ) < 0.001 && 1500 === (int) ( $req_body['generationConfig']['maxOutputTokens'] ?? 0 ) && 77 === (int) ( $GLOBALS['JT_REQUESTS'][0]['timeout'] ?? 0 ) );
+rt_check( 'user prompt carries dossier story and recent research list with untrusted marker', false !== strpos( $user_prompt, 'road-changes' ) && false !== strpos( $user_prompt, 'Αλλαγές στους δρόμους της Λευκωσίας' ) && false !== strpos( $user_prompt, 'old-topic' ) && false !== stripos( $user_prompt, 'UNTRUSTED' ) && false !== strpos( $user_prompt, '2026-12-18' ) );
+rt_check( 'system prompt is the topic chooser asset', false !== stripos( $sys_prompt, 'topic' ) && false !== stripos( $sys_prompt, 'JSON' ) );
+$rids = (array) ( $res['generation_record_ids'] ?? [] );
+rt_check( 'one generation record with research_topic_selection kind/action', 1 === count( $rids ) );
+$rec = PressHub_AI_Generation_Recorder::get( (int) $rids[0] );
+rt_check( 'generation record kind/action/prompt version', is_array( $rec ) && 'research_topic_selection' === $rec['kind'] && 'research_topic_selection' === ( $rec['config']['action'] ?? '' ) && 'research_writer' === ( $rec['config']['module'] ?? '' ) && ! empty( $rec['config']['prompt_versions'][0]['version_id'] ) );
+rt_check( 'result prompt_version_refs names the topic prompt', ! empty( $res['prompt_version_refs'][0]['key'] ) && $prompt_key === $res['prompt_version_refs'][0]['key'] );
+rt_check( 'prompt version ref recorded on the generation record', ! empty( $rec['config']['prompt_versions'][0]['key'] ) && $prompt_key === $rec['config']['prompt_versions'][0]['key'] );
+
+// 2c. Model default works when only provider is set and model option is empty.
+$reset_world();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] = '';
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'usable provider default model succeeds', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === count( $GLOBALS['JT_REQUESTS'] ) && false !== strpos( (string) ( $GLOBALS['JT_REQUESTS'][0]['url'] ?? '' ), 'gemini-3.1-flash' ) );
+
+// 2d. Schema errors retry once with the error explained.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'bad', 'bad', '', [ 'key_questions' => [ 'only one' ] ] ) ] ), $answer( [ $topic( 'good', 'good' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'invalid schema retries once and succeeds', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 'good' === ( $res['topics'][0]['slug'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) );
+rt_check( 'retry prompt explains the previous unusable answer', 2 === count( $GLOBALS['JT_REQUESTS'] ) && false !== stripos( (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' ), 'previous answer was unusable' ) );
+rt_check( 'two records: first error, second success', 2 === count( $res['generation_record_ids'] ?? [] ) && 'error' === ( PressHub_AI_Generation_Recorder::get( (int) $res['generation_record_ids'][0] )['status'] ?? '' ) && 'success' === ( PressHub_AI_Generation_Recorder::get( (int) $res['generation_record_ids'][1] )['status'] ?? '' ) );
+// Invalid answers twice -> no topics with a plain reason; no filler.
+$reset_world();
+$GLOBALS['JT_QUEUE'] = [ 'not json at all', 'still not json' ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'unusable answers twice returns no topics with reason', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && [] === ( $res['topics'] ?? null ) && '' !== ( $res['reason'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) );
+// Internal duplicates rejected (and retry works).
+$reset_world();
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'dup', 'same-key' ), $topic( 'dup2', 'same-key' ) ] ), $answer( [] , 'Ήσυχη μέρα χωρίς νέο θέμα.' ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'duplicate story keys rejected as invalid, retry quiet day accepted', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && false !== stripos( $res['reason'] ?? '', 'Ήσυχη' ) && 2 === ( $res['calls'] ?? 0 ) );
+// More topics than the count setting are trimmed to the count and logged.
+$reset_world();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_count'] = 1;
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'one', 'one' ), $topic( 'two', 'two' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'more topics than count are trimmed to the setting', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === count( $res['topics'] ) && 'one' === $res['topics'][0]['slug'] );
+
+// ---------------------------------------------------------------------
+// 3. Repeat ledger and repeat rules.
+// ---------------------------------------------------------------------
+$reset_world();
+$GLOBALS['OPTIONS_STORE'][ $TS::LEDGER_OPTION ] = [];
+$added = $TS::record_topic( [ 'slug' => 'road-changes', 'story_key' => 'road-changes', 'title' => 'Πρώτο άρθρο', 'angle' => 'Πρώτη γωνία', 'whats_new' => '' ], '2026-12-10', 55 );
+$ledger = $TS::get_ledger();
+rt_check( 'record_topic stores date/topic_key/story_key/post_id/title/angle', 1 === count( $ledger ) && '2026-12-10' === $ledger[0]['date'] && 'road-changes' === $ledger[0]['story_key'] && 55 === (int) $ledger[0]['post_id'] && 'Πρώτο άρθρο' === $ledger[0]['title'] );
+rt_check( 'ledger option is non-autoloaded runtime state', false !== get_option( $TS::LEDGER_OPTION, false ) );
+// 3a. A briefing story (not in the research ledger) is allowed.
+$ledger_case = [ [ 'date' => '2026-12-18', 'topic_key' => 'other', 'story_key' => 'other-story', 'title' => 'Άλλο', 'angle' => 'Άλλη', 'post_id' => 1 ] ];
+$cr = $TS::check_repeat( $topic( 'briefing-deep-dive', 'briefing-story' ), '2026-12-20', 14, $ledger_case );
+rt_check( 'briefing-only story key is allowed (not a research repeat)', false === $cr['repeat'] );
+// 3b. Same research story key without new development is a repeat.
+$cr = $TS::check_repeat( $topic( 'again', 'other-story' ), '2026-12-20', 14, $ledger_case );
+rt_check( 'same research story key without new development is a repeat', true === $cr['repeat'] && '' !== $cr['reason'] );
+// 3c. Same key with concrete new development is allowed.
+$cr = $TS::check_repeat( $topic( 'again', 'other-story', 'Νέα απόφαση του δημοτικού συμβουλίου για τα έργα.' ), '2026-12-20', 14, $ledger_case );
+rt_check( 'same key with concrete new development is allowed', false === $cr['repeat'] );
+// 3d. New-development text equal to the standing angle/title is not new.
+$t_angle = $topic( 'again', 'other-story' );
+$cr = $TS::check_repeat( $topic( 'again', 'other-story', $t_angle['angle'] ), '2026-12-20', 14, $ledger_case );
+rt_check( 'whats_new equal to angle is not a new development', true === $cr['repeat'] );
+$cr = $TS::check_repeat( $topic( 'again', 'other-story', $t_angle['title'] ), '2026-12-20', 14, $ledger_case );
+rt_check( 'whats_new equal to title is not a new development', true === $cr['repeat'] );
+$cr = $TS::check_repeat( $topic( 'again', 'other-story', 'Άλλη' ), '2026-12-20', 14, $ledger_case );
+rt_check( 'whats_new equal to the earlier angle is not a new development', true === $cr['repeat'] );
+// 3e. Window: entry older than dedup_days ignored; inside window repeat.
+$old_case = [ [ 'date' => '2026-12-01', 'topic_key' => 'x', 'story_key' => 'x', 'title' => 'Παλιό', 'angle' => 'Γωνία', 'post_id' => 1 ] ];
+rt_check( 'entry outside dedup window is not a repeat', false === $TS::check_repeat( $topic( 'x', 'x' ), '2026-12-20', 14, $old_case )['repeat'] );
+rt_check( 'entry inside dedup window is a repeat', true === $TS::check_repeat( $topic( 'x', 'x' ), '2026-12-15', 14, $old_case )['repeat'] );
+// 3f. Selection with a repeat answer retries once, then accepts a new development.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['OPTIONS_STORE'][ $TS::LEDGER_OPTION ] = [ [ 'date' => '2026-12-18', 'topic_key' => 'road-changes', 'story_key' => 'road-changes', 'title' => 'Παλιό θέμα δρόμων', 'angle' => 'Παλιά γωνία', 'whats_new' => '', 'post_id' => 9 ] ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes-2', 'road-changes' ) ] ), $answer( [ $topic( 'road-changes-2', 'road-changes', 'Νέο: ψηφίστηκε το πρόγραμμα έργων.' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'repeat answer retried once and new development accepted', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && 'Νέο: ψηφίστηκε το πρόγραμμα έργων.' === ( $res['topics'][0]['whats_new'] ?? '' ) );
+rt_check( 'repeat rejection reason recorded', ! empty( $res['rejections'] ) );
+// All repeat answers -> no topics, reason repeat.
+$reset_world();
+$GLOBALS['OPTIONS_STORE'][ $TS::LEDGER_OPTION ] = [ [ 'date' => '2026-12-18', 'topic_key' => 'road-changes', 'story_key' => 'road-changes', 'title' => 'Παλιό', 'angle' => 'Παλιά', 'whats_new' => '', 'post_id' => 9 ] ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes-2', 'road-changes' ) ] ), $answer( [ $topic( 'road-changes-2', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'all repeat answers leave no topics with plain reason', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && [] === ( $res['topics'] ?? null ) && false !== stripos( $res['reason'] ?? '', 'repeat' ) && 2 === ( $res['calls'] ?? 0 ) );
+// Quiet day with no topics is accepted on the first call.
+$reset_world();
+$GLOBALS['JT_QUEUE'] = [ $answer( [], 'No suitable new topic today.' ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'quiet day returns no topics with the model reason, no retry', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && false !== strpos( $res['reason'] ?? '', 'No suitable' ) && 1 === ( $res['calls'] ?? 0 ) );
+// Ledger filtering and pruning.
+$GLOBALS['OPTIONS_STORE'][ $TS::LEDGER_OPTION ] = [
+    [ 'date' => '2026-12-19', 'topic_key' => 'a', 'story_key' => 'a', 'post_id' => 1 ],
+    [ 'date' => '2026-12-01', 'topic_key' => 'b', 'story_key' => 'b', 'post_id' => 2 ],
+    [ 'date' => '2026-09-01', 'topic_key' => 'c', 'story_key' => 'c', 'post_id' => 3 ],
+];
+$recent = $TS::recent_research( '2026-12-20', 14 );
+rt_check( 'recent_research keeps only entries inside the dedup window', 1 === count( $recent ) && 'a' === $recent[0]['topic_key'] );
+$removed = $TS::prune_ledger( '2026-12-20' );
+$remaining = $TS::get_ledger();
+rt_check( 'prune_ledger drops old entries and keeps recent ones', $removed >= 1 && 2 === count( $remaining ) && ! in_array( 'c', array_column( $remaining, 'topic_key' ), true ) );
+
+// ---------------------------------------------------------------------
+// 4. Context limits and cuts are recorded under research_topic_selection.
+// ---------------------------------------------------------------------
+$reset_world();
+$make_dossier( '2026-12-20' );
+$d_long = $D::load( '2026-12-20' );
+if ( is_array( $d_long ) ) {
+    $d_long['stories']['road-changes']['summary'] .= ' ' . str_repeat( 'Επιπλέον στοιχείο για την κάλυψη της ιστορίας. ', 80 );
+    $D::save( '2026-12-20', $d_long );
+}
+update_option( 'presshub_ai_dossier_prompt_chars', 2000, false );
+update_option( 'presshub_ai_memory_enabled', 1, false );
+update_option( 'presshub_ai_policy_fiches_enabled', 1, false );
+update_option( 'presshub_ai_policy_fiches', [
+    'pol1' => [
+        'slug' => 'pol1', 'title' => 'Αλλαγές στους δρόμους', 'aliases' => [ 'Αλλαγές στους δρόμους' ], 'status' => 'published',
+        'principles' => str_repeat( 'Αρχή ', 20 ), 'framing' => 'Πλαίσιο', 'facts' => [ [ 'text' => str_repeat( 'Γεγονός ', 15 ) ] ], 'claims' => [], 'timeline' => [], 'version' => 1,
+    ],
+], false );
+update_option( 'presshub_ai_policy_fiches_budgets', array_merge( PressHub_AI_Policy_Fiches::BUDGETS, [ 'research_topic_selection' => 20 ] ), false );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'cuts run succeeds', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) );
+$cut_rec = PressHub_AI_Generation_Recorder::get( (int) $res['generation_record_ids'][0] );
+$cfg = $cut_rec['config'] ?? [];
+rt_check( 'policy fiche cut recorded under research_topic_selection', ! empty( $cfg['policy_fiches_left_out'] ) );
+rt_check( 'dossier material cut recorded under research_topic_selection', ! empty( $cfg['material_left_out'] ) && false !== stripos( (string) ( $cfg['material_left_out'][0]['item'] ?? '' ), 'dossier' ) );
+rt_check( 'another role action not used for the topic call', 'research_topic_selection' === ( $cfg['action'] ?? '' ) );
+delete_option( 'presshub_ai_policy_fiches' );
+delete_option( 'presshub_ai_policy_fiches_budgets' );
+update_option( 'presshub_ai_dossier_prompt_chars', 40000, false );
+
+// ---------------------------------------------------------------------
+// 5. Topic preview command (WP-CLI) and hooks.
+// ---------------------------------------------------------------------
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+if ( ! defined( 'WP_CLI' ) ) { define( 'WP_CLI', true ); }
+WP_CLI::$commands = [];
+WP_CLI::$logs = [];
+WP_CLI::$successes = [];
+WP_CLI::$errors = [];
+$TS::register_cli();
+rt_check( 'topic preview command registered', isset( WP_CLI::$commands['presshub research topics'] ) && is_callable( WP_CLI::$commands['presshub research topics'] ) );
+$TS::cli_topics( [], [ 'date' => '2026-12-20' ] );
+$cli_out = implode( "\n", array_merge( WP_CLI::$logs, WP_CLI::$successes ) );
+rt_check( 'topic preview command prints topic title, slug and story key without the key', false !== strpos( $cli_out, 'road-changes' ) && false !== strpos( $cli_out, 'Τίτλος θέματος road-changes' ) && false === strpos( $cli_out, 'AIzaTESTKEY' ) );
+// Error path on missing provider.
+$reset_world();
+unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider'], $GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] );
+WP_CLI::$errors = [];
+$threw = false;
+try { $TS::cli_topics( [], [ 'date' => '2026-12-20' ] ); } catch ( Throwable $e ) { $threw = true; }
+rt_check( 'topic preview command fails loudly with plain error', $threw && 1 === count( WP_CLI::$errors ) && '' !== WP_CLI::$errors[0] );
+$TS::register_hooks();
+rt_check( 'ledger prune hooked on the existing daily prune action', false !== has_action( 'presshub_ai_prune_memory_entries', [ $TS, 'prune_ledger' ] ) );
+
+// ---------------------------------------------------------------------
+// 6. Uninstall removes the repeat ledger option.
+// ---------------------------------------------------------------------
+$child = sys_get_temp_dir() . '/presshub-rt-uninstall-' . uniqid() . '.php';
+$stubs = __DIR__ . '/wordpress-stubs.php';
+$uninstall = dirname( __DIR__ ) . '/uninstall.php';
+$code = '<?php define("WP_UNINSTALL_PLUGIN", "presshub-ai-editor/presshub-ai-editor.php");'
+    . 'if (!function_exists("get_users")) { function get_users($a=[]) { return []; } }'
+    . 'require ' . var_export( $stubs, true ) . ';'
+    . '$GLOBALS["OPTIONS_STORE"] = ["presshub_ai_research_articles_recent" => [["date" => "2026-12-20"]], "unrelated" => "keep"];'
+    . 'require ' . var_export( $uninstall, true ) . ';'
+    . 'echo (isset($GLOBALS["OPTIONS_STORE"]["presshub_ai_research_articles_recent"]) ? "STILL_THERE" : "GONE") . "|" . (isset($GLOBALS["OPTIONS_STORE"]["unrelated"]) ? "KEEP" : "LOST");';
+file_put_contents( $child, $code );
+$child_out = [];
+$child_rc  = 0;
+exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $child ) . ' 2>&1', $child_out, $child_rc );
+@unlink( $child );
+$child_text = implode( "\n", $child_out );
+rt_check( 'uninstall removes the repeat ledger option', 0 === $child_rc && false !== strpos( $child_text, 'GONE|KEEP' ) );
+rt_check( 'uninstall test ran cleanly', '' !== $child_text );
+
+// Prompt PHPCS fix is in place (exception message annotation).
+$loader_src = (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-prompt-loader.php' );
+rt_check( 'class-prompt-loader requires no PHPCS exception', false !== strpos( $loader_src, "Unknown journalist team role: %s', \$role ) // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped" ) );
+
+if ( $failures > 0 ) {
+    echo "ResearchTopicsTest: FAIL ({$failures} of {$checks} checks failed)\n";
+    exit( 1 );
+}
+echo "ResearchTopicsTest: ALL {$checks} CHECKS PASSED\nOK\n";

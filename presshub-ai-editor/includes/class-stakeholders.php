@@ -62,6 +62,8 @@ class PressHub_AI_Stakeholders {
         'journalist_seo_editor'       => 500,
         // #411/#433 research article writer.
         'research_article'            => 2000,
+        // #411/#434 topic chooser.
+        'research_topic_selection'    => 2000,
     ];
     const MAX_INJECTED          = 12;
     const POSITIONS_PER_INJECT  = 3;

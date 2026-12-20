@@ -273,6 +273,8 @@ require_once PRESSHUB_AI_DIR . 'includes/class-corrections.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-web-search.php';
 // #433: Daily News Research Articles slice 2A (evidence pack, cuts, memory recall).
 require_once PRESSHUB_AI_DIR . 'includes/class-research-evidence.php';
+// #434: Daily News Research Articles slice 2B (topic chooser, repeat ledger, Research writer row).
+require_once PRESSHUB_AI_DIR . 'includes/class-research-topic-selector.php';
 // AI journalist team drafting pipeline core, research profile and Preview (#428/#430).
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-team.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-research-profile.php';
@@ -534,8 +536,10 @@ function presshub_ai_init() {
     PressHub_AI_Memory_Store::register_hooks();
     PressHub_AI_Memory_Digest_Builder::init();
     PressHub_AI_Memory_Rollup_Builder::init();
+    PressHub_AI_Research_Topic_Selector::register_hooks();
     PressHub_AI_Web_Search::register_cli();
     PressHub_AI_Research_Evidence::register_cli();
+    PressHub_AI_Research_Topic_Selector::register_cli();
 
     // Issue #138 (Clean Slate): once per upgrade, drop the old fixed-name log files.
     PressHub_AI_Log_Paths::run_upgrade();
