@@ -216,7 +216,8 @@ if ( class_exists( 'PressHub_AI_Web_Search' ) ) {
     // settings in different sections can be switched without a deadlock.
     $r = rws_ajax_save( 'ai-models', [ 'presshub_ai_research_search_provider' => 'deepseek-main' ] );
     rws_check( 'changing the Web research provider to DeepSeek saves with a warning', is_array( $r ) && true === $r['success'] && 'deepseek-main' === get_option( 'presshub_ai_research_search_provider' ) );
-    rws_check( 'the provider warning is on its field', ! empty( $r['data']['model_warning_fields']['presshub_ai_research_search_provider'] ) );
+    $warn_fields = (array) ( $r['data']['model_warning_fields'] ?? [] );
+    rws_check( 'the provider warning is on its field', ! empty( $warn_fields['presshub_ai_research_search_provider'] ) );
 
     $r = rws_ajax_save( 'daily-briefing', [ 'presshub_ai_research_search_mode' => 'deepseek_search_api' ] );
     rws_check( 'after staging the DeepSeek provider the DeepSeek search mode saves', is_array( $r ) && true === $r['success'] && 'deepseek_search_api' === get_option( 'presshub_ai_research_search_mode' ) );
@@ -327,7 +328,7 @@ if ( class_exists( 'PressHub_AI_Research_Web_Fetch' ) ) {
     $v = $fetch::fetch( 'http://93.184.216.34/start' );
     rws_check( 'safe fetch stops after 3 redirects', is_wp_error( $v ) && 'too_many_redirects' === $v->get_error_code() && count( $GLOBALS['CAPTURED_GETS'] ) === 4 );
 
-    $GLOBALS['GET_RESPONSE_FILTER'] = static function ( $url, $args ) {
+    $GLOBALS['GET_RESPONSE_FILTER'] = static function ( $url, $args ) use ( $fetch ) {
         return [ 'response' => [ 'code' => 200 ], 'headers' => [ 'Content-Type' => 'text/html' ], 'body' => str_repeat( 'a', $fetch::MAX_BYTES + 1 ) ];
     };
     $v = $fetch::fetch( 'http://93.184.216.34/big' );
@@ -361,6 +362,13 @@ if ( class_exists( 'PressHub_AI_Research_Web_Fetch' ) ) {
     };
     $final = $fetch::resolve_redirect( 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc' );
     rws_check( 'safe fetch resolves a public redirect URL', 'http://93.184.216.35/final' === $final );
+
+    $GLOBALS['CAPTURED_GETS'] = [];
+    $GLOBALS['GET_RESPONSE_FILTER'] = static function ( $url, $args ) {
+        return [ 'response' => [ 'code' => 302 ], 'headers' => [ 'Location' => 'http://127.0.0.1/private' ], 'body' => '' ];
+    };
+    $v = $fetch::resolve_redirect( 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc' );
+    rws_check( 'safe fetch resolve_redirect refuses a private target before requesting it', is_wp_error( $v ) && 'private_address' === $v->get_error_code() && 1 === count( $GLOBALS['CAPTURED_GETS'] ) );
     $fetch::set_resolver( null );
 }
 
@@ -724,6 +732,27 @@ if ( class_exists( 'PressHub_AI_Web_Search' ) && class_exists( 'PressHub_AI_Rese
     rws_check( 'the Fetch refusal is logged as an error row', in_array( 'error', array_column( rws_token_rows(), 'status' ), true ) );
     $rec_statuses = array_column( rws_record_rows(), 'status' );
     rws_check( 'the search generation record stays successful after a Fetch refusal', in_array( 'success', $rec_statuses, true ) );
+
+    // DeepSeek server errors retry once and then fail plainly; missing key fails before HTTP.
+    $ds_store( [ 'presshub_ai_research_deepseek_fetch_top' => '0' ] );
+    rws_reset_tables();
+    $GLOBALS['CAPTURED_REQUESTS'] = [];
+    $GLOBALS['CAPTURE_FILTER'] = static function () {
+        return [ 'response' => [ 'code' => 500 ], 'body' => '{"error":{"message":"boom"}}' ];
+    };
+    $v = PressHub_AI_Web_Search::search( [ 'q' ] );
+    rws_check( 'DeepSeek retries a 5xx once then fails with deepseek_search_server_error', is_wp_error( $v ) && 'deepseek_search_server_error' === $v->get_error_code() && 2 === count( $GLOBALS['CAPTURED_REQUESTS'] ) );
+    rws_check( 'DeepSeek 5xx failure leaves an error generation record', 1 === count( array_filter( rws_record_rows(), static function ( $r ) { return 'research_web_search' === ( $r['kind'] ?? '' ) && 'error' === ( $r['status'] ?? '' ); } ) ) );
+
+    $providers_no_ds_key = rws_providers();
+    $providers_no_ds_key[1]['api_key'] = '';
+    $GLOBALS['OPTIONS_STORE'] = array_merge( [ 'presshub_ai_configured_providers' => $providers_no_ds_key ], [
+        'presshub_ai_research_search_mode'     => 'deepseek_search_api',
+        'presshub_ai_research_search_provider' => 'deepseek-main',
+    ] );
+    $GLOBALS['CAPTURED_REQUESTS'] = [];
+    $v = PressHub_AI_Web_Search::search( [ 'q' ] );
+    rws_check( 'a missing DeepSeek search key fails loudly without falling back to another provider', is_wp_error( $v ) && 'missing_search_api_key' === $v->get_error_code() && empty( $GLOBALS['CAPTURED_REQUESTS'] ) );
 
     // Malformed JSON response fails loudly.
     $ds_store( [ 'presshub_ai_research_deepseek_fetch_top' => '0' ] );
