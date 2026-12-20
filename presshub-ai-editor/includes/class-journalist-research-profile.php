@@ -1,0 +1,377 @@
+<?php
+/**
+ * PressHub_AI_Journalist_Research_Profile — the research-article profile of
+ * the reusable AI journalist drafting pipeline (#428 revision 4, #430 slice 1).
+ *
+ * The pipeline core is generic. This profile owns the work-request shape of a
+ * #411 research article, the sample work request used by Preview, and the
+ * profile's final code checks: verified-link allowlist, exact quote check,
+ * Πηγές construction/consistency, unsafe web-code filtering and configured
+ * length/structure. Slice 1 ships only this profile and preview mode.
+ *
+ * @package PressHub_AI_Editor
+ * @since 2.118.0
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+class PressHub_AI_Journalist_Research_Profile {
+
+    const OUTPUT_TYPE = 'research_article';
+
+    /** Default length rules (#411 default 450–900 words). */
+    const MIN_WORDS = 450;
+    const MAX_WORDS = 900;
+
+    /**
+     * A sample work request for Preview: two verified external sources with
+     * enough text to produce a short Greek article.
+     *
+     * @return array
+     */
+    public static function sample_work_request(): array {
+        $sources = [
+            [
+                'id'        => 's1',
+                'title'     => 'Αλλαγές στους κεντρικούς δρόμους της Λευκωσίας',
+                'url'       => 'https://news.example.cy/road-changes',
+                'publisher' => 'Πολιτική Ενημέρωση',
+                'date'      => '2026-12-19',
+                'language'  => 'el',
+                'type'      => 'fetched_page',
+                'text'      => 'Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης. Η αλλαγή ισχύει από τη Δευτέρα και θα διαρκέσει έξι εβδομάδες. Οι λεωφορειακές γραμμές 11 και 14 αλλάζουν διαδρομή και η δημοτική αστυνομία θα ρυθμίζει την κίνηση στις διασταυρώσεις.',
+            ],
+            [
+                'id'        => 's2',
+                'title'     => 'Αντιδράσεις για τις κυκλοφοριακές αλλαγές',
+                'url'       => 'https://news.example.cy/city-response',
+                'publisher' => 'Πολιτική Ενημέρωση',
+                'date'      => '2026-12-19',
+                'language'  => 'el',
+                'type'      => 'fetched_page',
+                'text'      => 'Έμποροι και κάτοικοι ζητούν διαφάνεια και έγκαιρη ενημέρωση για τις αλλαγές. Ο εκπρόσωπος των εμπόρων δήλωσε ότι οι ρυθμίσεις πρέπει να συνοδευτούν από μέτρα στήριξης. Ο δήμος υποσχέθηκε καθημερινή ενημέρωση του κοινού.',
+            ],
+        ];
+        return self::normalize( [
+            'post_id'               => 0,
+            'date'                  => function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d' ) : gmdate( 'Y-m-d' ),
+            'topic_key'             => 'sample-road-changes',
+            'story_key'             => 'road-changes',
+            'brief'                 => [
+                'title'           => 'Αλλαγές στην κυκλοφορία στο κέντρο της Λευκωσίας',
+                'angle'           => 'Τι αλλάζει από τη Δευτέρα και πώς αντιδρούν έμποροι και κάτοικοι',
+                'questions'       => [
+                    'Ποιες είναι οι νέες κυκλοφοριακές ρυθμίσεις και από πότε ισχύουν;',
+                    'Πώς αντιδρούν οι έμποροι και οι κάτοικοι;',
+                ],
+                'search_queries'  => [],
+                'memory_queries'  => [],
+            ],
+            'evidence_pack'         => [
+                'notes' => 'Το θέμα καλύπτεται από δύο δημοσιευμένες πηγές τοπικής ενημέρωσης με απευθείας αποσπάσματα.',
+            ],
+            'verified_sources'      => $sources,
+            'limits'                => [],
+            'settings'              => [],
+            'approver'              => 0,
+            'mode'                  => 'preview',
+            'current_draft_version' => null,
+        ] );
+    }
+
+    /**
+     * Normalize and validate a work request (no post, no email, no token).
+     *
+     * @param array $request Raw request.
+     * @return array Normalized request.
+     */
+    public static function normalize( array $request ): array {
+        $brief = is_array( $request['brief'] ?? null ) ? $request['brief'] : [];
+        $pack  = $request['evidence_pack'] ?? [];
+        if ( is_string( $pack ) ) {
+            $pack = [ 'notes' => $pack ];
+        }
+        if ( ! is_array( $pack ) ) {
+            $pack = [];
+        }
+        $sources = [];
+        foreach ( (array) ( $request['verified_sources'] ?? [] ) as $source ) {
+            if ( ! is_array( $source ) ) {
+                continue;
+            }
+            $id = sanitize_key( (string) ( $source['id'] ?? '' ) );
+            if ( '' === $id ) {
+                $id = 's' . ( count( $sources ) + 1 );
+            }
+            $sources[] = [
+                'id'        => $id,
+                'title'     => sanitize_text_field( (string) ( $source['title'] ?? '' ) ),
+                'url'       => esc_url_raw( (string) ( $source['url'] ?? '' ) ),
+                'publisher' => sanitize_text_field( (string) ( $source['publisher'] ?? '' ) ),
+                'date'      => sanitize_text_field( (string) ( $source['date'] ?? '' ) ),
+                'language'  => sanitize_text_field( (string) ( $source['language'] ?? '' ) ),
+                'type'      => sanitize_key( (string) ( $source['type'] ?? 'fetched_page' ) ),
+                'text'      => (string) ( $source['text'] ?? ( $source['snippet'] ?? '' ) ),
+            ];
+        }
+        $limits = [];
+        foreach ( [ 'max_drafting_rounds', 'max_calls', 'max_active_minutes' ] as $key ) {
+            if ( isset( $request['limits'][ $key ] ) && is_numeric( $request['limits'][ $key ] ) ) {
+                $limits[ $key ] = (int) $request['limits'][ $key ];
+            }
+        }
+        return [
+            'output_type'           => (string) ( $request['output_type'] ?? self::OUTPUT_TYPE ),
+            'post_id'               => max( 0, (int) ( $request['post_id'] ?? 0 ) ),
+            'date'                  => preg_match( '/^\d{4}-\d{2}-\d{2}$/', (string) ( $request['date'] ?? '' ) ) ? (string) $request['date'] : gmdate( 'Y-m-d' ),
+            'topic_key'             => sanitize_key( (string) ( $request['topic_key'] ?? '' ) ),
+            'story_key'             => sanitize_key( (string) ( $request['story_key'] ?? '' ) ),
+            'brief'                 => [
+                'title'          => sanitize_text_field( (string) ( $brief['title'] ?? '' ) ),
+                'angle'          => sanitize_text_field( (string) ( $brief['angle'] ?? '' ) ),
+                'questions'      => array_values( array_map( 'sanitize_text_field', array_map( 'strval', (array) ( $brief['questions'] ?? [] ) ) ) ),
+                'search_queries' => array_values( array_map( 'sanitize_text_field', array_map( 'strval', (array) ( $brief['search_queries'] ?? [] ) ) ) ),
+                'memory_queries' => array_values( array_map( 'sanitize_text_field', array_map( 'strval', (array) ( $brief['memory_queries'] ?? [] ) ) ) ),
+            ],
+            'evidence_pack'         => [
+                'notes' => (string) ( $pack['notes'] ?? '' ),
+            ],
+            'verified_sources'      => $sources,
+            'limits'                => $limits,
+            'settings'              => is_array( $request['settings'] ?? null ) ? $request['settings'] : [],
+            'approver'              => max( 0, (int) ( $request['approver'] ?? 0 ) ),
+            'mode'                  => sanitize_key( (string) ( $request['mode'] ?? 'preview' ) ),
+            'current_draft_version' => $request['current_draft_version'] ?? null,
+        ];
+    }
+
+    /** Work key (date + topic) used in generation records and preview records. */
+    public static function work_key( array $request ): string {
+        return (string) ( $request['date'] ?? '' ) . ':' . (string) ( $request['topic_key'] ?? '' );
+    }
+
+    /** Verified source map keyed by source id. */
+    public static function sources_by_id( array $request ): array {
+        $out = [];
+        foreach ( (array) ( $request['verified_sources'] ?? [] ) as $source ) {
+            if ( is_array( $source ) && ! empty( $source['id'] ) ) {
+                $out[ (string) $source['id'] ] = $source;
+            }
+        }
+        return $out;
+    }
+
+    // ------------------------------------------------------------------
+    // Final code checks (each returns [ 'passed' => bool, 'reason' => string ]).
+    // ------------------------------------------------------------------
+
+    /** Draft exists and has the required article parts. */
+    public static function check_draft( $draft ): array {
+        if ( ! is_array( $draft ) ) {
+            return [ 'passed' => false, 'reason' => 'No draft exists.' ];
+        }
+        foreach ( [ 'headline', 'summary', 'body' ] as $field ) {
+            if ( ! isset( $draft[ $field ] ) || '' === trim( (string) $draft[ $field ] ) ) {
+                return [ 'passed' => false, 'reason' => 'The draft has no ' . $field . '.' ];
+            }
+        }
+        return [ 'passed' => true, 'reason' => '' ];
+    }
+
+    /** Every inline link must be an http(s) URL in the verified source list. */
+    public static function check_links( $draft, array $request ): array {
+        $body = is_array( $draft ) ? (string) ( $draft['body'] ?? '' ) : '';
+        $urls = self::verified_urls( $request );
+        $hrefs = self::extract_links( $body );
+        foreach ( $hrefs as $href ) {
+            $href = trim( html_entity_decode( $href, ENT_QUOTES, 'UTF-8' ) );
+            if ( '' === $href || '#' === $href[0] ) {
+                continue;
+            }
+            if ( ! preg_match( '#^https?://#i', $href ) ) {
+                return [ 'passed' => false, 'reason' => 'The draft contains a link that is not an http(s) address: ' . $href ];
+            }
+            if ( ! in_array( self::norm_url( $href ), $urls, true ) ) {
+                return [ 'passed' => false, 'reason' => 'The draft links to a URL outside the verified source list: ' . $href ];
+            }
+        }
+        return [ 'passed' => true, 'reason' => '' ];
+    }
+
+    /** Every «quoted» passage must appear exactly in a verified source text. */
+    public static function check_quotes( $draft, array $request ): array {
+        if ( ! is_array( $draft ) ) {
+            return [ 'passed' => true, 'reason' => '' ];
+        }
+        $plain = wp_strip_all_tags( (string) ( $draft['body'] ?? '' ) );
+        if ( ! preg_match_all( '/«([^»]+)»/u', $plain, $matches ) ) {
+            return [ 'passed' => true, 'reason' => '' ];
+        }
+        $sources = (array) ( $request['verified_sources'] ?? [] );
+        foreach ( $matches[1] as $quote ) {
+            $quote = trim( $quote );
+            if ( '' === $quote ) {
+                continue;
+            }
+            $found = false;
+            foreach ( $sources as $source ) {
+                $text = (string) ( $source['text'] ?? '' );
+                if ( '' !== $text && false !== strpos( $text, $quote ) ) {
+                    $found = true;
+                    break;
+                }
+            }
+            if ( ! $found ) {
+                return [ 'passed' => false, 'reason' => 'A quoted passage does not match any verified source word-for-word: «' . $quote . '»' ];
+            }
+        }
+        return [ 'passed' => true, 'reason' => '' ];
+    }
+
+    /**
+     * Πηγές consistency and construction. Code builds Πηγές from the cited
+     * verified sources; the Writer must leave Πηγές to code and at least two
+     * usable external sources are required.
+     *
+     * @return array{0:array,1:string,2:string[]} [ check, piges_html, cited_ids ].
+     */
+    public static function build_piges( $draft, array $request ): array {
+        if ( ! is_array( $draft ) ) {
+            return [ [ 'passed' => false, 'reason' => 'No draft to build Πηγές from.' ], '', [] ];
+        }
+        $sources = self::sources_by_id( $request );
+        $body    = (string) ( $draft['body'] ?? '' );
+        if ( preg_match( '/<h[1-4][^>]*>\s*Πηγές\s*<\/h[1-4]>/iu', $body ) || preg_match( '/(^|\n)\s*#{1,4}\s*Πηγές\s*(\n|$)/u', $body ) ) {
+            return [ [ 'passed' => false, 'reason' => 'The Writer must leave Πηγές to code.' ], '', [] ];
+        }
+        $verified_count = 0;
+        foreach ( $sources as $source ) {
+            if ( preg_match( '#^https?://#i', (string) ( $source['url'] ?? '' ) ) ) {
+                $verified_count++;
+            }
+        }
+        if ( $verified_count < 2 ) {
+            return [ [ 'passed' => false, 'reason' => 'Fewer than two usable external verified sources.' ], '', [] ];
+        }
+        $ids = [];
+        foreach ( (array) ( $draft['source_ids'] ?? [] ) as $id ) {
+            $id = sanitize_key( (string) $id );
+            if ( '' === $id ) {
+                continue;
+            }
+            if ( ! isset( $sources[ $id ] ) ) {
+                return [ [ 'passed' => false, 'reason' => 'The draft cites a source that is not on the verified source list: ' . $id ], '', [] ];
+            }
+            $ids[ $id ] = true;
+        }
+        foreach ( self::extract_links( $body ) as $href ) {
+            $norm = self::norm_url( html_entity_decode( $href, ENT_QUOTES, 'UTF-8' ) );
+            foreach ( $sources as $id => $source ) {
+                if ( '' !== (string) ( $source['url'] ?? '' ) && self::norm_url( (string) $source['url'] ) === $norm ) {
+                    $ids[ $id ] = true;
+                }
+            }
+        }
+        if ( count( $ids ) < 2 ) {
+            return [ [ 'passed' => false, 'reason' => 'The draft cites fewer than two verified external sources.' ], '', [] ];
+        }
+        $html = '<h2>Πηγές</h2><ul>';
+        foreach ( array_keys( $sources ) as $id ) {
+            if ( empty( $ids[ $id ] ) ) {
+                continue;
+            }
+            $source = $sources[ $id ];
+            $label  = (string) ( $source['title'] ?? ( $source['url'] ?? $id ) );
+            $meta   = array_filter( [ (string) ( $source['publisher'] ?? '' ), (string) ( $source['date'] ?? '' ) ], 'strlen' );
+            $html  .= '<li><a href="' . esc_url( (string) ( $source['url'] ?? '' ) ) . '" rel="noopener">' . esc_html( $label ) . '</a>';
+            if ( $meta ) {
+                $html .= ' — ' . esc_html( implode( ', ', $meta ) );
+            }
+            $html .= '</li>';
+        }
+        $html .= '</ul>';
+        return [ [ 'passed' => true, 'reason' => '' ], $html, array_keys( $ids ) ];
+    }
+
+    /**
+     * Remove unsafe web code from the draft body (script/style/iframe/object/
+     * embed/form/link/meta plus event handlers), then apply wp_kses_post.
+     *
+     * @return array{0:string,1:bool} [ clean HTML, whether anything was removed ].
+     */
+    public static function filter_body( string $body ): array {
+        $before = $body;
+        $body   = preg_replace( '#<(script|style|iframe|object|embed|form|link|meta)\b[^>]*>.*?</\1>#is', '', $body ) ?? $body;
+        $body   = preg_replace( '#<(script|style|iframe|object|embed|form|link|meta)\b[^>]*/?>#is', '', $body ) ?? $body;
+        $body   = preg_replace( '/\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $body ) ?? $body;
+        $body   = preg_replace( '/javascript\s*:/i', '', $body ) ?? $body;
+        if ( function_exists( 'wp_kses_post' ) ) {
+            $body = wp_kses_post( $body );
+        }
+        return [ trim( (string) $body ), $body !== $before ];
+    }
+
+    /** Configured word-count check (default 450–900 words). */
+    public static function check_length( $draft, array $request ): array {
+        if ( ! is_array( $draft ) ) {
+            return [ 'passed' => false, 'reason' => 'No draft to measure.' ];
+        }
+        $min   = (int) ( $request['min_words'] ?? self::MIN_WORDS );
+        $max   = (int) ( $request['max_words'] ?? self::MAX_WORDS );
+        $text  = wp_strip_all_tags( (string) ( $draft['headline'] ?? '' ) . ' ' . (string) ( $draft['summary'] ?? '' ) . ' ' . (string) ( $draft['body'] ?? '' ) );
+        $count = function_exists( 'mb_str_split' ) || class_exists( 'PressHub_AI_Context_Estimator' )
+            ? (int) PressHub_AI_Context_Estimator::utf8_word_count( $text )
+            : str_word_count( $text );
+        if ( $count < $min || $count > $max ) {
+            return [ 'passed' => false, 'reason' => sprintf( 'The draft has %d words; the configured range is %d–%d.', $count, $min, $max ) ];
+        }
+        return [ 'passed' => true, 'reason' => '' ];
+    }
+
+    /** Headline, summary and two to four subheadings. */
+    public static function check_structure( $draft, array $request ): array {
+        if ( ! is_array( $draft ) ) {
+            return [ 'passed' => false, 'reason' => 'No draft to check.' ];
+        }
+        if ( '' === trim( (string) ( $draft['headline'] ?? '' ) ) || '' === trim( (string) ( $draft['summary'] ?? '' ) ) ) {
+            return [ 'passed' => false, 'reason' => 'The draft needs a headline and a summary.' ];
+        }
+        $body = (string) ( $draft['body'] ?? '' );
+        $h2   = preg_match_all( '/<h2\b[^>]*>/i', $body ) + preg_match_all( '/^\s*##\s+/m', $body );
+        if ( $h2 < 2 || $h2 > 4 ) {
+            return [ 'passed' => false, 'reason' => sprintf( 'The draft has %d subheadings; two to four are required.', $h2 ) ];
+        }
+        return [ 'passed' => true, 'reason' => '' ];
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers.
+    // ------------------------------------------------------------------
+
+    /** Normalized verified URLs. @return string[] */
+    public static function verified_urls( array $request ): array {
+        $out = [];
+        foreach ( (array) ( $request['verified_sources'] ?? [] ) as $source ) {
+            $url = trim( (string) ( $source['url'] ?? '' ) );
+            if ( '' !== $url ) {
+                $out[] = self::norm_url( $url );
+            }
+        }
+        return array_values( array_unique( $out ) );
+    }
+
+    public static function norm_url( string $url ): string {
+        return strtolower( rtrim( trim( $url ), '/' ) );
+    }
+
+    /** @return string[] */
+    private static function extract_links( string $html ): array {
+        $out = [];
+        if ( preg_match_all( '/<a\b[^>]*\bhref\s*=\s*(["\'])(.*?)\1/is', $html, $m ) ) {
+            $out = array_values( array_filter( array_map( 'trim', $m[2] ), 'strlen' ) );
+        }
+        return $out;
+    }
+}

@@ -65,6 +65,10 @@ class PressHub_AI_Settings_Storage {
 
     public static function register_options(): void {
         self::seed_default_podcast_prompts();
+        if ( ! class_exists( 'PressHub_AI_Journalist_Team' ) ) {
+            require_once __DIR__ . '/class-journalist-team.php';
+        }
+        PressHub_AI_Journalist_Team::seed_default_journalist_prompts();
 
         // Render callbacks point at the render module (Concern #2 T5).
         $render = new PressHub_AI_Settings_Render();
@@ -839,6 +843,46 @@ class PressHub_AI_Settings_Storage {
             PressHub_Settings_Registry::register( 'presshub_ai_options', $budget_option, [
                 'sanitize_callback' => [ __CLASS__, 'sanitize_' . substr( $budget_option, strlen( 'presshub_ai_' ) ) ],
                 'type'              => 'array',
+            ] );
+        }
+
+        // AI journalist team slice 1 (#428/#430): specialist switches, three
+        // work limits, eight prompt fields and eight model rows (following the
+        // #411 Research writer row). No master switch in this slice.
+        foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $team_switch ) {
+            PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_team_' . $team_switch . '_enabled', [
+                'sanitize_callback' => [ __CLASS__, 'sanitize_checkbox' ],
+                'type'              => 'integer',
+                'default'           => 1,
+            ] );
+        }
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_team_max_drafting_rounds', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_journalist_max_drafting_rounds' ],
+            'type'              => 'integer',
+            'default'           => 2,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_team_max_calls', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_journalist_max_calls' ],
+            'type'              => 'integer',
+            'default'           => 30,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_team_max_active_minutes', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_journalist_max_active_minutes' ],
+            'type'              => 'integer',
+            'default'           => 45,
+        ] );
+        foreach ( [ 'editor', 'researcher', 'investigator', 'writer', 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $team_role ) {
+            PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_team_prompt_' . $team_role, [
+                'sanitize_callback' => [ __CLASS__, 'sanitize_journalist_prompt' ],
+                'type'              => 'string',
+            ] );
+            PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_' . $team_role . '_provider', [
+                'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
+                'type'              => 'string',
+            ] );
+            PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_' . $team_role . '_model', [
+                'sanitize_callback' => [ __CLASS__, 'sanitize_model_string' ],
+                'type'              => 'string',
             ] );
         }
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_social_trending_max_per_account', [
@@ -5045,6 +5089,7 @@ class PressHub_AI_Settings_Storage {
             'presshub_ai_stakeholders_budgets'      => class_exists( 'PressHub_AI_Stakeholders' ) ? PressHub_AI_Stakeholders::BUDGETS : [],
             'presshub_ai_editorial_agenda_budgets'  => class_exists( 'PressHub_AI_Editorial_Agenda' ) ? PressHub_AI_Editorial_Agenda::BUDGETS : [],
             'presshub_ai_fact_checks_budgets'       => class_exists( 'PressHub_AI_Fact_Checks' ) ? PressHub_AI_Fact_Checks::BUDGETS : [],
+            'presshub_ai_corrections_budgets'       => class_exists( 'PressHub_AI_Corrections' ) ? PressHub_AI_Corrections::BUDGETS : [],
         ];
     }
 
@@ -5080,6 +5125,10 @@ class PressHub_AI_Settings_Storage {
         return self::sanitize_context_budgets( $value, self::context_budget_options()['presshub_ai_fact_checks_budgets'] );
     }
 
+    public static function sanitize_corrections_budgets( $value ): array {
+        return self::sanitize_context_budgets( $value, self::context_budget_options()['presshub_ai_corrections_budgets'] );
+    }
+
     /** Effective budgets for one budget option: stored values over the defaults. */
     public static function get_context_budgets( string $option, array $defaults ): array {
         $stored = get_option( $option, [] );
@@ -5100,6 +5149,71 @@ class PressHub_AI_Settings_Storage {
 
     public static function default_fact_checks_budgets(): array {
         return self::context_budget_options()['presshub_ai_fact_checks_budgets'];
+    }
+
+    public static function default_corrections_budgets(): array {
+        return self::context_budget_options()['presshub_ai_corrections_budgets'];
+    }
+
+    // ------------------------------------------------------------------
+    // AI journalist team work limits and prompt fields (#428/#430 slice 1).
+    // ------------------------------------------------------------------
+
+    public static function sanitize_journalist_max_drafting_rounds( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        if ( ! is_numeric( $value ) ) {
+            return 2;
+        }
+        return max( 1, min( 4, (int) $value ) );
+    }
+
+    public static function get_journalist_max_drafting_rounds(): int {
+        return self::sanitize_journalist_max_drafting_rounds( get_option( 'presshub_ai_journalist_team_max_drafting_rounds', 2 ) );
+    }
+
+    public static function sanitize_journalist_max_calls( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        if ( ! is_numeric( $value ) ) {
+            return 30;
+        }
+        return max( 12, min( 60, (int) $value ) );
+    }
+
+    public static function get_journalist_max_calls(): int {
+        return self::sanitize_journalist_max_calls( get_option( 'presshub_ai_journalist_team_max_calls', 30 ) );
+    }
+
+    public static function sanitize_journalist_max_active_minutes( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        if ( ! is_numeric( $value ) ) {
+            return 45;
+        }
+        return max( 5, min( 120, (int) $value ) );
+    }
+
+    public static function get_journalist_max_active_minutes(): int {
+        return self::sanitize_journalist_max_active_minutes( get_option( 'presshub_ai_journalist_team_max_active_minutes', 45 ) );
+    }
+
+    public static function get_journalist_fact_checker_enabled(): bool {
+        return self::get_switch( 'presshub_ai_journalist_team_fact_checker_enabled' );
+    }
+
+    public static function get_journalist_copy_editor_enabled(): bool {
+        return self::get_switch( 'presshub_ai_journalist_team_copy_editor_enabled' );
+    }
+
+    public static function get_journalist_legal_reviewer_enabled(): bool {
+        return self::get_switch( 'presshub_ai_journalist_team_legal_reviewer_enabled' );
+    }
+
+    public static function get_journalist_seo_editor_enabled(): bool {
+        return self::get_switch( 'presshub_ai_journalist_team_seo_editor_enabled' );
+    }
+
+    /** Prompt text fields are textarea text; empty means use the built-in asset. */
+    public static function sanitize_journalist_prompt( $value ): string {
+        return is_scalar( $value ) ? (string) sanitize_textarea_field( wp_unslash( $value ) ) : '';
     }
 
 }
