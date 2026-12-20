@@ -183,4 +183,22 @@ class PressHub_AI_Prompt_Loader {
     public static function get_weekly_rollup_prompt(): string {
         return self::load( 'memory/weekly_rollup.txt' );
     }
+
+    /** Role slugs of the AI journalist team with their own prompt asset. */
+    const JOURNALIST_ROLES = [ 'editor', 'researcher', 'investigator', 'writer', 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ];
+
+    /**
+     * Built-in default system prompt for one AI journalist team role (#428/#430).
+     * The role prompt assets live in assets/prompts/journalist_team/<role>.txt.
+     *
+     * @param string $role One of JOURNALIST_ROLES.
+     * @return string Loaded prompt template.
+     */
+    public static function get_journalist_prompt( string $role ): string {
+        $role = strtolower( trim( $role ) );
+        if ( ! in_array( $role, self::JOURNALIST_ROLES, true ) ) {
+            throw new InvalidArgumentException( sprintf( 'Unknown journalist team role: %s', $role ) );
+        }
+        return self::load( 'journalist_team/' . $role . '.txt' );
+    }
 }

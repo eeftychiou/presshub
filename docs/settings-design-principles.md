@@ -24,7 +24,7 @@
 | Connections | `connections` | Every key, token, password, login and endpoint: AI providers, press inbox login, social accounts, automation worker, plugin updates. The setup check. |
 | AI models | `ai-models` | Which provider and model each AI task uses, and its temperature, max tokens and timeout. One row per task. |
 | Writing & QA | `writing-qa` | Co-author drafting, the QA gate, SEO and tags, featured images, presets. |
-| Daily Briefing | `daily-briefing` | Schedule, sources and harvesting (press inbox folders and filters), text story, podcast script, voices and audio, publishing. |
+| Daily Briefing | `daily-briefing` | Schedule, sources and harvesting (press inbox folders and filters), text story, podcast script, voices and audio, publishing, research articles (the AI journalist team subsection: specialist switches, work limits and eight role prompts). |
 | Editorial knowledge | `editorial-knowledge` | What is added to every AI call on top of the prompt: policy and people fiches, claim checks, the article pool, editorial memory. |
 | Social publishing | `social-publishing` | Platforms, post copy, images and video, Shorts & Reels, the dispatch queue. |
 | Social listening | `social-listening` | Account monitoring and Trending in Cyprus. |

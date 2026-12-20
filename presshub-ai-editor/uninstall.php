@@ -209,6 +209,8 @@ $presshub_ai_options = array_merge( $presshub_ai_options, [
     'presshub_social_youtube_needs_reconnect',
     'presshub_social_youtube_paused_until',
     'presshub_ai_memory_backfill_state',
+    // AI journalist team preview records (#428/#430); team settings are registry options.
+    'presshub_ai_journalist_team_previews',
     'presshub_ai_log_file_suffix',
     'presshub_ai_log_paths_version',
     'presshub_ai_audit_logs_db_version',

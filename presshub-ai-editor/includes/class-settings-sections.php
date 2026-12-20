@@ -125,6 +125,23 @@ class PressHub_Settings_Sections {
         'presshub_ai_briefing_tts_model'             => 'ai-models',
         'presshub_ai_briefing_tts_timeout'           => 'ai-models',
         'presshub_social_tiktok_shorts_music_model'  => 'ai-models',
+        // AI journalist team model rows (#428/#430): edited only in AI models.
+        'presshub_ai_journalist_editor_provider'         => 'ai-models',
+        'presshub_ai_journalist_editor_model'            => 'ai-models',
+        'presshub_ai_journalist_researcher_provider'     => 'ai-models',
+        'presshub_ai_journalist_researcher_model'        => 'ai-models',
+        'presshub_ai_journalist_investigator_provider'   => 'ai-models',
+        'presshub_ai_journalist_investigator_model'      => 'ai-models',
+        'presshub_ai_journalist_writer_provider'         => 'ai-models',
+        'presshub_ai_journalist_writer_model'            => 'ai-models',
+        'presshub_ai_journalist_fact_checker_provider'   => 'ai-models',
+        'presshub_ai_journalist_fact_checker_model'      => 'ai-models',
+        'presshub_ai_journalist_copy_editor_provider'    => 'ai-models',
+        'presshub_ai_journalist_copy_editor_model'       => 'ai-models',
+        'presshub_ai_journalist_legal_reviewer_provider' => 'ai-models',
+        'presshub_ai_journalist_legal_reviewer_model'    => 'ai-models',
+        'presshub_ai_journalist_seo_editor_provider'     => 'ai-models',
+        'presshub_ai_journalist_seo_editor_model'        => 'ai-models',
         // Site & system → Logging & retention keeps all six retention periods in one table.
         'presshub_ai_memory_retention_days'        => 'site-system',
     ];
@@ -227,6 +244,9 @@ class PressHub_Settings_Sections {
                     'briefing-voices'     => __( 'Voices & audio', 'presshub-ai-editor' ),
                     'briefing-languages'  => __( 'Other languages', 'presshub-ai-editor' ),
                     'briefing-publishing' => __( 'Publishing', 'presshub-ai-editor' ),
+                    // The #411 research-article group; its AI journalist team
+                    // subsection holds the team settings (#428/#430 slice 1).
+                    'briefing-research'   => __( 'Research articles', 'presshub-ai-editor' ),
                 ],
             ],
             'editorial-knowledge' => [

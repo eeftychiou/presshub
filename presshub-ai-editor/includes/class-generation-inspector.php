@@ -115,14 +115,22 @@ class PressHub_AI_Generation_Inspector {
      * record's own author for the interactive kinds that can hold unpublished work.
      */
     public static function can_view_record( int $id ): bool {
-        if ( self::can_view() ) {
-            return true;
-        }
         $row = self::get_light_row( $id );
         if ( null === $row ) {
             return false;
         }
-        return PressHub_AI_Generation_Recorder::user_can_open( $row['kind'], self::get_record_author_id( $id ), (int) get_current_user_id() );
+        $kind = (string) ( $row['kind'] ?? '' );
+        // #428/#430: team records require the Daily Briefing permission in
+        // addition to the inspector rule; existing records keep their rule.
+        if ( in_array( $kind, PressHub_AI_Generation_Recorder::TEAM_KINDS, true ) ) {
+            if ( ! function_exists( 'current_user_can' ) || ! class_exists( 'PressHub_Capabilities' ) || ! current_user_can( PressHub_Capabilities::briefing() ) ) {
+                return false;
+            }
+        }
+        if ( self::can_view() ) {
+            return true;
+        }
+        return PressHub_AI_Generation_Recorder::user_can_open( $kind, self::get_record_author_id( $id ), (int) get_current_user_id() );
     }
 
     /**
@@ -390,6 +398,13 @@ class PressHub_AI_Generation_Inspector {
         if ( isset( $filters['kind'] ) ) {
             $where[] = $wpdb->prepare( 'kind = %s', $filters['kind'] );
         }
+        // #428/#430: hide team records from users without the Daily Briefing permission.
+        if ( function_exists( 'current_user_can' ) && class_exists( 'PressHub_Capabilities' ) && ! current_user_can( PressHub_Capabilities::briefing() ) ) {
+            $team_kinds = array_map( static function ( $k ) use ( $wpdb ) { return $wpdb->prepare( '%s', $k ); }, PressHub_AI_Generation_Recorder::TEAM_KINDS );
+            if ( $team_kinds ) {
+                $where[] = 'kind NOT IN (' . implode( ',', $team_kinds ) . ')';
+            }
+        }
         if ( isset( $filters['status'] ) ) {
             $where[] = $wpdb->prepare( 'status = %s', $filters['status'] );
         }
@@ -590,6 +605,14 @@ class PressHub_AI_Generation_Inspector {
             'seo'              => __( 'SEO & media metadata', 'presshub-ai-editor' ),
             'daily_dossier'    => __( 'Daily dossier', 'presshub-ai-editor' ),
             'light_story'      => __( 'Daily light story', 'presshub-ai-editor' ),
+            'journalist_editor'           => __( 'Journalist editor', 'presshub-ai-editor' ),
+            'journalist_researcher'       => __( 'Journalist researcher', 'presshub-ai-editor' ),
+            'journalist_investigator'     => __( 'Journalist investigator', 'presshub-ai-editor' ),
+            'journalist_writer'           => __( 'Journalist writer', 'presshub-ai-editor' ),
+            'journalist_fact_checker'     => __( 'Journalist fact-checker', 'presshub-ai-editor' ),
+            'journalist_copy_editor'      => __( 'Journalist copy editor', 'presshub-ai-editor' ),
+            'journalist_legal_reviewer'   => __( 'Journalist legal reviewer', 'presshub-ai-editor' ),
+            'journalist_seo_editor'       => __( 'Journalist SEO editor', 'presshub-ai-editor' ),
         ];
         return $labels[ $kind ] ?? $kind;
     }
@@ -1362,7 +1385,7 @@ class PressHub_AI_Generation_Inspector {
             $html    .= '<div class="presshub-records-detail"><h2>' . esc_html( sprintf( /* translators: %d: record ID */ __( 'Record #%d', 'presshub-ai-editor' ), $record_id ) ) . '</h2>';
             $html    .= null === $selected
                 ? '<p>' . esc_html__( 'Generation record not found.', 'presshub-ai-editor' ) . '</p>'
-                : self::render_inspector( [ $selected ], $record_id );
+                : ( self::can_view_record( $record_id ) ? self::render_inspector( [ $selected ], $record_id ) : '<p>' . esc_html__( 'You do not have permission to view this generation record.', 'presshub-ai-editor' ) . '</p>' );
             $html    .= '</div>';
         }
 

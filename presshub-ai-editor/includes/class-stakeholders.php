@@ -51,6 +51,15 @@ class PressHub_AI_Stakeholders {
         'podcast_script'    => 1500,
         // 2.94.0: the daily dossier names speakers, roles and parties.
         'daily_dossier'     => 2500,
+        // AI journalist team roles (#428/#430).
+        'journalist_editor'           => 2000,
+        'journalist_researcher'       => 2000,
+        'journalist_investigator'     => 1500,
+        'journalist_writer'           => 2000,
+        'journalist_fact_checker'     => 1000,
+        'journalist_copy_editor'      => 500,
+        'journalist_legal_reviewer'   => 1500,
+        'journalist_seo_editor'       => 500,
     ];
     const MAX_INJECTED          = 12;
     const POSITIONS_PER_INJECT  = 3;

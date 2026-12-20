@@ -216,6 +216,15 @@ class PressHub_AI_Prompt_Versions {
         }
         $tracked['presshub_ai_qa_article_prompt']  = $entry( $core( 'get_article_qa_prompt' ), true, false );
         $tracked['presshub_ai_qa_briefing_prompt'] = $entry( $core( 'get_briefing_qa_prompt' ), true, false );
+        // AI journalist team role prompts (#428/#430): eight editable assets.
+        foreach ( [ 'editor', 'researcher', 'investigator', 'writer', 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $team_role ) {
+            $tracked[ 'presshub_ai_journalist_team_prompt_' . $team_role ] = $entry( static function () use ( $team_role ): string {
+                if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+                    require_once __DIR__ . '/class-prompt-loader.php';
+                }
+                return (string) PressHub_AI_Prompt_Loader::get_journalist_prompt( $team_role );
+            }, true, false );
+        }
 
         self::$tracked_cache = $tracked;
         return $tracked;
@@ -246,6 +255,22 @@ class PressHub_AI_Prompt_Versions {
                 return __( 'QA review: article prompt', 'presshub-ai-editor' );
             case 'presshub_ai_qa_briefing_prompt':
                 return __( 'QA review: Daily Briefing prompt', 'presshub-ai-editor' );
+            case 'presshub_ai_journalist_team_prompt_editor':
+                return __( 'AI journalist team: Editor instructions', 'presshub-ai-editor' );
+            case 'presshub_ai_journalist_team_prompt_researcher':
+                return __( 'AI journalist team: Researcher instructions', 'presshub-ai-editor' );
+            case 'presshub_ai_journalist_team_prompt_investigator':
+                return __( 'AI journalist team: Investigator instructions', 'presshub-ai-editor' );
+            case 'presshub_ai_journalist_team_prompt_writer':
+                return __( 'AI journalist team: Writer instructions', 'presshub-ai-editor' );
+            case 'presshub_ai_journalist_team_prompt_fact_checker':
+                return __( 'AI journalist team: Fact-Checker instructions', 'presshub-ai-editor' );
+            case 'presshub_ai_journalist_team_prompt_copy_editor':
+                return __( 'AI journalist team: Copy Editor instructions', 'presshub-ai-editor' );
+            case 'presshub_ai_journalist_team_prompt_legal_reviewer':
+                return __( 'AI journalist team: Legal Reviewer instructions', 'presshub-ai-editor' );
+            case 'presshub_ai_journalist_team_prompt_seo_editor':
+                return __( 'AI journalist team: SEO Editor instructions', 'presshub-ai-editor' );
         }
         if ( preg_match( '/^presshub_ai_briefing_podcast_prompt_([123])_([a-z_]+)$/', $key, $m ) && isset( self::PODCAST_STYLES[ $m[2] ] ) ) {
             $hosts = [

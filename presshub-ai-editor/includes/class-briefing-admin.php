@@ -1062,6 +1062,10 @@ class PressHub_AI_Briefing_Admin {
             if ( PressHub_Settings_Sections::can_view( 'connections' ) ) {
                 echo PressHub_Setup_Check::render( true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside.
             }
+            // #428/#430: explicit Preview action on a sample work request.
+            if ( class_exists( 'PressHub_AI_Journalist_Team' ) && current_user_can( PressHub_Capabilities::briefing() ) ) {
+                echo PressHub_AI_Journalist_Team::render_preview_box(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in render_preview_box().
+            }
             ?>
 
             <!-- Daily Memory Digest Failed Alert Banner (Issue #134) -->
