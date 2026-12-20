@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.119.0
+ * Version: 2.120.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.119.0' );
+define( 'PRESSHUB_AI_VERSION', '2.120.0' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -271,6 +271,8 @@ require_once PRESSHUB_AI_DIR . 'includes/class-fact-checks.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-corrections.php';
 // #429: Daily News Research Articles slice 1 (web search providers, safe fetch, Web research model row).
 require_once PRESSHUB_AI_DIR . 'includes/class-web-search.php';
+// #434: Daily News Research Articles slice 2B (topic chooser, repeat ledger, Research writer row).
+require_once PRESSHUB_AI_DIR . 'includes/class-research-topic-selector.php';
 // AI journalist team drafting pipeline core, research profile and Preview (#428/#430).
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-team.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-research-profile.php';
@@ -532,7 +534,9 @@ function presshub_ai_init() {
     PressHub_AI_Memory_Store::register_hooks();
     PressHub_AI_Memory_Digest_Builder::init();
     PressHub_AI_Memory_Rollup_Builder::init();
+    PressHub_AI_Research_Topic_Selector::register_hooks();
     PressHub_AI_Web_Search::register_cli();
+    PressHub_AI_Research_Topic_Selector::register_cli();
 
     // Issue #138 (Clean Slate): once per upgrade, drop the old fixed-name log files.
     PressHub_AI_Log_Paths::run_upgrade();

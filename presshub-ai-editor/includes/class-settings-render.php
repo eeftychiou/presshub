@@ -1130,7 +1130,7 @@ class PressHub_AI_Settings_Render {
 
                     <section id="briefing-research" class="presshub-settings-group" aria-labelledby="briefing-research-title">
                     <h3 id="briefing-research-title" class="presshub-settings-group-title"><?php echo esc_html__( 'Research articles', 'presshub-ai-editor' ); ?></h3>
-                    <p class="description"><?php echo esc_html__( 'The settings for the daily research articles. The daily research articles do not run yet: these settings prepare how web search works when they are switched on, and the feature stays off until its own switch is added.', 'presshub-ai-editor' ); ?></p>
+                    <p class="description"><?php echo esc_html__( 'The settings for the daily research articles. The daily research articles do not run yet: these settings prepare web search, topic selection and article length for when the feature is switched on; it stays off until its own switch is added.', 'presshub-ai-editor' ); ?></p>
                     <table class="form-table" role="presentation">
                         <tbody>
                             <tr>
@@ -1150,8 +1150,32 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_deepseek_fetch_top_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><?php echo esc_html__( 'Model', 'presshub-ai-editor' ); ?></th>
+                                <th scope="row"><label for="presshub_ai_research_articles_count"><?php echo esc_html__( 'Research articles per day', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_articles_count_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_articles_dedup_days"><?php echo esc_html__( 'Do not repeat a research topic for (days)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_articles_dedup_days_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_articles_min_words"><?php echo esc_html__( 'Article minimum length (words)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_articles_min_words_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_articles_max_words"><?php echo esc_html__( 'Article maximum length (words)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_articles_max_words_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_topic_prompt"><?php echo esc_html__( 'Topic chooser instructions', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_topic_prompt_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><?php echo esc_html__( 'Web research model', 'presshub-ai-editor' ); ?></th>
                                 <td><?php echo $this->model_line( 'research_search' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><?php echo esc_html__( 'Research writer model', 'presshub-ai-editor' ); ?></th>
+                                <td><?php echo $this->model_line( 'research_writer' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?></td>
                             </tr>
                         </tbody>
                     </table>
@@ -4726,6 +4750,69 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="0" max="5" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'How many of the top sources one topic reads through the DeepSeek Fetch API when DeepSeek Search API is chosen (0 to 5). Gemini Search Grounding does not use this. Default: 3.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #434: Research articles per day (1-5, default 2). */
+    public function render_research_articles_count_field() {
+        $option = 'presshub_ai_research_articles_count';
+        $value  = PressHub_AI_Settings_Storage::get_research_articles_count();
+        ?>
+        <input type="number" min="1" max="5" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'How many research articles the daily run may choose per day (1 to 5). Fewer are allowed on a quiet day. Default: 2.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #434: Days a research story key may not repeat without a new development (1-60, default 14). */
+    public function render_research_articles_dedup_days_field() {
+        $option = 'presshub_ai_research_articles_dedup_days';
+        $value  = PressHub_AI_Settings_Storage::get_research_articles_dedup_days();
+        ?>
+        <input type="number" min="1" max="60" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'How many days a story key from an earlier research article is a repeat unless the topic names a concrete new development (1 to 60). Default: 14.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #434: Minimum research article length in words (300-1500, default 450). */
+    public function render_research_articles_min_words_field() {
+        $option = 'presshub_ai_research_articles_min_words';
+        $value  = PressHub_AI_Settings_Storage::get_research_articles_min_words();
+        ?>
+        <input type="number" min="300" max="1500" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Minimum number of words in a finished research article (300 to 1,500). Must be less than the maximum. Default: 450.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #434: Maximum research article length in words (400-3000, default 900). */
+    public function render_research_articles_max_words_field() {
+        $option = 'presshub_ai_research_articles_max_words';
+        $value  = PressHub_AI_Settings_Storage::get_research_articles_max_words();
+        ?>
+        <input type="number" min="400" max="3000" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Maximum number of words in a finished research article (400 to 3,000). Must be greater than the minimum. Default: 900.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #434: Topic chooser prompt (asset default, editable, version history, load default). */
+    public function render_research_topic_prompt_field() {
+        $option  = 'presshub_ai_research_topic_prompt';
+        $value   = (string) get_option( $option, '' );
+        $default = '';
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        try {
+            $default = PressHub_AI_Prompt_Loader::get_research_topic_selector_prompt();
+        } catch ( \Throwable $e ) {
+            $default = '';
+        }
+        ?>
+        <textarea name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" rows="8" class="large-text code" placeholder="<?php echo esc_attr__( 'Leave empty to use the built-in topic chooser instructions...', 'presshub-ai-editor' ); ?>"><?php echo esc_textarea( $value ); ?></textarea>
+        <p>
+            <button type="button" class="button button-secondary presshub-show-default-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default="<?php echo esc_attr( $default ); ?>"><?php echo esc_html__( 'Load default template', 'presshub-ai-editor' ); ?></button>
+            <button type="button" class="button button-secondary presshub-reset-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default=""><?php echo esc_html__( 'Clear', 'presshub-ai-editor' ); ?></button>
+        </p>
+        <p class="description"><?php echo esc_html__( 'Editable system prompt for the research article topic chooser, with numbered history, comparison and restore. Empty uses the built-in default from the prompt asset.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

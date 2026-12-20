@@ -60,6 +60,8 @@ class PressHub_AI_Stakeholders {
         'journalist_copy_editor'      => 500,
         'journalist_legal_reviewer'   => 1500,
         'journalist_seo_editor'       => 500,
+        // #411/#434 topic chooser.
+        'research_topic_selection'    => 2000,
     ];
     const MAX_INJECTED          = 12;
     const POSITIONS_PER_INJECT  = 3;

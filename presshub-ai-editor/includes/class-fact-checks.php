@@ -51,6 +51,8 @@ class PressHub_AI_Fact_Checks {
         'journalist_copy_editor'      => 500,
         'journalist_legal_reviewer'   => 1500,
         'journalist_seo_editor'       => 500,
+        // #411/#434 topic chooser.
+        'research_topic_selection'    => 2000,
     ];
 
     /** Verdicts and how the prompt and the roundup name them. */

@@ -2044,6 +2044,13 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $out['field_errors'] = $search_errors;
                 return $out;
             }
+            // #434: research article minimum words must be less than maximum words.
+            $topic_errors = class_exists( 'PressHub_AI_Research_Topic_Selector' ) ? PressHub_AI_Research_Topic_Selector::validate_settings( $post_data ) : [];
+            if ( $topic_errors ) {
+                $out['message']      = __( 'Not saved. The research article minimum length must be less than its maximum length; see the field listed above.', 'presshub-ai-editor' );
+                $out['field_errors'] = $topic_errors;
+                return $out;
+            }
             // 2.105.2: a prompt over the limit is refused, never stored shortened.
             $prompt_errors = PressHub_AI_Settings_Storage::briefing_prompt_length_errors( $post_data );
             if ( $prompt_errors ) {
