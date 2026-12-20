@@ -11,14 +11,14 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
 | Connections (`connections`) | 23 | 2 | 8 |
-| AI models (`ai-models`) | 42 | 0 | 0 |
+| AI models (`ai-models`) | 45 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 29 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 89 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 93 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 17 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **341** | | |
+| **Total** | **348** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 43 option(s); both lists are at the end.
 
@@ -50,7 +50,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_youtube_client_id` | YouTube OAuth Client ID | string |  | social / credentials |  |
 | `presshub_social_youtube_client_secret` | YouTube OAuth Client Secret | string |  | social / credentials | secret, masked |
 
-## AI models (`ai-models`, 42)
+## AI models (`ai-models`, 45)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -96,6 +96,9 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_gemini_flex_wait` | Flex wait (s) | integer | s | ai / copilot |  |
 | `presshub_ai_gemini_batch_tasks` | Tasks on Gemini Batch | array |  | ai / copilot | was: Batch; batch mode; service tier; cheaper Gemini; lower cost |
 | `presshub_ai_gemini_batch_wait` | Batch wait (s) | integer | s | ai / copilot |  |
+| `presshub_ai_research_search_provider` | Web research provider | string |  | ai / briefing |  |
+| `presshub_ai_research_search_model` | Web research model | string |  | ai / briefing |  |
+| `presshub_ai_research_search_timeout` | Web research timeout (s) | integer | s | ai / briefing |  |
 
 ## Writing & QA (`writing-qa`, 29)
 
@@ -131,7 +134,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 89)
+## Daily Briefing (`daily-briefing`, 93)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -224,6 +227,10 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_briefing_podcast_prompt_3_conversational_news_reporting` | Briefing podcast prompt 3 conversational news reporting | string |  | ai / briefing |  |
 | `presshub_ai_podcast_show_notes_enabled` | Podcast show notes | integer |  | ai / briefing | checkbox |
 | `presshub_ai_podcast_lead_enabled` | Podcast lead story text | integer |  | ai / briefing | checkbox |
+| `presshub_ai_research_search_mode` | Web search provider | string |  | ai / briefing |  |
+| `presshub_ai_research_max_queries_per_topic` | Web search queries per topic | integer | queries | ai / briefing |  |
+| `presshub_ai_research_max_sources_per_topic` | External sources kept per topic | integer | sources | ai / briefing |  |
+| `presshub_ai_research_deepseek_fetch_top` | Full pages fetched per topic (DeepSeek API only) | integer | pages | ai / briefing |  |
 
 ## Editorial knowledge (`editorial-knowledge`, 17)
 

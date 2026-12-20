@@ -125,6 +125,10 @@ class PressHub_Settings_Sections {
         'presshub_ai_briefing_tts_model'             => 'ai-models',
         'presshub_ai_briefing_tts_timeout'           => 'ai-models',
         'presshub_social_tiktok_shorts_music_model'  => 'ai-models',
+        // #429: the Web research model row (search settings stay in Daily Briefing).
+        'presshub_ai_research_search_provider'       => 'ai-models',
+        'presshub_ai_research_search_model'          => 'ai-models',
+        'presshub_ai_research_search_timeout'        => 'ai-models',
         // Site & system → Logging & retention keeps all six retention periods in one table.
         'presshub_ai_memory_retention_days'        => 'site-system',
     ];
@@ -227,6 +231,7 @@ class PressHub_Settings_Sections {
                     'briefing-voices'     => __( 'Voices & audio', 'presshub-ai-editor' ),
                     'briefing-languages'  => __( 'Other languages', 'presshub-ai-editor' ),
                     'briefing-publishing' => __( 'Publishing', 'presshub-ai-editor' ),
+                    'briefing-research'   => __( 'Research articles', 'presshub-ai-editor' ),
                 ],
             ],
             'editorial-knowledge' => [

@@ -428,7 +428,7 @@ class PressHub_AI_API_Client {
             return;
         }
 
-        if ( is_string( $module_or_provider ) && in_array( $module_or_provider, [ 'coauthor', 'briefing_text', 'daily_dossier', 'briefing_podcast', 'briefing_memory', 'copilot', 'tts', 'podcast_tts', 'image_prompt', 'image_generation', 'qa' ], true ) ) {
+        if ( is_string( $module_or_provider ) && in_array( $module_or_provider, [ 'coauthor', 'briefing_text', 'daily_dossier', 'briefing_podcast', 'briefing_memory', 'copilot', 'tts', 'podcast_tts', 'image_prompt', 'image_generation', 'qa', 'research_search' ], true ) ) {
             $this->set_module( $module_or_provider );
             return;
         }

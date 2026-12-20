@@ -590,6 +590,9 @@ class PressHub_AI_Generation_Inspector {
             'seo'              => __( 'SEO & media metadata', 'presshub-ai-editor' ),
             'daily_dossier'    => __( 'Daily dossier', 'presshub-ai-editor' ),
             'light_story'      => __( 'Daily light story', 'presshub-ai-editor' ),
+            'research_topic_selection' => __( 'Research topic selection', 'presshub-ai-editor' ),
+            'research_web_search'      => __( 'Research web search', 'presshub-ai-editor' ),
+            'research_article'         => __( 'Research article', 'presshub-ai-editor' ),
         ];
         return $labels[ $kind ] ?? $kind;
     }

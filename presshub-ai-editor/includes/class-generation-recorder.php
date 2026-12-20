@@ -73,6 +73,9 @@ class PressHub_AI_Generation_Recorder {
         'seo',
         'daily_dossier',
         'light_story',
+        'research_topic_selection',
+        'research_web_search',
+        'research_article',
     ];
 
     /**
