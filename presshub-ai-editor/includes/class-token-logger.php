@@ -241,6 +241,15 @@ class PressHub_AI_Token_Logger {
             'generate_image_metadata' => function_exists( '__' ) ? __( 'Image metadata (SEO)', 'presshub-ai-editor' ) : 'Image metadata (SEO)',
             'custom_test'             => function_exists( '__' ) ? __( 'Test connection', 'presshub-ai-editor' ) : 'Test connection',
             'batch_probe'             => function_exists( '__' ) ? __( 'Batch speed test', 'presshub-ai-editor' ) : 'Batch speed test',
+            // AI journalist team roles (#428/#430).
+            'journalist_editor'           => function_exists( '__' ) ? __( 'Journalist editor', 'presshub-ai-editor' ) : 'Journalist editor',
+            'journalist_researcher'       => function_exists( '__' ) ? __( 'Journalist researcher', 'presshub-ai-editor' ) : 'Journalist researcher',
+            'journalist_investigator'     => function_exists( '__' ) ? __( 'Journalist investigator', 'presshub-ai-editor' ) : 'Journalist investigator',
+            'journalist_writer'           => function_exists( '__' ) ? __( 'Journalist writer', 'presshub-ai-editor' ) : 'Journalist writer',
+            'journalist_fact_checker'     => function_exists( '__' ) ? __( 'Journalist fact-checker', 'presshub-ai-editor' ) : 'Journalist fact-checker',
+            'journalist_copy_editor'      => function_exists( '__' ) ? __( 'Journalist copy editor', 'presshub-ai-editor' ) : 'Journalist copy editor',
+            'journalist_legal_reviewer'   => function_exists( '__' ) ? __( 'Journalist legal reviewer', 'presshub-ai-editor' ) : 'Journalist legal reviewer',
+            'journalist_seo_editor'       => function_exists( '__' ) ? __( 'Journalist SEO editor', 'presshub-ai-editor' ) : 'Journalist SEO editor',
         ];
     }
 

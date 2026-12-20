@@ -42,6 +42,15 @@ class PressHub_AI_Fact_Checks {
         'social_copy_'            => 700,
         'social_tiktok_shorts'    => 700,
         'social_trending_summary' => 1500,
+        // AI journalist team roles (#428/#430).
+        'journalist_editor'           => 2000,
+        'journalist_researcher'       => 1500,
+        'journalist_investigator'     => 2000,
+        'journalist_writer'           => 2000,
+        'journalist_fact_checker'     => 2000,
+        'journalist_copy_editor'      => 500,
+        'journalist_legal_reviewer'   => 1500,
+        'journalist_seo_editor'       => 500,
     ];
 
     /** Verdicts and how the prompt and the roundup name them. */

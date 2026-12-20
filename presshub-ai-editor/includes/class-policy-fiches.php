@@ -90,6 +90,15 @@ class PressHub_AI_Policy_Fiches {
         'coauthor_scorecard'   => 1500,
         'social_tiktok_shorts' => 1200,
         'social_copy_'         => 1200,
+        // AI journalist team roles (#428/#430).
+        'journalist_editor'           => 2000,
+        'journalist_researcher'       => 2000,
+        'journalist_investigator'     => 1500,
+        'journalist_writer'           => 2000,
+        'journalist_fact_checker'     => 1000,
+        'journalist_copy_editor'      => 500,
+        'journalist_legal_reviewer'   => 1500,
+        'journalist_seo_editor'       => 500,
     ];
 
     /** Social budgets before 2.52.0; a stored value still equal to this is raised once (see presshub_ai_migrate_social_fiche_budgets()). */

@@ -271,6 +271,10 @@ require_once PRESSHUB_AI_DIR . 'includes/class-fact-checks.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-corrections.php';
 // #429: Daily News Research Articles slice 1 (web search providers, safe fetch, Web research model row).
 require_once PRESSHUB_AI_DIR . 'includes/class-web-search.php';
+// AI journalist team drafting pipeline core, research profile and Preview (#428/#430).
+require_once PRESSHUB_AI_DIR . 'includes/class-journalist-team.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-journalist-research-profile.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-journalist-pipeline.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-fiches-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-help-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-update-backup.php';
@@ -508,6 +512,7 @@ function presshub_ai_init() {
     PressHub_AI_Policy_Fiches::register_hooks();
     PressHub_AI_Fact_Checks::register_hooks();
     PressHub_AI_Corrections::register_hooks();
+    PressHub_AI_Journalist_Team::register_hooks();
     PressHub_AI_Daily_Dossier::register_hooks();
     PressHub_AI_Gemini_Batch_Probe::register_hooks();
     PressHub_AI_Memory_Bridge::register_hooks();

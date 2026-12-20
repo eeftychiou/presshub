@@ -108,6 +108,17 @@ class PressHub_AI_API_Client {
     const MODULE_SAME_AS = [
         'qa'            => 'coauthor',
         'daily_dossier' => 'briefing_text',
+        // AI journalist team (#428/#430): every role follows the #411 Research
+        // writer row for provider/model unless its own override is set, and
+        // always uses the parent's temperature, max tokens and timeout.
+        'journalist_editor'           => 'research_writer',
+        'journalist_researcher'       => 'research_writer',
+        'journalist_investigator'     => 'research_writer',
+        'journalist_writer'           => 'research_writer',
+        'journalist_fact_checker'     => 'research_writer',
+        'journalist_copy_editor'      => 'research_writer',
+        'journalist_legal_reviewer'   => 'research_writer',
+        'journalist_seo_editor'       => 'research_writer',
     ];
 
     /** False keeps this client's calls on Standard even when its task is ticked for Flex (a caller someone waits on). */
@@ -428,7 +439,7 @@ class PressHub_AI_API_Client {
             return;
         }
 
-        if ( is_string( $module_or_provider ) && in_array( $module_or_provider, [ 'coauthor', 'briefing_text', 'daily_dossier', 'briefing_podcast', 'briefing_memory', 'copilot', 'tts', 'podcast_tts', 'image_prompt', 'image_generation', 'qa', 'research_search' ], true ) ) {
+        if ( is_string( $module_or_provider ) && in_array( $module_or_provider, [ 'coauthor', 'briefing_text', 'daily_dossier', 'briefing_podcast', 'briefing_memory', 'copilot', 'tts', 'podcast_tts', 'image_prompt', 'image_generation', 'qa', 'research_search', 'journalist_editor', 'journalist_researcher', 'journalist_investigator', 'journalist_writer', 'journalist_fact_checker', 'journalist_copy_editor', 'journalist_legal_reviewer', 'journalist_seo_editor' ], true ) ) {
             $this->set_module( $module_or_provider );
             return;
         }

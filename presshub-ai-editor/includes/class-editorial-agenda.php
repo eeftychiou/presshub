@@ -63,6 +63,16 @@ class PressHub_AI_Editorial_Agenda {
         'generate_image_prompt' => 600,
         'social_copy_'          => 800,
         'seo_'                  => 600,
+        // AI journalist team roles (#428/#430): each role has its own action
+        // and budget, so cuts stay with the role that made them.
+        'journalist_editor'           => 2000,
+        'journalist_researcher'       => 1500,
+        'journalist_investigator'     => 1500,
+        'journalist_writer'           => 2000,
+        'journalist_fact_checker'     => 1000,
+        'journalist_copy_editor'      => 800,
+        'journalist_legal_reviewer'   => 1500,
+        'journalist_seo_editor'       => 800,
     ];
 
     /** @var array{version:int,action:string,chars:int,left_out:array,original_hash:string,prompt:string}|null */

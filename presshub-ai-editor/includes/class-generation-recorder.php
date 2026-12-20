@@ -76,6 +76,15 @@ class PressHub_AI_Generation_Recorder {
         'research_topic_selection',
         'research_web_search',
         'research_article',
+        // AI journalist team roles (#428/#430).
+        'journalist_editor',
+        'journalist_researcher',
+        'journalist_investigator',
+        'journalist_writer',
+        'journalist_fact_checker',
+        'journalist_copy_editor',
+        'journalist_legal_reviewer',
+        'journalist_seo_editor',
     ];
 
     /**
@@ -84,6 +93,22 @@ class PressHub_AI_Generation_Recorder {
      * Generation Inspector without edit_others_posts.
      */
     const AUTHOR_KINDS = [ 'coauthor_draft', 'scorecard', 'copilot_chat', 'research' ];
+
+    /**
+     * AI journalist team kinds (#428/#430). Opening one requires the Daily
+     * Briefing permission (PressHub_Capabilities::briefing()); older records
+     * keep their existing rule.
+     */
+    const TEAM_KINDS = [
+        'journalist_editor',
+        'journalist_researcher',
+        'journalist_investigator',
+        'journalist_writer',
+        'journalist_fact_checker',
+        'journalist_copy_editor',
+        'journalist_legal_reviewer',
+        'journalist_seo_editor',
+    ];
 
     /** Daily prune cron hook. */
     const PRUNE_HOOK = 'presshub_ai_prune_generation_records';
@@ -524,6 +549,11 @@ class PressHub_AI_Generation_Recorder {
      * @return bool
      */
     public static function user_can_open( string $kind, int $author_id, int $user_id ): bool {
+        if ( in_array( $kind, self::TEAM_KINDS, true ) ) {
+            return function_exists( 'current_user_can' ) && class_exists( 'PressHub_Capabilities' )
+                ? current_user_can( PressHub_Capabilities::briefing() )
+                : current_user_can( 'edit_others_posts' );
+        }
         if ( current_user_can( 'edit_others_posts' ) ) {
             return true;
         }

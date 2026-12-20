@@ -37,6 +37,15 @@ class PressHub_Model_Tasks {
         'presshub_social_ai_model'                  => 'text',
         'presshub_ai_briefing_tts_model'            => 'speech',
         'presshub_social_tiktok_shorts_music_model' => 'music',
+        // AI journalist team roles (#428/#430).
+        'presshub_ai_journalist_editor_model'         => 'text',
+        'presshub_ai_journalist_researcher_model'     => 'text',
+        'presshub_ai_journalist_investigator_model'   => 'text',
+        'presshub_ai_journalist_writer_model'         => 'text',
+        'presshub_ai_journalist_fact_checker_model'   => 'text',
+        'presshub_ai_journalist_copy_editor_model'    => 'text',
+        'presshub_ai_journalist_legal_reviewer_model' => 'text',
+        'presshub_ai_journalist_seo_editor_model'     => 'text',
     ];
 
     /** Group anchor of the table on AI models. */
@@ -219,6 +228,110 @@ class PressHub_Model_Tasks {
                 'module'    => 'music',
                 'feature'   => [ 'social-publishing', 'shorts' ],
                 'social'    => true,
+            ],
+            'journalist_editor' => [
+                'label'       => __( 'Journalist Editor', 'presshub-ai-editor' ),
+                'used_for'    => __( 'Drafts the plan and directs the AI journalist team', 'presshub-ai-editor' ),
+                'kind'        => PressHub_Model_Catalog::TEXT,
+                'provider'    => 'presshub_ai_journalist_editor_provider',
+                'providers'   => 'text',
+                'model'       => 'presshub_ai_journalist_editor_model',
+                'params'      => [],
+                'params_note' => __( 'Uses the Research writer temperature, max tokens and timeout.', 'presshub-ai-editor' ),
+                'module'      => 'journalist_editor',
+                'same_as'     => 'research_writer',
+                'feature'     => [ 'daily-briefing', 'briefing-research' ],
+            ],
+            'journalist_researcher' => [
+                'label'       => __( 'Journalist Researcher', 'presshub-ai-editor' ),
+                'used_for'    => __( 'Reviews and extends the evidence pack', 'presshub-ai-editor' ),
+                'kind'        => PressHub_Model_Catalog::TEXT,
+                'provider'    => 'presshub_ai_journalist_researcher_provider',
+                'providers'   => 'text',
+                'model'       => 'presshub_ai_journalist_researcher_model',
+                'params'      => [],
+                'params_note' => __( 'Uses the Research writer temperature, max tokens and timeout.', 'presshub-ai-editor' ),
+                'module'      => 'journalist_researcher',
+                'same_as'     => 'research_writer',
+                'feature'     => [ 'daily-briefing', 'briefing-research' ],
+            ],
+            'journalist_investigator' => [
+                'label'       => __( 'Journalist Investigator', 'presshub-ai-editor' ),
+                'used_for'    => __( 'Tests sources, claims and quotes', 'presshub-ai-editor' ),
+                'kind'        => PressHub_Model_Catalog::TEXT,
+                'provider'    => 'presshub_ai_journalist_investigator_provider',
+                'providers'   => 'text',
+                'model'       => 'presshub_ai_journalist_investigator_model',
+                'params'      => [],
+                'params_note' => __( 'Uses the Research writer temperature, max tokens and timeout.', 'presshub-ai-editor' ),
+                'module'      => 'journalist_investigator',
+                'same_as'     => 'research_writer',
+                'feature'     => [ 'daily-briefing', 'briefing-research' ],
+            ],
+            'journalist_writer' => [
+                'label'       => __( 'Journalist Writer', 'presshub-ai-editor' ),
+                'used_for'    => __( 'Writes the Greek article from verified evidence', 'presshub-ai-editor' ),
+                'kind'        => PressHub_Model_Catalog::TEXT,
+                'provider'    => 'presshub_ai_journalist_writer_provider',
+                'providers'   => 'text',
+                'model'       => 'presshub_ai_journalist_writer_model',
+                'params'      => [],
+                'params_note' => __( 'Uses the Research writer temperature, max tokens and timeout.', 'presshub-ai-editor' ),
+                'module'      => 'journalist_writer',
+                'same_as'     => 'research_writer',
+                'feature'     => [ 'daily-briefing', 'briefing-research' ],
+            ],
+            'journalist_fact_checker' => [
+                'label'       => __( 'Journalist Fact-Checker', 'presshub-ai-editor' ),
+                'used_for'    => __( 'Audits every claim, quote and citation', 'presshub-ai-editor' ),
+                'kind'        => PressHub_Model_Catalog::TEXT,
+                'provider'    => 'presshub_ai_journalist_fact_checker_provider',
+                'providers'   => 'text',
+                'model'       => 'presshub_ai_journalist_fact_checker_model',
+                'params'      => [],
+                'params_note' => __( 'Uses the Research writer temperature, max tokens and timeout.', 'presshub-ai-editor' ),
+                'module'      => 'journalist_fact_checker',
+                'same_as'     => 'research_writer',
+                'feature'     => [ 'daily-briefing', 'briefing-research' ],
+            ],
+            'journalist_copy_editor' => [
+                'label'       => __( 'Journalist Copy Editor', 'presshub-ai-editor' ),
+                'used_for'    => __( 'Polishes Greek language and presentation', 'presshub-ai-editor' ),
+                'kind'        => PressHub_Model_Catalog::TEXT,
+                'provider'    => 'presshub_ai_journalist_copy_editor_provider',
+                'providers'   => 'text',
+                'model'       => 'presshub_ai_journalist_copy_editor_model',
+                'params'      => [],
+                'params_note' => __( 'Uses the Research writer temperature, max tokens and timeout.', 'presshub-ai-editor' ),
+                'module'      => 'journalist_copy_editor',
+                'same_as'     => 'research_writer',
+                'feature'     => [ 'daily-briefing', 'briefing-research' ],
+            ],
+            'journalist_legal_reviewer' => [
+                'label'       => __( 'Journalist Legal Reviewer', 'presshub-ai-editor' ),
+                'used_for'    => __( 'Screens legal and reputational risk', 'presshub-ai-editor' ),
+                'kind'        => PressHub_Model_Catalog::TEXT,
+                'provider'    => 'presshub_ai_journalist_legal_reviewer_provider',
+                'providers'   => 'text',
+                'model'       => 'presshub_ai_journalist_legal_reviewer_model',
+                'params'      => [],
+                'params_note' => __( 'Uses the Research writer temperature, max tokens and timeout.', 'presshub-ai-editor' ),
+                'module'      => 'journalist_legal_reviewer',
+                'same_as'     => 'research_writer',
+                'feature'     => [ 'daily-briefing', 'briefing-research' ],
+            ],
+            'journalist_seo_editor' => [
+                'label'       => __( 'Journalist SEO Editor', 'presshub-ai-editor' ),
+                'used_for'    => __( 'Suggests accurate metadata and internal links', 'presshub-ai-editor' ),
+                'kind'        => PressHub_Model_Catalog::TEXT,
+                'provider'    => 'presshub_ai_journalist_seo_editor_provider',
+                'providers'   => 'text',
+                'model'       => 'presshub_ai_journalist_seo_editor_model',
+                'params'      => [],
+                'params_note' => __( 'Uses the Research writer temperature, max tokens and timeout.', 'presshub-ai-editor' ),
+                'module'      => 'journalist_seo_editor',
+                'same_as'     => 'research_writer',
+                'feature'     => [ 'daily-briefing', 'briefing-research' ],
             ],
         ];
     }
@@ -413,7 +526,13 @@ class PressHub_Model_Tasks {
 
     /** "Same as <parent task>" for a row that follows another row's model. */
     private static function same_as_label( array $row ): string {
-        $parent = self::rows()[ (string) ( $row['same_as'] ?? '' ) ]['label'] ?? '';
+        $parent_key = (string) ( $row['same_as'] ?? '' );
+        $parent     = self::rows()[ $parent_key ]['label'] ?? '';
+        // #411's Research writer row is added by its own slice; the eight team
+        // rows still say which row they follow meanwhile.
+        if ( '' === $parent && 'research_writer' === $parent_key ) {
+            $parent = __( 'Research writer', 'presshub-ai-editor' );
+        }
         /* translators: %s: task name (e.g. "Co-author") */
         return '' !== $parent ? sprintf( __( 'Same as %s', 'presshub-ai-editor' ), $parent ) : __( 'Default', 'presshub-ai-editor' );
     }

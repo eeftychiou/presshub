@@ -11,14 +11,14 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
 | Connections (`connections`) | 23 | 2 | 8 |
-| AI models (`ai-models`) | 45 | 0 | 0 |
+| AI models (`ai-models`) | 61 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 29 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 93 | 0 | 0 |
-| Editorial knowledge (`editorial-knowledge`) | 17 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 108 | 0 | 0 |
+| Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **348** | | |
+| **Total** | **380** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 43 option(s); both lists are at the end.
 
@@ -50,7 +50,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_youtube_client_id` | YouTube OAuth Client ID | string |  | social / credentials |  |
 | `presshub_social_youtube_client_secret` | YouTube OAuth Client Secret | string |  | social / credentials | secret, masked |
 
-## AI models (`ai-models`, 45)
+## AI models (`ai-models`, 61)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -96,6 +96,22 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_gemini_flex_wait` | Flex wait (s) | integer | s | ai / copilot |  |
 | `presshub_ai_gemini_batch_tasks` | Tasks on Gemini Batch | array |  | ai / copilot | was: Batch; batch mode; service tier; cheaper Gemini; lower cost |
 | `presshub_ai_gemini_batch_wait` | Batch wait (s) | integer | s | ai / copilot |  |
+| `presshub_ai_journalist_editor_provider` | Journalist Editor provider | string |  | ai / briefing |  |
+| `presshub_ai_journalist_editor_model` | Journalist Editor model | string |  | ai / briefing |  |
+| `presshub_ai_journalist_researcher_provider` | Journalist Researcher provider | string |  | ai / briefing |  |
+| `presshub_ai_journalist_researcher_model` | Journalist Researcher model | string |  | ai / briefing |  |
+| `presshub_ai_journalist_investigator_provider` | Journalist Investigator provider | string |  | ai / briefing |  |
+| `presshub_ai_journalist_investigator_model` | Journalist Investigator model | string |  | ai / briefing |  |
+| `presshub_ai_journalist_writer_provider` | Journalist Writer provider | string |  | ai / briefing |  |
+| `presshub_ai_journalist_writer_model` | Journalist Writer model | string |  | ai / briefing |  |
+| `presshub_ai_journalist_fact_checker_provider` | Journalist Fact-Checker provider | string |  | ai / briefing |  |
+| `presshub_ai_journalist_fact_checker_model` | Journalist Fact-Checker model | string |  | ai / briefing |  |
+| `presshub_ai_journalist_copy_editor_provider` | Journalist Copy Editor provider | string |  | ai / briefing |  |
+| `presshub_ai_journalist_copy_editor_model` | Journalist Copy Editor model | string |  | ai / briefing |  |
+| `presshub_ai_journalist_legal_reviewer_provider` | Journalist Legal Reviewer provider | string |  | ai / briefing |  |
+| `presshub_ai_journalist_legal_reviewer_model` | Journalist Legal Reviewer model | string |  | ai / briefing |  |
+| `presshub_ai_journalist_seo_editor_provider` | Journalist SEO Editor provider | string |  | ai / briefing |  |
+| `presshub_ai_journalist_seo_editor_model` | Journalist SEO Editor model | string |  | ai / briefing |  |
 | `presshub_ai_research_search_provider` | Web research provider | string |  | ai / briefing |  |
 | `presshub_ai_research_search_model` | Web research model | string |  | ai / briefing |  |
 | `presshub_ai_research_search_timeout` | Web research timeout (s) | integer | s | ai / briefing |  |
@@ -134,7 +150,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 93)
+## Daily Briefing (`daily-briefing`, 108)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -227,12 +243,27 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_briefing_podcast_prompt_3_conversational_news_reporting` | Briefing podcast prompt 3 conversational news reporting | string |  | ai / briefing |  |
 | `presshub_ai_podcast_show_notes_enabled` | Podcast show notes | integer |  | ai / briefing | checkbox |
 | `presshub_ai_podcast_lead_enabled` | Podcast lead story text | integer |  | ai / briefing | checkbox |
+| `presshub_ai_journalist_team_fact_checker_enabled` | Enable Fact-Checker | integer |  | ai / briefing | checkbox |
+| `presshub_ai_journalist_team_copy_editor_enabled` | Enable Copy Editor | integer |  | ai / briefing | checkbox |
+| `presshub_ai_journalist_team_legal_reviewer_enabled` | Enable Legal Reviewer | integer |  | ai / briefing | checkbox |
+| `presshub_ai_journalist_team_seo_editor_enabled` | Enable SEO Editor | integer |  | ai / briefing | checkbox |
+| `presshub_ai_journalist_team_max_drafting_rounds` | Maximum drafting rounds | integer | rounds | ai / briefing |  |
+| `presshub_ai_journalist_team_max_calls` | Maximum team AI calls per article | integer | calls | ai / briefing |  |
+| `presshub_ai_journalist_team_max_active_minutes` | Maximum team active working time | integer | minutes | ai / briefing |  |
+| `presshub_ai_journalist_team_prompt_editor` | Editor instructions | string |  | ai / briefing |  |
+| `presshub_ai_journalist_team_prompt_researcher` | Researcher instructions | string |  | ai / briefing |  |
+| `presshub_ai_journalist_team_prompt_investigator` | Investigator instructions | string |  | ai / briefing |  |
+| `presshub_ai_journalist_team_prompt_writer` | Writer instructions | string |  | ai / briefing |  |
+| `presshub_ai_journalist_team_prompt_fact_checker` | Fact-Checker instructions | string |  | ai / briefing |  |
+| `presshub_ai_journalist_team_prompt_copy_editor` | Copy Editor instructions | string |  | ai / briefing |  |
+| `presshub_ai_journalist_team_prompt_legal_reviewer` | Legal Reviewer instructions | string |  | ai / briefing |  |
+| `presshub_ai_journalist_team_prompt_seo_editor` | SEO Editor instructions | string |  | ai / briefing |  |
 | `presshub_ai_research_search_mode` | Web search provider | string |  | ai / briefing |  |
 | `presshub_ai_research_max_queries_per_topic` | Web search queries per topic | integer | queries | ai / briefing |  |
 | `presshub_ai_research_max_sources_per_topic` | External sources kept per topic | integer | sources | ai / briefing |  |
 | `presshub_ai_research_deepseek_fetch_top` | Full pages fetched per topic (DeepSeek API only) | integer | pages | ai / briefing |  |
 
-## Editorial knowledge (`editorial-knowledge`, 17)
+## Editorial knowledge (`editorial-knowledge`, 18)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -253,6 +284,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_stakeholders_budgets` | People fiche context per AI task (characters) | array | characters | ai / knowledge |  |
 | `presshub_ai_editorial_agenda_budgets` | Editorial agenda context per AI task (characters) | array | characters | ai / knowledge |  |
 | `presshub_ai_fact_checks_budgets` | Fact check context per AI task (characters) | array | characters | ai / knowledge |  |
+| `presshub_ai_corrections_budgets` | Corrections context per AI task (characters) | array | characters | ai / knowledge |  |
 
 ## Social publishing (`social-publishing`, 94)
 
@@ -433,6 +465,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_composed_podcast_system_prompt` | code only |
 | `presshub_ai_composed_research_system_prompt` | code only |
 | `presshub_ai_composed_system_prompt` | code only |
+| `presshub_ai_corrections_budgets` | code only |
 | `presshub_ai_cost_prices` | code only |
 | `presshub_ai_crawl_delay_ms` | code only |
 | `presshub_ai_curator_system_prompt` | code only |

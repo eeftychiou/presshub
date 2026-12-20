@@ -1155,7 +1155,100 @@ class PressHub_AI_Settings_Render {
                             </tr>
                         </tbody>
                     </table>
+                    <?php $this->render_journalist_team_section(); ?>
                     </section>
+        <?php
+    }
+
+    /**
+     * AI journalist team subsection inside Daily Briefing -> Research articles
+     * (#428 revision 4, #430 slice 1): four specialist switches, three work
+     * limits and eight editable role prompts. No master switch in this slice.
+     */
+    public function render_journalist_team_section(): void {
+        $S       = 'PressHub_AI_Settings_Storage';
+        $prompts = [
+            'editor'         => __( 'Editor instructions', 'presshub-ai-editor' ),
+            'researcher'     => __( 'Researcher instructions', 'presshub-ai-editor' ),
+            'investigator'   => __( 'Investigator instructions', 'presshub-ai-editor' ),
+            'writer'         => __( 'Writer instructions', 'presshub-ai-editor' ),
+            'fact_checker'   => __( 'Fact-Checker instructions', 'presshub-ai-editor' ),
+            'copy_editor'    => __( 'Copy Editor instructions', 'presshub-ai-editor' ),
+            'legal_reviewer' => __( 'Legal Reviewer instructions', 'presshub-ai-editor' ),
+            'seo_editor'     => __( 'SEO Editor instructions', 'presshub-ai-editor' ),
+        ];
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        ?>
+            <h4><?php echo esc_html__( 'AI journalist team', 'presshub-ai-editor' ); ?></h4>
+            <p class="description"><?php echo esc_html__( 'The eight AI journalist roles, the optional specialist checkers and the work limits used by the preview. The team writes research articles only; the morning brief, podcast and other outputs are not changed. Default: all four specialists on, 2 drafting rounds, 30 calls and 45 active minutes.', 'presshub-ai-editor' ); ?></p>
+            <table class="form-table" role="presentation">
+                <tbody>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_fact_checker_enabled"><?php echo esc_html__( 'Enable Fact-Checker', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_fact_checker_enabled', __( 'Enable Fact-Checker', 'presshub-ai-editor' ), __( 'Adds the Fact-Checker role to each drafting and revision round. Default: on.', 'presshub-ai-editor' ) ); ?></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_copy_editor_enabled"><?php echo esc_html__( 'Enable Copy Editor', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_copy_editor_enabled', __( 'Enable Copy Editor', 'presshub-ai-editor' ), __( 'Adds the Copy Editor role. Default: on.', 'presshub-ai-editor' ) ); ?></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_legal_reviewer_enabled"><?php echo esc_html__( 'Enable Legal Reviewer', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_legal_reviewer_enabled', __( 'Enable Legal Reviewer', 'presshub-ai-editor' ), __( 'Adds the Legal Reviewer role. Default: on.', 'presshub-ai-editor' ) ); ?></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_seo_editor_enabled"><?php echo esc_html__( 'Enable SEO Editor', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_seo_editor_enabled', __( 'Enable SEO Editor', 'presshub-ai-editor' ), __( 'Adds the SEO Editor role. Default: on.', 'presshub-ai-editor' ) ); ?></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_max_drafting_rounds"><?php echo esc_html__( 'Maximum drafting rounds', 'presshub-ai-editor' ); ?></label></th>
+                        <td>
+                            <input type="number" min="1" max="4" step="1" name="presshub_ai_journalist_team_max_drafting_rounds" id="presshub_ai_journalist_team_max_drafting_rounds" value="<?php echo esc_attr( (string) $S::get_journalist_max_drafting_rounds() ); ?>" class="small-text" />
+                            <p class="description"><?php echo esc_html__( 'Writer draft or revision plus the enabled checkers and Editor review before the first approval email (1 to 4). Default: 2.', 'presshub-ai-editor' ); ?></p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_max_calls"><?php echo esc_html__( 'Maximum team AI calls per article', 'presshub-ai-editor' ); ?></label></th>
+                        <td>
+                            <input type="number" min="12" max="60" step="1" name="presshub_ai_journalist_team_max_calls" id="presshub_ai_journalist_team_max_calls" value="<?php echo esc_attr( (string) $S::get_journalist_max_calls() ); ?>" class="small-text" />
+                            <p class="description"><?php echo esc_html__( 'All eight roles’ calls for one article, including retries and later revision rounds (12 to 60). Default: 30.', 'presshub-ai-editor' ); ?></p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_max_active_minutes"><?php echo esc_html__( 'Maximum team active working time', 'presshub-ai-editor' ); ?></label></th>
+                        <td>
+                            <input type="number" min="5" max="120" step="1" name="presshub_ai_journalist_team_max_active_minutes" id="presshub_ai_journalist_team_max_active_minutes" value="<?php echo esc_attr( (string) $S::get_journalist_max_active_minutes() ); ?>" class="small-text" />
+                            <p class="description"><?php echo esc_html__( 'Active working time across the article, excluding human waits and scheduled-task idle time (5 to 120 minutes). Default: 45.', 'presshub-ai-editor' ); ?></p>
+                        </td>
+                    </tr>
+                    <?php foreach ( $prompts as $role => $label ) : ?>
+                        <?php
+                        $option  = 'presshub_ai_journalist_team_prompt_' . $role;
+                        $value   = (string) get_option( $option, '' );
+                        $default = '';
+                        try {
+                            $default = PressHub_AI_Prompt_Loader::get_journalist_prompt( $role );
+                        } catch ( \Throwable $e ) {
+                            $default = '';
+                        }
+                        ?>
+                        <tr>
+                            <th scope="row"><label for="<?php echo esc_attr( $option ); ?>"><?php echo esc_html( $label ); ?></label></th>
+                            <td>
+                                <textarea name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" rows="7" class="large-text code" placeholder="<?php echo esc_attr__( 'Leave empty to use the built-in default instructions for this role...', 'presshub-ai-editor' ); ?>"><?php echo esc_textarea( $value ); ?></textarea>
+                                <p>
+                                    <button type="button" class="button button-secondary presshub-show-default-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default="<?php echo esc_attr( $default ); ?>"><?php echo esc_html__( 'Load default template', 'presshub-ai-editor' ); ?></button>
+                                    <button type="button" class="button button-secondary presshub-reset-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default=""><?php echo esc_html__( 'Clear', 'presshub-ai-editor' ); ?></button>
+                                </p>
+                                <p class="description"><?php echo esc_html__( 'Editable system prompt for this AI journalist role, with numbered history, comparison and restore. Empty uses the built-in default from the prompt asset.', 'presshub-ai-editor' ); ?></p>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+            <p class="description"><?php echo esc_html__( 'The eight role models are in Settings → AI models (each follows the Research writer row unless changed). The Corrections budget is in Editorial knowledge → Advanced. Preview runs from the Daily Briefing Hub.', 'presshub-ai-editor' ); ?></p>
+
         <?php
     }
 
@@ -3049,7 +3142,7 @@ class PressHub_AI_Settings_Render {
     // Phase 2 layout helpers (#234).
     // ------------------------------------------------------------------
 
-    /** The six Daily Briefing groups, in page order: anchor id => label. */
+    /** The Daily Briefing groups, in page order: anchor id => label. */
     public static function briefing_groups(): array {
         return [
             'briefing-schedule'   => __( 'Schedule', 'presshub-ai-editor' ),
@@ -3220,6 +3313,7 @@ class PressHub_AI_Settings_Render {
             'presshub_ai_stakeholders_budgets'     => __( 'People fiches', 'presshub-ai-editor' ),
             'presshub_ai_editorial_agenda_budgets' => __( 'Editorial agenda', 'presshub-ai-editor' ),
             'presshub_ai_fact_checks_budgets'      => __( 'Fact checks', 'presshub-ai-editor' ),
+            'presshub_ai_corrections_budgets'      => __( 'Corrections', 'presshub-ai-editor' ),
         ];
         $task_names = [
             'briefing_curation'     => __( 'Briefing curation', 'presshub-ai-editor' ),
@@ -3234,6 +3328,14 @@ class PressHub_AI_Settings_Render {
             'social_copy_'          => __( 'Social copy', 'presshub-ai-editor' ),
             'social_trending_summary' => __( 'Trending summary', 'presshub-ai-editor' ),
             'seo_'                  => __( 'SEO', 'presshub-ai-editor' ),
+            'journalist_editor'           => __( 'Journalist editor', 'presshub-ai-editor' ),
+            'journalist_researcher'       => __( 'Journalist researcher', 'presshub-ai-editor' ),
+            'journalist_investigator'     => __( 'Journalist investigator', 'presshub-ai-editor' ),
+            'journalist_writer'           => __( 'Journalist writer', 'presshub-ai-editor' ),
+            'journalist_fact_checker'     => __( 'Journalist fact-checker', 'presshub-ai-editor' ),
+            'journalist_copy_editor'      => __( 'Journalist copy editor', 'presshub-ai-editor' ),
+            'journalist_legal_reviewer'   => __( 'Journalist legal reviewer', 'presshub-ai-editor' ),
+            'journalist_seo_editor'       => __( 'Journalist SEO editor', 'presshub-ai-editor' ),
         ];
         ?>
         <?php if ( ! $memory_on ) : ?>

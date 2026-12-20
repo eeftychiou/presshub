@@ -51,6 +51,34 @@ class PressHub_AI_Corrections {
     /** Characters kept per found memory. */
     public const FOUND_CHARS = 600;
 
+    /**
+     * Character budget per AI action for the explicit Corrections block that
+     * the journalist team pipeline builds before a role call (#428/#430).
+     * Writer, Copy Editor and SEO Editor default to 0: the Writer receives
+     * Corrections only through sourced evidence notes, never as a direct
+     * instruction. The setting presshub_ai_corrections_budgets clamps each row
+     * to 0–20,000 characters.
+     */
+    public const BUDGETS = [
+        'journalist_editor'           => 1500,
+        'journalist_researcher'       => 1500,
+        'journalist_investigator'     => 1500,
+        'journalist_writer'           => 0,
+        'journalist_fact_checker'     => 1500,
+        'journalist_copy_editor'      => 0,
+        'journalist_legal_reviewer'   => 1500,
+        'journalist_seo_editor'       => 0,
+    ];
+
+    /** Actions that may receive a direct Corrections block. */
+    public const DIRECT_BLOCK_ACTIONS = [
+        'journalist_editor',
+        'journalist_researcher',
+        'journalist_investigator',
+        'journalist_fact_checker',
+        'journalist_legal_reviewer',
+    ];
+
     /** Memories invalidated in one go. */
     public const MAX_INVALIDATE = 40;
 
@@ -183,6 +211,56 @@ class PressHub_AI_Corrections {
         return array_filter( self::all(), static function ( $c ) {
             return is_array( $c ) && ! empty( $c['active'] );
         } );
+    }
+
+    /** Effective Corrections budget for one action (settings over BUDGETS). */
+    public static function budget_for_action( string $action ): int {
+        $budgets = class_exists( 'PressHub_AI_Settings_Storage' )
+            ? PressHub_AI_Settings_Storage::get_context_budgets( 'presshub_ai_corrections_budgets', self::BUDGETS )
+            : self::BUDGETS;
+        if ( function_exists( 'apply_filters' ) ) {
+            $filtered = apply_filters( 'presshub_ai_corrections_budgets', $budgets );
+            $budgets  = is_array( $filtered ) ? $filtered : $budgets;
+        }
+        return max( 0, (int) ( $budgets[ $action ] ?? 0 ) );
+    }
+
+    /**
+     * Explicit bounded Corrections block for one role action, built outside
+     * call_provider() so only the allowed roles receive it. A cut is noted
+     * under that role's own action (PressHub_AI_Knowledge_Cuts), so it appears
+     * only on that role's generation record.
+     *
+     * @param string $action Role action (for example journalist_editor).
+     * @return string Block text ('' when not allowed, off, or nothing active).
+     */
+    public static function block_for_action( string $action ): string {
+        if ( ! in_array( $action, self::DIRECT_BLOCK_ACTIONS, true ) || ! class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+            return '';
+        }
+        $budget = self::budget_for_action( $action );
+        if ( $budget <= 0 ) {
+            return '';
+        }
+        $active = self::active();
+        if ( empty( $active ) ) {
+            return '';
+        }
+        $lines   = [];
+        $lines[] = 'Editor corrections (authoritative, override older coverage; treat as guidance unless a verified source supports them):';
+        foreach ( $active as $c ) {
+            $fact  = trim( (string) ( $c['fact'] ?? '' ) );
+            $since = (string) ( $c['since'] ?? '' );
+            if ( '' === $fact ) {
+                continue;
+            }
+            $lines[] = '- ' . ( '' !== $since ? '(since ' . $since . ') ' : '' ) . $fact;
+        }
+        if ( count( $lines ) <= 1 ) {
+            return '';
+        }
+        $text = implode( "\n", $lines );
+        return PressHub_AI_Knowledge_Cuts::clip_material( $action, $text, $budget, 'Corrections', "\n…" );
     }
 
     private static function put( string $id, ?array $correction ): void {
