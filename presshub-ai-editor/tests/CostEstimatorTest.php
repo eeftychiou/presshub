@@ -233,4 +233,96 @@ cost_check( [ 'gemini-3.8-flash' ] === array_column( $stats['cost_by_model'], 'm
 cost_check( 1 === (int) $stats['cost_by_model'][0]['estimated'], 'estimated count carried' );
 echo '  [10] Duplicates and unlisted models (2.91.1): OK' . PHP_EOL;
 
+// 17. #411 slice 5A (#436): web search per-request billing, DeepSeek text models
+// and readable research/team action labels. Prices as of 2026-12-20 from
+// https://api-docs.deepseek.com/quick_start/pricing/ and
+// https://ai.google.dev/gemini-api/docs/pricing (see CostEstimatorTest PR notes).
+PressHub_AI_Cost_Estimator::reset();
+$prices = PressHub_AI_Cost_Estimator::default_prices();
+cost_check( '2026-12-20' === PressHub_AI_Cost_Estimator::PRICES_AS_OF, 'PRICES_AS_OF names the price-list date' );
+cost_check( isset( $prices['request']['gemini_search_grounding'], $prices['request']['deepseek_search'], $prices['request']['deepseek_fetch'] ), 'per-request prices table exists' );
+cost_near( (float) $prices['request']['gemini_search_grounding'], 0.014, 'Gemini Search Grounding $14 per 1,000 queries' );
+cost_near( (float) $prices['request']['deepseek_search'], 0.00075, 'DeepSeek Search $0.75 per 1,000 successful requests' );
+cost_near( (float) $prices['request']['deepseek_fetch'], 0.00075, 'DeepSeek Fetch $0.75 per 1,000 successful requests' );
+
+// DeepSeek Search/Fetch: one price per successful request; failed requests free.
+$ds_search = cost_row( [ 'action_trigger' => 'research_web_search', 'provider' => 'deepseek', 'model' => '', 'metadata' => wp_json_encode( [ 'operation' => 'search', 'mode' => 'deepseek_search_api', 'http_code' => 200 ] ) ] );
+$c = PressHub_AI_Cost_Estimator::estimate( $ds_search );
+cost_near( $c['usd'], 0.00075, 'DeepSeek Search successful request costs $0.75/1,000' );
+cost_check( $c['priced'] && ! $c['estimated'] && 'request' === $c['basis'], 'DeepSeek Search row is priced per request' );
+$ds_fetch = cost_row( [ 'action_trigger' => 'research_web_search', 'provider' => 'deepseek', 'model' => '', 'metadata' => wp_json_encode( [ 'operation' => 'fetch', 'http_code' => 200 ] ) ] );
+$c = PressHub_AI_Cost_Estimator::estimate( $ds_fetch );
+cost_near( $c['usd'], 0.00075, 'DeepSeek Fetch successful request costs $0.75/1,000' );
+$ds_err = cost_row( [ 'action_trigger' => 'research_web_search', 'provider' => 'deepseek', 'model' => '', 'status' => 'error', 'error_message' => 'HTTP 429', 'metadata' => wp_json_encode( [ 'operation' => 'search' ] ) ] );
+$c = PressHub_AI_Cost_Estimator::estimate( $ds_err );
+cost_check( 0.0 === $c['usd'] && 'none' === $c['basis'] && $c['priced'], 'failed DeepSeek request costs nothing' );
+
+// Gemini Search Grounding: $14 per 1,000 queries, model tokens separate.
+$gm_search = cost_row( [ 'action_trigger' => 'research_web_search', 'provider' => 'gemini', 'model' => 'gemini-3.1-flash', 'metadata' => wp_json_encode( [ 'operation' => 'grounding', 'queries' => [ 'q1' ], 'queries_run' => [ 'q1', 'q2', 'q3' ] ] ) ] );
+$c = PressHub_AI_Cost_Estimator::estimate( $gm_search );
+cost_near( $c['usd'], 0.042, 'Gemini grounding 3 queries at $14/1,000' );
+cost_check( $c['priced'] && ! $c['estimated'] && 'request' === $c['basis'], 'Gemini grounding row is priced per query' );
+$gm_tokens = cost_row( [
+    'action_trigger'    => 'research_web_search',
+    'provider'          => 'gemini',
+    'model'             => 'gemini-3.1-flash',
+    'prompt_tokens'     => 1000000,
+    'completion_tokens' => 100000,
+    'metadata'          => wp_json_encode( [ 'operation' => 'grounding', 'queries' => [ 'q1' ], 'queries_run' => [ 'q1', 'q2' ] ] ),
+] );
+$c = PressHub_AI_Cost_Estimator::estimate( $gm_tokens );
+cost_near( $c['usd'], 0.50 + 0.30 + 0.028, 'Gemini grounding adds model tokens at the model price plus 2 queries' );
+$gm_err = cost_row( [ 'action_trigger' => 'research_web_search', 'provider' => 'gemini', 'model' => 'gemini-3.1-flash', 'status' => 'error', 'metadata' => wp_json_encode( [ 'operation' => 'grounding', 'queries_run' => [ 'q1', 'q2' ] ] ) ] );
+$c = PressHub_AI_Cost_Estimator::estimate( $gm_err );
+cost_check( 0.0 === $c['usd'] && 'none' === $c['basis'], 'failed grounding request costs nothing' );
+$gm_unlisted = cost_row( [ 'action_trigger' => 'research_web_search', 'provider' => 'gemini', 'model' => 'gemini-99-unlisted', 'prompt_tokens' => 1000, 'metadata' => wp_json_encode( [ 'operation' => 'grounding', 'queries_run' => [ 'q1' ] ] ) ] );
+$c = PressHub_AI_Cost_Estimator::estimate( $gm_unlisted );
+cost_check( ! $c['priced'] && 0.0 === $c['usd'] && 'unpriced' === $c['basis'], 'grounding row with an unpublished token model stays unpriced' );
+
+// DeepSeek text models: official current SKUs (peak list prices; off-peak discount not applied).
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'provider' => 'deepseek', 'model' => 'deepseek-flash', 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+cost_near( $c['usd'], 0.30 + 0.12, 'DeepSeek Flash peak list: $0.30 in + $1.20 out per 1M' );
+cost_check( $c['priced'] && ! $c['estimated'] && 'text' === $c['basis'], 'DeepSeek Flash row is priced exactly' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'provider' => 'deepseek', 'model' => 'deepseek-v4-pro', 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+cost_near( $c['usd'], 1.32 + 0.396, 'DeepSeek V4 Pro peak list: $1.32 in + $3.96 out per 1M' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'provider' => 'deepseek', 'model' => 'deepseek-flash', 'prompt_tokens' => 1000000, 'metadata' => wp_json_encode( [ 'cached_tokens' => 1000000 ] ) ] ) );
+cost_near( $c['usd'], 0.006, 'DeepSeek Flash cache hit $0.006 per 1M' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'provider' => 'deepseek', 'model' => 'deepseek-v4-flash', 'prompt_tokens' => 1000000 ] ) );
+cost_near( $c['usd'], 0.30, 'legacy deepseek-v4-flash name is billed at the Flash list price' );
+// Retired catalogue aliases have no published current price: unpriced, never invented.
+foreach ( [ 'deepseek-chat', 'deepseek-reasoner', 'deepseek-v9-unlisted' ] as $unpriced_model ) {
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'provider' => 'deepseek', 'model' => $unpriced_model, 'prompt_tokens' => 1000, 'completion_tokens' => 100 ] ) );
+    cost_check( ! $c['priced'] && 0.0 === $c['usd'] && 'unpriced' === $c['basis'], $unpriced_model . ' has no published price and stays unpriced' );
+}
+
+// Readable labels for research and journalist-team actions in the cost breakdown.
+$known = PressHub_AI_Token_Logger::known_actions();
+foreach ( [
+    'research_web_search'      => 'Research web search',
+    'research_topic_selection' => 'Research topic selection',
+    'research_article'         => 'Research article',
+    'journalist_editor'        => 'Journalist editor',
+    'journalist_seo_editor'    => 'Journalist SEO editor',
+] as $action_key => $label ) {
+    cost_check( isset( $known[ $action_key ] ) && $label === $known[ $action_key ], "action label {$action_key} is readable" );
+}
+$wpdb->tables = [];
+PressHub_AI_Token_Logger::create_table();
+PressHub_AI_Token_Logger::log_llm_request( 'research_web_search', 'deepseek', '', 0, 0, 10, 'success', null, [ 'operation' => 'search' ], 1 );
+PressHub_AI_Token_Logger::log_llm_request( 'research_topic_selection', 'gemini', 'gemini-3.1-flash', 1000000, 100000, 10, 'success', null, [], 1 );
+PressHub_AI_Token_Logger::log_llm_request( 'journalist_writer', 'gemini', 'gemini-3.1-flash', 1000, 100, 10, 'success', null, [], 1 );
+PressHub_AI_Token_Logger::log_llm_request( 'research_article', 'deepseek', 'deepseek-flash', 1000000, 100000, 10, 'success', null, [], 1 );
+$stats = PressHub_AI_Token_Logger::get_summary_stats( 'all' );
+$by_action = array_column( $stats['cost_by_action'], null, 'action' );
+foreach ( [ 'research_web_search', 'research_topic_selection', 'journalist_writer', 'research_article' ] as $action_key ) {
+    cost_check( isset( $by_action[ $action_key ] ) && '' !== $by_action[ $action_key ]['label'] && $by_action[ $action_key ]['calls'] >= 1 && 0 === $by_action[ $action_key ]['unpriced'], "cost_by_action shows {$action_key} with a readable label and price" );
+}
+cost_check( 'Research web search' === $by_action['research_web_search']['label'] && 'Journalist writer' === $by_action['journalist_writer']['label'] && 'Research article' === $by_action['research_article']['label'], 'cost_by_action labels are the readable action names' );
+cost_near( (float) $by_action['research_web_search']['usd'], 0.0008, 'cost_by_action adds the DeepSeek request cost (rounded to 4 places)' );
+$by_model = array_column( $stats['cost_by_model'], null, 'model' );
+cost_check( isset( $by_model['deepseek'], $by_model['deepseek-flash'], $by_model['gemini-3.1-flash'] ), 'cost_by_model shows DeepSeek request/model and the Gemini model' );
+cost_near( (float) $by_model['deepseek-flash']['usd'], 0.42, 'cost_by_model shows the DeepSeek Flash text cost' );
+cost_check( 0 === (int) $stats['cost_unpriced'], 'priced research rows are not counted as unpriced' );
+echo '  [11] Research web search, DeepSeek prices and labels (#436): OK' . PHP_EOL;
+
 echo 'CostEstimatorTest: ALL TESTS PASSED! OK' . PHP_EOL;
