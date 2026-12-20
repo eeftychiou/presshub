@@ -73,6 +73,8 @@ class PressHub_AI_Editorial_Agenda {
         'journalist_copy_editor'      => 800,
         'journalist_legal_reviewer'   => 1500,
         'journalist_seo_editor'       => 800,
+        // #411/#434 topic chooser.
+        'research_topic_selection'    => 2000,
     ];
 
     /** @var array{version:int,action:string,chars:int,left_out:array,original_hash:string,prompt:string}|null */

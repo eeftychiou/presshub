@@ -65,6 +65,7 @@ class PressHub_AI_Settings_Storage {
 
     public static function register_options(): void {
         self::seed_default_podcast_prompts();
+        self::seed_default_research_topic_prompt();
         if ( ! class_exists( 'PressHub_AI_Journalist_Team' ) ) {
             require_once __DIR__ . '/class-journalist-team.php';
         }
@@ -714,6 +715,53 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'string',
         ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_timeout', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_optional_timeout' ],
+            'type'              => 'integer',
+        ] );
+
+        // #434: Daily News Research Articles slice 2B: topic chooser settings,
+        // the topic prompt and the Research writer model row.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_articles_count', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_articles_count' ],
+            'type'              => 'integer',
+            'default'           => 2,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_articles_dedup_days', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_articles_dedup_days' ],
+            'type'              => 'integer',
+            'default'           => 14,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_articles_min_words', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_articles_min_words' ],
+            'type'              => 'integer',
+            'default'           => 450,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_articles_max_words', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_articles_max_words' ],
+            'type'              => 'integer',
+            'default'           => 900,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_topic_prompt', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_topic_prompt' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_writer_provider', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_writer_model', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_model_string' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_writer_temperature', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_optional_temperature' ],
+            'type'              => 'number',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_writer_max_tokens', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_max_tokens' ],
+            'type'              => 'integer',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_writer_timeout', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_optional_timeout' ],
             'type'              => 'integer',
         ] );
@@ -5302,6 +5350,86 @@ class PressHub_AI_Settings_Storage {
     /** Prompt text fields are textarea text; empty means use the built-in asset. */
     public static function sanitize_journalist_prompt( $value ): string {
         return is_scalar( $value ) ? (string) sanitize_textarea_field( wp_unslash( $value ) ) : '';
+    }
+
+    // ------------------------------------------------------------------
+    // Daily News Research Articles slice 2B (#434): topic chooser settings.
+    // ------------------------------------------------------------------
+
+    /** Research articles per day (1-5, default 2). */
+    public static function sanitize_research_articles_count( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        $n     = is_numeric( $value ) ? (int) $value : 2;
+        return max( 1, min( 5, $n ) );
+    }
+
+    public static function get_research_articles_count(): int {
+        return self::sanitize_research_articles_count( get_option( 'presshub_ai_research_articles_count', 2 ) );
+    }
+
+    /** Days before a research story key may repeat without a new development (1-60, default 14). */
+    public static function sanitize_research_articles_dedup_days( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        $n     = is_numeric( $value ) ? (int) $value : 14;
+        return max( 1, min( 60, $n ) );
+    }
+
+    public static function get_research_articles_dedup_days(): int {
+        return self::sanitize_research_articles_dedup_days( get_option( 'presshub_ai_research_articles_dedup_days', 14 ) );
+    }
+
+    /** Minimum article length in words (300-1500, default 450). */
+    public static function sanitize_research_articles_min_words( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        $n     = is_numeric( $value ) ? (int) $value : 450;
+        return max( 300, min( 1500, $n ) );
+    }
+
+    public static function get_research_articles_min_words(): int {
+        return self::sanitize_research_articles_min_words( get_option( 'presshub_ai_research_articles_min_words', 450 ) );
+    }
+
+    /** Maximum article length in words (400-3000, default 900). */
+    public static function sanitize_research_articles_max_words( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        $n     = is_numeric( $value ) ? (int) $value : 900;
+        return max( 400, min( 3000, $n ) );
+    }
+
+    public static function get_research_articles_max_words(): int {
+        return self::sanitize_research_articles_max_words( get_option( 'presshub_ai_research_articles_max_words', 900 ) );
+    }
+
+    /** Topic chooser prompt text; an empty value uses the built-in asset. */
+    public static function sanitize_research_topic_prompt( $value ): string {
+        return is_scalar( $value ) ? (string) sanitize_textarea_field( wp_unslash( $value ) ) : '';
+    }
+
+    /** Seed the topic chooser prompt from assets/prompts/research/topic_selector.txt when never saved. */
+    public static function seed_default_research_topic_prompt( bool $force = false ): void {
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        $option  = 'presshub_ai_research_topic_prompt';
+        $current = get_option( $option, null );
+        if ( null === $current || $force ) {
+            try {
+                update_option( $option, PressHub_AI_Prompt_Loader::get_research_topic_selector_prompt() );
+            } catch ( \Throwable $e ) {
+                // Missing asset: the getter fails loudly at call time.
+            }
+        }
+    }
+
+    public static function get_research_topic_prompt(): string {
+        $stored = get_option( 'presshub_ai_research_topic_prompt', '' );
+        if ( is_string( $stored ) && '' !== trim( $stored ) ) {
+            return $stored;
+        }
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        return PressHub_AI_Prompt_Loader::get_research_topic_selector_prompt();
     }
 
 }

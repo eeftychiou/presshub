@@ -146,6 +146,12 @@ class PressHub_Settings_Sections {
         'presshub_ai_journalist_legal_reviewer_model'    => 'ai-models',
         'presshub_ai_journalist_seo_editor_provider'     => 'ai-models',
         'presshub_ai_journalist_seo_editor_model'        => 'ai-models',
+        // #434: the Research writer row (topic selection and writing).
+        'presshub_ai_research_writer_provider'    => 'ai-models',
+        'presshub_ai_research_writer_model'       => 'ai-models',
+        'presshub_ai_research_writer_temperature' => 'ai-models',
+        'presshub_ai_research_writer_max_tokens'  => 'ai-models',
+        'presshub_ai_research_writer_timeout'     => 'ai-models',
         // Site & system → Logging & retention keeps all six retention periods in one table.
         'presshub_ai_memory_retention_days'        => 'site-system',
     ];

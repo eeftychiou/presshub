@@ -319,6 +319,17 @@ class SettingsPageTest
             'presshub_ai_research_search_provider',
             'presshub_ai_research_search_model',
             'presshub_ai_research_search_timeout',
+            // #434 — Daily News Research Articles slice 2B: topic chooser settings, prompt and Research writer model row.
+            'presshub_ai_research_articles_count',
+            'presshub_ai_research_articles_dedup_days',
+            'presshub_ai_research_articles_min_words',
+            'presshub_ai_research_articles_max_words',
+            'presshub_ai_research_topic_prompt',
+            'presshub_ai_research_writer_provider',
+            'presshub_ai_research_writer_model',
+            'presshub_ai_research_writer_temperature',
+            'presshub_ai_research_writer_max_tokens',
+            'presshub_ai_research_writer_timeout',
             // #428/#430 slice 1 — AI journalist team settings, prompts, model rows and Corrections budget.
             'presshub_ai_journalist_team_fact_checker_enabled',
             'presshub_ai_journalist_team_copy_editor_enabled',

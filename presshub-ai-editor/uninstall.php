@@ -211,6 +211,8 @@ $presshub_ai_options = array_merge( $presshub_ai_options, [
     'presshub_ai_memory_backfill_state',
     // AI journalist team preview records (#428/#430); team settings are registry options.
     'presshub_ai_journalist_team_previews',
+    // #434 research topic repeat ledger (runtime state).
+    'presshub_ai_research_articles_recent',
     'presshub_ai_log_file_suffix',
     'presshub_ai_log_paths_version',
     'presshub_ai_audit_logs_db_version',

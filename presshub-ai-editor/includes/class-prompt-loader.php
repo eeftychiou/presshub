@@ -197,8 +197,21 @@ class PressHub_AI_Prompt_Loader {
     public static function get_journalist_prompt( string $role ): string {
         $role = strtolower( trim( $role ) );
         if ( ! in_array( $role, self::JOURNALIST_ROLES, true ) ) {
-            throw new InvalidArgumentException( sprintf( 'Unknown journalist team role: %s', $role ) );
+            throw new InvalidArgumentException(
+                sprintf( 'Unknown journalist team role: %s', $role ) // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- exception message, not output; escaped where it is printed.
+            );
         }
         return self::load( 'journalist_team/' . $role . '.txt' );
+    }
+
+    /**
+     * Built-in default topic chooser system prompt for daily research articles
+     * (#411 slice 2B, #434). The prompt asset lives in
+     * assets/prompts/research/topic_selector.txt.
+     *
+     * @return string Loaded prompt template.
+     */
+    public static function get_research_topic_selector_prompt(): string {
+        return self::load( 'research/topic_selector.txt' );
     }
 }
