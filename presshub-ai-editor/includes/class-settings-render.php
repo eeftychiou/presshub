@@ -1128,7 +1128,35 @@ class PressHub_AI_Settings_Render {
                     </table>
                     </section>
 
+                    <section id="briefing-research" class="presshub-settings-group" aria-labelledby="briefing-research-title">
+                    <h3 id="briefing-research-title" class="presshub-settings-group-title"><?php echo esc_html__( 'Research articles', 'presshub-ai-editor' ); ?></h3>
+                    <p class="description"><?php echo esc_html__( 'The settings for the daily research articles. The daily research articles do not run yet: these settings prepare how web search works when they are switched on, and the feature stays off until its own switch is added.', 'presshub-ai-editor' ); ?></p>
+                    <table class="form-table" role="presentation">
+                        <tbody>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_search_mode"><?php echo esc_html__( 'Web search provider', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_search_mode_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_max_queries_per_topic"><?php echo esc_html__( 'Web search queries per topic', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_max_queries_per_topic_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_max_sources_per_topic"><?php echo esc_html__( 'External sources kept per topic', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_max_sources_per_topic_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_deepseek_fetch_top"><?php echo esc_html__( 'Full pages fetched per topic (DeepSeek API only)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_deepseek_fetch_top_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><?php echo esc_html__( 'Model', 'presshub-ai-editor' ); ?></th>
+                                <td><?php echo $this->model_line( 'research_search' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?></td>
+                            </tr>
+                        </tbody>
+                    </table>
                     <?php $this->render_journalist_team_section(); ?>
+                    </section>
         <?php
     }
 
@@ -1139,8 +1167,6 @@ class PressHub_AI_Settings_Render {
      */
     public function render_journalist_team_section(): void {
         $S       = 'PressHub_AI_Settings_Storage';
-        $groups  = PressHub_Settings_Sections::visible_groups( 'daily-briefing' );
-        $title   = $groups['briefing-research'] ?? __( 'Research articles', 'presshub-ai-editor' );
         $prompts = [
             'editor'         => __( 'Editor instructions', 'presshub-ai-editor' ),
             'researcher'     => __( 'Researcher instructions', 'presshub-ai-editor' ),
@@ -1155,8 +1181,6 @@ class PressHub_AI_Settings_Render {
             require_once __DIR__ . '/class-prompt-loader.php';
         }
         ?>
-        <section id="briefing-research" class="presshub-settings-group" aria-labelledby="briefing-research-title">
-            <h3 id="briefing-research-title" class="presshub-settings-group-title"><?php echo esc_html( $title ); ?></h3>
             <h4><?php echo esc_html__( 'AI journalist team', 'presshub-ai-editor' ); ?></h4>
             <p class="description"><?php echo esc_html__( 'The eight AI journalist roles, the optional specialist checkers and the work limits used by the preview. The team writes research articles only; the morning brief, podcast and other outputs are not changed. Default: all four specialists on, 2 drafting rounds, 30 calls and 45 active minutes.', 'presshub-ai-editor' ); ?></p>
             <table class="form-table" role="presentation">
@@ -1224,7 +1248,7 @@ class PressHub_AI_Settings_Render {
                 </tbody>
             </table>
             <p class="description"><?php echo esc_html__( 'The eight role models are in Settings → AI models (each follows the Research writer row unless changed). The Corrections budget is in Editorial knowledge → Advanced. Preview runs from the Daily Briefing Hub.', 'presshub-ai-editor' ); ?></p>
-        </section>
+
         <?php
     }
 
@@ -4661,6 +4685,49 @@ class PressHub_AI_Settings_Render {
         echo '<p class="description">' . esc_html__( 'WordPress post category assigned to synthesized podcast posts.', 'presshub-ai-editor' ) . '</p>';
     }
 
+
+    /** #429: Web search provider for daily research articles. */
+    public function render_research_search_mode_field() {
+        $option = 'presshub_ai_research_search_mode';
+        $value  = PressHub_AI_Settings_Storage::get_research_search_mode();
+        ?>
+        <select name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>">
+            <option value="gemini_search" <?php echo 'gemini_search' === $value ? 'selected="selected"' : ''; ?>><?php echo esc_html__( 'Gemini Search Grounding', 'presshub-ai-editor' ); ?></option>
+            <option value="deepseek_search_api" <?php echo 'deepseek_search_api' === $value ? 'selected="selected"' : ''; ?>><?php echo esc_html__( 'DeepSeek Search API', 'presshub-ai-editor' ); ?></option>
+        </select>
+        <p class="description"><?php echo esc_html__( 'Which web search provider research articles use. The Web research provider in AI models must match this choice. Default: Gemini Search Grounding.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #429: Most search queries run for one topic (1-6). */
+    public function render_research_max_queries_per_topic_field() {
+        $option = 'presshub_ai_research_max_queries_per_topic';
+        $value  = PressHub_AI_Settings_Storage::get_research_max_queries_per_topic();
+        ?>
+        <input type="number" min="1" max="6" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Most search queries PressHub runs for one topic (1 to 6). Default: 3.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #429: Most external sources kept for one topic (2-12). */
+    public function render_research_max_sources_per_topic_field() {
+        $option = 'presshub_ai_research_max_sources_per_topic';
+        $value  = PressHub_AI_Settings_Storage::get_research_max_sources_per_topic();
+        ?>
+        <input type="number" min="2" max="12" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Most web sources kept for one topic after merging and ranking (2 to 12). Default: 6.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #429: Full pages fetched per topic through the DeepSeek Fetch API (0-5). */
+    public function render_research_deepseek_fetch_top_field() {
+        $option = 'presshub_ai_research_deepseek_fetch_top';
+        $value  = PressHub_AI_Settings_Storage::get_research_deepseek_fetch_top();
+        ?>
+        <input type="number" min="0" max="5" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'How many of the top sources one topic reads through the DeepSeek Fetch API when DeepSeek Search API is chosen (0 to 5). Gemini Search Grounding does not use this. Default: 3.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
 
     public function render_briefing_text_status_field() {
         $option   = 'presshub_ai_briefing_text_status';

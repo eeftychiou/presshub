@@ -32,6 +32,7 @@ class PressHub_Model_Tasks {
         'presshub_ai_daily_dossier_model'           => 'text',
         'presshub_ai_briefing_podcast_model'        => 'text',
         'presshub_ai_briefing_memory_model'         => 'text',
+        'presshub_ai_research_search_model'         => 'text',
         'presshub_ai_image_prompt_model'            => 'text',
         'presshub_social_ai_model'                  => 'text',
         'presshub_ai_briefing_tts_model'            => 'speech',
@@ -157,6 +158,17 @@ class PressHub_Model_Tasks {
                 'params'    => [],
                 'module'    => 'briefing_memory',
                 'feature'   => [ 'editorial-knowledge', 'knowledge-memory' ],
+            ],
+            'research_search'  => [
+                'label'     => __( 'Web research', 'presshub-ai-editor' ),
+                'used_for'  => __( 'Web search for research articles', 'presshub-ai-editor' ),
+                'kind'      => PressHub_Model_Catalog::TEXT,
+                'provider'  => 'presshub_ai_research_search_provider',
+                'providers' => 'text',
+                'model'     => 'presshub_ai_research_search_model',
+                'params'    => $timeout( 'presshub_ai_research_search_timeout', '10', '600', '300' ),
+                'module'    => 'research_search',
+                'feature'   => [ 'daily-briefing', 'briefing-research' ],
             ],
             'image_prompt'     => [
                 'label'     => __( 'Image prompt', 'presshub-ai-editor' ),
@@ -336,6 +348,11 @@ class PressHub_Model_Tasks {
     public static function flex_tasks(): array {
         $out = [];
         foreach ( self::rows() as $id => $row ) {
+            // Web research calls the search APIs directly with timeout only;
+            // it has no Flex/Batch tier (design #427, §7.2).
+            if ( 'research_search' === $id ) {
+                continue;
+            }
             if ( PressHub_Model_Catalog::TEXT === $row['kind'] ) {
                 $out[ $id ] = (string) $row['label'];
             }
@@ -360,6 +377,10 @@ class PressHub_Model_Tasks {
     public static function batch_tasks(): array {
         $out = [];
         foreach ( self::rows() as $id => $row ) {
+            // Web research calls the search APIs directly; it has no Batch tier.
+            if ( 'research_search' === $id ) {
+                continue;
+            }
             if ( PressHub_Model_Catalog::TEXT === $row['kind'] || self::BATCH_IMAGES === $id ) {
                 $out[ $id ] = (string) $row['label'];
             } elseif ( self::BATCH_SPEECH === $id ) {

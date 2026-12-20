@@ -686,6 +686,38 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'string',
         ] );
 
+        // #429: Web research (Daily News Research Articles slice 1). Only the
+        // search settings read by this slice are registered; other research
+        // settings arrive with the slices that read them.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_mode', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_search_mode' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_max_queries_per_topic', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_max_queries_per_topic' ],
+            'type'              => 'integer',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_max_sources_per_topic', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_max_sources_per_topic' ],
+            'type'              => 'integer',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_deepseek_fetch_top', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_deepseek_fetch_top' ],
+            'type'              => 'integer',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_provider', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_model', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_model_string' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_timeout', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_optional_timeout' ],
+            'type'              => 'integer',
+        ] );
+
         // 2.94.1: the daily dossier can run on its own model; empty = same as the Briefing curator.
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_daily_dossier_provider', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
@@ -5151,6 +5183,62 @@ class PressHub_AI_Settings_Storage {
         return self::context_budget_options()['presshub_ai_fact_checks_budgets'];
     }
 
+    // ------------------------------------------------------------------
+    // #429: Web search settings for Daily News Research Articles (slice 1).
+    // ------------------------------------------------------------------
+
+    /** Search mode default: Google Gemini Search Grounding. */
+    public static function default_research_search_mode(): string {
+        return 'gemini_search';
+    }
+
+    /** Allowed search modes (DeepSeek Web Tools is deferred by Decision D6). */
+    public static function research_search_modes(): array {
+        return [ 'gemini_search', 'deepseek_search_api' ];
+    }
+
+    /** Sanitize the search mode: one of the two approved providers, else the default. */
+    public static function sanitize_research_search_mode( $value ): string {
+        $clean = sanitize_key( trim( (string) wp_unslash( $value ) ) );
+        return in_array( $clean, self::research_search_modes(), true ) ? $clean : self::default_research_search_mode();
+    }
+
+    public static function get_research_search_mode(): string {
+        return self::sanitize_research_search_mode( get_option( 'presshub_ai_research_search_mode', 'gemini_search' ) );
+    }
+
+    /** Maximum search queries run for one topic (1-6, default 3). */
+    public static function sanitize_research_max_queries_per_topic( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 3;
+        return max( 1, min( 6, $n ) );
+    }
+
+    public static function get_research_max_queries_per_topic(): int {
+        return self::sanitize_research_max_queries_per_topic( get_option( 'presshub_ai_research_max_queries_per_topic', 3 ) );
+    }
+
+    /** Maximum external sources kept for one topic (2-12, default 6). */
+    public static function sanitize_research_max_sources_per_topic( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 6;
+        return max( 2, min( 12, $n ) );
+    }
+
+    public static function get_research_max_sources_per_topic(): int {
+        return self::sanitize_research_max_sources_per_topic( get_option( 'presshub_ai_research_max_sources_per_topic', 6 ) );
+    }
+
+    /** Full pages fetched per topic through the DeepSeek Fetch API (0-5, default 3). */
+    public static function sanitize_research_deepseek_fetch_top( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 3;
+        return max( 0, min( 5, $n ) );
+    }
+
+    public static function get_research_deepseek_fetch_top(): int {
+        return self::sanitize_research_deepseek_fetch_top( get_option( 'presshub_ai_research_deepseek_fetch_top', 3 ) );
+    }
     public static function default_corrections_budgets(): array {
         return self::context_budget_options()['presshub_ai_corrections_budgets'];
     }

@@ -2037,6 +2037,13 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $out['field_errors'] = $model_check['errors'];
                 return $out;
             }
+            // #429: the web search mode must match the Web research provider type.
+            $search_errors = class_exists( 'PressHub_AI_Web_Search' ) ? PressHub_AI_Web_Search::validate_settings( $post_data ) : [];
+            if ( $search_errors ) {
+                $out['message']      = __( 'Not saved. The web search provider does not match its provider in AI models; see the field listed above.', 'presshub-ai-editor' );
+                $out['field_errors'] = $search_errors;
+                return $out;
+            }
             // 2.105.2: a prompt over the limit is refused, never stored shortened.
             $prompt_errors = PressHub_AI_Settings_Storage::briefing_prompt_length_errors( $post_data );
             if ( $prompt_errors ) {
@@ -2053,10 +2060,14 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                     return $out;
                 }
             }
-            foreach ( $model_check['warnings'] as $opt => $msg ) {
+            $warnings = $model_check['warnings'];
+            if ( class_exists( 'PressHub_AI_Web_Search' ) ) {
+                $warnings = array_merge( $warnings, PressHub_AI_Web_Search::warning_settings( $post_data ) );
+            }
+            foreach ( $warnings as $opt => $msg ) {
                 $out['model_warnings'][] = PressHub_Model_Tasks::label_of( (string) $opt ) . ': ' . $msg;
             }
-            $out['model_warning_fields'] = $model_check['warnings'];
+            $out['model_warning_fields'] = $warnings;
             $result = PressHub_Settings_Registry::save_section( $tab, $post_data, $with_social );
         } else {
             // #233: the registry decides which options belong to this tab, so a

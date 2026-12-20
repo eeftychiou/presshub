@@ -125,6 +125,10 @@ class PressHub_Settings_Sections {
         'presshub_ai_briefing_tts_model'             => 'ai-models',
         'presshub_ai_briefing_tts_timeout'           => 'ai-models',
         'presshub_social_tiktok_shorts_music_model'  => 'ai-models',
+        // #429: the Web research model row (search settings stay in Daily Briefing).
+        'presshub_ai_research_search_provider'       => 'ai-models',
+        'presshub_ai_research_search_model'          => 'ai-models',
+        'presshub_ai_research_search_timeout'        => 'ai-models',
         // AI journalist team model rows (#428/#430): edited only in AI models.
         'presshub_ai_journalist_editor_provider'         => 'ai-models',
         'presshub_ai_journalist_editor_model'            => 'ai-models',

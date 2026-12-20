@@ -311,6 +311,14 @@ class SettingsPageTest
             'presshub_ai_fact_checks_budgets',
             'presshub_ai_social_trending_max_per_account',
             'presshub_ai_social_trending_times',
+            // #429 — Daily News Research Articles slice 1: search settings and Web research model row.
+            'presshub_ai_research_search_mode',
+            'presshub_ai_research_max_queries_per_topic',
+            'presshub_ai_research_max_sources_per_topic',
+            'presshub_ai_research_deepseek_fetch_top',
+            'presshub_ai_research_search_provider',
+            'presshub_ai_research_search_model',
+            'presshub_ai_research_search_timeout',
             // #428/#430 slice 1 — AI journalist team settings, prompts, model rows and Corrections budget.
             'presshub_ai_journalist_team_fact_checker_enabled',
             'presshub_ai_journalist_team_copy_editor_enabled',
