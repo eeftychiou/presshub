@@ -152,6 +152,7 @@ $presshub_ai_options = [
     'presshub_ai_memory_bridge_backfill',
     'presshub_ai_memory_bridge_digests',
     'presshub_ai_memory_bridge_people',
+    'presshub_ai_memory_bridge_research_retained',
     'presshub_ai_batch_probe_runs',
     'presshub_ai_memory_bridge_mission',
     'presshub_ai_seo_auto_enabled',
@@ -371,6 +372,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         delete_post_meta_by_key( '_presshub_journalist_team_approval' );
         delete_post_meta_by_key( '_presshub_research_article_fallback' );
         delete_post_meta_by_key( '_presshub_research_article_fallback_reason' );
+        delete_post_meta_by_key( '_presshub_research_article_memory_retained' );
         delete_post_meta_by_key( '_presshub_research_article_warning' );
         delete_post_meta_by_key( '_presshub_research_article_slot' );
         delete_post_meta_by_key( '_presshub_light_story_source' );

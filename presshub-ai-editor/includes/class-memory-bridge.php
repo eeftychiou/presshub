@@ -109,6 +109,9 @@ class PressHub_AI_Memory_Bridge {
     /** Runtime state: person slug => { fp, name } of the profile Hindsight has (2.110.0). */
     public const PEOPLE_OPTION = 'presshub_ai_memory_bridge_people';
 
+    /** Runtime state: post id => { doc, at, fingerprint } of retained published research articles (#449). */
+    public const RESEARCH_RETAINED_OPTION = 'presshub_ai_memory_bridge_research_retained';
+
     /** Person profiles sent per retain job; the rest go in the next one. */
     public const PEOPLE_PER_JOB = 25;
 
@@ -163,15 +166,268 @@ class PressHub_AI_Memory_Bridge {
         return self::$now ?? time();
     }
 
+    private static bool $hooks_registered = false;
+
     public static function register_hooks(): void {
-        if ( ! function_exists( 'add_action' ) ) {
+        if ( self::$hooks_registered || ! function_exists( 'add_action' ) ) {
             return;
         }
+        self::$hooks_registered = true;
         add_action( 'rest_api_init', [ __CLASS__, 'register_routes' ] );
         add_action( 'presshub_ai_dossier_refreshed', [ __CLASS__, 'on_dossier_refreshed' ], 10, 2 );
         add_action( 'presshub_ai_stakeholders_changed', [ __CLASS__, 'on_stakeholders_changed' ], 10, 0 );
         add_action( 'presshub_ai_prune_memory_entries', [ __CLASS__, 'prune' ], 30, 0 );
         add_action( 'admin_post_' . self::POST_BACKFILL, [ __CLASS__, 'handle_admin_backfill' ] );
+        add_action( 'transition_post_status', [ __CLASS__, 'on_post_status_transition' ], 10, 3 );
+    }
+
+    /** A published research article is retained once; drafts/previews/held/pending never are. */
+    public static function on_post_status_transition( $new_status, $old_status, $post ): void {
+        if ( 'publish' !== (string) $new_status || 'publish' === (string) $old_status ) {
+            return;
+        }
+        if ( ! is_object( $post ) || empty( $post->ID ) ) {
+            return;
+        }
+        if ( ! self::enabled() ) {
+            return;
+        }
+        self::queue_research_retain( (int) $post->ID );
+    }
+
+    /** Queue the retain of one published research article (id retain:research:<post id>). */
+    public static function queue_research_retain( int $post_id ): bool {
+        if ( $post_id <= 0 || ! self::enabled() ) {
+            return false;
+        }
+        $post = get_post( $post_id );
+        if ( ! is_object( $post ) ) {
+            return false;
+        }
+        $status = function_exists( 'get_post_status' ) ? (string) get_post_status( $post_id ) : (string) ( $post->post_status ?? '' );
+        if ( 'publish' !== $status ) {
+            return false;
+        }
+        $date = (string) get_post_meta( $post_id, '_presshub_research_article_date', true );
+        if ( ! self::valid_date( $date ) ) {
+            return false;
+        }
+        $slug = sanitize_title( (string) get_post_meta( $post_id, '_presshub_research_article_topic_key', true ) );
+        if ( '' === $slug ) {
+            $slug = sanitize_title( (string) get_post_meta( $post_id, '_presshub_research_article_story_key', true ) );
+        }
+        if ( '' === $slug ) {
+            $slug = sanitize_title( (string) ( $post->post_name ?? '' ) );
+        }
+        if ( '' === $slug ) {
+            $slug = 'article-' . $post_id;
+        }
+        $id    = 'retain:research:' . $post_id;
+        $queue = self::get_queue();
+        if ( isset( $queue[ $id ] ) ) {
+            return true;
+        }
+        $queue[ $id ] = [
+            'id'        => $id,
+            'kind'      => 'retain',
+            'source'    => 'research',
+            'post_id'   => $post_id,
+            'date'      => $date,
+            'topic_key' => $slug,
+            'story_key' => sanitize_title( (string) get_post_meta( $post_id, '_presshub_research_article_story_key', true ) ),
+            'queued_at' => self::now(),
+            'attempts'  => 0,
+        ];
+        self::save_queue( $queue );
+        return true;
+    }
+
+    /** @return array<int, array{doc: string, at: int, fingerprint: string}> */
+    public static function get_stored_research(): array {
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( self::RESEARCH_RETAINED_OPTION, 'options' );
+        }
+        $r = get_option( self::RESEARCH_RETAINED_OPTION, [] );
+        return is_array( $r ) ? $r : [];
+    }
+
+    /**
+     * One published research article as a Hindsight document: title, deck,
+     * text (trimmed when too long), cuts, sources and date. Null when the
+     * article is not published or is not a research article.
+     *
+     * @return array{document_id: string, content: string, timestamp: string, context: string, metadata: array}|null
+     */
+    public static function research_document( int $post_id ): ?array {
+        if ( $post_id <= 0 ) {
+            return null;
+        }
+        $post = get_post( $post_id );
+        if ( ! is_object( $post ) ) {
+            return null;
+        }
+        $status = function_exists( 'get_post_status' ) ? (string) get_post_status( $post_id ) : (string) ( $post->post_status ?? '' );
+        if ( 'publish' !== $status ) {
+            return null;
+        }
+        $date = (string) get_post_meta( $post_id, '_presshub_research_article_date', true );
+        if ( ! self::valid_date( $date ) ) {
+            return null;
+        }
+        $title = trim( (string) ( $post->post_title ?? '' ) );
+        $deck  = trim( (string) ( $post->post_excerpt ?? '' ) );
+        if ( '' === $deck && class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            $current = PressHub_AI_Journalist_History::current_version( $post_id );
+            if ( is_array( $current ) ) {
+                $deck = trim( (string) ( $current['data']['summary'] ?? '' ) );
+            }
+        }
+        $html = (string) ( $post->post_content ?? '' );
+        $with_breaks = preg_replace( '#<(?:br\s*/?|/p|/h[1-6]|/li|/div)[^>]*>#i', "$0
+", $html );
+        $text = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( (string) $with_breaks ) : strip_tags( (string) $with_breaks ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- fallback when WordPress is not loaded.
+        $text = html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+        $text = preg_replace( "/[ \t]+/u", ' ', $text );
+        $text = trim( preg_replace( "/\n{3,}/u", "\n\n", (string) $text ) );
+        $full_len = function_exists( 'mb_strlen' ) ? mb_strlen( $text ) : strlen( $text );
+        $trimmed  = false;
+        $cuts     = [];
+        $trimmed_text = $text;
+        if ( $full_len > self::DOCUMENT_CHARS ) {
+            $trimmed      = true;
+            $trimmed_text = ( function_exists( 'mb_substr' ) ? mb_substr( $text, 0, self::DOCUMENT_CHARS ) : substr( $text, 0, self::DOCUMENT_CHARS ) ) . '…';
+            $cuts[]       = [
+                'what'   => 'text',
+                'reason' => 'clipped',
+                'limit'  => self::DOCUMENT_CHARS,
+                'needed' => $full_len,
+                'kept'   => self::DOCUMENT_CHARS,
+            ];
+        }
+        // Evidence cuts recorded with the work request travel with the retained article.
+        if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            foreach ( array_reverse( PressHub_AI_Journalist_History::history( $post_id ) ) as $row ) {
+                if ( 'work_request' !== (string) ( $row['kind'] ?? '' ) ) {
+                    continue;
+                }
+                $pack_cuts = (array) ( $row['data']['evidence_pack']['cuts'] ?? [] );
+                foreach ( $pack_cuts as $cut ) {
+                    if ( is_array( $cut ) ) {
+                        $cuts[] = $cut;
+                    } elseif ( is_scalar( $cut ) ) {
+                        $cuts[] = [ 'what' => (string) $cut, 'reason' => 'clipped' ];
+                    }
+                }
+                break;
+            }
+        }
+        $raw_sources = get_post_meta( $post_id, '_presshub_research_article_sources', true );
+        $raw_sources = is_array( $raw_sources ) ? $raw_sources : [];
+        $source_records = [];
+        $source_urls    = [];
+        foreach ( $raw_sources as $src ) {
+            if ( is_string( $src ) ) {
+                $src = [ 'url' => $src ];
+            }
+            if ( ! is_array( $src ) ) {
+                continue;
+            }
+            $url = trim( (string) ( $src['url'] ?? ( $src['link'] ?? '' ) ) );
+            if ( '' === $url ) {
+                continue;
+            }
+            $source_records[] = [
+                'url'   => $url,
+                'title' => trim( (string) ( $src['title'] ?? ( $src['name'] ?? '' ) ) ),
+                'date'  => trim( (string) ( $src['date'] ?? ( $src['published'] ?? '' ) ) ),
+            ];
+            $source_urls[] = $url;
+        }
+        $max_sources = 12;
+        if ( count( $source_records ) > $max_sources ) {
+            $needed = count( $source_records );
+            $source_records = array_slice( $source_records, 0, $max_sources );
+            $source_urls    = array_column( $source_records, 'url' );
+            $cuts[]         = [
+                'what'   => 'sources',
+                'reason' => 'max_items',
+                'limit'  => $max_sources,
+                'needed' => $needed,
+                'kept'   => $max_sources,
+            ];
+        }
+        $topic_key = sanitize_title( (string) get_post_meta( $post_id, '_presshub_research_article_topic_key', true ) );
+        $story_key = sanitize_title( (string) get_post_meta( $post_id, '_presshub_research_article_story_key', true ) );
+        if ( '' === $topic_key ) {
+            $topic_key = '' !== $story_key ? $story_key : sanitize_title( (string) ( $post->post_name ?? '' ) );
+        }
+        if ( '' === $topic_key ) {
+            $topic_key = 'article-' . $post_id;
+        }
+        $gmt = (string) ( $post->post_date_gmt ?? '' );
+        if ( '' !== $gmt && '0000-00-00 00:00:00' !== $gmt ) {
+            $timestamp = gmdate( 'Y-m-d\TH:i:s\Z', (int) strtotime( $gmt . ' UTC' ) );
+        } else {
+            $timestamp = $date . 'T12:00:00Z';
+        }
+        $url = function_exists( 'get_permalink' ) ? (string) get_permalink( $post_id ) : '';
+        $lines = [
+            'Ημερομηνία: ' . $date,
+            'Τίτλος: ' . $title,
+        ];
+        if ( '' !== $deck ) {
+            $lines[] = 'Υπότιτλος: ' . $deck;
+        }
+        if ( '' !== $story_key ) {
+            $lines[] = 'Θέμα: ' . $story_key;
+        }
+        $lines[] = 'Κείμενο:';
+        $lines[] = $trimmed_text;
+        $lines[] = 'Πηγές:';
+        if ( $source_records ) {
+            foreach ( $source_records as $src ) {
+                $lines[] = '- ' . $src['title'] . ( '' !== $src['title'] ? ' — ' : '' ) . $src['url'] . ( '' !== $src['date'] ? ' (' . $src['date'] . ')' : '' );
+            }
+        } else {
+            $lines[] = '-';
+        }
+        if ( $cuts ) {
+            $lines[] = 'Περικοπές (τι έμεινε έξω όταν μαζεύτηκε το υλικό):';
+            foreach ( $cuts as $cut ) {
+                if ( ! is_array( $cut ) ) {
+                    continue;
+                }
+                $what = (string) ( $cut['what'] ?? ( $cut['item'] ?? '' ) );
+                $why  = (string) ( $cut['reason'] ?? '' );
+                if ( '' !== $what || '' !== $why ) {
+                    $lines[] = '- ' . trim( $what . ( '' !== $why ? ' (' . $why . ')' : '' ) );
+                }
+            }
+        }
+        return [
+            'document_id' => 'research:' . $date . ':' . $topic_key,
+            'content'     => implode( "
+", $lines ),
+            'timestamp'   => $timestamp,
+            'context'     => 'PressHub research article',
+            'metadata'    => [
+                'source'       => 'research',
+                'date'         => $date,
+                'post_id'      => $post_id,
+                'topic_key'    => $topic_key,
+                'story_key'    => $story_key,
+                'title'        => $title,
+                'deck'         => $deck,
+                'url'          => $url,
+                'text'         => $trimmed_text,
+                'trimmed_text' => $trimmed_text,
+                'trimmed'      => $trimmed,
+                'text_length'  => $full_len,
+                'cuts'         => $cuts,
+                'sources'      => $source_records,
+                'source_urls'  => $source_urls,
+            ],
+        ];
     }
 
     /** The bank's retain mission (Settings → What long-term memory keeps). */
@@ -978,6 +1234,19 @@ class PressHub_AI_Memory_Bridge {
                 'date'  => (string) ( $job['date'] ?? '' ),
             ];
         }
+        if ( 'retain' === ( $job['kind'] ?? '' ) && 'research' === ( $job['source'] ?? '' ) ) {
+            $post_id = (int) ( $job['post_id'] ?? 0 );
+            $doc     = self::research_document( $post_id );
+            if ( null === $doc ) {
+                return null;
+            }
+            $fingerprint = self::fingerprint( [ $doc ] );
+            $stored      = self::get_stored_research();
+            if ( '' !== (string) ( $stored[ $post_id ]['fingerprint'] ?? '' ) && $fingerprint === (string) $stored[ $post_id ]['fingerprint'] ) {
+                return null;
+            }
+            return [ 'documents' => [ $doc ], 'sent' => [], 'fingerprint' => $fingerprint ];
+        }
         if ( 'retain' === ( $job['kind'] ?? '' ) && 'people' === ( $job['source'] ?? '' ) ) {
             $pending = self::pending_people();
             if ( ! empty( $pending['forget'] ) ) {
@@ -1082,6 +1351,26 @@ class PressHub_AI_Memory_Bridge {
             update_option( self::CACHE_PREFIX . $job['date'], $cache, false );
             $status['last_recall'] = self::now();
             $status['recalls']     = (int) ( $status['recalls'] ?? 0 ) + 1;
+        } elseif ( 'retain' === ( $job['kind'] ?? '' ) && 'research' === ( $job['source'] ?? '' ) ) {
+            $post_id = (int) ( $job['post_id'] ?? 0 );
+            $stored  = self::get_stored_research();
+            $entry   = [
+                'doc'         => 'research:' . (string) ( $job['date'] ?? '' ) . ':' . (string) ( $job['topic_key'] ?? '' ),
+                'at'          => self::now(),
+                'fingerprint' => (string) ( $job['fingerprint'] ?? '' ),
+            ];
+            $stored[ $post_id ] = $entry;
+            update_option( self::RESEARCH_RETAINED_OPTION, $stored, false );
+            if ( $post_id > 0 ) {
+                update_post_meta( $post_id, '_presshub_research_article_memory_retained', [
+                    'doc_id'      => $entry['doc'],
+                    'retained_at' => self::now(),
+                    'fingerprint' => $entry['fingerprint'],
+                ] );
+            }
+            $status['last_retain']       = self::now();
+            $status['retained']          = (int) ( $status['retained'] ?? 0 ) + 1;
+            $status['research_retained'] = count( $stored );
         } elseif ( 'people' === ( $job['source'] ?? '' ) ) {
             $stored = self::get_stored_people();
             foreach ( (array) ( $job['sent'] ?? [] ) as $slug => $info ) {
@@ -1976,6 +2265,9 @@ class PressHub_AI_Memory_Bridge {
         );
         if ( ! empty( $s['people'] ) ) {
             $line .= sprintf( ' %d person profile(s) stored.', (int) $s['people'] );
+        }
+        if ( ! empty( $s['research_retained'] ) ) {
+            $line .= sprintf( ' %d research article(s) stored.', (int) $s['research_retained'] );
         }
         $b = self::get_backfill();
         if ( ! empty( $b['total'] ) ) {
