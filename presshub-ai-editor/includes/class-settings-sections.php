@@ -92,6 +92,15 @@ class PressHub_Settings_Sections {
         'presshub_ai_press_inbox_password'         => 'connections',
         'presshub_ai_remove_press_inbox_password'  => 'connections',
         'presshub_ai_press_inbox_timeout'          => 'connections',
+        // #451: dedicated approval mailbox login is in Connections; reading switch/folders/limits stay in Daily Briefing.
+        'presshub_ai_approval_mailbox_host'             => 'connections',
+        'presshub_ai_approval_mailbox_port'             => 'connections',
+        'presshub_ai_approval_mailbox_encryption'       => 'connections',
+        'presshub_ai_approval_mailbox_verify_ssl'       => 'connections',
+        'presshub_ai_approval_mailbox_username'         => 'connections',
+        'presshub_ai_approval_mailbox_password'         => 'connections',
+        'presshub_ai_remove_approval_mailbox_password'  => 'connections',
+        'presshub_ai_approval_mailbox_timeout'          => 'connections',
         // #236: every model choice and its parameters are in the AI models table.
         'presshub_ai_coauthor_provider'              => 'ai-models',
         'presshub_ai_coauthor_model'                 => 'ai-models',
@@ -219,6 +228,7 @@ class PressHub_Settings_Sections {
                 'groups'        => [
                     'ai-providers'      => __( 'AI providers', 'presshub-ai-editor' ),
                     'press-inbox'       => __( 'Press inbox', 'presshub-ai-editor' ),
+                    'approval-mailbox'  => __( 'Approval mailbox', 'presshub-ai-editor' ),
                     'social-accounts'   => __( 'Social platform accounts', 'presshub-ai-editor' ),
                     'automation-worker' => __( 'Automation worker', 'presshub-ai-editor' ),
                     'plugin-updates'    => __( 'Plugin updates', 'presshub-ai-editor' ),

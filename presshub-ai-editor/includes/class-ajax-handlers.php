@@ -58,6 +58,7 @@ class PressHub_AI_Ajax_Handlers {
         add_action( 'wp_ajax_presshub_ai_save_provider', [ $this, 'save_provider' ] );
         add_action( 'wp_ajax_presshub_ai_test_source', [ $this, 'test_source' ] );
         add_action( 'wp_ajax_presshub_ai_test_press_inbox', [ $this, 'test_press_inbox' ] );
+        add_action( 'wp_ajax_presshub_ai_test_approval_mailbox', [ $this, 'test_approval_mailbox' ] );
         add_action( 'wp_ajax_presshub_ai_delete_provider', [ $this, 'delete_provider' ] );
         add_action( 'wp_ajax_presshub_ai_test_provider', [ $this, 'test_provider' ] );
         add_action( 'wp_ajax_presshub_ai_fetch_provider_models', [ $this, 'fetch_provider_models' ] );
@@ -3032,6 +3033,29 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         $result['status'] = PressHub_Connection_Status::render_pill( 'press_inbox' );
         if ( class_exists( 'PressHub_AI_Logger' ) ) {
             PressHub_AI_Logger::info( 'Press release inbox connection test: ' . ( $result['success'] ? 'ok' : 'failed' ), [ 'message' => $result['message'] ] );
+        }
+        if ( $result['success'] ) {
+            wp_send_json_success( $result );
+        }
+        wp_send_json_error( $result );
+    }
+
+    /**
+     * Settings: test the saved dedicated approval mailbox (IMAP) settings.
+     * Read-only: nothing is moved or flagged.
+     */
+    public function test_approval_mailbox(): void {
+        check_ajax_referer( 'presshub_ai_nonce', 'nonce' );
+        $cap = PressHub_Capabilities::manage();
+        if ( ! current_user_can( $cap ) ) {
+            wp_send_json_error( [ 'message' => __( 'Permission denied.', 'presshub-ai-editor' ) ], 403 );
+        }
+        $mailbox = new PressHub_AI_Approval_Mailbox();
+        $result  = $mailbox->test_connection();
+        PressHub_Connection_Status::record( 'approval_mailbox', ! empty( $result['success'] ), (string) ( $result['message'] ?? '' ) );
+        $result['status'] = PressHub_Connection_Status::render_pill( 'approval_mailbox' );
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::info( 'Approval mailbox connection test: ' . ( $result['success'] ? 'ok' : 'failed' ), [ 'message' => $result['message'] ] );
         }
         if ( $result['success'] ) {
             wp_send_json_success( $result );

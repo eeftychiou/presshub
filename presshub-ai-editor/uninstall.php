@@ -81,6 +81,18 @@ $presshub_ai_options = [
     'presshub_ai_press_inbox_max_attachment_mb',
     'presshub_ai_press_inbox_timeout',
     'presshub_ai_press_inbox_extract_attachments',
+    'presshub_ai_approval_mailbox_enabled',
+    'presshub_ai_approval_mailbox_host',
+    'presshub_ai_approval_mailbox_port',
+    'presshub_ai_approval_mailbox_encryption',
+    'presshub_ai_approval_mailbox_verify_ssl',
+    'presshub_ai_approval_mailbox_username',
+    'presshub_ai_approval_mailbox_password',
+    'presshub_ai_remove_approval_mailbox_password',
+    'presshub_ai_approval_mailbox_timeout',
+    'presshub_ai_approval_mailbox_folder',
+    'presshub_ai_approval_mailbox_processed_folder',
+    'presshub_ai_approval_mailbox_max_messages',
     // Social media monitoring (X / TikTok) settings and post store.
     'presshub_ai_social_monitor_enabled',
     'presshub_ai_social_monitor_interval_min',
@@ -394,6 +406,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     wp_clear_scheduled_hook( 'presshub_ai_social_trending_tick' );
     wp_clear_scheduled_hook( 'presshub_social_light_story_tick' );
     wp_clear_scheduled_hook( 'presshub_ai_research_articles_tick' );
+    wp_clear_scheduled_hook( 'presshub_ai_approval_mailbox_poll' );
     if ( function_exists( 'wp_unschedule_hook' ) ) {
         wp_unschedule_hook( 'presshub_ai_social_trending_ai_image' );
         wp_unschedule_hook( 'presshub_ai_podcast_mp3_delete_wav' );

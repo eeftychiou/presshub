@@ -1,0 +1,687 @@
+<?php
+/**
+ * PressHub_AI_Approval_Mailbox — approval by email reply (#428 slice 6, #451).
+ *
+ * Reads replies from a dedicated approval mailbox login (Connections →
+ * Approval mailbox), separate from the Press release inbox and from the
+ * send-only QA alert email setting. A reply acts only when the sender and
+ * Reply-To exactly equal the chosen Approval Editor's WordPress email, the
+ * per-request reply code matches a current unexpired unused approval round,
+ * the reply is in the request's thread when thread headers are present,
+ * provider SPF/DKIM/DMARC results do not fail, the body is plain text with no
+ * attachments or forward markers, and exactly one action marker is present
+ * (APPROVE, COMMENTS: or CORRECTED VERSION:). Rejections are logged, change
+ * nothing and send the editor a short "use the secure link" notice. Secure
+ * links remain the authoritative record and fallback; a read failure logs a
+ * WARNING and never blocks them.
+ *
+ * @package PressHub_AI_Editor
+ * @since 2.130.0
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+class PressHub_AI_Approval_Mailbox {
+
+    const POLL_HOOK = 'presshub_ai_approval_mailbox_poll';
+
+    private static bool $hooks_registered = false;
+
+    /** @var object */
+    private $client;
+
+    /** @var array */
+    private $config;
+
+    /**
+     * @param object|null $client IMAP client (tests inject a fake one).
+     * @param array|null  $config Config override (defaults to stored settings).
+     */
+    public function __construct( $client = null, ?array $config = null ) {
+        $this->client = $client ?: new PressHub_AI_Imap_Client();
+        $this->config = $config ?? self::load_config();
+        $defaults = [
+            'enabled' => false, 'host' => '', 'port' => 993, 'encryption' => 'ssl', 'verify_ssl' => true,
+            'username' => '', 'password' => '', 'timeout' => 30, 'folder' => 'INBOX',
+            'processed_folder' => 'Processed', 'max_messages' => 20,
+        ];
+        $this->config = array_merge( $defaults, $this->config );
+    }
+
+    public static function load_config(): array {
+        $s = 'PressHub_AI_Settings_Storage';
+        return [
+            'enabled'          => $s::get_approval_mailbox_enabled(),
+            'host'             => $s::get_approval_mailbox_host(),
+            'port'             => $s::get_approval_mailbox_port(),
+            'encryption'       => $s::get_approval_mailbox_encryption(),
+            'verify_ssl'       => $s::get_approval_mailbox_verify_ssl(),
+            'username'         => $s::get_approval_mailbox_username(),
+            'password'         => $s::get_approval_mailbox_password(),
+            'timeout'          => $s::get_approval_mailbox_timeout(),
+            'folder'           => $s::get_approval_mailbox_folder(),
+            'processed_folder' => $s::get_approval_mailbox_processed_folder(),
+            'max_messages'     => $s::get_approval_mailbox_max_messages(),
+        ];
+    }
+
+    public static function is_enabled(): bool {
+        return class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_approval_mailbox_enabled();
+    }
+
+    public static function is_configured(): bool {
+        $s = 'PressHub_AI_Settings_Storage';
+        if ( ! class_exists( $s ) || ! $s::get_approval_mailbox_enabled() ) {
+            return false;
+        }
+        return '' !== $s::get_approval_mailbox_host() && '' !== $s::get_approval_mailbox_username() && '' !== $s::get_approval_mailbox_password();
+    }
+
+    private function config_complete(): bool {
+        return '' !== (string) $this->config['host'] && '' !== (string) $this->config['username'] && '' !== (string) $this->config['password'];
+    }
+
+    /** The approval mailbox email address (Reply-To), when the username is an email. */
+    public static function reply_address(): string {
+        $username = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_approval_mailbox_username() : '';
+        $username = trim( $username );
+        if ( '' === $username ) {
+            return '';
+        }
+        $valid = function_exists( 'is_email' ) ? (bool) is_email( $username ) : ( false !== strpos( $username, '@' ) );
+        return $valid ? ( function_exists( 'sanitize_email' ) ? sanitize_email( $username ) : $username ) : '';
+    }
+
+    /** A fresh per-request reply code (12 uppercase hex characters). */
+    public static function generate_reply_code(): string {
+        try {
+            return strtoupper( bin2hex( random_bytes( 6 ) ) );
+        } catch ( \Throwable $t ) {
+            return strtoupper( substr( md5( uniqid( '', true ) ), 0, 12 ) );
+        }
+    }
+
+    public static function generate_message_id( int $post_id, int $round ): string {
+        $host = 'localhost';
+        if ( function_exists( 'home_url' ) ) {
+            $h = (string) home_url();
+            if ( function_exists( 'wp_parse_url' ) ) {
+                $host = (string) wp_parse_url( $h, PHP_URL_HOST );
+            } else {
+                $host = (string) parse_url( $h, PHP_URL_HOST );
+            }
+        }
+        if ( '' === $host ) {
+            $host = 'localhost';
+        }
+        try {
+            $rand = bin2hex( random_bytes( 8 ) );
+        } catch ( \Throwable $t ) {
+            $rand = substr( md5( uniqid( '', true ) ), 0, 16 );
+        }
+        return 'approval-' . $post_id . '-' . $round . '-' . $rand . '@' . $host;
+    }
+
+    public static function register_hooks(): void {
+        if ( self::$hooks_registered || ! function_exists( 'add_action' ) ) {
+            return;
+        }
+        self::$hooks_registered = true;
+        add_action( self::POLL_HOOK, [ __CLASS__, 'handle_poll' ] );
+        add_action( 'update_option_presshub_ai_approval_mailbox_enabled', [ __CLASS__, 'sync_schedule' ], 10, 2 );
+        add_action( 'init', [ __CLASS__, 'sync_schedule' ] );
+    }
+
+    public static function sync_schedule(): void {
+        if ( ! function_exists( 'wp_schedule_event' ) || ! function_exists( 'wp_next_scheduled' ) ) {
+            return;
+        }
+        if ( self::is_enabled() && self::is_configured() ) {
+            if ( ! wp_next_scheduled( self::POLL_HOOK ) ) {
+                wp_schedule_event( time() + 300, 'hourly', self::POLL_HOOK );
+            }
+        } else {
+            wp_clear_scheduled_hook( self::POLL_HOOK );
+        }
+    }
+
+    public static function handle_poll(): void {
+        ( new self() )->poll();
+    }
+
+    /** One poll with the stored settings (convenience for callers/tests). */
+    public static function poll_now(): array {
+        return ( new self() )->poll();
+    }
+
+    public static function poll_if_enabled(): void {
+        if ( ! self::is_enabled() ) {
+            return;
+        }
+        if ( ! self::is_configured() ) {
+            self::log( 'error', 'Approval mailbox is switched on, but its server, user name or password is missing; approval replies cannot be read.' );
+            return;
+        }
+        ( new self() )->poll();
+    }
+
+    private static function log( string $level, string $message, array $context = [] ): void {
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            if ( 'error' === $level ) {
+                PressHub_AI_Logger::error( $message, $context );
+            } elseif ( 'warning' === $level ) {
+                PressHub_AI_Logger::warning( $message, $context );
+            } else {
+                PressHub_AI_Logger::info( $message, $context );
+            }
+        }
+    }
+
+    private static function audit( string $event, int $post_id, array $details = [] ): void {
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( $event, 'journalist_approval_mailbox', (string) $post_id, $details );
+        }
+    }
+
+    private static function site_name(): string {
+        $name = function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'name' ) : '';
+        if ( '' === $name ) {
+            $name = (string) get_option( 'blogname', '' );
+        }
+        return '' !== $name ? $name : 'PressHub';
+    }
+
+    private function open() {
+        $c   = $this->config;
+        $res = $this->client->connect( (string) $c['host'], (int) $c['port'], (string) $c['encryption'], (int) $c['timeout'], (bool) $c['verify_ssl'] );
+        if ( is_wp_error( $res ) ) {
+            return $res;
+        }
+        $res = $this->client->login( (string) $c['username'], (string) $c['password'] );
+        if ( is_wp_error( $res ) ) {
+            $this->client->disconnect();
+            return $res;
+        }
+        $sel = $this->client->select( (string) $c['folder'] );
+        if ( is_wp_error( $sel ) ) {
+            $this->client->disconnect();
+            return new WP_Error( 'approval_mailbox_folder', sprintf( 'Could not open folder "%s": %s', $c['folder'], $sel->get_error_message() ) );
+        }
+        return $sel;
+    }
+
+    /** Connections "Test connection" (read-only). */
+    public function test_connection(): array {
+        $c = $this->config;
+        if ( '' === (string) $c['host'] || '' === (string) $c['username'] || '' === (string) $c['password'] ) {
+            return [ 'success' => false, 'message' => __( 'Fill in the approval mailbox server, username and password first (and save).', 'presshub-ai-editor' ) ];
+        }
+        $sel = $this->open();
+        if ( is_wp_error( $sel ) ) {
+            return [ 'success' => false, 'message' => $sel->get_error_message() ];
+        }
+        try {
+            $pending = $this->client->search_uids( 'UNDELETED' );
+            $pending = is_wp_error( $pending ) ? 0 : count( $pending );
+        } finally {
+            $this->client->disconnect();
+        }
+        return [
+            'success' => true,
+            'total'   => (int) ( $sel['exists'] ?? 0 ),
+            'pending' => $pending,
+            'message' => sprintf(
+                /* translators: 1: folder, 2: total messages, 3: messages waiting */
+                __( 'Connected. Folder "%1$s" has %2$d message(s), %3$d waiting to be read.', 'presshub-ai-editor' ),
+                (string) $c['folder'],
+                (int) ( $sel['exists'] ?? 0 ),
+                $pending
+            ),
+        ];
+    }
+
+    /**
+     * Read pending approval replies once.
+     *
+     * @return array{enabled:bool,processed:int,accepted:int,rejected:int,error:string,messages:array}
+     */
+    public function poll(): array {
+        $out = [ 'enabled' => false, 'processed' => 0, 'accepted' => 0, 'rejected' => 0, 'error' => '', 'messages' => [] ];
+        if ( empty( $this->config['enabled'] ) ) {
+            return $out;
+        }
+        $out['enabled'] = true;
+        if ( ! $this->config_complete() ) {
+            $msg = __( 'Approval mailbox is switched on, but its server, user name or password is missing; approval replies cannot be read. Secure links still work.', 'presshub-ai-editor' );
+            self::log( 'error', $msg );
+            $out['error'] = $msg;
+            return $out;
+        }
+        $sel = $this->open();
+        if ( is_wp_error( $sel ) ) {
+            $msg = __( 'Approval mailbox read failed: ', 'presshub-ai-editor' ) . $sel->get_error_message();
+            self::log( 'warning', $msg );
+            $out['error'] = $msg;
+            return $out;
+        }
+        try {
+            $processed_folder = $this->resolve_processed_folder();
+            $uids = $this->client->search_uids( 'UNDELETED' );
+            if ( is_wp_error( $uids ) ) {
+                $msg = __( 'Approval mailbox search failed: ', 'presshub-ai-editor' ) . $uids->get_error_message();
+                self::log( 'warning', $msg );
+                $out['error'] = $msg;
+                return $out;
+            }
+            $uids = array_values( array_map( 'intval', (array) $uids ) );
+            if ( count( $uids ) > (int) $this->config['max_messages'] ) {
+                self::log( 'info', 'Approval mailbox: the per-check message limit left replies for the next check.', [
+                    'messages' => count( $uids ),
+                    'limit'    => (int) $this->config['max_messages'],
+                ] );
+            }
+            $uids = array_slice( $uids, 0, max( 1, (int) $this->config['max_messages'] ) );
+            foreach ( $uids as $uid ) {
+                $raw = $this->client->fetch_raw( $uid );
+                if ( is_wp_error( $raw ) ) {
+                    self::log( 'warning', sprintf( 'Approval mailbox: could not fetch UID %d: %s', $uid, $raw->get_error_message() ) );
+                    continue;
+                }
+                $result = $this->process_reply( (string) $raw, [ 'uid' => $uid ] );
+                $out['processed']++;
+                if ( 'accepted' === ( $result['status'] ?? '' ) ) {
+                    $out['accepted']++;
+                } else {
+                    $out['rejected']++;
+                }
+                $out['messages'][] = $result;
+                $moved = method_exists( $this->client, 'move' ) ? $this->client->move( $uid, $processed_folder ) : true;
+                if ( is_wp_error( $moved ) ) {
+                    self::log( 'warning', sprintf( 'Approval mailbox: could not move UID %d to "%s": %s', $uid, $processed_folder, $moved->get_error_message() ) );
+                    if ( method_exists( $this->client, 'add_flags' ) ) {
+                        $this->client->add_flags( $uid, '\\Seen' );
+                    }
+                }
+            }
+        } finally {
+            $this->client->disconnect();
+        }
+        return $out;
+    }
+
+    private function resolve_processed_folder(): string {
+        $wanted = (string) $this->config['processed_folder'];
+        if ( '' === $wanted ) {
+            $wanted = 'Processed';
+        }
+        $folders = method_exists( $this->client, 'list_folders' ) ? $this->client->list_folders() : [];
+        $folders = is_wp_error( $folders ) || ! is_array( $folders ) ? [] : $folders;
+        foreach ( $folders as $folder ) {
+            if ( 0 === strcasecmp( (string) $folder, $wanted ) ) {
+                return (string) $folder;
+            }
+        }
+        $prefix = method_exists( $this->client, 'get_personal_namespace_prefix' ) ? (string) $this->client->get_personal_namespace_prefix() : '';
+        $full   = '' !== $prefix && 0 !== strpos( $wanted, $prefix ) ? $prefix . $wanted : $wanted;
+        if ( method_exists( $this->client, 'create_folder' ) ) {
+            $created = $this->client->create_folder( $full );
+            if ( is_wp_error( $created ) ) {
+                self::log( 'warning', sprintf( 'Approval mailbox: could not create folder "%s": %s', $full, $created->get_error_message() ) );
+            }
+        }
+        return $full;
+    }
+
+    private function raw_headers_all( string $raw ): array {
+        $raw = ltrim( $raw, "\r\n" );
+        $pos = strpos( $raw, "\r\n\r\n" );
+        $sep = 4;
+        $lf  = strpos( $raw, "\n\n" );
+        if ( false === $pos || ( false !== $lf && $lf < $pos ) ) {
+            $pos = $lf;
+            $sep = 2;
+        }
+        $block = false === $pos ? $raw : substr( $raw, 0, $pos );
+        $block = preg_replace( "/\r?\n[ \t]+/", ' ', $block );
+        $out   = [];
+        foreach ( preg_split( "/\r?\n/", (string) $block ) as $line ) {
+            $colon = strpos( $line, ':' );
+            if ( false === $colon ) {
+                continue;
+            }
+            $name = strtolower( trim( substr( $line, 0, $colon ) ) );
+            $out[ $name ][] = trim( substr( $line, $colon + 1 ) );
+        }
+        return $out;
+    }
+
+    private static function strip_quoted_history( string $text ): string {
+        $text  = str_replace( [ "\r\n", "\r" ], "\n", $text );
+        $lines = explode( "\n", $text );
+        $out   = [];
+        foreach ( $lines as $line ) {
+            if ( preg_match( '/^\s*-{2,}\s*Original Message\s*-{2,}\s*$/i', $line ) || preg_match( '/^\s*On .+ wrote:\s*$/i', $line ) ) {
+                break;
+            }
+            if ( preg_match( '/^\s*>/', $line ) ) {
+                continue;
+            }
+            $out[] = $line;
+        }
+        return trim( implode( "\n", $out ) );
+    }
+
+    /** Convert an email reply's plain-text corrected body to safe article HTML. */
+    public static function corrected_text_to_html( string $text ): string {
+        $text = str_replace( [ "\r\n", "\r" ], "\n", $text );
+        if ( preg_match( '/<(?:p|h[1-6]|a|ul|ol|li|blockquote|div|br|strong|em)\b/i', $text ) ) {
+            return trim( wp_kses_post( $text ) );
+        }
+        $lines   = explode( "\n", $text );
+        $blocks  = [];
+        $buffer  = [];
+        $flush = static function () use ( &$buffer, &$blocks ): void {
+            if ( empty( $buffer ) ) {
+                return;
+            }
+            $chunk = trim( implode( "\n", $buffer ) );
+            $buffer = [];
+            if ( '' === $chunk ) {
+                return;
+            }
+            $html = htmlspecialchars( $chunk, ENT_QUOTES, 'UTF-8' );
+            $html = preg_replace_callback( '#https?://[^\s<>"\']+#i', static function ( $m ) {
+                $url = rtrim( $m[0], '.,;:!?)]}' );
+                $tail = substr( $m[0], strlen( $url ) );
+                $href = function_exists( 'esc_url' ) ? esc_url( $url ) : htmlspecialchars( $url, ENT_QUOTES, 'UTF-8' );
+                return '<a href="' . $href . '">' . htmlspecialchars( $url, ENT_QUOTES, 'UTF-8' ) . '</a>' . $tail;
+            }, $html );
+            $blocks[] = '<p>' . str_replace( "\n", "<br />\n", $html ) . '</p>';
+        };
+        foreach ( $lines as $line ) {
+            $trimmed = trim( $line );
+            if ( '' === $trimmed ) {
+                $flush();
+                continue;
+            }
+            if ( preg_match( '/^#{2,4}\s+(.+)$/u', $trimmed, $m ) ) {
+                $flush();
+                $blocks[] = '<h2>' . htmlspecialchars( trim( $m[1] ), ENT_QUOTES, 'UTF-8' ) . '</h2>';
+                continue;
+            }
+            $buffer[] = $line;
+        }
+        $flush();
+        return trim( implode( '', $blocks ) );
+    }
+
+    /**
+     * Parse one raw reply message, validate its structural rules and extract
+     * its reply code and action marker. Returns ['error'=>reason] when
+     * structurally rejected (before the token/sender checks).
+     */
+    public function parse_reply( string $raw ): array {
+        $out = [
+            'error' => '', 'subject' => '', 'from' => '', 'reply_to' => '', 'message_id' => '',
+            'in_reply_to' => '', 'references' => '', 'code' => '', 'action' => '', 'content' => '',
+            'auth' => '', 'attachments' => 0,
+        ];
+        $headers_all = $this->raw_headers_all( $raw );
+        $msg = PressHub_AI_Mime_Parser::parse( $raw );
+        $out['subject']    = (string) ( $msg['subject'] ?? '' );
+        $from_raw          = (string) ( $headers_all['from'][0] ?? '' );
+        $from_emails       = preg_match_all( '/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', $from_raw, $fm ) ? $fm[0] : [];
+        $out['from']       = 1 === count( $from_emails ) ? strtolower( trim( (string) $from_emails[0] ) ) : strtolower( trim( (string) ( $msg['from_email'] ?? '' ) ) );
+        $reply_to_raw      = (string) ( $headers_all['reply-to'][0] ?? '' );
+        $rt_emails         = preg_match_all( '/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', $reply_to_raw, $rm ) ? $rm[0] : [];
+        $rt                = '' !== $reply_to_raw ? PressHub_AI_Mime_Parser::parse_address( $reply_to_raw ) : [ '', '' ];
+        $out['reply_to']   = 1 === count( $rt_emails ) ? strtolower( trim( (string) $rt_emails[0] ) ) : ( count( $rt_emails ) > 1 ? 'ambiguous' : '' );
+        if ( count( $from_emails ) > 1 ) {
+            $out['from'] = 'ambiguous';
+        }
+        $out['message_id'] = (string) ( $msg['message_id'] ?? '' );
+        $out['in_reply_to'] = implode( ' ', (array) ( $headers_all['in-reply-to'] ?? [] ) );
+        $out['references']  = implode( ' ', (array) ( $headers_all['references'] ?? [] ) );
+        $out['attachments'] = count( (array) ( $msg['attachments'] ?? [] ) );
+        $out['auth']        = implode( ' ', array_merge( (array) ( $headers_all['authentication-results'] ?? [] ), (array) ( $headers_all['arc-authentication-results'] ?? [] ), (array) ( $headers_all['received-spf'] ?? [] ) ) );
+
+        if ( ! empty( $msg['attachments'] ) ) {
+            $out['error'] = 'attachments';
+            return $out;
+        }
+        if ( empty( $msg['has_text_plain'] ) ) {
+            $out['error'] = ! empty( $msg['has_html'] ) ? 'html_only' : 'empty_body';
+            return $out;
+        }
+        $body_text = trim( (string) ( $msg['text'] ?? '' ) );
+        if ( '' === $body_text ) {
+            $out['error'] = 'empty_body';
+            return $out;
+        }
+        if ( preg_match( '/^\s*(?:fwd?|fw)\s*:/i', $out['subject'] ) || preg_match( '/forwarded\s+message/i', $out['subject'] ) ) {
+            $out['error'] = 'forwarded';
+            return $out;
+        }
+        if ( preg_match( '/^\s*-{2,}\s*Forwarded message\s*-{2,}/im', $body_text ) || preg_match( '/^\s*Begin forwarded message\s*:/im', $body_text ) || preg_match( '/^\s*Forwarded message\s*:/im', $body_text ) ) {
+            $out['error'] = 'forwarded';
+            return $out;
+        }
+        // Provider authentication results, where available, must not fail.
+        $auth_text = strtolower( $out['auth'] );
+        if ( '' !== $auth_text ) {
+            if ( preg_match( '/\b(?:spf|dkim|dmarc)\s*=\s*(?:fail|softfail|permerror|reject)\b/i', $auth_text ) || preg_match( '/^\s*(?:fail|softfail|permerror|reject)\b/i', trim( (string) ( $headers_all['received-spf'][0] ?? '' ) ) ) ) {
+                $out['error'] = 'auth_fail';
+                return $out;
+            }
+        }
+        $clean = self::strip_quoted_history( $body_text );
+        // Reply code: prefer subject and the fresh (unquoted) body; fall back to the full body.
+        $extract_codes = static function ( string $search ): array {
+            $codes = [];
+            if ( preg_match_all( '/\breply[ -]?code\s*[:=]?\s*([A-Za-z0-9][A-Za-z0-9-]{5,63})/i', $search, $cm ) ) {
+                foreach ( $cm[1] as $code ) {
+                    $codes[ strtoupper( trim( $code, "- \t\r\n" ) ) ] = true;
+                }
+            }
+            if ( empty( $codes ) && preg_match_all( '/\b([A-Fa-f0-9]{12})\b/', $search, $hm ) ) {
+                foreach ( $hm[1] as $code ) {
+                    $codes[ strtoupper( $code ) ] = true;
+                }
+            }
+            return $codes;
+        };
+        $codes = $extract_codes( $out['subject'] . "\n" . $clean );
+        if ( empty( $codes ) ) {
+            $codes = $extract_codes( $out['subject'] . "\n" . $body_text );
+        }
+        if ( empty( $codes ) ) {
+            $out['error'] = 'reply_code_missing';
+            return $out;
+        }
+        if ( count( $codes ) > 1 ) {
+            $out['error'] = 'reply_code_ambiguous';
+            return $out;
+        }
+        $out['code'] = (string) array_key_first( $codes );
+        $lines = explode( "\n", $clean );
+        $markers = [];
+        foreach ( $lines as $i => $line ) {
+            $trimmed = trim( $line );
+            if ( preg_match( '/^APPROVE\b/i', $trimmed ) ) {
+                $markers[] = [ 'action' => 'approve', 'line' => $i, 'rest' => trim( substr( $trimmed, 7 ) ) ];
+            } elseif ( preg_match( '/^COMMENTS\s*:(.*)$/i', $trimmed, $m ) ) {
+                $markers[] = [ 'action' => 'comments', 'line' => $i, 'rest' => trim( $m[1] ) ];
+            } elseif ( preg_match( '/^CORRECTED\s+VERSION\s*:(.*)$/i', $trimmed, $m ) ) {
+                $markers[] = [ 'action' => 'corrected', 'line' => $i, 'rest' => trim( $m[1] ) ];
+            }
+        }
+        if ( empty( $markers ) ) {
+            $out['error'] = 'marker_missing';
+            return $out;
+        }
+        if ( count( $markers ) > 1 ) {
+            $out['error'] = 'marker_multiple';
+            return $out;
+        }
+        $marker = $markers[0];
+        $out['action'] = $marker['action'];
+        if ( 'approve' === $marker['action'] ) {
+            $out['content'] = '';
+        } else {
+            $rest = $marker['rest'];
+            $after = array_slice( $lines, (int) $marker['line'] + 1 );
+            $content = trim( $rest . ( ! empty( $after ) ? "\n" . implode( "\n", $after ) : '' ) );
+            if ( '' === $content ) {
+                $out['error'] = 'comments' === $marker['action'] ? 'empty_comments' : 'empty_corrected';
+                return $out;
+            }
+            $out['content'] = $content;
+        }
+        return $out;
+    }
+
+    /** Process one raw reply: authenticate, act, log and send notices. */
+    public function process_reply( string $raw, array $meta = [] ): array {
+        $parsed = $this->parse_reply( $raw );
+        if ( '' !== (string) $parsed['error'] ) {
+            return $this->reject( (string) $parsed['error'], $parsed, 0 );
+        }
+        $token = PressHub_AI_Journalist_Approval::find_token_by_reply_code( (string) $parsed['code'] );
+        if ( null === $token ) {
+            return $this->reject( 'invalid_reply_code', $parsed, 0 );
+        }
+        $post_id = (int) $token['post_id'];
+        $approver_id = (int) $token['user_id'];
+        $user = function_exists( 'get_userdata' ) ? get_userdata( $approver_id ) : null;
+        $email = $user && isset( $user->user_email ) ? strtolower( trim( (string) $user->user_email ) ) : '';
+        if ( '' === $email || '' === $parsed['from'] || '' === $parsed['reply_to'] || $parsed['from'] !== $email || $parsed['reply_to'] !== $email ) {
+            return $this->reject( 'sender_mismatch', $parsed, $post_id );
+        }
+        // Thread check: when the provider/reply carries thread headers they must reference our Message-ID.
+        $thread_present = '' !== trim( (string) $parsed['in_reply_to'] ) || '' !== trim( (string) $parsed['references'] );
+        if ( $thread_present ) {
+            $stored_mid = strtolower( trim( (string) ( $token['message_id'] ?? '' ) ) );
+            $ids = [];
+            $joined = (string) $parsed['in_reply_to'] . ' ' . (string) $parsed['references'];
+            if ( preg_match_all( '/<([^>]+)>/', $joined, $mm ) ) {
+                foreach ( $mm[1] as $id ) {
+                    $ids[] = strtolower( trim( $id ) );
+                }
+            }
+            foreach ( preg_split( '/\s+/', trim( $joined ) ) as $part ) {
+                $part = strtolower( trim( $part, " \t<>" ) );
+                if ( '' !== $part ) {
+                    $ids[] = $part;
+                }
+            }
+            if ( '' === $stored_mid || ! in_array( $stored_mid, $ids, true ) ) {
+                return $this->reject( 'thread_mismatch', $parsed, $post_id );
+            }
+        }
+        $title = '';
+        if ( 'corrected' === $parsed['action'] ) {
+            $post = get_post( $post_id );
+            $title = $post ? (string) $post->post_title : '';
+            $html = self::corrected_text_to_html( (string) $parsed['content'] );
+        } else {
+            $html = (string) $parsed['content'];
+        }
+        $result = PressHub_AI_Journalist_Approval::handle_mailbox_reply(
+            $post_id,
+            (string) $parsed['code'],
+            (string) $parsed['action'],
+            $html,
+            $approver_id,
+            [
+                'message_id'      => (string) ( $token['message_id'] ?? '' ),
+                'reply_code_hash' => (string) ( $token['reply_code_hash'] ?? '' ),
+                'title'           => $title,
+                'mailbox_uid'     => (int) ( $meta['uid'] ?? 0 ),
+            ]
+        );
+        if ( is_wp_error( $result ) ) {
+            return $this->reject( (string) $result->get_error_code(), $parsed, $post_id );
+        }
+        self::audit( 'journalist_approval_reply_accepted', $post_id, [
+            'action'     => (string) $parsed['action'],
+            'message_id' => (string) ( $token['message_id'] ?? '' ),
+            'reply_code_hash' => (string) ( $token['reply_code_hash'] ?? '' ),
+        ] );
+        self::log( 'info', sprintf( 'Approval reply accepted for post #%d (%s).', $post_id, (string) $parsed['action'] ), [ 'post_id' => $post_id, 'action' => (string) $parsed['action'] ] );
+        return [ 'status' => 'accepted', 'action' => (string) $parsed['action'], 'post_id' => $post_id, 'outcome' => is_array( $result ) ? (string) ( $result['outcome'] ?? ( $result['status'] ?? 'done' ) ) : 'done' ];
+    }
+
+    /** Public alias used by callers/tests for a single raw message. */
+    public function process_raw( string $raw, array $meta = [] ): array {
+        return $this->process_reply( $raw, $meta );
+    }
+
+    private function reject( string $reason, array $parsed, int $post_id ): array {
+        self::audit( 'journalist_approval_reply_rejected', $post_id, [
+            'reason'     => $reason,
+            'message_id' => (string) ( $parsed['message_id'] ?? '' ),
+            'has_code'   => '' !== (string) ( $parsed['code'] ?? '' ),
+        ] );
+        self::log( 'warning', 'Approval reply rejected (' . $reason . '): no state changed; use the secure link.', [ 'reason' => $reason, 'post_id' => $post_id ] );
+        $this->send_rejection_notice( $reason, $post_id );
+        return [ 'status' => 'rejected', 'reason' => $reason, 'post_id' => $post_id ];
+    }
+
+    private function send_rejection_notice( string $reason, int $post_id = 0 ): void {
+        $to = '';
+        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+            $approver_id = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_journalist_approval_editor() : 0;
+            $user = function_exists( 'get_userdata' ) ? get_userdata( $approver_id ) : null;
+            if ( $user && ! empty( $user->user_email ) && PressHub_AI_Journalist_Approval::is_valid_approver( $approver_id ) ) {
+                $to = (string) $user->user_email;
+            }
+        }
+        if ( '' === $to && class_exists( 'PressHub_AI_Settings_Storage' ) ) {
+            $to = PressHub_AI_Settings_Storage::get_qa_editor_email();
+        }
+        if ( '' === $to ) {
+            $to = sanitize_email( (string) get_option( 'admin_email', '' ) );
+        }
+        if ( '' === $to ) {
+            return;
+        }
+        $subject = '[' . self::site_name() . '] ' . __( 'Approval reply not accepted', 'presshub-ai-editor' );
+        $reasons = [
+            'sender_mismatch' => __( 'the sender or Reply-To address does not exactly match the chosen Approval Editor email', 'presshub-ai-editor' ),
+            'reply_code_missing' => __( 'the reply code is missing', 'presshub-ai-editor' ),
+            'reply_code_ambiguous' => __( 'the reply has more than one reply code', 'presshub-ai-editor' ),
+            'invalid_reply_code' => __( 'the reply code is not valid for a current approval round', 'presshub-ai-editor' ),
+            'approval_reply_code_used' => __( 'the reply code has already been used', 'presshub-ai-editor' ),
+            'approval_reply_code_expired' => __( 'the reply code has expired', 'presshub-ai-editor' ),
+            'thread_mismatch' => __( 'the reply is not in the approval email thread', 'presshub-ai-editor' ),
+            'auth_fail' => __( 'the email authentication results (SPF/DKIM/DMARC) failed', 'presshub-ai-editor' ),
+            'html_only' => __( 'only a plain-text reply is accepted (not HTML-only)', 'presshub-ai-editor' ),
+            'attachments' => __( 'replies with attachments are not accepted', 'presshub-ai-editor' ),
+            'forwarded' => __( 'forwarded messages are not accepted', 'presshub-ai-editor' ),
+            'marker_missing' => __( 'the reply needs exactly one marker: APPROVE, COMMENTS: or CORRECTED VERSION:', 'presshub-ai-editor' ),
+            'marker_multiple' => __( 'the reply has more than one action marker', 'presshub-ai-editor' ),
+            'empty_comments' => __( 'the COMMENTS: marker has no comments', 'presshub-ai-editor' ),
+            'empty_corrected' => __( 'the CORRECTED VERSION: marker has no corrected text', 'presshub-ai-editor' ),
+            'empty_body' => __( 'the reply body is empty', 'presshub-ai-editor' ),
+        ];
+        $why = $reasons[ $reason ] ?? $reason;
+        $body = sprintf(
+            /* translators: %s: plain rejection reason */
+            __( "Your reply to the approval email could not be accepted: %s.\n\nNo state was changed. Please use the secure link in the approval email (or the Approval box in WordPress) to approve, send comments or submit a corrected version.", 'presshub-ai-editor' ),
+            $why
+        );
+        if ( $post_id > 0 ) {
+            $body .= "\n\n" . __( 'Article:', 'presshub-ai-editor' ) . ' ' . (string) ( get_post( $post_id )->post_title ?? '' );
+        }
+        try {
+            $sent = wp_mail( $to, $subject, $body, [ 'Content-Type: text/plain; charset=UTF-8' ] );
+        } catch ( \Throwable $t ) {
+            $sent = false;
+        }
+        if ( ! $sent ) {
+            self::log( 'warning', 'Approval reply rejection notice could not be sent.', [ 'post_id' => $post_id ] );
+        }
+    }
+}

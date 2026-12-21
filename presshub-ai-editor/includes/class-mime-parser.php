@@ -39,6 +39,8 @@ class PressHub_AI_Mime_Parser {
             'text'        => '',
             'html'        => '',
             'attachments' => [],
+            'has_text_plain' => false,
+            'has_html'    => false,
         ];
 
         [ $headers, $body ] = self::split_headers_body( $raw );
@@ -50,7 +52,10 @@ class PressHub_AI_Mime_Parser {
 
         $texts = [];
         $htmls = [];
-        self::walk_part( $headers, $body, $texts, $htmls, $result['attachments'], 0 );
+        $flags = [ 'has_text_plain' => false, 'has_html' => false ];
+        self::walk_part( $headers, $body, $texts, $htmls, $result['attachments'], $flags, 0 );
+        $result['has_text_plain'] = $flags['has_text_plain'];
+        $result['has_html']       = $flags['has_html'];
 
         $result['text'] = trim( implode( "\n\n", $texts ) );
         $result['html'] = trim( implode( "\n", $htmls ) );
@@ -305,7 +310,7 @@ class PressHub_AI_Mime_Parser {
     /**
      * Recursively walk a MIME part.
      */
-    private static function walk_part( array $headers, string $body, array &$texts, array &$htmls, array &$attachments, int $depth ): void {
+    private static function walk_part( array $headers, string $body, array &$texts, array &$htmls, array &$attachments, array &$flags, int $depth ): void {
         [ $ctype, $cparams ] = self::parse_header_params( $headers['content-type'] ?? 'text/plain; charset=us-ascii' );
         [ $disp, $dparams ]  = self::parse_header_params( $headers['content-disposition'] ?? '' );
         $encoding            = strtolower( trim( $headers['content-transfer-encoding'] ?? '7bit' ) );
@@ -317,9 +322,9 @@ class PressHub_AI_Mime_Parser {
             foreach ( self::split_multipart( $body, $cparams['boundary'] ) as $part_raw ) {
                 [ $ph, $pb ] = self::split_headers_body( $part_raw );
                 if ( $is_alternative ) {
-                    self::walk_part( $ph, $pb, $alt_text, $alt_html, $attachments, $depth + 1 );
+                    self::walk_part( $ph, $pb, $alt_text, $alt_html, $attachments, $flags, $depth + 1 );
                 } else {
-                    self::walk_part( $ph, $pb, $texts, $htmls, $attachments, $depth + 1 );
+                    self::walk_part( $ph, $pb, $texts, $htmls, $attachments, $flags, $depth + 1 );
                 }
             }
             // For alternatives keep only the best representation.
@@ -364,9 +369,11 @@ class PressHub_AI_Mime_Parser {
 
         $text = self::to_utf8( $decoded, $cparams['charset'] ?? 'UTF-8' );
         if ( 'text/html' === $ctype ) {
-            $htmls[] = $text;
+            $htmls[]      = $text;
+            $flags['has_html'] = true;
         } else {
             $texts[] = trim( str_replace( "\r\n", "\n", $text ) );
+            $flags['has_text_plain'] = true;
         }
     }
 

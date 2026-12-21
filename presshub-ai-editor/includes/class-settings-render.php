@@ -295,6 +295,18 @@ class PressHub_AI_Settings_Render {
         <?php
         $this->group_end();
 
+        if ( isset( $groups['approval-mailbox'] ) ) {
+            $this->group_start( 'approval-mailbox', $groups['approval-mailbox'], __( 'The separate mailbox that approval-reply emails are read from. Reading is switched on in Daily Briefing → Research articles; never shared with the Press inbox.', 'presshub-ai-editor' ) );
+            ?>
+            <table class="form-table" role="presentation">
+                <tbody>
+                    <?php $this->render_approval_mailbox_login_rows(); ?>
+                </tbody>
+            </table>
+            <?php
+            $this->group_end();
+        }
+
         if ( $social && isset( $groups['social-accounts'] ) ) {
             $this->group_start( 'social-accounts', $groups['social-accounts'], __( 'Accounts for the platforms that post through their official API.', 'presshub-ai-editor' ) );
             $social->render_settings_sections( 'presshub_social_credentials' );
@@ -1303,6 +1315,22 @@ class PressHub_AI_Settings_Render {
                         <th scope="row"><label for="presshub_ai_journalist_team_approval_editor"><?php echo esc_html__( 'Approval Editor', 'presshub-ai-editor' ); ?></label></th>
                         <td><?php $this->render_journalist_team_approval_editor_field(); ?></td>
                     </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_approval_mailbox_enabled"><?php echo esc_html__( 'Read approval replies from the approval mailbox', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_approval_mailbox_enabled_field(); ?></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_approval_mailbox_folder"><?php echo esc_html__( 'Approval mailbox folder', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_approval_mailbox_folder_field(); ?></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_approval_mailbox_processed_folder"><?php echo esc_html__( 'Move handled approval replies to', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_approval_mailbox_processed_folder_field(); ?></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_approval_mailbox_max_messages"><?php echo esc_html__( 'Approval replies per check', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_approval_mailbox_max_messages_field(); ?></td>
+                    </tr>
                     <?php foreach ( $prompts as $role => $label ) : ?>
                         <?php
                         $option  = 'presshub_ai_journalist_team_prompt_' . $role;
@@ -1448,6 +1476,104 @@ class PressHub_AI_Settings_Render {
             <?php endforeach; ?>
         </select>
         <p class="description"><?php echo esc_html__( 'The WordPress user with the Daily Briefing permission who receives each finished team article by email and can Approve it, send Comments or submit a Corrected version. None is refused loudly (Setup Check and Hub) with no fallback address. Default: None.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #451: switch that turns approval-reply mailbox reading on (off by default). */
+    public function render_approval_mailbox_enabled_field() {
+        $option = 'presshub_ai_approval_mailbox_enabled';
+        $url    = PressHub_Settings_Sections::url( 'connections', 'approval-mailbox' );
+        ?>
+        <label><input type="checkbox" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="1" <?php checked( PressHub_AI_Settings_Storage::get_approval_mailbox_enabled() ); ?> /> <?php echo esc_html__( 'Read approval replies from the dedicated approval mailbox on the research tick', 'presshub-ai-editor' ); ?></label>
+        <p class="description"><?php echo esc_html__( 'Off by default. When off, no reply is read and secure links behave exactly as before. The separate mailbox login is in Connections → Approval mailbox (never the Press inbox or the alert-email setting).', 'presshub-ai-editor' ); ?> <a href="<?php echo esc_url( $url ); ?>"><?php echo esc_html__( 'Approval mailbox login', 'presshub-ai-editor' ); ?></a></p>
+        <?php
+    }
+
+    public function render_approval_mailbox_folder_field() {
+        $option = 'presshub_ai_approval_mailbox_folder';
+        ?>
+        <input type="text" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( PressHub_AI_Settings_Storage::get_approval_mailbox_folder() ); ?>" class="regular-text code" />
+        <p class="description"><?php echo esc_html__( 'IMAP folder of the dedicated approval mailbox that holds approval replies (default INBOX).', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    public function render_approval_mailbox_processed_folder_field() {
+        $option = 'presshub_ai_approval_mailbox_processed_folder';
+        ?>
+        <input type="text" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( PressHub_AI_Settings_Storage::get_approval_mailbox_processed_folder() ); ?>" class="regular-text code" />
+        <p class="description"><?php echo esc_html__( 'Handled approval replies (accepted or rejected) are moved here so they are not read twice. Created if missing. Default: Processed.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    public function render_approval_mailbox_max_messages_field() {
+        $option = 'presshub_ai_approval_mailbox_max_messages';
+        ?>
+        <input type="number" min="1" max="100" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_approval_mailbox_max_messages() ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Most approval replies read per check (1 to 100). Default: 20.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #451: the dedicated approval mailbox login in Connections. */
+    public function render_approval_mailbox_login_rows() {
+        $host       = PressHub_AI_Settings_Storage::get_approval_mailbox_host();
+        $port       = PressHub_AI_Settings_Storage::get_approval_mailbox_port();
+        $encryption = PressHub_AI_Settings_Storage::get_approval_mailbox_encryption();
+        $verify     = PressHub_AI_Settings_Storage::get_approval_mailbox_verify_ssl();
+        $username   = PressHub_AI_Settings_Storage::get_approval_mailbox_username();
+        $has_pass   = '' !== PressHub_AI_Settings_Storage::get_approval_mailbox_password();
+        $timeout    = PressHub_AI_Settings_Storage::get_approval_mailbox_timeout();
+        ?>
+        <tr>
+            <th scope="row"><label for="presshub_ai_approval_mailbox_host"><?php echo esc_html__( 'Incoming Mail Server (IMAP)', 'presshub-ai-editor' ); ?></label></th>
+            <td>
+                <input type="text" name="presshub_ai_approval_mailbox_host" id="presshub_ai_approval_mailbox_host" value="<?php echo esc_attr( $host ); ?>" class="regular-text code" placeholder="imap.example.com" />
+                <label for="presshub_ai_approval_mailbox_port" class="ph-margin-left-8px"><?php echo esc_html__( 'Port', 'presshub-ai-editor' ); ?></label>
+                <input type="number" min="1" max="65535" name="presshub_ai_approval_mailbox_port" id="presshub_ai_approval_mailbox_port" value="<?php echo esc_attr( (string) $port ); ?>" class="small-text" />
+                <select name="presshub_ai_approval_mailbox_encryption" id="presshub_ai_approval_mailbox_encryption">
+                    <option value="ssl" <?php selected( $encryption, 'ssl' ); ?>><?php echo esc_html__( 'SSL/TLS (port 993)', 'presshub-ai-editor' ); ?></option>
+                    <option value="tls" <?php selected( $encryption, 'tls' ); ?>><?php echo esc_html__( 'STARTTLS (port 143)', 'presshub-ai-editor' ); ?></option>
+                    <option value="none" <?php selected( $encryption, 'none' ); ?>><?php echo esc_html__( 'None (not recommended)', 'presshub-ai-editor' ); ?></option>
+                </select>
+                <p><label><input type="checkbox" name="presshub_ai_approval_mailbox_verify_ssl" id="presshub_ai_approval_mailbox_verify_ssl" value="1" <?php checked( $verify ); ?> /> <?php echo esc_html__( 'Verify the server certificate (turn off only if the mail server uses a self-signed certificate)', 'presshub-ai-editor' ); ?></label></p>
+            </td>
+        </tr>
+        <tr>
+            <th scope="row"><label for="presshub_ai_approval_mailbox_username"><?php echo esc_html__( 'Mailbox Username', 'presshub-ai-editor' ); ?></label></th>
+            <td><input type="text" name="presshub_ai_approval_mailbox_username" id="presshub_ai_approval_mailbox_username" value="<?php echo esc_attr( $username ); ?>" class="regular-text" autocomplete="off" placeholder="approvals@example.com" />
+                <p class="description"><?php echo esc_html__( 'Usually the mailbox email address; when it is an email address it is also used as the Reply-To address of approval emails.', 'presshub-ai-editor' ); ?></p>
+            </td>
+        </tr>
+        <tr>
+            <th scope="row"><label for="presshub_ai_approval_mailbox_password"><?php echo esc_html__( 'Mailbox Password', 'presshub-ai-editor' ); ?></label></th>
+            <td>
+                <?php
+                PressHub_Secret_Field::render( [
+                    'name'          => 'presshub_ai_approval_mailbox_password',
+                    'masked'        => $has_pass ? '••••••••' : '',
+                    'remove_name'   => 'presshub_ai_remove_approval_mailbox_password',
+                    'remove_label'  => __( 'Remove the saved password', 'presshub-ai-editor' ),
+                    'placeholder'   => __( 'Type the new password', 'presshub-ai-editor' ),
+                    'replace_label' => __( 'Replace password', 'presshub-ai-editor' ),
+                    'add_label'     => __( 'Add password', 'presshub-ai-editor' ),
+                ] );
+                ?>
+            </td>
+        </tr>
+        <tr>
+            <th scope="row"><label for="presshub_ai_approval_mailbox_timeout"><?php echo esc_html__( 'Connection timeout', 'presshub-ai-editor' ); ?></label></th>
+            <td><input type="number" min="5" max="120" name="presshub_ai_approval_mailbox_timeout" id="presshub_ai_approval_mailbox_timeout" value="<?php echo esc_attr( (string) $timeout ); ?>" class="small-text" /> <?php echo esc_html__( 'seconds', 'presshub-ai-editor' ); ?></td>
+        </tr>
+        <tr>
+            <th scope="row"><?php echo esc_html__( 'Status', 'presshub-ai-editor' ); ?></th>
+            <td>
+                <?php echo PressHub_Connection_Status::render_pill( 'approval_mailbox' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+                <button type="button" class="button" id="presshub-ai-test-approval-mailbox"><?php echo esc_html__( 'Test connection', 'presshub-ai-editor' ); ?></button>
+                <span class="ph-float-none spinner" id="presshub-ai-test-approval-mailbox-spinner"></span>
+                <span id="presshub-ai-test-approval-mailbox-result" role="status" aria-live="polite"></span>
+                <p class="description"><?php echo esc_html__( 'Uses the saved settings: save first if you changed anything. Nothing is moved or marked during the test.', 'presshub-ai-editor' ); ?></p>
+                <p><a href="<?php echo esc_url( PressHub_Settings_Sections::url( 'daily-briefing', 'presshub_ai_approval_mailbox_enabled' ) ); ?>"><?php echo esc_html__( 'Reading switch, folder and limit are in Daily Briefing → Research articles', 'presshub-ai-editor' ); ?></a></p>
+            </td>
+        </tr>
         <?php
     }
 

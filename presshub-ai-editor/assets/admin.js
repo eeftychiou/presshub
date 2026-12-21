@@ -1523,7 +1523,7 @@ jQuery(document).ready(function($) {
         e.preventDefault();
         var $btn = $(this);
         var $note = $btn.siblings('.presshub-conn-recheck-status');
-        var $tests = $('#presshub-settings-page').find('.presshub-test-provider-btn, #presshub-ai-test-press-inbox, .presshub-social-test-btn').filter(':visible');
+        var $tests = $('#presshub-settings-page').find('.presshub-test-provider-btn, #presshub-ai-test-press-inbox, .presshub-social-test-btn, #presshub-ai-test-approval-mailbox').filter(':visible');
         if (!$tests.length) {
             return;
         }
@@ -3341,7 +3341,34 @@ jQuery(document).ready(function($) {
     });
 
     // Press Release Inbox: test the saved IMAP settings.
-    $(document).on('click', '#presshub-ai-test-press-inbox', function(e) {
+    $(document).on('click', '#presshub-ai-test-press-inbox, #presshub-ai-test-approval-mailbox', function(e) {
+        var isApprovalMailbox = this && 'presshub-ai-test-approval-mailbox' === this.id;
+        if (isApprovalMailbox) {
+            e.preventDefault();
+            var $abtn = $(this);
+            var $aspinner = $('#presshub-ai-test-approval-mailbox-spinner');
+            var $aresult = $('#presshub-ai-test-approval-mailbox-result');
+            $abtn.prop('disabled', true);
+            $aspinner.addClass('is-active');
+            $aresult.html('<span style="color: #646970;">Connecting...</span>');
+            $.ajax({
+                url: presshubAI.ajax_url,
+                type: 'POST',
+                dataType: 'json',
+                data: { action: 'presshub_ai_test_approval_mailbox', nonce: presshubAI.nonce }
+            }).done(function(res) {
+                var aok = !!(res && res.success);
+                presshubUpdateConnStatus(res && res.data ? res.data.status : '');
+                var amsg = (res && res.data && res.data.message) ? res.data.message : (aok ? 'Connected.' : 'Connection test failed.');
+                $aresult.html('<span style="color: ' + (aok ? '#00a32a' : '#d63638') + ';">' + (aok ? '✓ ' : '✗ ') + presshubEsc(amsg) + '</span>');
+            }).fail(function(xhr, status, error) {
+                $aresult.html('<span style="color: #d63638;">✗ ' + presshubEsc(error || status || 'Connection error') + '</span>');
+            }).always(function() {
+                $abtn.prop('disabled', false);
+                $aspinner.removeClass('is-active');
+            });
+            return;
+        }
         e.preventDefault();
         var $btn = $(this);
         var $spinner = $('#presshub-ai-test-press-inbox-spinner');
