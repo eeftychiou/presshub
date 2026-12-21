@@ -1170,6 +1170,14 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_articles_max_words_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_articles_status"><?php echo esc_html__( 'Research article target status (team off)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_articles_status_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_articles_stagger_min"><?php echo esc_html__( 'Approval publish spacing (minutes)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_articles_stagger_min_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><label for="presshub_ai_research_topic_prompt"><?php echo esc_html__( 'Topic chooser instructions', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_topic_prompt_field(); ?></td>
                             </tr>
@@ -1271,6 +1279,18 @@ class PressHub_AI_Settings_Render {
                         <th scope="row"><label for="presshub_ai_journalist_team_human_answer_wait_min"><?php echo esc_html__( 'Wait for a human answer', 'presshub-ai-editor' ); ?></label></th>
                         <td><?php $this->render_journalist_team_human_answer_wait_min_field(); ?></td>
                     </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_max_comment_rounds"><?php echo esc_html__( 'Maximum comment rounds', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_journalist_team_max_comment_rounds_field(); ?></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_approval_wait_hours"><?php echo esc_html__( 'Approval wait', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_journalist_team_approval_wait_hours_field(); ?></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_approval_editor"><?php echo esc_html__( 'Approval Editor', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_journalist_team_approval_editor_field(); ?></td>
+                    </tr>
                     <?php foreach ( $prompts as $role => $label ) : ?>
                         <?php
                         $option  = 'presshub_ai_journalist_team_prompt_' . $role;
@@ -1316,6 +1336,63 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="5" max="120" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_journalist_human_answer_wait_min() ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'How long one question to human editors waits before it expires (5 to 120 minutes). Waiting does not count against active work time. Default: 30.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #445: target status for the single-writer path while the team is off. */
+    public function render_research_articles_status_field() {
+        $option   = 'presshub_ai_research_articles_status';
+        $selected = PressHub_AI_Settings_Storage::get_research_articles_status();
+        ?>
+        <select name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>">
+            <option value="pending" <?php selected( $selected, 'pending' ); ?>><?php echo esc_html__( 'Pending Review', 'presshub-ai-editor' ); ?></option>
+            <option value="draft" <?php selected( $selected, 'draft' ); ?>><?php echo esc_html__( 'Draft', 'presshub-ai-editor' ); ?></option>
+            <option value="publish" <?php selected( $selected, 'publish' ); ?>><?php echo esc_html__( 'Publish', 'presshub-ai-editor' ); ?></option>
+        </select>
+        <p class="description"><?php echo esc_html__( 'Status after the quality gate passes for the #411 single-writer path when the AI journalist team is off (default: Pending Review). It does not apply while the team is on: team articles always wait for the Approval Editor.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #445: spacing between approved research articles (0-360 minutes, default 90). */
+    public function render_research_articles_stagger_min_field() {
+        $option = 'presshub_ai_research_articles_stagger_min';
+        ?>
+        <input type="number" min="0" max="360" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_research_articles_stagger_min() ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Minimum spacing between approved research articles when the Approval Editor approves (0 to 360 minutes). 0 publishes immediately; above 0 each approval reserves the next free future slot and never backdates. Default: 90.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #445: maximum comment rounds (1-5, default 2). */
+    public function render_journalist_team_max_comment_rounds_field() {
+        $option = 'presshub_ai_journalist_team_max_comment_rounds';
+        ?>
+        <input type="number" min="1" max="5" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_journalist_max_comment_rounds() ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Comments submissions that start a team revision and a new approval email for one article (1 to 5). After the limit there are no automatic revisions; the article stays Pending for approval, a Corrected version or a WordPress edit. Default: 2.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #445: approval wait in hours (1-168, default 24). */
+    public function render_journalist_team_approval_wait_hours_field() {
+        $option = 'presshub_ai_journalist_team_approval_wait_hours';
+        ?>
+        <input type="number" min="1" max="168" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_journalist_approval_wait_hours() ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'How long the Approval Editor has to answer before the approval email is marked timed out (1 to 168 hours). Links expire; nothing publishes automatically. Default: 24.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #445: Approval Editor select (None + eligible WordPress users). */
+    public function render_journalist_team_approval_editor_field() {
+        $option   = 'presshub_ai_journalist_team_approval_editor';
+        $selected = PressHub_AI_Settings_Storage::get_journalist_approval_editor();
+        $editors  = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::eligible_editors() : [];
+        ?>
+        <select name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>">
+            <option value="0" <?php selected( $selected, 0 ); ?>><?php echo esc_html__( 'None', 'presshub-ai-editor' ); ?></option>
+            <?php foreach ( $editors as $editor ) : ?>
+                <option value="<?php echo esc_attr( (string) (int) $editor->ID ); ?>" <?php selected( $selected, (int) $editor->ID ); ?>><?php echo esc_html( (string) ( $editor->display_name ?: $editor->user_email ) ); ?></option>
+            <?php endforeach; ?>
+        </select>
+        <p class="description"><?php echo esc_html__( 'The WordPress user with the Daily Briefing permission who receives each finished team article by email and can Approve it, send Comments or submit a Corrected version. None is refused loudly (Setup Check and Hub) with no fallback address. Default: None.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

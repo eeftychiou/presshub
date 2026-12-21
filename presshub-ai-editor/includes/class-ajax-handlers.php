@@ -2051,6 +2051,13 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $out['field_errors'] = $topic_errors;
                 return $out;
             }
+            // #445: an Approval Editor choice must be a WordPress user with the Daily Briefing permission.
+            $approval_errors = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::validate_settings( $post_data ) : [];
+            if ( $approval_errors ) {
+                $out['message']      = __( 'Not saved. The chosen Approval Editor is not a valid WordPress editor with the Daily Briefing permission; see the field listed above.', 'presshub-ai-editor' );
+                $out['field_errors'] = $approval_errors;
+                return $out;
+            }
             // 2.105.2: a prompt over the limit is refused, never stored shortened.
             $prompt_errors = PressHub_AI_Settings_Storage::briefing_prompt_length_errors( $post_data );
             if ( $prompt_errors ) {
