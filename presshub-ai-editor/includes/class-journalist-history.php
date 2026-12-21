@@ -315,8 +315,11 @@ class PressHub_AI_Journalist_History {
             $work_key = ( '' !== $date && '' !== $topic_key ) ? $date . ':' . $topic_key : 'post:' . $post_id;
         }
         $version_no = (int) ( $args['version_no'] ?? 0 );
-        if ( in_array( $kind, self::VERSION_KINDS, true ) && $version_no <= 0 ) {
+        if ( in_array( $kind, self::VERSION_KINDS, true ) && empty( $args['no_version'] ) && $version_no <= 0 ) {
             $version_no = $post_id > 0 ? self::next_version_no( $post_id ) : 1;
+        }
+        if ( ! empty( $args['no_version'] ) ) {
+            $version_no = 0;
         }
         $approval_state = sanitize_key( (string) ( $args['approval_state'] ?? '' ) );
         if ( ! in_array( $approval_state, self::APPROVAL_STATES, true ) ) {
@@ -407,7 +410,7 @@ class PressHub_AI_Journalist_History {
     public static function versions( int $post_id ): array {
         $out = [];
         foreach ( self::history( $post_id ) as $row ) {
-            if ( in_array( (string) ( $row['kind'] ?? '' ), self::VERSION_KINDS, true ) && 'preview' !== ( $row['kind'] ?? '' ) ) {
+            if ( in_array( (string) ( $row['kind'] ?? '' ), self::VERSION_KINDS, true ) && 'preview' !== ( $row['kind'] ?? '' ) && (int) ( $row['version_no'] ?? 0 ) > 0 ) {
                 $out[] = $row;
             }
         }
@@ -434,7 +437,7 @@ class PressHub_AI_Journalist_History {
         $id = self::current_version_id( $post_id );
         if ( $id > 0 ) {
             $row = self::get( $id );
-            if ( $row && (int) $row['post_id'] === $post_id && in_array( (string) $row['kind'], self::VERSION_KINDS, true ) && 'preview' !== $row['kind'] ) {
+            if ( $row && (int) $row['post_id'] === $post_id && in_array( (string) $row['kind'], self::VERSION_KINDS, true ) && 'preview' !== $row['kind'] && (int) ( $row['version_no'] ?? 0 ) > 0 ) {
                 return $row;
             }
         }
@@ -547,6 +550,31 @@ class PressHub_AI_Journalist_History {
     public static function record_contribution( array $args ) {
         $args['kind'] = 'contribution';
         return self::record( $args );
+    }
+
+    /**
+     * Record a human question answer/decline/open timeout as a human
+     * contribution without creating a content version or moving the pointer.
+     */
+    public static function record_question_contribution( int $post_id, array $contribution ) {
+        $type = sanitize_key( (string) ( $contribution['type'] ?? 'question_answer' ) );
+        $answer = (string) ( $contribution['answer'] ?? '' );
+        $reason = (string) ( $contribution['decline_reason'] ?? '' );
+        $title = 'question_declined' === $type || 'late_question_declined' === $type
+            ? __( 'Question decline', 'presshub-ai-editor' )
+            : ( ! empty( $contribution['late'] ) ? __( 'Late question answer', 'presshub-ai-editor' ) : __( 'Question answer', 'presshub-ai-editor' ) );
+        return self::record( [
+            'post_id'     => $post_id,
+            'kind'        => 'human_contribution',
+            'version_no'  => 0,
+            'no_version'  => true,
+            'author_type' => 'human',
+            'user_id'     => max( 0, (int) ( $contribution['user_id'] ?? 0 ) ),
+            'role'        => 'human_editor',
+            'title'       => $title,
+            'content'     => '' !== $answer ? $answer : $reason,
+            'data'        => [ 'action' => 'question_' . $type, 'contribution' => $contribution ],
+        ] );
     }
 
     public static function record_decision( array $args ) {
@@ -675,7 +703,7 @@ class PressHub_AI_Journalist_History {
         if ( is_int( $ref ) || ( is_string( $ref ) && ctype_digit( $ref ) ) ) {
             $value = (int) $ref;
             $row   = self::get( $value );
-            if ( $row && (int) $row['post_id'] === $post_id && in_array( (string) $row['kind'], self::VERSION_KINDS, true ) && 'preview' !== $row['kind'] ) {
+            if ( $row && (int) $row['post_id'] === $post_id && in_array( (string) $row['kind'], self::VERSION_KINDS, true ) && 'preview' !== $row['kind'] && (int) ( $row['version_no'] ?? 0 ) > 0 ) {
                 return $row;
             }
             foreach ( self::versions( $post_id ) as $candidate ) {
@@ -810,7 +838,7 @@ class PressHub_AI_Journalist_History {
             return new WP_Error( 'history_post_missing', __( 'The article could not be found.', 'presshub-ai-editor' ) );
         }
         $version = self::get( $version_id );
-        if ( ! $version || (int) $version['post_id'] !== $post_id || ! in_array( (string) $version['kind'], self::VERSION_KINDS, true ) || 'preview' === $version['kind'] ) {
+        if ( ! $version || (int) $version['post_id'] !== $post_id || ! in_array( (string) $version['kind'], self::VERSION_KINDS, true ) || 'preview' === $version['kind'] || (int) ( $version['version_no'] ?? 0 ) <= 0 ) {
             return new WP_Error( 'history_version_missing', __( 'The version to restore could not be found.', 'presshub-ai-editor' ) );
         }
         $marker = (string) get_post_meta( $post_id, self::META_STATE, true );

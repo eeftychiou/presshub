@@ -83,6 +83,17 @@ if ( ! function_exists( 'update_post_meta' ) ) {
 }
 
 
+if ( ! function_exists( 'delete_post_meta_by_key' ) ) {
+    function delete_post_meta_by_key( $meta_key ) {
+        foreach ( (array) ( $GLOBALS['POST_META_STORE'] ?? [] ) as $post_id => $meta ) {
+            if ( is_array( $meta ) ) {
+                unset( $GLOBALS['POST_META_STORE'][ $post_id ][ $meta_key ] );
+            }
+        }
+        return true;
+    }
+}
+
 if ( ! function_exists( 'get_userdata' ) ) {
     function get_userdata( $user_id ) {
         return $GLOBALS['MOCK_USERS'][ (int) $user_id ] ?? null;
@@ -1375,6 +1386,10 @@ if ( ! class_exists( 'PressHub_Test_WPDB' ) ) {
                 $tbl = $m[1];
                 $this->tables[ $tbl ] = [];
                 $this->auto_increments[ $tbl ] = 0;
+                return true;
+            }
+            if ( preg_match( '/DROP TABLE (?:IF EXISTS )?`?([a-zA-Z0-9_]+)`?/i', $sql, $m ) ) {
+                unset( $this->tables[ $m[1] ], $this->auto_increments[ $m[1] ] );
                 return true;
             }
             if ( preg_match( '/DELETE FROM `?([a-zA-Z0-9_]+)`?(?: WHERE (.*))?/i', $sql, $m ) ) {

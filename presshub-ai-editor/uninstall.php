@@ -293,11 +293,16 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     // run records named by the run index (the prefix SQL below catches any
     // leftovers on a real WordPress install).
     $presshub_ai_research_run_index = get_option( 'presshub_ai_research_articles_runs', [] );
-    foreach ( [ 'presshub_ai_research_articles_lock', 'presshub_ai_research_articles_posts', 'presshub_ai_research_articles_runs' ] as $presshub_ai_research_option ) {
+    foreach ( [ 'presshub_ai_research_articles_lock', 'presshub_ai_research_articles_posts', 'presshub_ai_research_articles_runs', 'presshub_ai_journalist_team_questions_db_version' ] as $presshub_ai_research_option ) {
         delete_option( $presshub_ai_research_option );
     }
     foreach ( (array) ( is_array( $presshub_ai_research_run_index ) ? $presshub_ai_research_run_index : [] ) as $presshub_ai_research_date ) {
         delete_option( 'presshub_ai_research_articles_run_' . (string) $presshub_ai_research_date );
+    }
+    // #442: team questions table and post markers.
+    if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->prefix ) && method_exists( $wpdb, 'query' ) ) {
+        $presshub_ai_questions_table = (string) $wpdb->prefix . 'presshub_journalist_team_questions';
+        $wpdb->query( "DROP TABLE IF EXISTS {$presshub_ai_questions_table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name built from the WordPress table prefix.
     }
     if ( function_exists( 'delete_transient' ) ) {
         foreach ( [
@@ -359,6 +364,8 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         delete_post_meta_by_key( '_presshub_research_article_story_key' );
         delete_post_meta_by_key( '_presshub_research_article_sources' );
         delete_post_meta_by_key( '_presshub_research_article_path' );
+        delete_post_meta_by_key( '_presshub_journalist_team_human_contributions' );
+        delete_post_meta_by_key( '_presshub_journalist_team_open_questions' );
         delete_post_meta_by_key( '_presshub_research_article_fallback' );
         delete_post_meta_by_key( '_presshub_research_article_fallback_reason' );
         delete_post_meta_by_key( '_presshub_light_story_source' );
@@ -387,6 +394,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         wp_unschedule_hook( 'presshub_ai_tts_batch_poll' );
         wp_unschedule_hook( 'presshub_ai_refresh_model_lists' );
         wp_unschedule_hook( 'presshub_social_enqueue_post' );
+        wp_unschedule_hook( 'presshub_ai_journalist_team_question_timeout' );
     }
 };
 

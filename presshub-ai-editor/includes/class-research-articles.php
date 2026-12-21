@@ -70,7 +70,13 @@ class PressHub_AI_Research_Articles {
         return function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', time() ) : gmdate( 'Y-m-d' );
     }
 
+    private static bool $hooks_registered = false;
+
     public static function register_hooks(): void {
+        if ( self::$hooks_registered ) {
+            return;
+        }
+        self::$hooks_registered = true;
         add_action( 'admin_post_' . self::RUN_ACTION, [ __CLASS__, 'handle_run_now' ] );
         add_action( 'admin_post_' . self::RETRY_ACTION, [ __CLASS__, 'handle_retry_topic' ] );
         add_action( self::TICK_HOOK, [ __CLASS__, 'handle_tick' ] );
@@ -419,6 +425,7 @@ class PressHub_AI_Research_Articles {
             return $state;
         }
         $pending = 0;
+        $waiting = 0;
         $failed  = 0;
         $held    = 0;
         $done    = 0;
@@ -426,6 +433,8 @@ class PressHub_AI_Research_Articles {
             $status = (string) ( $topic['status'] ?? 'pending' );
             if ( 'pending' === $status ) {
                 $pending++;
+            } elseif ( 'waiting_question' === $status ) {
+                $waiting++;
             } elseif ( 'failed' === $status ) {
                 $failed++;
             } elseif ( 'held' === $status ) {
@@ -434,7 +443,7 @@ class PressHub_AI_Research_Articles {
                 $done++;
             }
         }
-        if ( $pending > 0 ) {
+        if ( $pending > 0 || $waiting > 0 ) {
             $state['status'] = 'running';
         } elseif ( 0 === $done && 0 === $held && $failed > 0 ) {
             $state['status'] = 'failed';
@@ -519,16 +528,22 @@ class PressHub_AI_Research_Articles {
             if ( is_wp_error( $post ) ) {
                 return self::failed_topic( $topic, $post->get_error_message() );
             }
-            $post_id    = (int) $post;
-            $team_on    = PressHub_AI_Settings_Storage::get_journalist_team_enabled();
+            $post_id     = (int) $post;
+            $team_on     = PressHub_AI_Settings_Storage::get_journalist_team_enabled();
             $fallback_on = PressHub_AI_Settings_Storage::get_journalist_team_fallback_enabled();
             $started_path = (string) ( $topic['path'] ?? '' );
             $was_team    = ( 'team' === $started_path );
+            $resume_qid  = (int) ( $topic['resume_question_id'] ?? 0 );
+            $team_failure_reason = trim( (string) ( $topic['team_failure_reason'] ?? '' ) );
 
-            $pack = self::build_evidence( $date, $topic );
-            if ( is_wp_error( $pack ) ) {
-                return self::failed_topic( $topic, $pack->get_error_message(), $post_id );
+            $pack = ( isset( $topic['evidence_pack'] ) && is_array( $topic['evidence_pack'] ) && ! empty( $topic['evidence_pack'] ) ) ? $topic['evidence_pack'] : null;
+            if ( ! is_array( $pack ) ) {
+                $pack = self::build_evidence( $date, $topic );
+                if ( is_wp_error( $pack ) ) {
+                    return self::failed_topic( $topic, $pack->get_error_message(), $post_id );
+                }
             }
+            $topic['evidence_pack'] = $pack;
 
             // #441: snapshot the work request/evidence pack and current draft before drafting.
             $current_draft = null;
@@ -538,17 +553,65 @@ class PressHub_AI_Research_Articles {
                 $current_draft = PressHub_AI_Journalist_History::draft_for_request( $post_id );
             }
 
-            $all_records      = self::post_records( $post_id );
-            $prompt_refs      = [];
-            $wrote            = false;
-            $path             = '';
-            $fallback         = false;
-            $team_error       = '';
-            $last_out         = null;
-            $team_attempted   = false;
+            $all_records    = self::post_records( $post_id );
+            $prompt_refs    = get_post_meta( $post_id, '_presshub_prompt_version_refs', true );
+            $prompt_refs    = is_array( $prompt_refs ) ? array_values( $prompt_refs ) : [];
+            $wrote          = false;
+            $path           = '';
+            $fallback       = false;
+            $team_error     = '';
+            $last_out       = null;
+            $team_attempted = false;
+            $handback       = null;
 
-            // 1. Team path when the master switch is on and this topic was not already switched off mid-run.
-            if ( $team_on ) {
+            // 1a. Resume a paused team run after a human answer, decline or open non-blocking timeout.
+            if ( $resume_qid > 0 ) {
+                $question = class_exists( 'PressHub_AI_Journalist_Questions' ) ? PressHub_AI_Journalist_Questions::get_question( $resume_qid ) : null;
+                unset( $topic['resume_question_id'] );
+                if ( null === $question ) {
+                    return self::failed_topic( $topic, __( 'The waiting team question record is missing; the run stopped instead of continuing without it.', 'presshub-ai-editor' ), $post_id, $all_records, '' );
+                }
+                $team_attempted = true;
+                $path           = 'team';
+                $topic['path']  = 'team';
+                $out            = PressHub_AI_Journalist_Pipeline::resume( $question );
+                self::record_team_history( $post_id, $out );
+                $last_out       = $out;
+                $all_records    = self::merge_records( $post_id, $all_records, (array) ( $out['generation_record_ids'] ?? [] ) );
+                $prompt_refs    = array_values( array_unique( array_merge( $prompt_refs, (array) ( $out['prompt_version_refs'] ?? [] ) ), SORT_REGULAR ) );
+                if ( 'handback' === (string) ( $out['status'] ?? '' ) ) {
+                    $handback = $out;
+                } elseif ( 'done' === (string) ( $out['status'] ?? '' ) && is_array( $out['draft'] ?? null ) ) {
+                    self::save_draft( $post_id, $date, $topic, $out['draft'], $pack, $all_records, $prompt_refs, 'team', false, '', $out );
+                    $wrote = true;
+                } else {
+                    $team_error = trim( (string) ( $out['reason'] ?? '' ) );
+                    if ( '' === $team_error ) {
+                        $team_error = (string) ( $out['code'] ?? __( 'The team could not continue after the human answer.', 'presshub-ai-editor' ) );
+                    }
+                    update_post_meta( $post_id, self::META_LAST_FAILURE, [
+                        'status'                => 'failed',
+                        'code'                  => (string) ( $out['code'] ?? '' ),
+                        'reason'                => $team_error,
+                        'contributions'         => (array) ( $out['contributions'] ?? [] ),
+                        'generation_record_ids' => array_map( 'intval', (array) ( $out['generation_record_ids'] ?? [] ) ),
+                        'at'                    => gmdate( 'c' ),
+                    ] );
+                }
+            } elseif ( '' !== $team_failure_reason ) {
+                // A blocking question timed out, or the master switch was turned off while waiting.
+                $team_attempted = true;
+                $path           = 'team';
+                $topic['path']  = 'team';
+                $team_error     = $team_failure_reason;
+                update_post_meta( $post_id, self::META_LAST_FAILURE, [
+                    'status'                => 'failed',
+                    'reason'                => $team_error,
+                    'generation_record_ids' => array_map( 'intval', $all_records ),
+                    'at'                    => gmdate( 'c' ),
+                ] );
+            } elseif ( $team_on ) {
+                // 1b. Team path when the master switch is on.
                 $team_attempted = true;
                 $path           = 'team';
                 $topic['path']  = 'team';
@@ -560,8 +623,10 @@ class PressHub_AI_Research_Articles {
                 self::record_team_history( $post_id, $out );
                 $last_out = $out;
                 $all_records = self::merge_records( $post_id, $all_records, (array) ( $out['generation_record_ids'] ?? [] ) );
-                $prompt_refs = array_merge( $prompt_refs, (array) ( $out['prompt_version_refs'] ?? [] ) );
-                if ( 'done' === (string) ( $out['status'] ?? '' ) && is_array( $out['draft'] ?? null ) ) {
+                $prompt_refs = array_values( array_unique( array_merge( $prompt_refs, (array) ( $out['prompt_version_refs'] ?? [] ) ), SORT_REGULAR ) );
+                if ( 'handback' === (string) ( $out['status'] ?? '' ) ) {
+                    $handback = $out;
+                } elseif ( 'done' === (string) ( $out['status'] ?? '' ) && is_array( $out['draft'] ?? null ) ) {
                     self::save_draft( $post_id, $date, $topic, $out['draft'], $pack, $all_records, $prompt_refs, 'team', false, '', $out );
                     $wrote = true;
                 } else {
@@ -579,6 +644,27 @@ class PressHub_AI_Research_Articles {
                     ] );
                 }
             }
+
+            // 1c. Pause on the question the Editor just asked; no preparation, no publication.
+            if ( null !== $handback ) {
+                $new_q = is_array( $handback['question'] ?? null ) ? $handback['question'] : null;
+                $new_qid = $new_q ? (int) ( $new_q['id'] ?? 0 ) : (int) ( $handback['requests'][0]['question_id'] ?? 0 );
+                $topic['status']               = 'waiting_question';
+                $topic['question_id']          = $new_qid;
+                $topic['error']                = '';
+                $topic['post_id']              = $post_id;
+                $topic['path']                 = 'team';
+                $topic['fallback']             = false;
+                $topic['generation_record_ids'] = $all_records;
+                $topic['prompt_version_refs']  = $prompt_refs;
+                $topic['next_at']              = 0;
+                $topic['evidence_pack']        = $pack;
+                unset( $topic['team_failure_reason'] );
+                update_post_meta( $post_id, self::META_STATE, self::STATE_DRAFT );
+                update_post_meta( $post_id, '_presshub_research_article_path', 'team' );
+                return $topic;
+            }
+            unset( $topic['team_failure_reason'] );
 
             // 2. Single-writer path: team off baseline, visible fallback, or switch-off mid-run.
             if ( ! $wrote ) {
@@ -611,7 +697,7 @@ class PressHub_AI_Research_Articles {
                     return self::failed_topic( $topic, $message, $post_id, $all_records, $team_error );
                 }
                 $all_records = self::merge_records( $post_id, $all_records, (array) ( $out['generation_record_ids'] ?? [] ) );
-                $prompt_refs = array_merge( $prompt_refs, (array) ( $out['prompt_version_refs'] ?? [] ) );
+                $prompt_refs = array_values( array_unique( array_merge( $prompt_refs, (array) ( $out['prompt_version_refs'] ?? [] ) ), SORT_REGULAR ) );
                 $reason_text = $team_attempted
                     ? sprintf( /* translators: %s: team failure */ __( 'Team drafting failed: %s', 'presshub-ai-editor' ), $team_error )
                     : ( $switch_off_mid_run ? __( 'The AI journalist team switch was turned off mid-run; the single writer finished the article.', 'presshub-ai-editor' ) : '' );
@@ -625,6 +711,9 @@ class PressHub_AI_Research_Articles {
             }
 
             // 3. Same-post final steps: Pending, image, auto-SEO, internal links, QA gate.
+            if ( ! empty( $topic['open_questions'] ) ) {
+                update_post_meta( $post_id, PressHub_AI_Journalist_Questions::META_OPEN_QUESTIONS, array_values( (array) $topic['open_questions'] ) );
+            }
             $prep = self::prepare_post( $post_id, $path, $date, $topic, $all_records, $prompt_refs, $fallback, $team_error );
             if ( is_wp_error( $prep ) ) {
                 return self::failed_topic( $topic, $prep->get_error_message(), $post_id, $all_records, $team_error );
@@ -992,7 +1081,12 @@ class PressHub_AI_Research_Articles {
     // Switch-off, watchdog, Hub and pruning.
     // ------------------------------------------------------------------
 
-    /** When the team switch is turned off, finished Pending posts close to team automation. */
+    /**
+     * When the team switch is turned off: finished Pending posts close to team
+     * automation; a topic waiting for a human question has that question
+     * cancelled and will run the single-writer fallback (or fail) at the next
+     * step, as the design's switch-off rule says.
+     */
     public static function on_team_switch_changed( $old_value, $new_value ): void {
         if ( ! empty( $new_value ) ) {
             return;
@@ -1003,8 +1097,22 @@ class PressHub_AI_Research_Articles {
             if ( null === $state ) {
                 continue;
             }
-            $changed = false;
-            foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
+            $changed   = false;
+            $needs_step = false;
+            foreach ( (array) ( $state['topics'] ?? [] ) as $i => $topic ) {
+                if ( 'waiting_question' === (string) ( $topic['status'] ?? '' ) ) {
+                    $qid = (int) ( $topic['question_id'] ?? 0 );
+                    if ( $qid > 0 && class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
+                        PressHub_AI_Journalist_Questions::cancel_question( $qid, __( 'The AI journalist team switch was turned off while waiting for an answer.', 'presshub-ai-editor' ) );
+                    }
+                    $state['topics'][ $i ]['status']              = 'pending';
+                    $state['topics'][ $i ]['resume_question_id']  = 0;
+                    $state['topics'][ $i ]['team_failure_reason'] = __( 'The AI journalist team switch was turned off while waiting for a human answer.', 'presshub-ai-editor' );
+                    $state['topics'][ $i ]['error']               = '';
+                    $changed    = true;
+                    $needs_step = true;
+                    continue;
+                }
                 $pid = (int) ( $topic['post_id'] ?? 0 );
                 if ( $pid <= 0 ) {
                     continue;
@@ -1017,13 +1125,108 @@ class PressHub_AI_Research_Articles {
                 }
             }
             if ( $changed ) {
+                $state['status'] = 'running';
                 self::save_run_state( (string) $date, $state );
+                if ( $needs_step && function_exists( 'wp_schedule_single_event' ) ) {
+                    wp_schedule_single_event( time() + 1, self::STEP_HOOK, [ (string) $date ] );
+                }
             }
         }
     }
 
-    /** Watchdog: resume unfinished runs that still have a pending topic (never starts a new run). */
+    /** Question deadline passed: blocking -> team failure/fallback; non-blocking -> open + continue. */
+    public static function on_question_timeout( array $question, bool $blocking ): bool {
+        $date = (string) ( $question['date'] ?? '' );
+        $run  = self::get_run_state( $date );
+        if ( null === $run ) {
+            return false;
+        }
+        $qid = (int) ( $question['id'] ?? 0 );
+        $idx = self::find_topic_index( $run, $question );
+        if ( $idx < 0 ) {
+            return false;
+        }
+        $topic = (array) $run['topics'][ $idx ];
+        if ( 'waiting_question' !== (string) ( $topic['status'] ?? '' ) || (int) ( $topic['question_id'] ?? 0 ) !== $qid ) {
+            return false;
+        }
+        if ( $blocking ) {
+            $topic['status']              = 'pending';
+            $topic['resume_question_id']  = 0;
+            $topic['team_failure_reason'] = sprintf( /* translators: %s: question */ __( 'The blocking question to human editors timed out without an answer: %s', 'presshub-ai-editor' ), (string) ( $question['question'] ?? '' ) );
+            $topic['error']               = '';
+        } else {
+            $summary = [
+                'id'          => $qid,
+                'question'    => (string) ( $question['question'] ?? '' ),
+                'reason'      => (string) ( $question['reason'] ?? '' ),
+                'blocking'    => false,
+                'asked_at'    => (int) ( $question['created_at'] ?? 0 ),
+                'expired_at'  => (int) ( $question['expires_at'] ?? 0 ),
+                'status'      => 'open',
+            ];
+            $topic['open_questions'] = array_values( (array) ( $topic['open_questions'] ?? [] ) );
+            $topic['open_questions'][] = $summary;
+            $topic['status']             = 'pending';
+            $topic['resume_question_id'] = $qid;
+            $topic['error']              = '';
+            if ( (int) ( $question['post_id'] ?? 0 ) > 0 && class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
+                $meta = get_post_meta( (int) $question['post_id'], PressHub_AI_Journalist_Questions::META_OPEN_QUESTIONS, true );
+                $meta = is_array( $meta ) ? $meta : [];
+                $meta[] = $summary;
+                update_post_meta( (int) $question['post_id'], PressHub_AI_Journalist_Questions::META_OPEN_QUESTIONS, $meta );
+            }
+        }
+        $run['topics'][ $idx ] = $topic;
+        $run['status'] = 'running';
+        self::save_run_state( $date, $run );
+        $result = self::step( $date );
+        if ( is_wp_error( $result ) && function_exists( 'wp_schedule_single_event' ) ) {
+            wp_schedule_single_event( time() + 1, self::STEP_HOOK, [ $date ] );
+        }
+        return true;
+    }
+
+    /** Store a late answer in the run record without restarting a finished run. */
+    public static function record_late_answer( array $question, array $contribution ): bool {
+        $date = (string) ( $question['date'] ?? '' );
+        $run  = self::get_run_state( $date );
+        if ( null === $run ) {
+            return false;
+        }
+        $idx = self::find_topic_index( $run, $question );
+        if ( $idx < 0 ) {
+            return false;
+        }
+        $topic = (array) $run['topics'][ $idx ];
+        $topic['late_answers'] = array_values( (array) ( $topic['late_answers'] ?? [] ) );
+        $topic['late_answers'][] = $contribution;
+        $run['topics'][ $idx ] = $topic;
+        self::save_run_state( $date, $run );
+        return true;
+    }
+
+    private static function find_topic_index( array $run, array $question ): int {
+        $qid   = (int) ( $question['id'] ?? 0 );
+        $qpost = (int) ( $question['post_id'] ?? 0 );
+        $qslug = sanitize_title( (string) ( $question['topic_key'] ?? '' ) );
+        foreach ( (array) ( $run['topics'] ?? [] ) as $i => $topic ) {
+            $pid  = (int) ( $topic['post_id'] ?? 0 );
+            $slug = sanitize_title( (string) ( $topic['slug'] ?? '' ) );
+            if ( ( $qpost > 0 && $pid === $qpost ) || ( '' !== $qslug && $slug === $qslug ) ) {
+                if ( 'waiting_question' === (string) ( $topic['status'] ?? '' ) || (int) ( $topic['question_id'] ?? 0 ) === $qid ) {
+                    return (int) $i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /** Watchdog: resume unfinished runs and expire due questions (never starts a new run). */
     public static function handle_tick(): void {
+        if ( class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
+            PressHub_AI_Journalist_Questions::expire_due();
+        }
         $index = get_option( self::RUN_INDEX, [] );
         $dates = is_array( $index ) ? $index : [];
         $today = self::today();
@@ -1120,8 +1323,15 @@ class PressHub_AI_Research_Articles {
             foreach ( (array) $state['topics'] as $topic ) {
                 $pid     = (int) ( $topic['post_id'] ?? 0 );
                 $tstatus = (string) ( $topic['status'] ?? 'pending' );
+                $tlabels = [
+                    'waiting_question' => __( 'Waiting for a human answer', 'presshub-ai-editor' ),
+                    'pending'          => __( 'Pending', 'presshub-ai-editor' ),
+                    'done'             => __( 'Finished', 'presshub-ai-editor' ),
+                    'held'             => __( 'Held by QA', 'presshub-ai-editor' ),
+                    'failed'           => __( 'Failed', 'presshub-ai-editor' ),
+                ];
                 $line    = (string) ( $topic['title'] ?? ( $topic['slug'] ?? '' ) );
-                $html   .= '<li><strong>' . esc_html( $line ) . '</strong> — ' . esc_html( $tstatus );
+                $html   .= '<li data-status="' . esc_attr( $tstatus ) . '"><strong>' . esc_html( $line ) . '</strong> — ' . esc_html( $tlabels[ $tstatus ] ?? $tstatus );
                 if ( ! empty( $topic['fallback'] ) ) {
                     $html .= ' · ' . esc_html__( 'fallback: single writer', 'presshub-ai-editor' );
                 }
@@ -1168,6 +1378,9 @@ class PressHub_AI_Research_Articles {
             $html .= wp_nonce_field( self::RETRY_ACTION, '_wpnonce', false, false );
             $html .= '<button type="button" class="button button-secondary" disabled="disabled">' . esc_html__( 'Retry failed topic', 'presshub-ai-editor' ) . '</button> <span class="description">' . esc_html__( 'No failed topic to retry.', 'presshub-ai-editor' ) . '</span>';
             $html .= '</form>';
+        }
+        if ( class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
+            $html .= PressHub_AI_Journalist_Questions::render_hub_section( $date );
         }
         $html .= '</section>';
         return $html;

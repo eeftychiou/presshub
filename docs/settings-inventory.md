@@ -13,12 +13,12 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Connections (`connections`) | 23 | 2 | 8 |
 | AI models (`ai-models`) | 66 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 30 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 117 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 119 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **395** | | |
+| **Total** | **397** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 43 option(s); both lists are at the end.
 
@@ -156,7 +156,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 117)
+## Daily Briefing (`daily-briefing`, 119)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -258,6 +258,8 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_journalist_team_max_drafting_rounds` | Maximum drafting rounds | integer | rounds | ai / briefing |  |
 | `presshub_ai_journalist_team_max_calls` | Maximum team AI calls per article | integer | calls | ai / briefing |  |
 | `presshub_ai_journalist_team_max_active_minutes` | Maximum team active working time | integer | minutes | ai / briefing |  |
+| `presshub_ai_journalist_team_max_human_questions` | Maximum questions to human editors per article | integer | questions | ai / briefing | needs `presshub_ai_journalist_team_enabled` on |
+| `presshub_ai_journalist_team_human_answer_wait_min` | Wait for a human answer | integer | minutes | ai / briefing | needs `presshub_ai_journalist_team_enabled` on |
 | `presshub_ai_journalist_team_prompt_editor` | Editor instructions | string |  | ai / briefing |  |
 | `presshub_ai_journalist_team_prompt_researcher` | Researcher instructions | string |  | ai / briefing |  |
 | `presshub_ai_journalist_team_prompt_investigator` | Investigator instructions | string |  | ai / briefing |  |

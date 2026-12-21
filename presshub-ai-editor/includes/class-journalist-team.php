@@ -186,10 +186,14 @@ class PressHub_AI_Journalist_Team {
         $rounds = $overrides['max_drafting_rounds'] ?? PressHub_AI_Settings_Storage::get_journalist_max_drafting_rounds();
         $calls  = $overrides['max_calls'] ?? PressHub_AI_Settings_Storage::get_journalist_max_calls();
         $mins   = $overrides['max_active_minutes'] ?? PressHub_AI_Settings_Storage::get_journalist_max_active_minutes();
+        $max_questions = $overrides['max_human_questions'] ?? PressHub_AI_Settings_Storage::get_journalist_max_human_questions();
+        $wait_min      = $overrides['human_answer_wait_min'] ?? PressHub_AI_Settings_Storage::get_journalist_human_answer_wait_min();
         return [
             'max_drafting_rounds' => PressHub_AI_Settings_Storage::sanitize_journalist_max_drafting_rounds( $rounds ),
             'max_calls'           => PressHub_AI_Settings_Storage::sanitize_journalist_max_calls( $calls ),
             'max_active_minutes'  => PressHub_AI_Settings_Storage::sanitize_journalist_max_active_minutes( $mins ),
+            'max_human_questions' => PressHub_AI_Settings_Storage::sanitize_journalist_max_human_questions( $max_questions ),
+            'human_answer_wait_min' => PressHub_AI_Settings_Storage::sanitize_journalist_human_answer_wait_min( $wait_min ),
         ];
     }
 

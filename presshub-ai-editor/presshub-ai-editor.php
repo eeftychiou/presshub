@@ -282,6 +282,9 @@ require_once PRESSHUB_AI_DIR . 'includes/class-journalist-research-profile.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-pipeline.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-research-writer.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-research-articles.php';
+PressHub_AI_Research_Articles::register_hooks();
+require_once PRESSHUB_AI_DIR . 'includes/class-journalist-questions.php';
+PressHub_AI_Journalist_Questions::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-fiches-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-help-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-update-backup.php';
@@ -389,6 +392,7 @@ function presshub_ai_activate() {
     if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
         PressHub_AI_Journalist_History::create_table();
     }
+    PressHub_AI_Journalist_Questions::create_table();
     if ( function_exists( 'presshub_ai_schedule_briefing_crons' ) ) {
         presshub_ai_schedule_briefing_crons();
     }
@@ -550,6 +554,7 @@ function presshub_ai_init() {
     PressHub_AI_Research_Evidence::register_cli();
     PressHub_AI_Research_Topic_Selector::register_cli();
     PressHub_AI_Research_Articles::register_hooks();
+    PressHub_AI_Journalist_Questions::register_hooks();
 
     // Issue #138 (Clean Slate): once per upgrade, drop the old fixed-name log files.
     PressHub_AI_Log_Paths::run_upgrade();

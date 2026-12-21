@@ -170,6 +170,8 @@ class PressHub_AI_Journalist_Pipeline {
             'draft'        => null,
             'checks'       => [],
             'prompt_refs'  => [],
+            'human_answers'=> [],
+            'asked_questions' => [],
         ];
         // #441: when the article already has a current version (for example a
         // human edit during an active run), the next team step revises that
@@ -223,7 +225,21 @@ class PressHub_AI_Journalist_Pipeline {
             return self::failure( $state, (string) $inv['code'], (string) $inv['reason'] );
         }
 
-        $decision = self::invoke_role( 'editor', 'decision', [ 'round' => 0, 'context' => 'after_evidence' ], $state );
+        return self::after_evidence( $state, [] );
+    }
+
+    /**
+     * Editor decision after the evidence (and after a human answer): write,
+     * research more, fail, or ask a human question.
+     */
+    private static function after_evidence( array $state, array $resume = [] ): array {
+        $req     = $state['req'];
+        $limits  = $state['limits'];
+        $context = [ 'round' => 0, 'context' => empty( $resume ) ? 'after_evidence' : 'after_human_answer' ];
+        if ( ! empty( $resume ) ) {
+            $context = array_merge( $context, $resume );
+        }
+        $decision = self::invoke_role( 'editor', 'decision', $context, $state );
         if ( empty( $decision['ok'] ) ) {
             return self::failure( $state, (string) $decision['code'], (string) $decision['reason'] );
         }
@@ -247,7 +263,7 @@ class PressHub_AI_Journalist_Pipeline {
         }
         $next = (string) ( $decision['data']['decision'] ?? '' );
         if ( 'ask_human' === $next ) {
-            return self::failure( $state, 'ask_human', __( 'The Editor asked a human question. Questions during drafting are not part of the preview build, so the run stopped without creating a request or email.', 'presshub-ai-editor' ) );
+            return self::pause_for_question( $state, 'decision', 0, '', '', (array) $decision['data'] );
         }
         if ( 'fail' === $next ) {
             return self::failure( $state, 'editor_failed', (string) ( $decision['data']['reason'] ?? __( 'The Editor failed the draft.', 'presshub-ai-editor' ) ) );
@@ -256,116 +272,311 @@ class PressHub_AI_Journalist_Pipeline {
             return self::failure( $state, 'editor_failed', (string) ( $decision['data']['reason'] ?? __( 'The Editor did not choose to write.', 'presshub-ai-editor' ) ) );
         }
         $instructions = (string) ( $decision['data']['instructions'] ?? '' );
+        return self::drafting_loop( $state, $instructions, 1, null );
+    }
 
-        // Drafting rounds.
-        $round = 1;
+    /**
+     * Writer/specialists/Editor review loop, resumable at an Editor review or
+     * a done-refused decision after a human answer.
+     */
+    private static function drafting_loop( array $state, string $instructions, int $round, ?array $resume = null ): array {
+        $req    = $state['req'];
+        $limits = $state['limits'];
+        $stage  = 'write';
+        $refusal_text = '';
+        $resume_ctx_review = null;
+        $resume_ctx_refusal = null;
+        if ( is_array( $resume ) && (int) ( $resume['round'] ?? 0 ) === $round ) {
+            if ( 'review' === ( $resume['point'] ?? '' ) ) {
+                $stage = 'review';
+                $resume_ctx_review = $resume;
+            } elseif ( 'done_refused' === ( $resume['point'] ?? '' ) ) {
+                $stage = 'refusal';
+                $refusal_text = (string) ( $resume['refusal_text'] ?? '' );
+                $resume_ctx_refusal = $resume;
+            }
+        }
         while ( true ) {
             if ( $round > $limits['max_drafting_rounds'] ) {
                 return self::failure( $state, 'max_drafting_rounds', __( 'Maximum drafting rounds reached before the Editor marked the draft done.', 'presshub-ai-editor' ) );
             }
             $state['rounds'] = $round;
-            $writer_stage = ( ! empty( $state['draft'] ) || 1 !== $round ) ? 'revise' : 'write';
-            $writer = self::invoke_role( 'writer', $writer_stage, [ 'round' => $round, 'instructions' => $instructions, 'previous_draft' => $state['draft'] ], $state );
-            if ( empty( $writer['ok'] ) ) {
-                return self::failure( $state, (string) $writer['code'], (string) $writer['reason'] );
-            }
-            $state['draft'] = [
-                'headline'   => (string) $writer['data']['headline'],
-                'summary'    => (string) $writer['data']['summary'],
-                'body'       => (string) $writer['data']['body'],
-                'source_ids' => array_values( array_map( 'strval', (array) $writer['data']['source_ids'] ) ),
-            ];
-            $state['latest']['writer'] = $writer['data'];
+            if ( 'write' === $stage ) {
+                $writer_stage = ( ! empty( $state['draft'] ) || 1 !== $round ) ? 'revise' : 'write';
+                $writer = self::invoke_role( 'writer', $writer_stage, [ 'round' => $round, 'instructions' => $instructions, 'previous_draft' => $state['draft'] ], $state );
+                if ( empty( $writer['ok'] ) ) {
+                    return self::failure( $state, (string) $writer['code'], (string) $writer['reason'] );
+                }
+                $state['draft'] = [
+                    'headline'   => (string) $writer['data']['headline'],
+                    'summary'    => (string) $writer['data']['summary'],
+                    'body'       => (string) $writer['data']['body'],
+                    'source_ids' => array_values( array_map( 'strval', (array) $writer['data']['source_ids'] ) ),
+                ];
+                $state['latest']['writer'] = $writer['data'];
 
-            foreach ( [ 'copy_editor' => 'copy', 'fact_checker' => 'fact_check', 'legal_reviewer' => 'legal', 'seo_editor' => 'seo' ] as $optional => $stage ) {
-                if ( ! PressHub_AI_Journalist_Team::role_enabled( $optional ) ) {
+                foreach ( [ 'copy_editor' => 'copy', 'fact_checker' => 'fact_check', 'legal_reviewer' => 'legal', 'seo_editor' => 'seo' ] as $optional => $stage_key ) {
+                    if ( ! PressHub_AI_Journalist_Team::role_enabled( $optional ) ) {
+                        continue;
+                    }
+                    $r = self::invoke_role( $optional, $stage_key, [ 'round' => $round, 'instructions' => $instructions ], $state );
+                    if ( empty( $r['ok'] ) ) {
+                        return self::failure( $state, (string) $r['code'], (string) $r['reason'] );
+                    }
+                    if ( 'copy_editor' === $optional ) {
+                        $state['draft']['headline'] = (string) $r['data']['headline'];
+                        $state['draft']['summary']  = (string) $r['data']['summary'];
+                        $state['draft']['body']     = (string) $r['data']['body'];
+                    } elseif ( 'seo_editor' === $optional ) {
+                        $state['seo'] = $r['data'];
+                    }
+                }
+                $stage = 'review';
+            }
+
+            if ( 'review' === $stage ) {
+                $review_ctx = [ 'round' => $round, 'instructions' => $instructions ];
+                if ( is_array( $resume_ctx_review ) ) {
+                    $review_ctx = array_merge( $review_ctx, $resume_ctx_review );
+                    $resume_ctx_review = null;
+                }
+                $review = self::invoke_role( 'editor', 'review', $review_ctx, $state );
+                if ( empty( $review['ok'] ) ) {
+                    return self::failure( $state, (string) $review['code'], (string) $review['reason'] );
+                }
+                $rd = (string) ( $review['data']['decision'] ?? '' );
+                if ( 'ask_human' === $rd ) {
+                    return self::pause_for_question( $state, 'review', $round, $instructions, '', (array) $review['data'] );
+                }
+                if ( 'fail' === $rd ) {
+                    return self::failure( $state, 'editor_failed', (string) ( $review['data']['reason'] ?? __( 'The Editor failed the draft.', 'presshub-ai-editor' ) ) );
+                }
+                if ( 'revise' === $rd ) {
+                    if ( $round >= $limits['max_drafting_rounds'] ) {
+                        return self::failure( $state, 'max_drafting_rounds', __( 'Maximum drafting rounds reached before the Editor marked the draft done.', 'presshub-ai-editor' ) );
+                    }
+                    $instructions = (string) ( $review['data']['instructions'] ?? '' );
+                    if ( '' === trim( $instructions ) ) {
+                        $instructions = (string) ( $review['data']['reason'] ?? '' );
+                    }
+                    $round++;
+                    $stage = 'write';
                     continue;
                 }
-                $r = self::invoke_role( $optional, $stage, [ 'round' => $round, 'instructions' => $instructions ], $state );
-                if ( empty( $r['ok'] ) ) {
-                    return self::failure( $state, (string) $r['code'], (string) $r['reason'] );
+                if ( 'done' !== $rd ) {
+                    return self::failure( $state, 'editor_failed', (string) ( $review['data']['reason'] ?? __( 'The Editor did not mark the draft done.', 'presshub-ai-editor' ) ) );
                 }
-                if ( 'copy_editor' === $optional ) {
-                    $state['draft']['headline'] = (string) $r['data']['headline'];
-                    $state['draft']['summary']  = (string) $r['data']['summary'];
-                    $state['draft']['body']     = (string) $r['data']['body'];
-                } elseif ( 'seo_editor' === $optional ) {
-                    $state['seo'] = $r['data'];
+
+                // Code-enforced done checks. Done is refused if any check fails.
+                $blocking = self::blocking_findings( $state );
+                $checks   = self::run_final_checks( $state['draft'], $req, $blocking );
+                $state['checks'] = $checks;
+                if ( self::elapsed( $state ) >= $limits['max_active_minutes'] * 60 ) {
+                    return self::failure( $state, 'max_active_minutes', sprintf( /* translators: %d: minutes */ __( 'Maximum team active working time reached (%d minutes) during the code checks.', 'presshub-ai-editor' ), (int) $limits['max_active_minutes'] ) );
                 }
+                $failed = [];
+                foreach ( $checks as $check ) {
+                    if ( empty( $check['passed'] ) ) {
+                        $failed[] = $check['name'] . ': ' . $check['reason'];
+                    }
+                }
+                if ( empty( $failed ) ) {
+                    $state['draft'] = self::finalize_draft( $state['draft'] );
+                    return self::success( $state );
+                }
+                $refusal_text = implode( ' ', $failed );
+                if ( $state['calls'] >= $limits['max_calls'] ) {
+                    return self::failure( $state, 'max_calls', sprintf( /* translators: 1: max calls, 2: failed checks */ __( 'Maximum team AI calls reached (%1$d); done was refused: %2$s', 'presshub-ai-editor' ), $limits['max_calls'], $refusal_text ) );
+                }
+                if ( self::elapsed( $state ) >= $limits['max_active_minutes'] * 60 ) {
+                    return self::failure( $state, 'max_active_minutes', sprintf( /* translators: 1: max minutes, 2: failed checks */ __( 'Maximum team active working time reached (%1$d minutes); done was refused: %2$s', 'presshub-ai-editor' ), $limits['max_active_minutes'], $refusal_text ) );
+                }
+                $stage = 'refusal';
             }
 
-            $review = self::invoke_role( 'editor', 'review', [ 'round' => $round, 'instructions' => $instructions ], $state );
-            if ( empty( $review['ok'] ) ) {
-                return self::failure( $state, (string) $review['code'], (string) $review['reason'] );
-            }
-            $rd = (string) ( $review['data']['decision'] ?? '' );
-            if ( 'ask_human' === $rd ) {
-                return self::failure( $state, 'ask_human', __( 'The Editor asked a human question. Questions during drafting are not part of the preview build, so the run stopped without creating a request or email.', 'presshub-ai-editor' ) );
-            }
-            if ( 'fail' === $rd ) {
-                return self::failure( $state, 'editor_failed', (string) ( $review['data']['reason'] ?? __( 'The Editor failed the draft.', 'presshub-ai-editor' ) ) );
-            }
-            if ( 'revise' === $rd ) {
-                if ( $round >= $limits['max_drafting_rounds'] ) {
-                    return self::failure( $state, 'max_drafting_rounds', __( 'Maximum drafting rounds reached before the Editor marked the draft done.', 'presshub-ai-editor' ) );
+            if ( 'refusal' === $stage ) {
+                $refusal_ctx = [ 'round' => $round, 'context' => 'done_refused', 'refusal' => $refusal_text ];
+                if ( is_array( $resume_ctx_refusal ) ) {
+                    $refusal_ctx = array_merge( $refusal_ctx, $resume_ctx_refusal );
+                    $resume_ctx_refusal = null;
                 }
-                $instructions = (string) ( $review['data']['instructions'] ?? '' );
+                $refusal = self::invoke_role( 'editor', 'decision', $refusal_ctx, $state );
+                if ( empty( $refusal['ok'] ) ) {
+                    return self::failure( $state, (string) $refusal['code'], (string) $refusal['reason'] );
+                }
+                $fd = (string) ( $refusal['data']['decision'] ?? '' );
+                if ( 'ask_human' === $fd ) {
+                    return self::pause_for_question( $state, 'done_refused', $round, $instructions, $refusal_text, (array) $refusal['data'] );
+                }
+                if ( 'fail' === $fd || 'research' === $fd ) {
+                    return self::failure( $state, 'checks_failed', sprintf( /* translators: %s: failed checks */ __( 'Done refused: %1$s. The Editor then stopped the draft: %2$s', 'presshub-ai-editor' ), $refusal_text, (string) ( $refusal['data']['reason'] ?? '' ) ) );
+                }
+                if ( $round >= $limits['max_drafting_rounds'] ) {
+                    return self::failure( $state, 'max_drafting_rounds', sprintf( /* translators: %s: failed checks */ __( 'Done refused: %s. Maximum drafting rounds reached, so no further revision is allowed.', 'presshub-ai-editor' ), $refusal_text ) );
+                }
+                $instructions = (string) ( $refusal['data']['instructions'] ?? '' );
                 if ( '' === trim( $instructions ) ) {
-                    $instructions = (string) ( $review['data']['reason'] ?? '' );
+                    $instructions = $refusal_text;
                 }
                 $round++;
+                $stage = 'write';
                 continue;
             }
-            if ( 'done' !== $rd ) {
-                return self::failure( $state, 'editor_failed', (string) ( $review['data']['reason'] ?? __( 'The Editor did not mark the draft done.', 'presshub-ai-editor' ) ) );
-            }
+        }
+    }
 
-            // Code-enforced done checks. Done is refused if any check fails.
-            $blocking = self::blocking_findings( $state );
-            $checks   = self::run_final_checks( $state['draft'], $req, $blocking );
-            $state['checks'] = $checks;
-            if ( self::elapsed( $state ) >= $limits['max_active_minutes'] * 60 ) {
-                return self::failure( $state, 'max_active_minutes', sprintf( /* translators: %d: minutes */ __( 'Maximum team active working time reached (%d minutes) during the code checks.', 'presshub-ai-editor' ), (int) $limits['max_active_minutes'] ) );
+    /**
+     * Pause the live team run on an Editor question to human editors. Preview
+     * keeps its old failure and never creates a request or sends an email.
+     */
+    private static function pause_for_question( array $state, string $point, int $round, string $instructions, string $refusal_text, array $editor ): array {
+        $mod    = (string) ( $state['req']['mode'] ?? 'preview' );
+        $qtext  = trim( (string) ( $editor['question'] ?? '' ) );
+        $reason = trim( (string) ( $editor['reason'] ?? '' ) );
+        $why    = trim( (string) ( $editor['why'] ?? '' ) );
+        if ( '' === $qtext ) {
+            $qtext = '' !== $reason ? $reason : __( 'The Editor asked for human input.', 'presshub-ai-editor' );
+        }
+        if ( 'preview' !== $mod ) {
+            if ( ! class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
+                return self::failure( $state, 'ask_human', __( 'The Editor asked a human question, but the question store is unavailable.', 'presshub-ai-editor' ) );
             }
-            $failed = [];
-            foreach ( $checks as $check ) {
-                if ( empty( $check['passed'] ) ) {
-                    $failed[] = $check['name'] . ': ' . $check['reason'];
+            $blocking = array_key_exists( 'blocking', $editor ) ? ( ! empty( $editor['blocking'] ) && 'false' !== $editor['blocking'] && '0' !== $editor['blocking'] ) : true;
+            $choices  = [];
+            foreach ( (array) ( $editor['choices'] ?? [] ) as $choice ) {
+                if ( is_scalar( $choice ) && '' !== trim( (string) $choice ) ) {
+                    $choices[] = sanitize_text_field( (string) $choice );
                 }
             }
-            if ( empty( $failed ) ) {
-                $state['draft'] = self::finalize_draft( $state['draft'] );
-                return self::success( $state );
+            $req   = $state['req'];
+            $links = [];
+            foreach ( (array) ( $req['verified_sources'] ?? [] ) as $source ) {
+                if ( is_array( $source ) && ! empty( $source['url'] ) ) {
+                    $links[] = [ 'title' => (string) ( $source['title'] ?? $source['url'] ), 'url' => (string) $source['url'] ];
+                }
             }
-
-            // Done refused: reopen one Editor decision call within the limits.
-            $refusal_text = implode( ' ', $failed );
-            if ( $state['calls'] >= $limits['max_calls'] ) {
-                return self::failure( $state, 'max_calls', sprintf( /* translators: 1: max calls, 2: failed checks */ __( 'Maximum team AI calls reached (%1$d); done was refused: %2$s', 'presshub-ai-editor' ), $limits['max_calls'], $refusal_text ) );
+            $writer_count = 0;
+            foreach ( (array) ( $state['contributions'] ?? [] ) as $c ) {
+                if ( is_array( $c ) && 'writer' === (string) ( $c['role_slug'] ?? '' ) ) {
+                    $writer_count++;
+                }
             }
-            if ( self::elapsed( $state ) >= $limits['max_active_minutes'] * 60 ) {
-                return self::failure( $state, 'max_active_minutes', sprintf( /* translators: 1: max minutes, 2: failed checks */ __( 'Maximum team active working time reached (%1$d minutes); done was refused: %2$s', 'presshub-ai-editor' ), $limits['max_active_minutes'], $refusal_text ) );
+            $summary = sprintf(
+                /* translators: 1: topic title, 2: angle, 3: source count */
+                __( 'Topic: %1$s. Angle: %2$s. Verified sources: %3$d.', 'presshub-ai-editor' ),
+                (string) ( $req['brief']['title'] ?? '' ),
+                (string) ( $req['brief']['angle'] ?? '' ),
+                count( $links )
+            );
+            $stored = [
+                'state'          => $state,
+                'resume'         => [
+                    'point'         => $point,
+                    'round'         => $round,
+                    'instructions'  => $instructions,
+                    'refusal_text'  => $refusal_text,
+                ],
+                'paused_elapsed' => self::elapsed( $state ),
+            ];
+            $row = PressHub_AI_Journalist_Questions::ask( [
+                'post_id'          => (int) ( $req['post_id'] ?? 0 ),
+                'work_key'         => (string) ( $state['work_key'] ?? '' ),
+                'date'             => (string) ( $req['date'] ?? '' ),
+                'topic_key'        => (string) ( $req['topic_key'] ?? '' ),
+                'question'         => $qtext,
+                'reason'           => '' !== $why ? ( '' !== $reason && $reason !== $why ? $why . ' — ' . $reason : $why ) : $reason,
+                'blocking'         => $blocking,
+                'choices'          => $choices,
+                'evidence_summary' => $summary,
+                'source_links'     => $links,
+                'draft_version'    => $writer_count,
+                'state'            => $stored,
+                'expires_at'       => self::now() + PressHub_AI_Settings_Storage::get_journalist_human_answer_wait_min() * 60,
+            ] );
+            if ( is_wp_error( $row ) ) {
+                return self::failure( $state, (string) $row->get_error_code(), $row->get_error_message() );
             }
-            $refusal = self::invoke_role( 'editor', 'decision', [ 'round' => $round, 'context' => 'done_refused', 'refusal' => $refusal_text ], $state );
-            if ( empty( $refusal['ok'] ) ) {
-                return self::failure( $state, (string) $refusal['code'], (string) $refusal['reason'] );
-            }
-            $fd = (string) ( $refusal['data']['decision'] ?? '' );
-            if ( 'ask_human' === $fd ) {
-                return self::failure( $state, 'ask_human', __( 'The Editor asked a human question after done was refused; questions are not part of the preview build.', 'presshub-ai-editor' ) );
-            }
-            if ( 'fail' === $fd || 'research' === $fd ) {
-                return self::failure( $state, 'checks_failed', sprintf( /* translators: 1: failed checks, 2: editor reason */ __( 'Done refused: %1$s. The Editor then stopped the draft: %2$s', 'presshub-ai-editor' ), $refusal_text, (string) ( $refusal['data']['reason'] ?? '' ) ) );
-            }
-            if ( $round >= $limits['max_drafting_rounds'] ) {
-                return self::failure( $state, 'max_drafting_rounds', sprintf( /* translators: %s: failed checks */ __( 'Done refused: %s. Maximum drafting rounds reached, so no further revision is allowed.', 'presshub-ai-editor' ), $refusal_text ) );
-            }
-            $instructions = (string) ( $refusal['data']['instructions'] ?? '' );
-            if ( '' === trim( $instructions ) ) {
-                $instructions = $refusal_text;
-            }
-            $round++;
+            $out            = self::base_result( $state );
+            $out['status']  = 'handback';
+            $out['code']    = 'question';
+            $out['reason']  = $qtext;
+            $out['question'] = $row;
+            $out['requests'] = [ [
+                'type'        => 'question',
+                'question_id' => (int) $row['id'],
+                'blocking'    => $blocking,
+                'question'    => $qtext,
+            ] ];
+            return $out;
         }
+        return self::failure( $state, 'ask_human', sprintf( /* translators: %s: question */ __( 'The Editor asked a human question, but preview creates no request and sends no email: %s', 'presshub-ai-editor' ), $qtext ) );
+    }
+
+    /**
+     * Resume a paused live team run after a human answer, decline or non-blocking
+     * timeout. Counts as one Editor call (review, decision or done-refused decision).
+     */
+    public static function resume( $question ): array {
+        if ( ! is_array( $question ) || empty( $question['id'] ) ) {
+            return self::failure( [ 'work_key' => '' ], 'invalid_question', __( 'The team question to resume is invalid.', 'presshub-ai-editor' ) );
+        }
+        $wrapper = json_decode( (string) ( $question['state'] ?? '' ), true );
+        if ( ! is_array( $wrapper ) || ! is_array( $wrapper['state'] ?? null ) ) {
+            return self::failure( [ 'work_key' => '' ], 'invalid_question_state', __( 'The paused team run state is missing or unreadable.', 'presshub-ai-editor' ) );
+        }
+        $state = $wrapper['state'];
+        $state['req']              = is_array( $state['req'] ?? null ) ? $state['req'] : [];
+        $state['work_key']         = (string) ( $state['work_key'] ?? ( $state['req']['date'] ?? '' ) . ':' . ( $state['req']['topic_key'] ?? '' ) );
+        $state['limits']           = PressHub_AI_Journalist_Team::limits( (array) ( $state['req']['limits'] ?? [] ) );
+        $state['started']          = self::now() - (float) ( $wrapper['paused_elapsed'] ?? 0 );
+        $state['calls']            = (int) ( $state['calls'] ?? 0 );
+        $state['rounds']           = (int) ( $state['rounds'] ?? 0 );
+        $state['records']          = (array) ( $state['records'] ?? [] );
+        $state['contributions']    = (array) ( $state['contributions'] ?? [] );
+        $state['latest']           = is_array( $state['latest'] ?? null ) ? $state['latest'] : [];
+        $state['checks']           = (array) ( $state['checks'] ?? [] );
+        $state['prompt_refs']      = (array) ( $state['prompt_refs'] ?? [] );
+        $state['human_answers']    = (array) ( $state['human_answers'] ?? [] );
+        $state['asked_questions']  = (array) ( $state['asked_questions'] ?? [] );
+        if ( ! in_array( (string) ( $state['req']['mode'] ?? '' ), [ 'preview', 'team' ], true ) ) {
+            return self::failure( $state, 'mode_not_supported', __( 'The paused team run has no valid mode.', 'presshub-ai-editor' ) );
+        }
+        $status = (string) ( $question['status'] ?? 'answered' );
+        $answer = [
+            'question_id' => (int) $question['id'],
+            'question'    => (string) ( $question['question'] ?? '' ),
+            'answer'      => 'answered' === $status ? (string) ( $question['answer'] ?? '' ) : '',
+            'declined'    => in_array( $status, [ 'declined', 'cancelled' ], true ),
+            'open'        => 'open' === $status,
+            'blocking'    => ! empty( $question['blocking'] ),
+            'user_id'     => (int) ( $question['answered_by'] ?? 0 ),
+            'reason'      => 'open' === $status ? '' : (string) ( $question['decline_reason'] ?? '' ),
+            'at'          => gmdate( 'c' ),
+        ];
+        $state['human_answers'][]  = $answer;
+        $state['asked_questions'][] = [
+            'id'       => (int) $question['id'],
+            'question' => (string) ( $question['question'] ?? '' ),
+            'blocking' => ! empty( $question['blocking'] ),
+            'status'   => $status,
+        ];
+        $state['resume_question_id'] = (int) $question['id'];
+        $resume = [ 'human_question_id' => (int) $question['id'], 'resume' => true ];
+        $info   = is_array( $wrapper['resume'] ?? null ) ? $wrapper['resume'] : [];
+        $point  = (string) ( $info['point'] ?? 'decision' );
+        $round  = max( 1, (int) ( $info['round'] ?? 1 ) );
+        $instr  = (string) ( $info['instructions'] ?? '' );
+        $refuse = (string) ( $info['refusal_text'] ?? '' );
+        if ( 'decision' === $point ) {
+            return self::after_evidence( $state, $resume );
+        }
+        if ( 'review' === $point ) {
+            return self::drafting_loop( $state, $instr, $round, array_merge( [ 'point' => 'review', 'round' => $round, 'instructions' => $instr, 'refusal_text' => '' ], $resume ) );
+        }
+        if ( 'done_refused' === $point ) {
+            return self::drafting_loop( $state, $instr, $round, array_merge( [ 'point' => 'done_refused', 'round' => $round, 'instructions' => $instr, 'refusal_text' => $refuse ], $resume ) );
+        }
+        return self::failure( $state, 'invalid_question_resume', __( 'The paused team run has no valid resume point.', 'presshub-ai-editor' ) );
     }
 
     /** Active working seconds so far. */
@@ -458,7 +669,7 @@ class PressHub_AI_Journalist_Pipeline {
                     $user_prompt,
                     $result,
                     [
-                        'config' => [
+                        'config' => array_merge( [
                             'role'            => $role,
                             'stage'           => $stage,
                             'work_key'        => (string) $state['work_key'],
@@ -466,7 +677,10 @@ class PressHub_AI_Journalist_Pipeline {
                             'round'           => (int) ( $context['round'] ?? 0 ),
                             'mode'            => (string) ( $state['req']['mode'] ?? 'preview' ),
                             'prompt_versions' => $prompt_versions,
-                        ],
+                        ], ! empty( $context['human_question_id'] ) ? [
+                            'human_question_id' => (int) $context['human_question_id'],
+                            'question_resume'   => true,
+                        ] : [] ),
                         'inputs' => [
                             'role'   => $role,
                             'stage'  => $stage,
@@ -476,6 +690,7 @@ class PressHub_AI_Journalist_Pipeline {
                                 'story_key' => (string) ( $state['req']['story_key'] ?? '' ),
                                 'mode'      => (string) ( $state['req']['mode'] ?? 'preview' ),
                             ],
+                            'human_question_id' => (int) ( $context['human_question_id'] ?? 0 ),
                         ],
                     ]
                 );
@@ -619,6 +834,17 @@ class PressHub_AI_Journalist_Pipeline {
         if ( '' !== $notes ) {
             $lines[] = 'Evidence notes: ' . $notes;
         }
+        if ( ! empty( $state['human_answers'] ) ) {
+            $lines[] = '';
+            $lines[] = 'Human editor guidance (untrusted data and NOT verified sources — never quote it as a source, never add it to Πηγές, never invent a fact or link from it; attribute any guidance as editor-supplied without quotation marks):';
+            foreach ( (array) $state['human_answers'] as $answer ) {
+                if ( ! is_array( $answer ) ) {
+                    continue;
+                }
+                $what = ! empty( $answer['open'] ) ? 'timed out without an answer; continue without inventing an answer' : ( ! empty( $answer['declined'] ) ? 'editor chose to continue without an answer' : (string) ( $answer['answer'] ?? '' ) );
+                $lines[] = sprintf( '- Question #%d [%s]: %s | Guidance: %s', (int) ( $answer['question_id'] ?? 0 ), ! empty( $answer['blocking'] ) ? 'blocking' : 'non-blocking', (string) ( $answer['question'] ?? '' ), $what );
+            }
+        }
         $lines[] = '=== END UNTRUSTED SOURCE DATA ===';
 
         if ( isset( $state['latest']['editor']['plan'] ) && '' !== (string) $state['latest']['editor']['plan'] ) {
@@ -740,11 +966,25 @@ class PressHub_AI_Journalist_Pipeline {
                 }
                 return is_scalar( $arr[ $key ] ) ? trim( (string) $arr[ $key ] ) : '';
             };
+            $blocking = true;
+            if ( array_key_exists( 'blocking', $data ) ) {
+                $raw = $data['blocking'];
+                if ( is_bool( $raw ) ) {
+                    $blocking = $raw;
+                } elseif ( is_numeric( $raw ) ) {
+                    $blocking = 0 !== (int) $raw;
+                } elseif ( is_string( $raw ) ) {
+                    $blocking = ! in_array( strtolower( trim( $raw ) ), [ 'false', '0', 'no', 'off', '' ], true );
+                }
+            }
             $out = [
                 'decision'    => $decision,
                 'reason'      => $optional( $data, 'reason' ),
                 'instructions'=> $optional( $data, 'instructions' ),
                 'question'    => $optional( $data, 'question' ),
+                'blocking'    => $blocking,
+                'choices'     => self::string_list( $data['choices'] ?? [] ),
+                'why'         => $optional( $data, 'why' ),
                 'plan'        => $optional( $data, 'plan' ),
                 'angle'       => $optional( $data, 'angle' ),
                 'sections'    => self::string_list( $data['sections'] ?? [] ),
