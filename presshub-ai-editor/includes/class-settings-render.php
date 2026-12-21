@@ -1150,6 +1150,10 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_deepseek_fetch_top_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_memory_wait_min"><?php echo esc_html__( 'Wait for long-term memory (minutes)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_memory_wait_min_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><label for="presshub_ai_research_articles_count"><?php echo esc_html__( 'Research articles per day', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_articles_count_field(); ?></td>
                             </tr>
@@ -1171,6 +1175,7 @@ class PressHub_AI_Settings_Render {
                             </tr>
                             <tr>
                                 <th scope="row"><?php echo esc_html__( 'Web research model', 'presshub-ai-editor' ); ?></th>
+
                                 <td><?php echo $this->model_line( 'research_search' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?></td>
                             </tr>
                             <tr>
@@ -3360,6 +3365,8 @@ class PressHub_AI_Settings_Render {
             'journalist_copy_editor'      => __( 'Journalist copy editor', 'presshub-ai-editor' ),
             'journalist_legal_reviewer'   => __( 'Journalist legal reviewer', 'presshub-ai-editor' ),
             'journalist_seo_editor'       => __( 'Journalist SEO editor', 'presshub-ai-editor' ),
+            'research_article'            => __( 'Research article', 'presshub-ai-editor' ),
+            'research_topic_selection'    => __( 'Research topic selection', 'presshub-ai-editor' ),
         ];
         ?>
         <?php if ( ! $memory_on ) : ?>
@@ -4740,6 +4747,16 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="2" max="12" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'Most web sources kept for one topic after merging and ranking (2 to 12). Default: 6.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #433: Maximum wait for cached long-term memory recall (0-30 minutes). */
+    public function render_research_memory_wait_min_field() {
+        $option = 'presshub_ai_research_memory_wait_min';
+        $value  = PressHub_AI_Settings_Storage::get_research_memory_wait_min();
+        ?>
+        <input type="number" min="0" max="30" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'How long PressHub waits for cached long-term memory recall before using cached memories and local material (0 to 30 minutes). 0 uses whatever is cached now. Default: 10.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

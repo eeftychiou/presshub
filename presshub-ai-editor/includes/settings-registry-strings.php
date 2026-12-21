@@ -834,3 +834,5 @@ __( 'Research writer maximum output tokens', 'presshub-ai-editor' );
 __( "Maximum number of tokens the model may write for research topic selection and writing (64 to 65,536). Empty uses the provider's limit.", 'presshub-ai-editor' );
 __( 'Research writer timeout (s)', 'presshub-ai-editor' );
 __( "Seconds to wait for the research writer model before giving up (10 to 600). Empty uses the provider's timeout.", 'presshub-ai-editor' );
+__( 'Wait for long-term memory (minutes)', 'presshub-ai-editor' );
+__( 'How long PressHub waits for the cached long-term memory recall before building the evidence pack from cached memories and local material (0 to 30). 0 uses whatever is cached now. Default: 10.', 'presshub-ai-editor' );

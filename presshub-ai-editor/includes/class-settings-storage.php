@@ -690,6 +690,10 @@ class PressHub_AI_Settings_Storage {
         // #429: Web research (Daily News Research Articles slice 1). Only the
         // search settings read by this slice are registered; other research
         // settings arrive with the slices that read them.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_memory_wait_min', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_memory_wait_min' ],
+            'type'              => 'integer',
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_mode', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_search_mode' ],
             'type'              => 'string',
@@ -5286,6 +5290,17 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_research_deepseek_fetch_top(): int {
         return self::sanitize_research_deepseek_fetch_top( get_option( 'presshub_ai_research_deepseek_fetch_top', 3 ) );
+    }
+
+    /** Maximum wait for cached long-term memory recall (0-30 minutes, default 10). */
+    public static function sanitize_research_memory_wait_min( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 10;
+        return max( 0, min( 30, $n ) );
+    }
+
+    public static function get_research_memory_wait_min(): int {
+        return self::sanitize_research_memory_wait_min( get_option( 'presshub_ai_research_memory_wait_min', 10 ) );
     }
     public static function default_corrections_budgets(): array {
         return self::context_budget_options()['presshub_ai_corrections_budgets'];

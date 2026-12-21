@@ -1,0 +1,555 @@
+<?php
+/**
+ * Slice 2A of the Daily News Research Articles design (#411, issue #433):
+ * evidence pack, recorded cuts, verified source list, research memory recall,
+ * shared guidance budgets for the writer action and the evidence preview CLI.
+ *
+ * Acceptance tests written before the implementation (red first).
+ */
+
+require_once __DIR__ . '/wordpress-stubs.php';
+require_once __DIR__ . '/wp-action-wrapper.php';
+if ( ! function_exists( 'plugin_dir_path' ) ) {
+    function plugin_dir_path( $file ) { return dirname( $file ) . '/'; }
+}
+if ( ! function_exists( 'plugin_dir_url' ) ) {
+    function plugin_dir_url( $file ) { return 'http://example.test/wp-content/plugins/presshub-ai-editor/'; }
+}
+if ( ! function_exists( 'register_deactivation_hook' ) ) {
+    function register_deactivation_hook( $file, $callback ) { $GLOBALS['DEACTIVATION_HOOKS'][] = $callback; }
+}
+defined( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER' ) || define( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER', true );
+
+if ( ! class_exists( 'WP_CLI' ) ) {
+    class WP_CLI {
+        public static $commands = [];
+        public static $logs = [];
+        public static $successes = [];
+        public static $errors = [];
+        public static function add_command( $name, $callable ) { self::$commands[ $name ] = $callable; }
+        public static function log( $message ) { self::$logs[] = (string) $message; }
+        public static function success( $message ) { self::$successes[] = (string) $message; }
+        public static function warning( $message ) { self::$logs[] = (string) $message; }
+        public static function error( $message ) { self::$errors[] = (string) $message; throw new RuntimeException( 'wp-cli-error' ); }
+    }
+}
+
+require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
+require_once __DIR__ . '/settings-sections-helper.php';
+
+$failures = [];
+function rev_check( $label, $ok ) {
+    global $failures;
+    if ( ! $ok ) {
+        $failures[] = $label;
+    }
+}
+
+function rev_providers(): array {
+    return [
+        [ 'id' => 'gemini-main', 'type' => 'gemini', 'name' => 'Gemini', 'enabled' => true, 'api_key' => 'AIzaSyTESTKEY0000000000000000000000001', 'default_model' => 'gemini-3.1-flash', 'available_models' => [ 'gemini-3.1-flash' ] ],
+        [ 'id' => 'deepseek-main', 'type' => 'deepseek', 'name' => 'DeepSeek', 'enabled' => true, 'api_key' => 'sk-dsTESTKEY0000000000000000000000001', 'default_model' => 'deepseek-chat', 'available_models' => [ 'deepseek-chat' ] ],
+    ];
+}
+
+function rev_reset_tables(): void {
+    global $wpdb;
+    $wpdb->tables['wp_presshub_ai_token_logs'] = [];
+    $wpdb->tables['wp_presshub_ai_generation_records'] = [];
+    $wpdb->auto_increments['wp_presshub_ai_token_logs'] = 0;
+    $wpdb->auto_increments['wp_presshub_ai_generation_records'] = 0;
+}
+
+function rev_deepseek_filter( array $results, int $fetch_count = 0, string $long_content_url = '' ): callable {
+    return static function ( $existing, $req ) use ( $results, $long_content_url ) {
+        [ $url, $args ] = $req;
+        $body = json_decode( (string) ( $args['body'] ?? '' ), true );
+        if ( 'https://api.deepseek.com/v1/tools/search' === $url ) {
+            return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'results' => $results ] ) ];
+        }
+        if ( 'https://api.deepseek.com/v1/tools/fetch' === $url ) {
+            $u = (string) ( $body['url'] ?? '' );
+            $content = $u === $long_content_url ? str_repeat( 'Ν', 6100 ) : 'Fetched page text for ' . $u;
+            return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'url' => $u, 'content' => $content ] ) ];
+        }
+        return [ 'response' => [ 'code' => 404 ], 'body' => 'unexpected' ];
+    };
+}
+
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'upload_files', 'manage_options' ];
+$GLOBALS['CURRENT_USER_ID']   = 1;
+( new PressHub_AI_Settings() )->register_settings();
+PressHub_Social_Settings::get_instance()->register_settings();
+PressHub_Settings_Registry::reset();
+PressHub_Settings_Registry::ensure_registered();
+
+// =========================================================================
+// A. Setting, guidance budgets and shared keys.
+// =========================================================================
+$entry = PressHub_Settings_Registry::get( 'presshub_ai_research_memory_wait_min' );
+rev_check( 'memory wait setting is registered, active and rendered', is_array( $entry ) && 'active' === ( $entry['status'] ?? '' ) && ! empty( $entry['rendered'] ) );
+rev_check( 'memory wait default is 10 minutes', 10 === PressHub_Settings_Registry::default_value( 'presshub_ai_research_memory_wait_min' ) );
+rev_check( 'memory wait setting belongs to Daily Briefing', 'daily-briefing' === PressHub_Settings_Sections::section_of( 'presshub_ai_research_memory_wait_min' ) );
+$has_mem_methods = method_exists( 'PressHub_AI_Settings_Storage', 'sanitize_research_memory_wait_min' ) && method_exists( 'PressHub_AI_Settings_Storage', 'get_research_memory_wait_min' );
+rev_check( 'memory wait sanitizer and getter exist', $has_mem_methods );
+rev_check( 'memory wait sanitizer clamps 0-30 and non-numeric to 10', $has_mem_methods && 0 === PressHub_AI_Settings_Storage::sanitize_research_memory_wait_min( -2 ) && 30 === PressHub_AI_Settings_Storage::sanitize_research_memory_wait_min( 99 ) && 10 === PressHub_AI_Settings_Storage::sanitize_research_memory_wait_min( 'abc' ) );
+$GLOBALS['OPTIONS_STORE'] = [];
+rev_check( 'memory wait getter defaults to 10', $has_mem_methods && 10 === PressHub_AI_Settings_Storage::get_research_memory_wait_min() );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_memory_wait_min'] = '15';
+rev_check( 'memory wait getter returns stored value', $has_mem_methods && 15 === PressHub_AI_Settings_Storage::get_research_memory_wait_min() );
+
+$GLOBALS['OPTIONS_STORE'] = [
+    'presshub_ai_configured_providers' => rev_providers(),
+    'presshub_ai_research_search_provider' => 'gemini-main',
+];
+$daily = presshub_test_render_section( 'daily-briefing' );
+rev_check( 'Research articles group renders the memory wait field', false !== strpos( $daily, 'name="presshub_ai_research_memory_wait_min"' ) );
+
+// Shared guidance budgets carry the writer action (not copied into the custom evidence block).
+$budget_classes = [
+    'PressHub_AI_Editorial_Agenda',
+    'PressHub_AI_Stakeholders',
+    'PressHub_AI_Policy_Fiches',
+    'PressHub_AI_Fact_Checks',
+];
+foreach ( $budget_classes as $class ) {
+    $has = class_exists( $class ) && defined( $class . '::BUDGETS' );
+    $budget = $has ? $class::BUDGETS['research_article'] ?? null : null;
+    rev_check( "{$class} has a research_article guidance budget", is_int( $budget ) && $budget > 0 );
+    rev_check( "{$class} budget_for('research_article') is positive", class_exists( $class ) && method_exists( $class, 'budget_for' ) && $class::budget_for( 'research_article' ) > 0 );
+}
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_others_posts', 'publish_posts', 'upload_files', 'manage_options' ];
+$knowledge = presshub_test_render_section( 'editorial-knowledge' );
+rev_check( 'Editorial knowledge budget table names the research writer action', false !== strpos( $knowledge, 'Research article' ) );
+
+// =========================================================================
+// B. Research memory recall (separate cache, no 7-day skip, cached reads only).
+// =========================================================================
+$has_bridge = class_exists( 'PressHub_AI_Memory_Bridge' ) && method_exists( 'PressHub_AI_Memory_Bridge', 'queue_research_recall' ) && method_exists( 'PressHub_AI_Memory_Bridge', 'research_memories' ) && method_exists( 'PressHub_AI_Memory_Bridge', 'wait_for_research_recall' );
+rev_check( 'research memory recall methods exist', $has_bridge );
+if ( $has_bridge ) {
+    $B = 'PressHub_AI_Memory_Bridge';
+    $GLOBALS['OPTIONS_STORE'] = [ 'presshub_ai_memory_bridge_enabled' => 1, 'presshub_ai_dossier_enabled' => 1 ];
+    PressHub_AI_Knowledge_Cuts::clear_pending();
+    PressHub_AI_Knowledge_Cuts::clear_last_material();
+    $t = strtotime( '2026-12-20 08:00:00 UTC' );
+    $B::set_now( $t );
+    $B::set_sleeper( null );
+    $B::queue_research_recall( '2026-12-20', 'budget', 'Προϋπολογισμός 2027 νέα' );
+    $queue = $B::get_queue();
+    $job   = null;
+    foreach ( $queue as $q ) {
+        if ( 'research' === ( $q['source'] ?? '' ) ) {
+            $job = $q;
+        }
+    }
+    rev_check( 'queue_research_recall queues a recall job in the research namespace', is_array( $job ) && 'recall' === ( $job['kind'] ?? '' ) && 'research' === ( $job['source'] ?? '' ) && 'research:2026-12-20:budget' === ( $job['key'] ?? '' ) && '2026-12-20' === ( $job['date'] ?? '' ) && false !== strpos( (string) ( $job['id'] ?? '' ), 'research:2026-12-20:budget' ) );
+    $claimed = $B::claim_next();
+    rev_check( 'the worker claim payload stays a normal recall job', is_array( $claimed ) && 'recall' === ( $claimed['kind'] ?? '' ) && 'Προϋπολογισμός 2027 νέα' === ( $claimed['query'] ?? '' ) && '2026-12-20' === ( $claimed['date'] ?? '' ) && 10 === (int) ( $claimed['limit'] ?? 0 ) );
+    $job_id = (string) ( $claimed['id'] ?? '' );
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_memory_recall_research_2026-12-20'] = []; // no stale cache
+    $raw_memories = [
+        [ 'id' => 'm1', 'text' => 'Πρόσφατη μνήμη 19 Δεκ', 'date' => '2026-12-19' ],
+        [ 'id' => 'm2', 'text' => 'Σημερινή μνήμη 20 Δεκ', 'date' => '2026-12-20' ],
+        [ 'id' => 'm3', 'text' => 'Παλιά μνήμη', 'date' => '2026-10-01' ],
+        [ 'id' => 'm4', 'text' => 'Future memory after the day', 'date' => '2026-12-21' ],
+        [ 'id' => 'm5', 'text' => 'Own retained article', 'date' => '2026-12-19', 'document_id' => 'research:2026-12-20:budget' ],
+        [ 'id' => 'm6', 'text' => 'Πρόσφατη μνήμη 19 Δεκ', 'date' => '2026-12-19' ],
+        [ 'id' => 'm7', 'text' => str_repeat( 'λ', 700 ), 'date' => '2026-12-18' ],
+        [ 'id' => 'm8', 'text' => 'Memory eight', 'date' => '2026-12-17' ],
+        [ 'id' => 'm9', 'text' => 'Memory nine', 'date' => '2026-12-16' ],
+        [ 'id' => 'm10', 'text' => 'Memory ten', 'date' => '2026-12-15' ],
+    ];
+    $B::complete( $job_id, [ 'memories' => $raw_memories ] );
+    $r_cache = $B::get_research_cache( '2026-12-20' );
+    $entry_r = $r_cache['research:2026-12-20:budget'] ?? null;
+    rev_check( 'complete writes the separate research recall cache', is_array( $entry_r ) && isset( $GLOBALS['OPTIONS_STORE']['presshub_ai_memory_recall_research_2026-12-20'] ) && empty( $GLOBALS['OPTIONS_STORE']['presshub_ai_memory_recall_2026-12-20'] ) );
+    $mem_rows = is_array( $entry_r ) ? (array) ( $entry_r['memories'] ?? [] ) : [];
+    $texts    = array_column( $mem_rows, 'text' );
+    rev_check( 'research recall keeps memories newer than 7 days (same day and 1 day old)', in_array( 'Σημερινή μνήμη 20 Δεκ', $texts, true ) && in_array( 'Πρόσφατη μνήμη 19 Δεκ', $texts, true ) );
+    rev_check( 'research recall drops future, own-document and duplicate memories', ! in_array( 'Future memory after the day', $texts, true ) && ! in_array( 'Own retained article', $texts, true ) && 1 === count( array_keys( $texts, 'Πρόσφατη μνήμη 19 Δεκ', true ) ) );
+    rev_check( 'research recall clips long memories to 600 characters', in_array( 600, array_map( 'mb_strlen', $texts ), true ) );
+    rev_check( 'research recall caps to its documented item count and stores cuts', 6 === count( $mem_rows ) && ! empty( $entry_r['cuts'] ) && in_array( 'clipped', array_column( $entry_r['cuts'], 'reason' ), true ) && in_array( 'max_items', array_column( $entry_r['cuts'], 'reason' ), true ) );
+
+    // Reading the cache notes its cuts for the writer action and returns recent memories.
+    $GLOBALS['CAPTURED_GETS']     = [];
+    $GLOBALS['CAPTURED_REQUESTS'] = [];
+    $read_cuts = [];
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_editorial_agenda_budgets'] = [];
+    $mems = $B::research_memories( '2026-12-20', [ 'budget' ], 'research_article', $read_cuts );
+    rev_check( 'research_memories returns cached memories for the research namespace', count( $mems ) === 6 && in_array( 'Σημερινή μνήμη 20 Δεκ', array_column( $mems, 'text' ), true ) && false === stripos( json_encode( $mems ), 'Future memory' ) );
+    rev_check( 'research_memories returns cuts recorded for the writer action', ! empty( $read_cuts ) && in_array( 'clipped', array_column( $read_cuts, 'reason' ), true ) && in_array( 'max_items', array_column( $read_cuts, 'reason' ), true ) );
+    PressHub_AI_Knowledge_Cuts::start_call( 'research_article' );
+    $last = PressHub_AI_Knowledge_Cuts::last_material();
+    rev_check( 'memory cuts reach Knowledge_Cuts for research_article', is_array( $last ) && ! empty( $last ) );
+    rev_check( 'reading cached recall makes no HTTP call to Hindsight or a provider', empty( $GLOBALS['CAPTURED_GETS'] ) && empty( $GLOBALS['CAPTURED_REQUESTS'] ) );
+
+    // forget_cached also drops invalidated memories from the research cache.
+    $B::forget_cached( [ 'm1' ] );
+    $after_forget = $B::get_research_cache( '2026-12-20' );
+    $texts_after  = array_column( (array) ( $after_forget['research:2026-12-20:budget']['memories'] ?? [] ), 'text' );
+    rev_check( 'forget_cached removes an invalidated memory from the research cache too', ! in_array( 'Πρόσφατη μνήμη 19 Δεκ', $texts_after, true ) );
+
+    // Waiting on the worker's cache (no Hindsight request) and timeout.
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_memory_bridge_queue'] = [];
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_memory_recall_research_2026-12-20'] = [];
+    $B::set_now( $t );
+    $B::queue_research_recall( '2026-12-20', 'waited', 'Ερώτημα μνήμης' );
+    $tick = 0;
+    $B::set_sleeper( static function ( $seconds ) use ( $B, &$tick, $t ) {
+        $tick++;
+        if ( 1 === $tick ) {
+            $q = $B::get_queue();
+            $id = '';
+            foreach ( $q as $job ) {
+                if ( 'research' === ( $job['source'] ?? '' ) && 'research:2026-12-20:waited' === ( $job['key'] ?? '' ) ) {
+                    $id = (string) $job['id'];
+                }
+            }
+            if ( '' !== $id ) {
+                $B::claim_next();
+                $B::complete( $id, [ 'memories' => [ [ 'id' => 'w1', 'text' => 'Waited memory', 'date' => '2026-12-19' ] ] ] );
+            }
+        }
+        $B::set_now( $t + $tick );
+    } );
+    $missing = [ 'x' ];
+    $waited  = $B::wait_for_research_recall( '2026-12-20', [ 'waited' ], 3, $missing );
+    rev_check( 'wait_for_research_recall returns when the worker fills the research cache', true === $waited && [] === $missing && isset( $B::get_research_cache( '2026-12-20' )['research:2026-12-20:waited'] ) );
+    rev_check( 'waiting on the cache makes no HTTP call', empty( $GLOBALS['CAPTURED_GETS'] ) && empty( $GLOBALS['CAPTURED_REQUESTS'] ) );
+
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_memory_bridge_queue'] = [];
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_memory_recall_research_2026-12-20'] = [];
+    $B::set_now( $t );
+    $B::queue_research_recall( '2026-12-20', 'slow', 'Αργό ερώτημα' );
+    $tick = 0;
+    $B::set_sleeper( static function ( $seconds ) use ( $B, &$tick, $t ) {
+        $tick++;
+        $B::set_now( $t + $tick );
+    } );
+    $missing = [];
+    $waited  = $B::wait_for_research_recall( '2026-12-20', [ 'slow' ], 2, $missing );
+    rev_check( 'wait_for_research_recall times out and reports the missing key', false === $waited && [ 'slow' ] === $missing );
+    rev_check( 'a timeout does not drop the queued recall job', isset( $B::get_queue()['recall:research:2026-12-20:slow'] ) );
+
+    $B::set_sleeper( null );
+    $B::set_now( null );
+    $GLOBALS['OPTIONS_STORE'] = [];
+}
+
+// =========================================================================
+// C. Evidence pack, verified sources, cuts, quotes and memory integration.
+// =========================================================================
+rev_check( 'research evidence class exists', class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'build' ) );
+if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_AI_Research_Web_Fetch' ) ) {
+    $E = 'PressHub_AI_Research_Evidence';
+    $fetch = 'PressHub_AI_Research_Web_Fetch';
+    $fetch::set_resolver( static function ( $host ) {
+        if ( 'example.test' === $host ) { return [ '93.184.216.34' ]; }
+        return [];
+    } );
+
+    rev_reset_tables();
+    rev_reset_globals();
+    $GLOBALS['OPTIONS_STORE'] = [
+        'presshub_ai_configured_providers' => rev_providers(),
+        'presshub_ai_research_search_mode' => 'deepseek_search_api',
+        'presshub_ai_research_search_provider' => 'deepseek-main',
+        'presshub_ai_research_max_queries_per_topic' => '3',
+        'presshub_ai_research_max_sources_per_topic' => '3',
+        'presshub_ai_research_deepseek_fetch_top' => '3',
+        'presshub_ai_memory_bridge_enabled' => 1,
+        'presshub_ai_dossier_enabled' => 1,
+        'presshub_ai_memory_recall_research_2026-12-20' => [
+            'research:2026-12-20:budget' => [
+                'at' => 100,
+                'memories' => [
+                    [ 'id' => 'mem1', 'text' => 'Παλαιότερη μνήμη για τον προϋπολογισμό 2026', 'date' => '2026-12-19' ],
+                    [ 'id' => 'mem2', 'text' => 'Σημερινό στοιχείο μνήμης', 'date' => '2026-12-20' ],
+                ],
+            ],
+        ],
+        'presshub_ai_document_portal_docs' => [
+            'doc1'   => [ 'id' => 'doc1', 'url' => 'https://93.184.216.50/doc.pdf', 'title' => 'Προϋπολογισμός 2027 επίσημο έγγραφο', 'source_name' => 'Βουλή', 'ingested_ts' => 100 ],
+            'doc2'   => [ 'id' => 'doc2', 'url' => 'https://93.184.216.50/other.pdf', 'title' => 'Άσχετο έγγραφο για αθλητικά', 'source_name' => 'Βουλή', 'ingested_ts' => 101 ],
+        ],
+        'presshub_ai_document_portal_body_doc1' => str_repeat( 'Έγγραφο ', 700 ),
+        'presshub_ai_social_monitor_posts' => [
+            'post1' => [ 'id' => 'post1', 'platform' => 'x', 'handle' => 'ypoik', 'url' => 'https://93.184.216.51/post', 'text' => 'Post for προϋπολογισμός 2027', 'created_ts' => 100 ],
+            'post2' => [ 'id' => 'post2', 'platform' => 'x', 'handle' => 'other', 'url' => 'https://93.184.216.51/other', 'text' => 'Άσχετη ανάρτηση', 'created_ts' => 101 ],
+        ],
+        'presshub_ai_social_trending_candidates' => [
+            't1' => [ 'key' => 't1', 'platform' => 'tiktok', 'text' => 'Trending προϋπολογισμός 2027', 'url' => 'https://93.184.216.53/trend', 'created_ts' => 100 ],
+            't2' => [ 'key' => 't2', 'platform' => 'tiktok', 'text' => ' Άσχετο trending', 'url' => 'https://93.184.216.53/other', 'created_ts' => 101 ],
+        ],
+        'presshub_ai_corrections' => [
+            'c1' => [ 'id' => 'c1', 'fact' => 'Ο προϋπολογισμός 2027 ψηφίστηκε στις 20 Δεκεμβρίου', 'wrong' => '', 'match' => [ 'προϋπολογισμός' ], 'since' => '2026-12-20', 'active' => true, 'created_at' => 100, 'updated_at' => 100 ],
+        ],
+        'presshub_ai_research_articles_recent' => [
+            [ 'date' => '2026-12-05', 'topic_key' => 'budget', 'story_key' => 'proypologismos-2027', 'post_id' => 0, 'title' => 'Προϋπολογισμός 2027 περσινή ανάλυση', 'angle' => 'γωνία', 'whats_new' => '' ],
+        ],
+    ];
+    $dossier = [
+        'schema' => 1,
+        'date' => '2026-12-20',
+        'created_at' => '2026-12-20T07:00:00Z',
+        'updated_at' => '2026-12-20T08:00:00Z',
+        'revision' => 1,
+        'next_ref' => 3,
+        'items' => [
+            'id:a1' => [
+                'key' => 'id:a1', 'ref' => 'I1',
+                'full' => 'Η κυβέρνηση ανακοίνωσε τον προϋπολογισμό του 2027. «Θα στηρίξουμε τα νοικοκυριά» είπε ο υπουργός.',
+                'content' => 'Η κυβέρνηση ανακοίνωσε τον προϋπολογισμό του 2027.',
+                'meta' => [ 'title' => 'Κυβέρνηση: προϋπολογισμός 2027', 'url' => 'https://93.184.216.40/a', 'source' => 'Πηγή Α', 'kind' => 'article' ],
+            ],
+            'id:pr1' => [
+                'key' => 'id:pr1', 'ref' => 'I2',
+                'full' => 'Δελτίο τύπου: νέες ρυθμίσεις για τον προϋπολογισμό 2027.',
+                'content' => 'Δελτίο τύπου για τον προϋπολογισμό 2027.',
+                'meta' => [ 'title' => 'Δελτίο τύπου ΥΠΟΙΚ για προϋπολογισμό 2027', 'url' => 'https://93.184.216.52/press', 'source' => 'ΥΠΟΙΚ', 'kind' => 'press_release' ],
+            ],
+        ],
+        'stories' => [
+            'proypologismos-2027' => [
+                'key' => 'proypologismos-2027', 'title' => 'Προϋπολογισμός 2027', 'category' => 'Οικονομία', 'importance' => 5, 'status' => 'new',
+                'summary' => 'Σύνοψη προϋπολογισμού', 'whats_new' => '', 'facts' => [ 'Γεγονός 1' ],
+                'quotes' => [
+                    [ 'text' => 'Θα στηρίξουμε τα νοικοκυριά', 'speaker' => 'Υπουργός', 'role' => 'Οικονομικών', 'item' => 'id:a1' ],
+                    [ 'text' => 'Αυτή η δήλωση δεν υπάρχει στην πηγή', 'speaker' => 'Ψευδής', 'role' => '', 'item' => 'id:a1' ],
+                ],
+                'sources' => [ 'id:a1' ], 'updated_at' => '2026-12-20T08:00:00Z',
+            ],
+            'unrelated-story' => [
+                'key' => 'unrelated-story', 'title' => 'Αθλητικά νέα', 'category' => 'Αθλητικά', 'importance' => 4, 'status' => 'new',
+                'summary' => 'Άσχετη σύνοψη', 'whats_new' => '', 'facts' => [], 'quotes' => [], 'sources' => [ 'id:a1' ], 'updated_at' => '2026-12-20T08:00:00Z',
+            ],
+        ],
+    ];
+    for ( $i = 2; $i <= 5; $i++ ) {
+        $dossier['stories'][ 'proypologismos-2027-' . $i ] = [
+            'key' => 'proypologismos-2027-' . $i, 'title' => 'Προϋπολογισμός 2027 μέρος ' . $i, 'category' => 'Οικονομία', 'importance' => 2, 'status' => 'new',
+            'summary' => 'Ακόμη σύνοψη προϋπολογισμού', 'whats_new' => '', 'facts' => [], 'quotes' => [], 'sources' => [ 'id:a1' ], 'updated_at' => '2026-12-20T08:00:00Z',
+        ];
+    }
+    $GLOBALS['OPTIONS_STORE'][ PressHub_AI_Daily_Dossier::option_name( '2026-12-20' ) ] = $dossier;
+    $GLOBALS['GET_POSTS_RESULT'] = [
+        (object) [ 'ID' => 901, 'post_title' => 'Προϋπολογισμός 2027: παλαιότερη ανάλυση', 'post_date' => '2026-12-10 10:00:00', 'post_content' => 'Παλαιότερο κείμενο για τον προϋπολογισμό' ],
+        (object) [ 'ID' => 902, 'post_title' => 'Άσχετο post', 'post_date' => '2026-12-11 10:00:00', 'post_content' => 'Άσχετο περιεχόμενο' ],
+    ];
+    $GLOBALS['CAPTURED_REQUESTS'] = [];
+    $GLOBALS['CAPTURED_GETS']     = [];
+    $GLOBALS['CAPTURE_FILTER'] = rev_deepseek_filter( [
+        [ 'title' => 'Web A', 'url' => 'https://93.184.216.40/a', 'snippet' => 'Snippet A', 'score' => 2.8, 'date' => '2026-12-19', 'authority' => 3 ],
+        [ 'title' => 'Web B', 'url' => 'https://93.184.216.40/b', 'snippet' => 'Snippet B', 'score' => 2.5, 'date' => '2026-12-18', 'authority' => 2 ],
+        [ 'title' => 'Web C', 'url' => 'https://93.184.216.40/c', 'snippet' => 'Snippet C', 'score' => 2.0 ],
+    ], 3, 'https://93.184.216.40/a' );
+    $topic = [
+        'slug' => 'budget', 'title' => 'Προϋπολογισμός 2027', 'angle' => 'Τι αλλάζει για τα νοικοκυριά',
+        'story_key' => 'proypologismos-2027', 'key_questions' => [ 'Ποια μέτρα περιλαμβάνει;' ],
+        'web_queries' => [ 'Προϋπολογισμός 2027' ], 'hindsight_queries' => [ 'Προϋπολογισμός 2027 ιστορικό' ],
+        'matched_dossier_keys' => [ 'proypologismos-2027' ], 'matched_entities' => [ 'Υπουργείο Οικονομικών' ], 'whats_new' => '',
+    ];
+    PressHub_AI_Knowledge_Cuts::clear_pending();
+    PressHub_AI_Knowledge_Cuts::clear_last_material();
+    $pack = $E::build( $topic, [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
+    rev_check( 'evidence build returns a pack', is_array( $pack ) && '2026-12-20' === ( $pack['date'] ?? '' ) && 'budget' === ( $pack['topic']['topic_key'] ?? '' ) );
+    if ( is_array( $pack ) ) {
+        $by_ref = [];
+        foreach ( (array) ( $pack['sources'] ?? [] ) as $s ) { $by_ref[ $s['ref'] ?? '' ] = $s; }
+        rev_check( 'pack has the three web sources', isset( $by_ref['web:1'], $by_ref['web:2'], $by_ref['web:3'] ) );
+        rev_check( 'web source content is clipped to WEB_SOURCE_CHARS and marked verified/citable', isset( $by_ref['web:1'] ) && mb_strlen( (string) $by_ref['web:1']['content'] ) <= $E::WEB_SOURCE_CHARS + 1 && true === $by_ref['web:1']['citable'] && 'web_search' === $by_ref['web:1']['source_type'] );
+        rev_check( 'matching Dossier story is included, unrelated story excluded', isset( $by_ref['dossier:proypologismos-2027'] ) && ! isset( $by_ref['dossier:unrelated-story'] ) && 'dossier_story' === $by_ref['dossier:proypologismos-2027']['source_type'] );
+        rev_check( 'Dossier quotes stay verbatim and a fabricated quote is dropped', isset( $by_ref['dossier:proypologismos-2027'] ) && 1 === count( $by_ref['dossier:proypologismos-2027']['quotes'] ) && 'Θα στηρίξουμε τα νοικοκυριά' === $by_ref['dossier:proypologismos-2027']['quotes'][0]['text'] && 1 === (int) ( $pack['quotes_dropped'] ?? 0 ) && false === strpos( (string) $by_ref['dossier:proypologismos-2027']['content'], 'Αυτή η δήλωση δεν υπάρχει' ) );
+        rev_check( 'press release item is included as a source', isset( $by_ref['press:id:pr1'] ) && 'press_release' === $by_ref['press:id:pr1']['source_type'] );
+        rev_check( 'matching Document Portal filing is included and clipped, unrelated excluded', isset( $by_ref['document:doc1'] ) && ! isset( $by_ref['document:doc2'] ) && mb_strlen( (string) $by_ref['document:doc1']['content'] ) <= $E::INTERNAL_SOURCE_CHARS + 1 && 'document' === $by_ref['document:doc1']['source_type'] );
+        rev_check( 'matching social post and trending signal are included, unrelated excluded', isset( $by_ref['social:post1'], $by_ref['trending:t1'] ) && ! isset( $by_ref['social:post2'] ) && ! isset( $by_ref['trending:t2'] ) );
+        rev_check( 'matching archive post, correction and ledger entry are included', isset( $by_ref['archive:901'], $by_ref['correction:c1'], $by_ref['ledger:2026-12-05:budget'] ) && ! isset( $by_ref['archive:902'] ) );
+        $mem_refs = array_values( array_filter( array_keys( $by_ref ), static function ( $r ) { return 0 === strpos( $r, 'memory:research:2026-12-20:budget:' ); } ) );
+        rev_check( 'cached research memory becomes internal sources', 2 === count( $mem_refs ) && 'memory' === $by_ref[ $mem_refs[0] ]['source_type'] && false === $by_ref[ $mem_refs[0] ]['citable'] && false !== strpos( (string) $by_ref[ $mem_refs[0] ]['content'], 'Παλαιότερη μνήμη' ) );
+        $ver_refs = array_column( (array) ( $pack['verified_sources'] ?? [] ), 'ref' );
+        rev_check( 'verified_sources lists web and public internal addresses, never memory or corrections', in_array( 'web:1', $ver_refs, true ) && in_array( 'web:2', $ver_refs, true ) && in_array( 'document:doc1', $ver_refs, true ) && in_array( 'archive:901', $ver_refs, true ) && ! in_array( 'correction:c1', $ver_refs, true ) && ! in_array( 'ledger:2026-12-05:budget', $ver_refs, true ) && ! in_array( $mem_refs[0], $ver_refs, true ) );
+        $ver_urls = array_column( (array) ( $pack['verified_sources'] ?? [] ), 'url' );
+        rev_check( 'every verified source has a validated URL', count( $ver_urls ) >= 2 && count( array_filter( $ver_urls, 'strlen' ) ) === count( $ver_urls ) && in_array( get_permalink( 901 ), $ver_urls, true ) );
+        rev_check( 'memory metadata records keys and no missing key when cached', true === ( $pack['memory']['enabled'] ?? null ) && [ 'budget' ] === ( $pack['memory']['keys'] ?? [] ) && [] === ( $pack['memory']['missing'] ?? null ) && 2 === (int) ( $pack['memory']['count'] ?? 0 ) );
+        rev_check( 'search metadata keeps provider, queries and dropped sources', 'deepseek_search_api' === ( $pack['search']['provider'] ?? '' ) && [ 'Προϋπολογισμός 2027' ] === ( $pack['search']['queries_run'] ?? [] ) && is_array( $pack['search']['dropped'] ?? null ) );
+        $cut_items = array_column( (array) ( $pack['cuts'] ?? [] ), 'item' );
+        $cut_reasons = array_column( (array) ( $pack['cuts'] ?? [] ), 'reason' );
+        $has_web_clip = false;
+        $has_doc_clip = false;
+        $has_dossier_cap = false;
+        foreach ( (array) ( $pack['cuts'] ?? [] ) as $c ) {
+            if ( 'clipped' === ( $c['reason'] ?? '' ) && $E::WEB_SOURCE_CHARS === (int) ( $c['limit'] ?? 0 ) && false !== strpos( (string) ( $c['item'] ?? '' ), 'web' ) ) { $has_web_clip = true; }
+            if ( 'clipped' === ( $c['reason'] ?? '' ) && $E::INTERNAL_SOURCE_CHARS === (int) ( $c['limit'] ?? 0 ) && false !== strpos( (string) ( $c['item'] ?? '' ), 'document' ) ) { $has_doc_clip = true; }
+            if ( 'max_items' === ( $c['reason'] ?? '' ) && $E::DOSSIER_MAX === (int) ( $c['limit'] ?? 0 ) && false !== strpos( (string) ( $c['item'] ?? '' ), 'dossier' ) ) { $has_dossier_cap = true; }
+        }
+        rev_check( 'cuts record web content clip, document clip and dossier max_items', $has_web_clip && $has_doc_clip && $has_dossier_cap );
+        rev_check( 'the pack does not copy shared guidance (fiches/fact checks) into its custom block', empty( array_filter( (array) $pack['sources'], static function ( $s ) { return in_array( $s['source_type'] ?? '', [ 'policy_fiche', 'stakeholder', 'fact_check' ], true ); } ) ) );
+        rev_check( 'evidence build made no Hindsight HTTP call', empty( array_filter( $GLOBALS['CAPTURED_REQUESTS'], static function ( $r ) { return false !== strpos( (string) $r[0], '9178' ) || false !== strpos( (string) $r[0], 'hindsight' ); } ) ) );
+        PressHub_AI_Knowledge_Cuts::start_call( 'research_article' );
+        $last_cuts = PressHub_AI_Knowledge_Cuts::last_material();
+        rev_check( 'the pack cuts are pending for the research_article call record', is_array( $last_cuts ) && ! empty( $last_cuts ) && in_array( 'clipped', array_column( $last_cuts, 'reason' ), true ) && in_array( 'max_items', array_column( $last_cuts, 'reason' ), true ) );
+        PressHub_AI_Knowledge_Cuts::clear_pending();
+    }
+
+    // C2. Safe-fetch enrichment for web sources without content, and D11 two-source minimum.
+    rev_reset_tables();
+    rev_reset_globals();
+    $GLOBALS['OPTIONS_STORE'] = [
+        'presshub_ai_configured_providers' => rev_providers(),
+        'presshub_ai_research_search_mode' => 'deepseek_search_api',
+        'presshub_ai_research_search_provider' => 'deepseek-main',
+        'presshub_ai_research_max_queries_per_topic' => '1',
+        'presshub_ai_research_max_sources_per_topic' => '3',
+        'presshub_ai_research_deepseek_fetch_top' => '0',
+        'presshub_ai_memory_bridge_enabled' => 0,
+    ];
+    $GLOBALS['CAPTURED_REQUESTS'] = [];
+    $GLOBALS['CAPTURED_GETS']     = [];
+    $GLOBALS['CAPTURE_FILTER'] = rev_deepseek_filter( [
+        [ 'title' => 'One', 'url' => 'https://93.184.216.60/1', 'snippet' => 'S1', 'score' => 2.5 ],
+        [ 'title' => 'Two', 'url' => 'https://93.184.216.60/2', 'snippet' => 'S2', 'score' => 2.4 ],
+        [ 'title' => 'Three', 'url' => 'https://93.184.216.60/3', 'snippet' => 'S3', 'score' => 2.3 ],
+    ] );
+    $GLOBALS['GET_RESPONSE_FILTER'] = static function ( $url, $args ) {
+        if ( 'https://93.184.216.60/1' === $url ) {
+            return [ 'response' => [ 'code' => 200 ], 'headers' => [ 'Content-Type' => 'text/html' ], 'body' => '<html><body><p>Fetched page one text</p><script>bad()</script></body></html>' ];
+        }
+        if ( 'https://93.184.216.60/2' === $url ) {
+            return [ 'response' => [ 'code' => 200 ], 'headers' => [ 'Content-Type' => 'text/html' ], 'body' => '<article><p>Fetched page two text</p></article>' ];
+        }
+        return [ 'response' => [ 'code' => 404 ], 'headers' => [ 'Content-Type' => 'text/html' ], 'body' => 'missing' ];
+    };
+    $topic2 = [
+        'slug' => 'pages', 'title' => 'Pages', 'angle' => '', 'story_key' => 'pages', 'key_questions' => [],
+        'web_queries' => [ 'pages query' ], 'hindsight_queries' => [], 'matched_dossier_keys' => [], 'matched_entities' => [], 'whats_new' => '',
+    ];
+    $pack2 = $E::build( $topic2, [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
+    rev_check( 'evidence fetches missing page text through the safe fetcher', is_array( $pack2 ) && 3 === count( $GLOBALS['CAPTURED_GETS'] ) );
+    if ( is_array( $pack2 ) ) {
+        $refs2 = [];
+        foreach ( $pack2['sources'] as $s ) { $refs2[ $s['ref'] ] = $s; }
+        rev_check( 'sources with fetched page text are kept with plain text only', isset( $refs2['web:1'], $refs2['web:2'] ) && false !== strpos( (string) $refs2['web:1']['content'], 'Fetched page one text' ) && false === strpos( (string) $refs2['web:1']['content'], 'bad()' ) && false !== strpos( (string) $refs2['web:2']['content'], 'Fetched page two text' ) );
+        rev_check( 'a source whose page fetch fails is dropped and recorded', ! isset( $refs2['web:3'] ) && 1 === count( array_filter( (array) $pack2['dropped'], static function ( $d ) { return 'no_page_text' === ( $d['reason'] ?? '' ); } ) ) && 2 === count( $pack2['verified_sources'] ) );
+        rev_check( 'memory disabled means no memory sources or queue and no error', false === ( $pack2['memory']['enabled'] ?? null ) && [] === ( $pack2['memory']['keys'] ?? [ 'x' ] ) );
+    }
+
+    // Only one usable page -> loud failure, no internal-only fallback.
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_sources_per_topic'] = '2';
+    $GLOBALS['CAPTURE_FILTER'] = rev_deepseek_filter( [
+        [ 'title' => 'Only', 'url' => 'https://93.184.216.60/1', 'snippet' => 'S1', 'score' => 2.5 ],
+    ] );
+    $GLOBALS['CAPTURED_GETS'] = [];
+    $bad = $E::build( $topic2, [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
+    rev_check( 'fewer than two usable external sources fails the evidence pack loudly', is_wp_error( $bad ) && 'research_insufficient_sources' === $bad->get_error_code() );
+    unset( $GLOBALS['GET_RESPONSE_FILTER'] );
+
+    // C3. Missing provider/key fails loudly and is not silently replaced by internal evidence.
+    rev_reset_globals();
+    $no_key = rev_providers();
+    $no_key[1]['api_key'] = '';
+    $GLOBALS['OPTIONS_STORE'] = [
+        'presshub_ai_configured_providers' => $no_key,
+        'presshub_ai_research_search_mode' => 'deepseek_search_api',
+        'presshub_ai_research_search_provider' => 'deepseek-main',
+        'presshub_ai_memory_bridge_enabled' => 0,
+    ];
+    $GLOBALS['CAPTURED_REQUESTS'] = [];
+    $missing_provider = $E::build( $topic2, [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
+    rev_check( 'missing search key fails the evidence pack loudly without HTTP', is_wp_error( $missing_provider ) && 'missing_search_api_key' === $missing_provider->get_error_code() && empty( $GLOBALS['CAPTURED_REQUESTS'] ) );
+
+    // C4. Memory enabled, cache empty, no wait: pack builds from local/web evidence and reports the missing keys.
+    $GLOBALS['OPTIONS_STORE'] = [
+        'presshub_ai_configured_providers' => rev_providers(),
+        'presshub_ai_research_search_mode' => 'deepseek_search_api',
+        'presshub_ai_research_search_provider' => 'deepseek-main',
+        'presshub_ai_research_max_queries_per_topic' => '1',
+        'presshub_ai_research_max_sources_per_topic' => '2',
+        'presshub_ai_research_deepseek_fetch_top' => '2',
+        'presshub_ai_memory_bridge_enabled' => 1,
+        'presshub_ai_dossier_enabled' => 1,
+    ];
+    $GLOBALS['CAPTURE_FILTER'] = rev_deepseek_filter( [
+        [ 'title' => 'MOne', 'url' => 'https://93.184.216.61/1', 'snippet' => 'S1', 'score' => 2.5 ],
+        [ 'title' => 'MTwo', 'url' => 'https://93.184.216.61/2', 'snippet' => 'S2', 'score' => 2.2 ],
+    ], 2 );
+    $topic_mem = $topic2;
+    $topic_mem['hindsight_queries'] = [ 'Ερώτημα μνήμης' ];
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_memory_bridge_queue'] = [];
+    $pack_mem = $E::build( $topic_mem, [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
+    rev_check( 'missing cached recall does not fail the pack; it records the missing key and queues the recall', is_array( $pack_mem ) && [ 'pages' ] === ( $pack_mem['memory']['missing'] ?? [] ) && 0 === (int) ( $pack_mem['memory']['count'] ?? -1 ) && isset( $GLOBALS['OPTIONS_STORE']['presshub_ai_memory_bridge_queue']['recall:research:2026-12-20:pages'] ) );
+    $fetch::set_resolver( null );
+}
+
+// =========================================================================
+// D. Evidence preview CLI.
+// =========================================================================
+if ( class_exists( 'PressHub_AI_Research_Evidence' ) ) {
+    rev_reset_globals();
+    $GLOBALS['OPTIONS_STORE'] = [
+        'presshub_ai_configured_providers' => rev_providers(),
+        'presshub_ai_research_search_mode' => 'deepseek_search_api',
+        'presshub_ai_research_search_provider' => 'deepseek-main',
+        'presshub_ai_research_max_queries_per_topic' => '1',
+        'presshub_ai_research_max_sources_per_topic' => '2',
+        'presshub_ai_research_deepseek_fetch_top' => '2',
+        'presshub_ai_memory_bridge_enabled' => 0,
+    ];
+    $GLOBALS['CAPTURE_FILTER'] = rev_deepseek_filter( [
+        [ 'title' => 'CLI Web One', 'url' => 'https://93.184.216.62/1', 'snippet' => 'S1', 'score' => 2.5 ],
+        [ 'title' => 'CLI Web Two', 'url' => 'https://93.184.216.62/2', 'snippet' => 'S2', 'score' => 2.2 ],
+    ], 2 );
+    $GLOBALS['CAPTURED_REQUESTS'] = [];
+    $GLOBALS['CAPTURED_GETS'] = [];
+    PressHub_AI_Knowledge_Cuts::clear_pending();
+    if ( ! defined( 'WP_CLI' ) ) {
+        define( 'WP_CLI', true );
+    }
+    WP_CLI::$commands = [];
+    WP_CLI::$logs = [];
+    WP_CLI::$successes = [];
+    WP_CLI::$errors = [];
+    $E = 'PressHub_AI_Research_Evidence';
+    $E::register_cli();
+    rev_check( 'the console evidence command is registered as presshub research evidence', isset( WP_CLI::$commands['presshub research evidence'] ) && is_callable( WP_CLI::$commands['presshub research evidence'] ) );
+    $E::cli_evidence( [ 'CLI query' ], [] );
+    $out = implode( "\n", array_merge( WP_CLI::$logs, WP_CLI::$successes ) );
+    rev_check( 'the console evidence command prints sources, verified count, memory and cuts without keys', false !== strpos( $out, 'deepseek_search_api' ) && false !== strpos( $out, 'CLI Web One' ) && false !== strpos( $out, 'https://93.184.216.62/1' ) && false !== strpos( $out, 'Verified sources' ) && false !== strpos( $out, 'Cuts' ) && false === strpos( $out, 'sk-dsTESTKEY' ) );
+    rev_check( 'the console evidence command reports sources in the formatted pack', false !== strpos( $out, 'Web sources: 2' ) && false !== strpos( $out, 'Internal sources:' ) );
+    WP_CLI::$errors = [];
+    try {
+        $E::cli_evidence( [], [] );
+    } catch ( Throwable $t ) {
+        // WP_CLI::error ends the command.
+    }
+    rev_check( 'the console evidence command requires a query', 1 === count( WP_CLI::$errors ) && false !== strpos( WP_CLI::$errors[0], 'query' ) );
+    unset( $GLOBALS['CAPTURE_FILTER'] );
+}
+
+if ( $failures ) {
+    echo "FAIL\n";
+    foreach ( $failures as $f ) {
+        echo "  - {$f}\n";
+    }
+    exit( 1 );
+}
+echo "ResearchEvidenceTest: OK\n";
+
+/** Reset globals used by the evidence fixtures. */
+function rev_reset_globals(): void {
+    foreach ( [ 'presshub_ai_document_portal_docs', 'presshub_ai_document_portal_body_doc1', 'presshub_ai_social_monitor_posts', 'presshub_ai_social_trending_candidates', 'presshub_ai_social_trending_briefing_pool', 'presshub_ai_corrections', 'presshub_ai_research_articles_recent', 'presshub_ai_memory_bridge_queue' ] as $o ) {
+        unset( $GLOBALS['OPTIONS_STORE'][ $o ] );
+    }
+    foreach ( array_keys( $GLOBALS['OPTIONS_STORE'] ?? [] ) as $o ) {
+        if ( 0 === strpos( (string) $o, 'presshub_ai_dossier_day_' ) || 0 === strpos( (string) $o, 'presshub_ai_memory_recall' ) ) {
+            unset( $GLOBALS['OPTIONS_STORE'][ $o ] );
+        }
+    }
+    $GLOBALS['GET_POSTS_RESULT'] = [];
+    $GLOBALS['CAPTURE_FILTER'] = null;
+    $GLOBALS['GET_RESPONSE_FILTER'] = null;
+    $GLOBALS['CAPTURED_REQUESTS'] = [];
+    $GLOBALS['CAPTURED_GETS'] = [];
+    PressHub_AI_Knowledge_Cuts::clear_pending();
+    PressHub_AI_Knowledge_Cuts::clear_last_material();
+}

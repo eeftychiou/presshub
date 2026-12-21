@@ -319,6 +319,7 @@ class SettingsPageTest
             'presshub_ai_research_search_provider',
             'presshub_ai_research_search_model',
             'presshub_ai_research_search_timeout',
+            'presshub_ai_research_memory_wait_min',
             // #434 — Daily News Research Articles slice 2B: topic chooser settings, prompt and Research writer model row.
             'presshub_ai_research_articles_count',
             'presshub_ai_research_articles_dedup_days',
