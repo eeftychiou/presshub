@@ -1130,7 +1130,7 @@ class PressHub_AI_Settings_Render {
 
                     <section id="briefing-research" class="presshub-settings-group" aria-labelledby="briefing-research-title">
                     <h3 id="briefing-research-title" class="presshub-settings-group-title"><?php echo esc_html__( 'Research articles', 'presshub-ai-editor' ); ?></h3>
-                    <p class="description"><?php echo esc_html__( 'The settings for the daily research articles. The daily research articles do not run yet: these settings prepare web search, topic selection and article length for when the feature is switched on; it stays off until its own switch is added.', 'presshub-ai-editor' ); ?></p>
+                    <p class="description"><?php echo esc_html__( 'The settings for the daily research articles: web search, topic choice, article length, the single-writer article prompt and the AI journalist team. They do not run on a schedule yet: press Run now on the Daily Briefing Hub. Articles stay Pending; nothing is published automatically in this version.', 'presshub-ai-editor' ); ?></p>
                     <table class="form-table" role="presentation">
                         <tbody>
                             <tr>
@@ -1174,6 +1174,10 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_topic_prompt_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_writer_prompt"><?php echo esc_html__( 'Single-writer article instructions', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_writer_prompt_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><?php echo esc_html__( 'Web research model', 'presshub-ai-editor' ); ?></th>
 
                                 <td><?php echo $this->model_line( 'research_search' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?></td>
@@ -1211,9 +1215,17 @@ class PressHub_AI_Settings_Render {
         }
         ?>
             <h4><?php echo esc_html__( 'AI journalist team', 'presshub-ai-editor' ); ?></h4>
-            <p class="description"><?php echo esc_html__( 'The eight AI journalist roles, the optional specialist checkers and the work limits used by the preview. The team writes research articles only; the morning brief, podcast and other outputs are not changed. Default: all four specialists on, 2 drafting rounds, 30 calls and 45 active minutes.', 'presshub-ai-editor' ); ?></p>
+            <p class="description"><?php echo esc_html__( 'The team drafting path for research articles, the fallback switch, the eight AI journalist roles, the optional specialist checkers and the work limits. The team writes research articles only; the morning brief, podcast and other outputs are not changed. Default: team off, fallback on, all four specialists on, 2 drafting rounds, 30 calls and 45 active minutes.', 'presshub-ai-editor' ); ?></p>
             <table class="form-table" role="presentation">
                 <tbody>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_enabled"><?php echo esc_html__( 'Enable the AI journalist team for research articles', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_enabled', __( 'Enable the AI journalist team for research articles', 'presshub-ai-editor' ), __( 'Master switch for the team drafting path. When off, the single-writer #411 path runs unchanged. Default: off.', 'presshub-ai-editor' ) ); ?></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_fallback_enabled"><?php echo esc_html__( 'Fall back to the single-writer research path if the team fails', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_fallback_enabled', __( 'Fall back to the single-writer research path if the team fails', 'presshub-ai-editor' ), __( 'When on, a team failure drafts the same working post with the single writer and shows the fallback. When off, the topic fails loudly. Default: on.', 'presshub-ai-editor' ) ); ?></td>
+                    </tr>
                     <tr>
                         <th scope="row"><label for="presshub_ai_journalist_team_fact_checker_enabled"><?php echo esc_html__( 'Enable Fact-Checker', 'presshub-ai-editor' ); ?></label></th>
                         <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_fact_checker_enabled', __( 'Enable Fact-Checker', 'presshub-ai-editor' ), __( 'Adds the Fact-Checker role to each drafting and revision round. Default: on.', 'presshub-ai-editor' ) ); ?></td>
@@ -4810,6 +4822,29 @@ class PressHub_AI_Settings_Render {
         <?php
     }
 
+    /** #439: Single-writer article prompt (#411 off/fallback only; asset default, editable, version history). */
+    public function render_research_writer_prompt_field() {
+        $option  = 'presshub_ai_research_writer_prompt';
+        $value   = (string) get_option( $option, '' );
+        $default = '';
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        try {
+            $default = PressHub_AI_Prompt_Loader::get_research_article_writer_prompt();
+        } catch ( \Throwable $e ) {
+            $default = '';
+        }
+        ?>
+        <textarea name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" rows="8" class="large-text code" placeholder="<?php echo esc_attr__( 'Leave empty to use the built-in single-writer article instructions...', 'presshub-ai-editor' ); ?>"><?php echo esc_textarea( $value ); ?></textarea>
+        <p>
+            <button type="button" class="button button-secondary presshub-show-default-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default="<?php echo esc_attr( $default ); ?>"><?php echo esc_html__( 'Load default template', 'presshub-ai-editor' ); ?></button>
+            <button type="button" class="button button-secondary presshub-reset-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default=""><?php echo esc_html__( 'Clear', 'presshub-ai-editor' ); ?></button>
+        </p>
+        <p class="description"><?php echo esc_html__( 'Editable system prompt for the #411 single-writer article path. Used only when the AI journalist team is off or as the visible fallback when the team fails; empty uses the built-in default from the prompt asset.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
     /** #434: Topic chooser prompt (asset default, editable, version history, load default). */
     public function render_research_topic_prompt_field() {
         $option  = 'presshub_ai_research_topic_prompt';
@@ -5069,6 +5104,7 @@ class PressHub_AI_Settings_Render {
             'podcast_noon'     => __( 'Noon podcast', 'presshub-ai-editor' ),
             'social_trending'  => __( 'Trending in Cyprus', 'presshub-ai-editor' ),
             'light_story'      => __( 'Daily light story', 'presshub-ai-editor' ),
+            'research_article' => __( 'Research articles', 'presshub-ai-editor' ),
         ];
         foreach ( [ 'briefing_morning', 'briefing_noon' ] as $kind ) {
             $rows[ $kind ] = array_merge( [ $labels[ $kind ] ], $source( $text_ai, $pool, $pool_off ), [ PressHub_Settings_Sections::url( 'daily-briefing', 'presshub_ai_briefing_featured_image_source' ), $in_brief, 'presshub_ai_briefing_featured_image_source' ] );
@@ -5086,6 +5122,15 @@ class PressHub_AI_Settings_Render {
             PressHub_Settings_Sections::url( 'social-publishing', 'presshub_social_light_story_enabled' ),
             $light_on ? __( 'On in Social publishing', 'presshub-ai-editor' ) : __( 'Off: turn on in Social publishing', 'presshub-ai-editor' ),
             'presshub_social_light_story_enabled',
+        ];
+        // #439: research articles always use the automatic image flow when Generate featured images is on.
+        $rows['research_article'] = [
+            $labels['research_article'],
+            $enabled ? $ai : __( 'No featured image: Generate featured images is off', 'presshub-ai-editor' ),
+            $enabled,
+            PressHub_Settings_Sections::url( 'daily-briefing', 'briefing-research' ),
+            __( 'Change in Daily Briefing → Research articles', 'presshub-ai-editor' ),
+            'presshub_ai_journalist_team_enabled',
         ];
         return $rows;
     }

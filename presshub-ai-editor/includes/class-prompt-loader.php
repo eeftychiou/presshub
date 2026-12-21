@@ -214,4 +214,16 @@ class PressHub_AI_Prompt_Loader {
     public static function get_research_topic_selector_prompt(): string {
         return self::load( 'research/topic_selector.txt' );
     }
+
+    /**
+     * Built-in default single-writer article prompt for daily research articles
+     * (#411 Slice 3, #439). Used only when the AI journalist team is off or as
+     * the visible fallback when the team fails. The prompt asset lives in
+     * assets/prompts/research/article_writer.txt.
+     *
+     * @return string Loaded prompt template.
+     */
+    public static function get_research_article_writer_prompt(): string {
+        return self::load( 'research/article_writer.txt' );
+    }
 }

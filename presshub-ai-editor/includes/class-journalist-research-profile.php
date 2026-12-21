@@ -101,7 +101,7 @@ class PressHub_AI_Journalist_Research_Profile {
             if ( ! is_array( $source ) ) {
                 continue;
             }
-            $id = sanitize_key( (string) ( $source['id'] ?? '' ) );
+            $id = sanitize_key( (string) ( $source['id'] ?? ( $source['ref'] ?? '' ) ) );
             if ( '' === $id ) {
                 $id = 's' . ( count( $sources ) + 1 );
             }
@@ -109,11 +109,24 @@ class PressHub_AI_Journalist_Research_Profile {
                 'id'        => $id,
                 'title'     => sanitize_text_field( (string) ( $source['title'] ?? '' ) ),
                 'url'       => esc_url_raw( (string) ( $source['url'] ?? '' ) ),
-                'publisher' => sanitize_text_field( (string) ( $source['publisher'] ?? '' ) ),
+                'publisher' => sanitize_text_field( (string) ( $source['publisher'] ?? ( $source['source_type'] ?? '' ) ) ),
                 'date'      => sanitize_text_field( (string) ( $source['date'] ?? '' ) ),
                 'language'  => sanitize_text_field( (string) ( $source['language'] ?? '' ) ),
-                'type'      => sanitize_key( (string) ( $source['type'] ?? 'fetched_page' ) ),
-                'text'      => (string) ( $source['text'] ?? ( $source['snippet'] ?? '' ) ),
+                'type'      => sanitize_key( (string) ( $source['type'] ?? ( $source['kind'] ?? 'fetched_page' ) ) ),
+                'text'      => (string) ( $source['text'] ?? ( $source['content'] ?? ( $source['snippet'] ?? '' ) ) ),
+            ];
+        }
+        $pack_sources = [];
+        foreach ( (array) ( $pack['sources'] ?? [] ) as $source ) {
+            if ( ! is_array( $source ) ) {
+                continue;
+            }
+            $pack_sources[] = [
+                'id'      => sanitize_key( (string) ( $source['id'] ?? ( $source['ref'] ?? '' ) ) ),
+                'title'   => sanitize_text_field( (string) ( $source['title'] ?? '' ) ),
+                'url'     => esc_url_raw( (string) ( $source['url'] ?? '' ) ),
+                'kind'    => sanitize_key( (string) ( $source['kind'] ?? $source['source_type'] ?? '' ) ),
+                'content' => (string) ( $source['content'] ?? ( $source['text'] ?? '' ) ),
             ];
         }
         $limits = [];
@@ -136,7 +149,8 @@ class PressHub_AI_Journalist_Research_Profile {
                 'memory_queries' => array_values( array_map( 'sanitize_text_field', array_map( 'strval', (array) ( $brief['memory_queries'] ?? [] ) ) ) ),
             ],
             'evidence_pack'         => [
-                'notes' => (string) ( $pack['notes'] ?? '' ),
+                'notes'   => (string) ( $pack['notes'] ?? '' ),
+                'sources' => $pack_sources,
             ],
             'verified_sources'      => $sources,
             'limits'                => $limits,
@@ -144,7 +158,124 @@ class PressHub_AI_Journalist_Research_Profile {
             'approver'              => max( 0, (int) ( $request['approver'] ?? 0 ) ),
             'mode'                  => sanitize_key( (string) ( $request['mode'] ?? 'preview' ) ),
             'current_draft_version' => $request['current_draft_version'] ?? null,
+            'min_words'             => isset( $request['min_words'] ) && is_numeric( $request['min_words'] ) ? (int) $request['min_words'] : 450,
+            'max_words'             => isset( $request['max_words'] ) && is_numeric( $request['max_words'] ) ? (int) $request['max_words'] : 900,
         ];
+    }
+
+    /**
+     * Research-article profile adapter (#428 slice 2, #439): turn #411's topic
+     * brief, evidence pack and verified source list into one engine work
+     * request. Only answers the contract; it does not search or fetch again.
+     *
+     * @param string $date   Local date YYYY-MM-DD.
+     * @param array  $topic  #411 topic brief (slug/topic_key, story_key, title, angle, queries).
+     * @param array  $pack   #411 evidence pack from PressHub_AI_Research_Evidence::build().
+     * @param int    $post_id Working draft post ID.
+     * @param string $mode   preview|team|fallback.
+     * @return array Normalized work request.
+     */
+    public static function work_request_from_evidence( string $date, array $topic, array $pack, int $post_id = 0, string $mode = 'team' ): array {
+        $slug      = sanitize_title( (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? ( $pack['topic']['topic_key'] ?? '' ) ) ) );
+        $story_key = sanitize_title( (string) ( $topic['story_key'] ?? ( $pack['topic']['story_key'] ?? '' ) ) );
+        $title     = trim( (string) ( $topic['title'] ?? ( $pack['topic']['title'] ?? '' ) ) );
+        $angle     = trim( (string) ( $topic['angle'] ?? ( $pack['topic']['angle'] ?? '' ) ) );
+        $questions = $topic['key_questions'] ?? ( $topic['questions'] ?? [] );
+        $queries   = $topic['web_queries'] ?? ( $topic['search_queries'] ?? [] );
+        $memory    = $topic['hindsight_queries'] ?? ( $topic['memory_queries'] ?? [] );
+
+        $pack_by_ref = [];
+        foreach ( (array) ( $pack['sources'] ?? [] ) as $source ) {
+            if ( ! is_array( $source ) ) {
+                continue;
+            }
+            $ref = sanitize_key( (string) ( $source['ref'] ?? ( $source['id'] ?? '' ) ) );
+            if ( '' !== $ref ) {
+                $pack_by_ref[ $ref ] = $source;
+            }
+        }
+        $verified = [];
+        $seen_ids = [];
+        foreach ( (array) ( $pack['verified_sources'] ?? [] ) as $verified_source ) {
+            if ( ! is_array( $verified_source ) ) {
+                continue;
+            }
+            $url = trim( (string) ( $verified_source['url'] ?? '' ) );
+            if ( '' === $url ) {
+                continue;
+            }
+            $ref = sanitize_key( (string) ( $verified_source['ref'] ?? ( $verified_source['id'] ?? '' ) ) );
+            if ( '' === $ref ) {
+                $ref = 's' . ( count( $verified ) + 1 );
+            }
+            $base = $ref;
+            $n    = 2;
+            while ( isset( $seen_ids[ $ref ] ) ) {
+                $ref = $base . $n;
+                $n++;
+            }
+            $seen_ids[ $ref ] = true;
+            $full             = $pack_by_ref[ $base ] ?? [];
+            $verified[]       = [
+                'id'        => $ref,
+                'title'     => sanitize_text_field( (string) ( $verified_source['title'] ?? ( $full['title'] ?? '' ) ) ),
+                'url'       => esc_url_raw( $url ),
+                'publisher' => sanitize_text_field( (string) ( $verified_source['source_type'] ?? ( $full['source_type'] ?? '' ) ) ),
+                'date'      => sanitize_text_field( (string) ( $verified_source['date'] ?? ( $full['date'] ?? '' ) ) ),
+                'language'  => 'el',
+                'type'      => sanitize_key( (string) ( $verified_source['kind'] ?? ( $full['kind'] ?? 'fetched_page' ) ) ),
+                'text'      => (string) ( $full['content'] ?? ( $full['text'] ?? '' ) ),
+            ];
+        }
+        $internal_sources = [];
+        foreach ( (array) ( $pack['sources'] ?? [] ) as $source ) {
+            if ( ! is_array( $source ) ) {
+                continue;
+            }
+            $url = trim( (string) ( $source['url'] ?? '' ) );
+            if ( '' !== $url ) {
+                continue; // citable sources are already in verified_sources.
+            }
+            $internal_sources[] = [
+                'id'      => sanitize_key( (string) ( $source['ref'] ?? $source['id'] ?? '' ) ),
+                'title'   => sanitize_text_field( (string) ( $source['title'] ?? '' ) ),
+                'url'     => '',
+                'kind'    => sanitize_key( (string) ( $source['kind'] ?? $source['source_type'] ?? '' ) ),
+                'content' => (string) ( $source['content'] ?? ( $source['text'] ?? '' ) ),
+            ];
+        }
+        $notes = [];
+        if ( ! empty( $pack['memory']['enabled'] ) ) {
+            $notes[] = 'Long-term memory recall included: ' . (int) ( $pack['memory']['count'] ?? 0 ) . ' items.';
+        }
+        if ( ! empty( $pack['cuts'] ) ) {
+            $notes[] = 'Evidence cuts recorded: ' . count( (array) $pack['cuts'] ) . '.';
+        }
+        return self::normalize( [
+            'post_id'          => max( 0, $post_id ),
+            'date'             => $date,
+            'topic_key'        => $slug,
+            'story_key'        => $story_key,
+            'brief'            => [
+                'title'           => $title,
+                'angle'           => $angle,
+                'questions'       => (array) $questions,
+                'search_queries'  => (array) $queries,
+                'memory_queries'  => (array) $memory,
+            ],
+            'evidence_pack'    => [
+                'notes'   => implode( ' ', $notes ),
+                'sources' => $internal_sources,
+            ],
+            'verified_sources' => $verified,
+            'limits'           => [],
+            'settings'         => [],
+            'approver'         => 0,
+            'mode'             => in_array( $mode, [ 'preview', 'team', 'fallback', 'single' ], true ) ? $mode : 'team',
+            'current_draft_version' => null,
+            'min_words'        => PressHub_AI_Settings_Storage::get_research_articles_min_words(),
+            'max_words'        => PressHub_AI_Settings_Storage::get_research_articles_max_words(),
+        ] );
     }
 
     /** Work key (date + topic) used in generation records and preview records. */
@@ -210,6 +341,11 @@ class PressHub_AI_Journalist_Research_Profile {
             return [ 'passed' => true, 'reason' => '' ];
         }
         $sources = (array) ( $request['verified_sources'] ?? [] );
+        foreach ( (array) ( $request['evidence_pack']['sources'] ?? [] ) as $pack_source ) {
+            if ( is_array( $pack_source ) ) {
+                $sources[] = [ 'text' => (string) ( $pack_source['content'] ?? $pack_source['text'] ?? '' ) ];
+            }
+        }
         foreach ( $matches[1] as $quote ) {
             $quote = trim( $quote );
             if ( '' === $quote ) {

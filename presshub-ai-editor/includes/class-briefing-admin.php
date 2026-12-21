@@ -1690,6 +1690,10 @@ class PressHub_AI_Briefing_Admin {
             if ( class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
                 echo PressHub_AI_Daily_Dossier::render_hub_section( $date ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside.
             }
+            // 2.123.0: the research articles card (#411/#428 slice 2, #439).
+            if ( class_exists( 'PressHub_AI_Research_Articles' ) ) {
+                echo PressHub_AI_Research_Articles::render_hub_card( $date ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside.
+            }
             ?>
 
             <!-- Full News Harvesting Article Inspector & Reading Workspace -->

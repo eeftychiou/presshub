@@ -12,13 +12,13 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 |---|---|---|---|
 | Connections (`connections`) | 23 | 2 | 8 |
 | AI models (`ai-models`) | 66 | 0 | 0 |
-| Writing & QA (`writing-qa`) | 29 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 114 | 0 | 0 |
+| Writing & QA (`writing-qa`) | 30 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 117 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **391** | | |
+| **Total** | **395** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 43 option(s); both lists are at the end.
 
@@ -121,7 +121,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_writer_max_tokens` | Research writer maximum output tokens | integer | tokens | ai / briefing |  |
 | `presshub_ai_research_writer_timeout` | Research writer timeout (s) | integer | s | ai / briefing |  |
 
-## Writing & QA (`writing-qa`, 29)
+## Writing & QA (`writing-qa`, 30)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -132,6 +132,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_briefing_noon_podcast_image_template` | Noon podcast image template | string |  | ai / images |  |
 | `presshub_ai_social_trending_image_template` | Trending in Cyprus image template | string |  | ai / images |  |
 | `presshub_ai_light_story_image_template` | Daily light story image template | string |  | ai / images |  |
+| `presshub_ai_research_article_image_template` | Research articles image template | string |  | ai / images |  |
 | `presshub_ai_image_feature_enabled` | Generate featured images | integer |  | ai / images | checkbox, was: Enable Feature |
 | `presshub_ai_image_aspect_ratio` | Default Aspect Ratio | string |  | ai / images |  |
 | `presshub_ai_image_analysis_prompt` | Article Analysis Prompt Template | string |  | ai / images |  |
@@ -155,7 +156,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 114)
+## Daily Briefing (`daily-briefing`, 117)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -248,6 +249,8 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_briefing_podcast_prompt_3_conversational_news_reporting` | Briefing podcast prompt 3 conversational news reporting | string |  | ai / briefing |  |
 | `presshub_ai_podcast_show_notes_enabled` | Podcast show notes | integer |  | ai / briefing | checkbox |
 | `presshub_ai_podcast_lead_enabled` | Podcast lead story text | integer |  | ai / briefing | checkbox |
+| `presshub_ai_journalist_team_enabled` | Enable the AI journalist team for research articles | integer |  | ai / briefing | checkbox |
+| `presshub_ai_journalist_team_fallback_enabled` | Fall back to the single-writer research path if the team fails | integer |  | ai / briefing | checkbox, needs `presshub_ai_journalist_team_enabled` on |
 | `presshub_ai_journalist_team_fact_checker_enabled` | Enable Fact-Checker | integer |  | ai / briefing | checkbox |
 | `presshub_ai_journalist_team_copy_editor_enabled` | Enable Copy Editor | integer |  | ai / briefing | checkbox |
 | `presshub_ai_journalist_team_legal_reviewer_enabled` | Enable Legal Reviewer | integer |  | ai / briefing | checkbox |
@@ -272,6 +275,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_articles_min_words` | Article minimum length (words) | integer | words | ai / briefing |  |
 | `presshub_ai_research_articles_max_words` | Article maximum length (words) | integer | words | ai / briefing |  |
 | `presshub_ai_research_topic_prompt` | Topic chooser instructions | string |  | ai / briefing |  |
+| `presshub_ai_research_writer_prompt` | Single-writer article instructions | string |  | ai / briefing |  |
 | `presshub_ai_research_memory_wait_min` | Wait for long-term memory (minutes) | integer | minutes | ai / briefing |  |
 
 ## Editorial knowledge (`editorial-knowledge`, 18)
@@ -513,6 +517,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_pool_max_age_hours` | `presshub_ai_pool_max_age_hours` |
 | `presshub_ai_pool_min_scraped_words` | code only |
 | `presshub_ai_pool_promo_patterns` | code only |
+| `presshub_ai_research_articles_evidence_pack` | code only |
 | `presshub_ai_research_system_prompt` | code only |
 | `presshub_ai_scorecard_system_prompt` | code only |
 | `presshub_ai_scorecard_user_prompt` | code only |
