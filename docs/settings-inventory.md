@@ -10,19 +10,19 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
-| Connections (`connections`) | 23 | 2 | 8 |
+| Connections (`connections`) | 31 | 3 | 9 |
 | AI models (`ai-models`) | 66 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 30 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 127 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 131 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 15 | 0 | 0 |
-| **Total** | **405** | | |
+| **Total** | **417** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 43 option(s); both lists are at the end.
 
-## Connections (`connections`, 23)
+## Connections (`connections`, 31)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -49,6 +49,14 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_tiktok_open_id` | TikTok Creator Open ID | string |  | social / credentials |  |
 | `presshub_social_youtube_client_id` | YouTube OAuth Client ID | string |  | social / credentials |  |
 | `presshub_social_youtube_client_secret` | YouTube OAuth Client Secret | string |  | social / credentials | secret, masked |
+| `presshub_ai_approval_mailbox_host` | Approval mailbox IMAP host | string |  | ai / briefing | was: Incoming Mail Server (IMAP) |
+| `presshub_ai_approval_mailbox_port` | Approval mailbox IMAP port | integer | port | ai / briefing | was: Port |
+| `presshub_ai_approval_mailbox_encryption` | Approval mailbox encryption | string |  | ai / briefing | was: Incoming Mail Server (IMAP) |
+| `presshub_ai_approval_mailbox_verify_ssl` | Verify the approval mailbox certificate | integer |  | ai / briefing | checkbox, was: Incoming Mail Server (IMAP) |
+| `presshub_ai_approval_mailbox_username` | Approval mailbox username | string |  | ai / briefing |  |
+| `presshub_ai_approval_mailbox_password` | Approval mailbox password | string |  | ai / briefing | secret, masked |
+| `presshub_ai_remove_approval_mailbox_password` | Remove approval mailbox password | string |  | ai / briefing | not shown on screen, removes `presshub_ai_approval_mailbox_password` |
+| `presshub_ai_approval_mailbox_timeout` | Approval mailbox connection timeout | integer | seconds | ai / briefing |  |
 
 ## AI models (`ai-models`, 66)
 
@@ -156,7 +164,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 127)
+## Daily Briefing (`daily-briefing`, 131)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -268,6 +276,10 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_articles_category` | Research article category | integer | category ID | ai / briefing |  |
 | `presshub_ai_research_articles_status` | Research article target status | string |  | ai / briefing |  |
 | `presshub_ai_research_articles_stagger_min` | Publish spacing (minutes) | integer | minutes | ai / briefing |  |
+| `presshub_ai_approval_mailbox_enabled` | Read approval replies from the approval mailbox | integer |  | ai / briefing | checkbox, needs `presshub_ai_journalist_team_enabled` on |
+| `presshub_ai_approval_mailbox_folder` | Approval mailbox folder | string |  | ai / briefing | needs `presshub_ai_journalist_team_enabled` on |
+| `presshub_ai_approval_mailbox_processed_folder` | Move handled approval replies to | string |  | ai / briefing | needs `presshub_ai_journalist_team_enabled` on |
+| `presshub_ai_approval_mailbox_max_messages` | Approval replies per check | integer | messages | ai / briefing | needs `presshub_ai_journalist_team_enabled` on |
 | `presshub_ai_journalist_team_prompt_editor` | Editor instructions | string |  | ai / briefing |  |
 | `presshub_ai_journalist_team_prompt_researcher` | Researcher instructions | string |  | ai / briefing |  |
 | `presshub_ai_journalist_team_prompt_investigator` | Investigator instructions | string |  | ai / briefing |  |

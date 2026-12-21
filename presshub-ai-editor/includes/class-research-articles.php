@@ -1379,6 +1379,9 @@ class PressHub_AI_Research_Articles {
         if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
             PressHub_AI_Journalist_Approval::expire_due();
         }
+        if ( class_exists( 'PressHub_AI_Approval_Mailbox' ) && method_exists( 'PressHub_AI_Approval_Mailbox', 'poll_if_enabled' ) ) {
+            PressHub_AI_Approval_Mailbox::poll_if_enabled();
+        }
         $index = get_option( self::RUN_INDEX, [] );
         $dates = is_array( $index ) ? $index : [];
         $today = self::today();

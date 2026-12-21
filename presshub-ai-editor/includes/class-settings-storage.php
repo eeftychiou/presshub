@@ -229,6 +229,11 @@ class PressHub_AI_Settings_Storage {
                 'sanitize_callback' => $press_sanitizer,
             ] );
         }
+        foreach ( self::get_approval_mailbox_options_map() as $approval_mailbox_option => $approval_mailbox_sanitizer ) {
+            PressHub_Settings_Registry::register( 'presshub_ai_options', $approval_mailbox_option, [
+                'sanitize_callback' => $approval_mailbox_sanitizer,
+            ] );
+        }
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_harvest_time_budget', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_harvest_time_budget' ],
             'type'              => 'integer',
@@ -2984,6 +2989,132 @@ class PressHub_AI_Settings_Storage {
             'presshub_ai_press_inbox_timeout'             => [ __CLASS__, 'sanitize_press_inbox_timeout' ],
             'presshub_ai_press_inbox_extract_attachments' => [ __CLASS__, 'sanitize_boolean' ],
         ];
+    }
+
+    /** #451: dedicated approval mailbox login (Connections) and reading settings. */
+    public static function get_approval_mailbox_options_map(): array {
+        return [
+            'presshub_ai_approval_mailbox_enabled'           => [ __CLASS__, 'sanitize_boolean' ],
+            'presshub_ai_approval_mailbox_host'              => [ __CLASS__, 'sanitize_approval_mailbox_host' ],
+            'presshub_ai_approval_mailbox_port'              => [ __CLASS__, 'sanitize_approval_mailbox_port' ],
+            'presshub_ai_approval_mailbox_encryption'        => [ __CLASS__, 'sanitize_approval_mailbox_encryption' ],
+            'presshub_ai_approval_mailbox_verify_ssl'        => [ __CLASS__, 'sanitize_boolean' ],
+            'presshub_ai_approval_mailbox_username'          => [ __CLASS__, 'sanitize_approval_mailbox_username' ],
+            'presshub_ai_approval_mailbox_password'          => [ __CLASS__, 'sanitize_approval_mailbox_password' ],
+            'presshub_ai_remove_approval_mailbox_password'   => [ __CLASS__, 'sanitize_remove_approval_mailbox_password' ],
+            'presshub_ai_approval_mailbox_timeout'           => [ __CLASS__, 'sanitize_approval_mailbox_timeout' ],
+            'presshub_ai_approval_mailbox_folder'            => [ __CLASS__, 'sanitize_approval_mailbox_folder' ],
+            'presshub_ai_approval_mailbox_processed_folder'  => [ __CLASS__, 'sanitize_approval_mailbox_processed_folder' ],
+            'presshub_ai_approval_mailbox_max_messages'      => [ __CLASS__, 'sanitize_approval_mailbox_max_messages' ],
+        ];
+    }
+
+    public static function sanitize_approval_mailbox_host( $value ): string {
+        return self::sanitize_press_inbox_host( $value );
+    }
+
+    public static function sanitize_approval_mailbox_port( $value ): int {
+        $n = (int) self::clamp_int_option( $value, 1, 65535, 993 );
+        return $n;
+    }
+
+    public static function sanitize_approval_mailbox_encryption( $value ): string {
+        $v = strtolower( trim( (string) wp_unslash( $value ) ) );
+        return in_array( $v, [ 'ssl', 'tls', 'none' ], true ) ? $v : 'ssl';
+    }
+
+    public static function sanitize_approval_mailbox_username( $value ): string {
+        return sanitize_text_field( trim( (string) wp_unslash( $value ) ) );
+    }
+
+    public static function sanitize_approval_mailbox_password( $value ): string {
+        $option = 'presshub_ai_approval_mailbox_password';
+        if ( ! empty( self::$sanitizing_secrets[ $option ] ) ) {
+            return is_string( $value ) ? $value : '';
+        }
+        self::$sanitizing_secrets[ $option ] = true;
+        try {
+            $value    = is_string( $value ) ? str_replace( [ "", "
+" ], '', $value ) : '';
+            $existing = (string) get_option( $option, '' );
+            if ( '' === $value || false !== strpos( $value, '••••' ) ) {
+                $final = $existing;
+            } else {
+                $final = substr( $value, 0, 512 );
+            }
+            if ( $final !== $existing ) {
+                require_once __DIR__ . '/class-connection-status.php';
+                PressHub_Connection_Status::forget( 'approval_mailbox' );
+            }
+            update_option( $option, $final, false );
+            return $final;
+        } finally {
+            unset( self::$sanitizing_secrets[ $option ] );
+        }
+    }
+
+    public static function sanitize_remove_approval_mailbox_password( $value ) {
+        return self::sanitize_remove_key( $value, 'presshub_ai_approval_mailbox_password' );
+    }
+
+    public static function sanitize_approval_mailbox_timeout( $value ): int {
+        return (int) self::clamp_int_option( $value, 5, 120, 30 );
+    }
+
+    public static function sanitize_approval_mailbox_folder( $value ): string {
+        return self::sanitize_imap_folder_name( $value, 'INBOX' );
+    }
+
+    public static function sanitize_approval_mailbox_processed_folder( $value ): string {
+        return self::sanitize_imap_folder_name( $value, 'Processed' );
+    }
+
+    public static function sanitize_approval_mailbox_max_messages( $value ): int {
+        return (int) self::clamp_int_option( $value, 1, 100, 20 );
+    }
+
+    public static function get_approval_mailbox_enabled(): bool {
+        return 1 === (int) get_option( 'presshub_ai_approval_mailbox_enabled', 0 );
+    }
+
+    public static function get_approval_mailbox_host(): string {
+        return self::sanitize_approval_mailbox_host( get_option( 'presshub_ai_approval_mailbox_host', '' ) );
+    }
+
+    public static function get_approval_mailbox_port(): int {
+        return self::sanitize_approval_mailbox_port( get_option( 'presshub_ai_approval_mailbox_port', 993 ) );
+    }
+
+    public static function get_approval_mailbox_encryption(): string {
+        return self::sanitize_approval_mailbox_encryption( get_option( 'presshub_ai_approval_mailbox_encryption', 'ssl' ) );
+    }
+
+    public static function get_approval_mailbox_verify_ssl(): bool {
+        return 1 === (int) get_option( 'presshub_ai_approval_mailbox_verify_ssl', 1 );
+    }
+
+    public static function get_approval_mailbox_username(): string {
+        return self::sanitize_approval_mailbox_username( get_option( 'presshub_ai_approval_mailbox_username', '' ) );
+    }
+
+    public static function get_approval_mailbox_password(): string {
+        return (string) get_option( 'presshub_ai_approval_mailbox_password', '' );
+    }
+
+    public static function get_approval_mailbox_timeout(): int {
+        return self::sanitize_approval_mailbox_timeout( get_option( 'presshub_ai_approval_mailbox_timeout', 30 ) );
+    }
+
+    public static function get_approval_mailbox_folder(): string {
+        return self::sanitize_approval_mailbox_folder( get_option( 'presshub_ai_approval_mailbox_folder', 'INBOX' ) );
+    }
+
+    public static function get_approval_mailbox_processed_folder(): string {
+        return self::sanitize_approval_mailbox_processed_folder( get_option( 'presshub_ai_approval_mailbox_processed_folder', 'Processed' ) );
+    }
+
+    public static function get_approval_mailbox_max_messages(): int {
+        return self::sanitize_approval_mailbox_max_messages( get_option( 'presshub_ai_approval_mailbox_max_messages', 20 ) );
     }
 
     private static function clamp_int_option( $value, int $min, int $max, int $default ): int {
