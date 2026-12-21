@@ -265,9 +265,20 @@ class PressHub_AI_Help_Admin {
         return $rows;
     }
 
+    /** Translated label of a web research provider value. */
+    public static function search_mode_label( string $mode ): string {
+        $labels = [
+            'gemini_search'       => __( 'Google Gemini Search Grounding', 'presshub-ai-editor' ),
+            'deepseek_search_api' => __( 'DeepSeek Search API', 'presshub-ai-editor' ),
+            'deepseek_web_tools'  => __( 'DeepSeek Web Tools', 'presshub-ai-editor' ),
+        ];
+        return $labels[ $mode ] ?? $mode;
+    }
+
     /** Daily research articles (#411 slice 5B): plain English, live settings. */
     private static function section_research(): string {
         $count   = PressHub_AI_Settings_Storage::get_research_articles_count();
+        $search_mode = PressHub_AI_Settings_Storage::get_research_search_mode();
         $dedup   = PressHub_AI_Settings_Storage::get_research_articles_dedup_days();
         $min     = PressHub_AI_Settings_Storage::get_research_articles_min_words();
         $max     = PressHub_AI_Settings_Storage::get_research_articles_max_words();
@@ -302,11 +313,16 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: 1: search queries, 2: top sources, 3: fetched pages, 4: memory wait */
-                __( 'The evidence pack runs up to %1$d web search queries, keeps up to %2$d usable external sources, fetches up to %3$d top pages while checking public addresses, and waits up to %4$d minutes for long-term memory recall. With memory off or nothing cached, it reads exactly what it read before.', 'presshub-ai-editor' ),
+                __( 'The evidence pack runs up to %1$d web search queries, keeps up to %2$d usable external sources, fetches up to %3$d top pages (DeepSeek Search API only) while checking public addresses, and waits up to %4$d minutes for long-term memory recall. With memory off or nothing cached, it reads exactly what it read before.', 'presshub-ai-editor' ),
                 $queries,
                 $sources,
                 $fetch,
                 $wait
+            ),
+            sprintf(
+                /* translators: %s: current web research provider label */
+                __( 'Web research provider: %1$s. Google Gemini Search Grounding returns a grounded answer with cited pages; DeepSeek Search API searches and optionally fetches pages; DeepSeek Web Tools runs on deepseek-flash and lets the model search and read pages inside the model call. Server-side Web Tools searches and fetches are not billed per search or fetch: only model tokens are billed. Every returned or cited link passes the safe link check, and citations outside the returned sources are dropped and recorded.', 'presshub-ai-editor' ),
+                self::search_mode_label( $search_mode )
             ),
             __( 'After the draft, the same post is prepared as Pending: its featured image flow runs with the research template, automatic SEO refreshes its metadata, internal links are added, Πηγές is rebuilt, and the existing quality gate reviews it. A gate hold or error leaves the post Pending in Held by QA and alerts the editor; nothing publishes on a hold.', 'presshub-ai-editor' ),
             __( 'Who writes it depends on the AI journalist team switch. With the team on, the team drafts the article (or the visible single-writer fallback if the team fails and fallback is on) and, after a passing gate, sends the Approval Editor an approval email. With the team off, the single writer writes it and the target status below decides what happens after a passing gate. In both paths the post editor shows the approval box when the team approval loop applies.', 'presshub-ai-editor' ),
@@ -315,15 +331,15 @@ class PressHub_AI_Help_Admin {
         $html .= self::h3( __( 'Running and reading it', 'presshub-ai-editor' ) );
         $html .= self::ul( [
             sprintf(
-                /* translators: %s: on/off state */
-                __( 'Automatic daily runs: %s. They start after the morning briefing and podcast are ready; when the podcast is late, the run starts without it after %d minutes (0 waits for the podcast). Noon never starts a run. The hourly watchdog resumes unfinished runs and starts a missed day. Manual Run now and Retry failed topic on the Daily Briefing Hub work for editors with the Daily Briefing permission and are audited.', 'presshub-ai-editor' ),
+                /* translators: 1: on/off state, 2: fallback grace minutes */
+                __( 'Automatic daily runs: %1$s. They start after the morning briefing and podcast are ready; when the podcast is late, the run starts without it after %2$d minutes (0 waits for the podcast). Noon never starts a run. The hourly watchdog resumes unfinished runs and starts a missed day. Manual Run now and Retry failed topic on the Daily Briefing Hub work for editors with the Daily Briefing permission and are audited.', 'presshub-ai-editor' ),
                 $auto ? __( 'On', 'presshub-ai-editor' ) : __( 'Off (the enable switch is off by default)', 'presshub-ai-editor' ),
                 $grace
             ),
             __( 'The Daily Briefing Hub shows today\'s run, each topic\'s state, fallback labels, errors and warnings, the Research articles card, the Team question box and the approval section. Preview runs the team on a sample work request without creating a post, sending an email or changing a ledger.', 'presshub-ai-editor' ),
             sprintf(
                 /* translators: 1: team state, 2: target status, 3: spacing minutes */
-                __( 'The AI journalist team is %1$s. When the team is off, the #411 single-writer path applies the target status "%2$s" after a passing gate (Pending, Draft or Publish); when it is on, team and fallback articles always wait as Pending for approval. Approval publish spacing is %3$d minutes (0 publishes immediately). The working post uses category ID %4$d (0 means the site default) and pre-fills the research story tag.', 'presshub-ai-editor' ),
+                __( 'The AI journalist team is %1$s. When the team is off, the #411 single-writer path applies the target status "%2$s" after a passing gate (Pending, Draft or Publish); when it is on, team and fallback articles always wait as Pending for approval. Publish spacing is %3$d minutes (0 publishes immediately). The working post uses category ID %4$d (0 means the site default) and pre-fills the research story tag.', 'presshub-ai-editor' ),
                 $team_on ? __( 'On', 'presshub-ai-editor' ) : __( 'Off', 'presshub-ai-editor' ),
                 $target,
                 $stagger,
@@ -490,7 +506,7 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: 1: queries, 2: sources, 3: fetched pages, 4: memory wait minutes */
-                __( 'Web search and evidence: up to %1$d queries per topic, at least 2 usable external sources and at most %2$d, up to %3$d fetched pages, and a %4$d-minute memory recall wait. Without a usable provider or key the run fails loudly; the Setup Check flags it when enabled.', 'presshub-ai-editor' ),
+                __( 'Web search and evidence: up to %1$d queries per topic, at least 2 usable external sources and at most %2$d, up to %3$d fetched pages (DeepSeek Search API only; Web Tools reads pages inside the model call on deepseek-flash), and a %4$d-minute memory recall wait. Without a usable provider, key or model the run fails loudly; the Setup Check flags it when enabled.', 'presshub-ai-editor' ),
                 $queries,
                 $sources,
                 $fetch,

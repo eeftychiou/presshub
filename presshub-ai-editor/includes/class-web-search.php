@@ -46,6 +46,10 @@ class PressHub_AI_Web_Search {
 
     const MODE_GEMINI       = 'gemini_search';
     const MODE_DEEPSEEK_API = 'deepseek_search_api';
+    const MODE_DEEPSEEK_TOOLS = 'deepseek_web_tools';
+
+    /** The model DeepSeek Web Tools requires (deepseek-flash). */
+    const DEEPSEEK_WEB_TOOLS_MODEL = 'deepseek-flash';
 
     /** Token log action and generation record action. */
     const ACTION = 'research_web_search';
@@ -119,9 +123,13 @@ class PressHub_AI_Web_Search {
         $config['max_sources'] = $max_sources;
         $config['fetch_top']   = $fetch_top;
 
-        $provider = ( self::MODE_GEMINI === $mode )
-            ? new PressHub_AI_Search_Gemini( $config )
-            : new PressHub_AI_Search_DeepSeek_API( $config );
+        if ( self::MODE_GEMINI === $mode ) {
+            $provider = new PressHub_AI_Search_Gemini( $config );
+        } elseif ( self::MODE_DEEPSEEK_TOOLS === $mode ) {
+            $provider = new PressHub_AI_Search_DeepSeek_Tools( $config );
+        } else {
+            $provider = new PressHub_AI_Search_DeepSeek_API( $config );
+        }
 
         $result = $provider->search( $clamped, [ 'max_sources' => $max_sources, 'fetch_top' => $fetch_top ] );
         if ( is_wp_error( $result ) ) {
@@ -147,8 +155,8 @@ class PressHub_AI_Web_Search {
      * @return array|WP_Error
      */
     public static function resolve_provider_config( string $mode ) {
-        if ( ! in_array( $mode, [ self::MODE_GEMINI, self::MODE_DEEPSEEK_API ], true ) ) {
-            return new WP_Error( 'unsupported_search_mode', __( 'That web search provider is not available in version 1.', 'presshub-ai-editor' ), [ 'mode' => $mode ] );
+        if ( ! in_array( $mode, [ self::MODE_GEMINI, self::MODE_DEEPSEEK_API, self::MODE_DEEPSEEK_TOOLS ], true ) ) {
+            return new WP_Error( 'unsupported_search_mode', __( 'That web search provider is not available.', 'presshub-ai-editor' ), [ 'mode' => $mode ] );
         }
         $required = self::MODE_GEMINI === $mode ? 'gemini' : 'deepseek';
         $cfg      = PressHub_AI_API_Client::resolve_module_config( 'research_search', true );
@@ -196,11 +204,24 @@ class PressHub_AI_Web_Search {
                 [ 'mode' => $mode, 'provider_id' => (string) ( $cfg['id'] ?? '' ) ]
             );
         }
-        if ( self::MODE_GEMINI === $mode && '' === trim( (string) ( $cfg['model'] ?? '' ) ) ) {
+        $selected_model = trim( (string) ( $cfg['model'] ?? '' ) );
+        if ( self::MODE_GEMINI === $mode && '' === $selected_model ) {
             return new WP_Error(
                 'missing_search_model',
                 __( 'No model is chosen for Web research in Settings → AI models.', 'presshub-ai-editor' ),
                 [ 'mode' => $mode ]
+            );
+        }
+        if ( self::MODE_DEEPSEEK_TOOLS === $mode && self::DEEPSEEK_WEB_TOOLS_MODEL !== $selected_model ) {
+            return new WP_Error(
+                'search_model_not_web_tools',
+                sprintf(
+                    /* translators: 1: required model name, 2: chosen model name or empty */
+                    __( 'DeepSeek Web Tools needs the %1$s model for Web research, but the chosen model is %2$s. Choose %1$s in Settings → AI models.', 'presshub-ai-editor' ),
+                    self::DEEPSEEK_WEB_TOOLS_MODEL,
+                    '' === $selected_model ? __( 'empty', 'presshub-ai-editor' ) : $selected_model
+                ),
+                [ 'mode' => $mode, 'model' => $selected_model, 'required_model' => self::DEEPSEEK_WEB_TOOLS_MODEL ]
             );
         }
         return [
@@ -250,8 +271,23 @@ class PressHub_AI_Web_Search {
         if ( (string) ( $record['type'] ?? '' ) !== $required ) {
             $message = self::MODE_GEMINI === $new_mode
                 ? __( 'Gemini Search Grounding needs a Gemini provider for Web research. Pick one in Settings → AI models first, or keep DeepSeek Search API.', 'presshub-ai-editor' )
-                : __( 'DeepSeek Search API needs a DeepSeek provider for Web research. Pick one in Settings → AI models first, or keep Gemini Search Grounding.', 'presshub-ai-editor' );
+                : __( 'DeepSeek Search API and DeepSeek Web Tools need a DeepSeek provider for Web research. Pick one in Settings → AI models first, or keep Gemini Search Grounding.', 'presshub-ai-editor' );
             return [ $mode_opt => $message ];
+        }
+        if ( self::MODE_DEEPSEEK_TOOLS === $new_mode ) {
+            $model = array_key_exists( 'presshub_ai_research_search_model', $post_data ) && is_scalar( $post_data['presshub_ai_research_search_model'] )
+                ? trim( (string) wp_unslash( (string) $post_data['presshub_ai_research_search_model'] ) )
+                : trim( (string) get_option( 'presshub_ai_research_search_model', '' ) );
+            if ( '' === $model ) {
+                $model = trim( (string) ( $record['default_model'] ?? '' ) );
+            }
+            if ( self::DEEPSEEK_WEB_TOOLS_MODEL !== $model ) {
+                return [ $mode_opt => sprintf(
+                    /* translators: 1: required model name, 2: chosen model name or empty */
+                    __( 'DeepSeek Web Tools needs the %1$s model for Web research. Choose %1$s in Settings → AI models first, or keep another web search provider.', 'presshub-ai-editor' ),
+                    self::DEEPSEEK_WEB_TOOLS_MODEL
+                ) ];
+            }
         }
         return [];
     }
@@ -293,6 +329,23 @@ class PressHub_AI_Web_Search {
                     $type_labels[ $required ] ?? $required
                 ),
             ];
+        }
+        if ( self::MODE_DEEPSEEK_TOOLS === $mode ) {
+            $model = array_key_exists( 'presshub_ai_research_search_model', $post_data ) && is_scalar( $post_data['presshub_ai_research_search_model'] )
+                ? trim( (string) wp_unslash( (string) $post_data['presshub_ai_research_search_model'] ) )
+                : trim( (string) get_option( 'presshub_ai_research_search_model', '' ) );
+            if ( '' === $model ) {
+                $model = trim( (string) ( $record['default_model'] ?? '' ) );
+            }
+            if ( self::DEEPSEEK_WEB_TOOLS_MODEL !== $model ) {
+                return [
+                    $prov_opt => sprintf(
+                        /* translators: %s: required model name */
+                        __( 'DeepSeek Web Tools needs the %s model for Web research. Choose that model for Web research in Settings → AI models, or change the web search provider in Daily Briefing.', 'presshub-ai-editor' ),
+                        self::DEEPSEEK_WEB_TOOLS_MODEL
+                    ),
+                ];
+            }
         }
         return [];
     }
@@ -501,6 +554,9 @@ class PressHub_AI_Web_Search {
         if ( 'deepseek_search' === $prefix && 402 === $http_code ) {
             return __( 'DeepSeek reported no balance for the Search API (HTTP 402).', 'presshub-ai-editor' );
         }
+        if ( 'deepseek_tools' === $prefix && 402 === $http_code ) {
+            return __( 'DeepSeek reported no balance for Web Tools (HTTP 402).', 'presshub-ai-editor' );
+        }
         if ( 'deepseek_fetch' === $prefix && 404 === $http_code ) {
             return __( 'DeepSeek found no usable content on that page (HTTP 404).', 'presshub-ai-editor' );
         }
@@ -521,6 +577,9 @@ class PressHub_AI_Web_Search {
     private static function provider_label( string $prefix ): string {
         if ( 0 === strpos( $prefix, 'gemini' ) ) {
             return __( 'Google Gemini Search Grounding', 'presshub-ai-editor' );
+        }
+        if ( 0 === strpos( $prefix, 'deepseek_tools' ) ) {
+            return __( 'DeepSeek Web Tools', 'presshub-ai-editor' );
         }
         return __( 'DeepSeek Search API', 'presshub-ai-editor' );
     }
@@ -575,7 +634,12 @@ class PressHub_AI_Web_Search {
 
     /** Record a failed search before any provider call. */
     private static function dispatch_error( string $mode, array $queries, WP_Error $error ): void {
-        $message = self::mask_text( $error->get_error_message() );
+        $message  = self::mask_text( $error->get_error_message() );
+        $provider = self::MODE_GEMINI === $mode ? 'gemini' : 'deepseek';
+        $data     = $error->get_error_data();
+        $model    = is_array( $data ) && isset( $data['model'] ) && is_scalar( $data['model'] )
+            ? trim( (string) $data['model'] )
+            : trim( (string) get_option( 'presshub_ai_research_search_model', '' ) );
         self::log_event( 'error', 'Web search stopped before dispatch', [
             'action'     => self::ACTION,
             'mode'       => $mode,
@@ -586,11 +650,12 @@ class PressHub_AI_Web_Search {
         if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
             PressHub_AI_Token_Logger::log_dispatch_error(
                 self::ACTION,
-                self::MODE_GEMINI === $mode ? 'gemini' : 'deepseek',
-                '',
+                $provider,
+                $model,
                 $error->get_error_code(),
                 [
                     'mode'          => $mode,
+                    'operation'     => self::MODE_DEEPSEEK_TOOLS === $mode ? 'web_tools' : ( self::MODE_GEMINI === $mode ? 'grounding' : 'search' ),
                     'error_message' => $message,
                     'queries'       => count( $queries ),
                 ]
@@ -602,10 +667,11 @@ class PressHub_AI_Web_Search {
                 'status'        => 'error',
                 'error_message' => $message,
                 'config'        => [
-                    'module'      => 'research_search',
-                    'action'      => self::ACTION,
-                    'mode'        => $mode,
-                    'provider_type' => self::MODE_GEMINI === $mode ? 'gemini' : 'deepseek',
+                    'module'        => 'research_search',
+                    'action'        => self::ACTION,
+                    'mode'          => $mode,
+                    'provider_type' => $provider,
+                    'model'         => $model,
                 ],
                 'inputs'        => [ 'queries' => array_values( $queries ) ],
                 'response_text' => '',
@@ -735,3 +801,4 @@ class PressHub_AI_Web_Search {
 
 require_once __DIR__ . '/search/class-search-gemini.php';
 require_once __DIR__ . '/search/class-search-deepseek-api.php';
+require_once __DIR__ . '/search/class-search-deepseek-tools.php';
