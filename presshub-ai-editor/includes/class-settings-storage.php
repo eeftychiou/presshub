@@ -1012,6 +1012,21 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 90,
         ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_articles_enabled', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_checkbox' ],
+            'type'              => 'integer',
+            'default'           => 0,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_trigger_fallback_min', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_trigger_fallback_min' ],
+            'type'              => 'integer',
+            'default'           => 45,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_articles_category', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_category_id' ],
+            'type'              => 'integer',
+            'default'           => 0,
+        ] );
         foreach ( [ 'editor', 'researcher', 'investigator', 'writer', 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $team_role ) {
             PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_team_prompt_' . $team_role, [
                 'sanitize_callback' => [ __CLASS__, 'sanitize_journalist_prompt' ],
@@ -5498,7 +5513,7 @@ class PressHub_AI_Settings_Storage {
         return self::sanitize_research_articles_status( get_option( 'presshub_ai_research_articles_status', 'pending' ) );
     }
 
-    /** Approval publish spacing in minutes (0-360, default 90); 0 publishes immediately. */
+    /** Publish spacing in minutes (0-360, default 90); 0 publishes immediately. */
     public static function sanitize_research_articles_stagger_min( $value ): int {
         $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
         if ( ! is_numeric( $value ) ) {
@@ -5509,6 +5524,29 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_research_articles_stagger_min(): int {
         return self::sanitize_research_articles_stagger_min( get_option( 'presshub_ai_research_articles_stagger_min', 90 ) );
+    }
+
+    /** Master switch for the automatic daily research run (default off). */
+    public static function get_research_articles_enabled(): bool {
+        return (bool) get_option( 'presshub_ai_research_articles_enabled', 0 );
+    }
+
+    /** Minutes after the morning brief before running without the podcast (0-240, default 45). */
+    public static function sanitize_research_trigger_fallback_min( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        if ( ! is_numeric( $value ) ) {
+            return 45;
+        }
+        return max( 0, min( 240, (int) $value ) );
+    }
+
+    public static function get_research_trigger_fallback_min(): int {
+        return self::sanitize_research_trigger_fallback_min( get_option( 'presshub_ai_research_trigger_fallback_min', 45 ) );
+    }
+
+    /** WordPress category ID for research articles (0 = site default). */
+    public static function get_research_articles_category(): int {
+        return self::sanitize_category_id( get_option( 'presshub_ai_research_articles_category', 0 ) );
     }
 
     public static function get_journalist_fact_checker_enabled(): bool {

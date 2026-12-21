@@ -81,7 +81,7 @@ class PressHub_AI_Journalist_Approval {
         if ( function_exists( 'dbDelta' ) ) {
             dbDelta( $sql );
         } else {
-            $wpdb->query( $sql );
+            $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- static table name from the plugin prefix.
         }
     }
 
@@ -289,7 +289,7 @@ class PressHub_AI_Journalist_Approval {
 
     private static function new_raw_token(): string {
         try {
-            return rtrim( strtr( base64_encode( random_bytes( 32 ) ), '+/', '-_' ), '=' );
+            return rtrim( strtr( base64_encode( random_bytes( 32 ) ), '+/', '-_' ), '=' ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- URL-safe random token generation, not code obfuscation.
         } catch ( \Throwable $t ) {
             return bin2hex( random_bytes( 16 ) );
         }
@@ -886,7 +886,8 @@ class PressHub_AI_Journalist_Approval {
         self::log( 'warning', 'Approval action refused: ' . $error->get_error_message(), [ 'post_id' => $post_id, 'action' => $action ] );
     }
 
-    private static function next_publish_slot( int $post_id ): int {
+    /** Reserve the next free spaced publish slot for a post (#445; shared with #411 team-off Publish targets in #447). */
+    public static function next_publish_slot( int $post_id ): int {
         $spacing = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_articles_stagger_min() : 90;
         if ( $spacing <= 0 ) {
             return 0;
@@ -1299,12 +1300,12 @@ class PressHub_AI_Journalist_Approval {
         check_admin_referer( self::ACTION );
         // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked above.
         $post_id = isset( $_POST['post_id'] ) ? (int) $_POST['post_id'] : ( isset( $_POST['id'] ) ? (int) $_POST['id'] : 0 );
-        $raw_action = isset( $_POST['approval_action'] ) ? (string) $_POST['approval_action'] : ( isset( $_POST['decision'] ) ? (string) $_POST['decision'] : ( isset( $_POST['action_type'] ) ? (string) $_POST['action_type'] : '' ) );
-        $action  = sanitize_key( wp_unslash( $raw_action ) );
+        $raw_action = isset( $_POST['approval_action'] ) ? sanitize_key( wp_unslash( (string) $_POST['approval_action'] ) ) : ( isset( $_POST['decision'] ) ? sanitize_key( wp_unslash( (string) $_POST['decision'] ) ) : ( isset( $_POST['action_type'] ) ? sanitize_key( wp_unslash( (string) $_POST['action_type'] ) ) : '' ) );
+        $action  = $raw_action;
         $token   = isset( $_POST[ self::TOKEN_FIELD ] ) ? sanitize_text_field( wp_unslash( (string) $_POST[ self::TOKEN_FIELD ] ) ) : ( isset( $_POST['token'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['token'] ) ) : '' );
         $comments = isset( $_POST['comments'] ) ? sanitize_textarea_field( wp_unslash( (string) $_POST['comments'] ) ) : '';
         $c_title  = isset( $_POST['corrected_title'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['corrected_title'] ) ) : '';
-        $c_body   = isset( $_POST['corrected_body'] ) ? (string) wp_unslash( (string) $_POST['corrected_body'] ) : '';
+        $c_body   = isset( $_POST['corrected_body'] ) ? (string) wp_unslash( (string) $_POST['corrected_body'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- HTML body is sanitised by wp_kses_post() in submit_corrected() after its link/quote checks.
         // phpcs:enable WordPress.Security.NonceVerification.Missing
         $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
         if ( 'resend' === $action ) {
@@ -1535,7 +1536,7 @@ class PressHub_AI_Journalist_Approval {
         if ( '' === (string) $state['approval_state'] && ! in_array( $marker, [ 'awaiting_approval', 'comments_open', 'corrected_pending_gate', 'held', 'scheduled', 'published' ], true ) ) {
             return '';
         }
-        if ( '' === $token && isset( $_GET[ self::TOKEN_QUERY ] ) && is_scalar( $_GET[ self::TOKEN_QUERY ] ) ) {
+        if ( '' === $token && isset( $_GET[ self::TOKEN_QUERY ] ) && is_scalar( $_GET[ self::TOKEN_QUERY ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only view of the token field for the box.
             $token = sanitize_text_field( wp_unslash( (string) $_GET[ self::TOKEN_QUERY ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only GET token display, never changes state.
         }
         $current_user = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;

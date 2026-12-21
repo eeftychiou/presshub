@@ -2058,6 +2058,13 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $out['field_errors'] = $approval_errors;
                 return $out;
             }
+            // #447: the research article category must be 0 or an existing category.
+            $research_errors = class_exists( 'PressHub_AI_Research_Articles' ) ? PressHub_AI_Research_Articles::validate_settings( $post_data ) : [];
+            if ( $research_errors ) {
+                $out['message']      = __( 'Not saved. The chosen research article category does not exist; see the field listed above.', 'presshub-ai-editor' );
+                $out['field_errors'] = $research_errors;
+                return $out;
+            }
             // 2.105.2: a prompt over the limit is refused, never stored shortened.
             $prompt_errors = PressHub_AI_Settings_Storage::briefing_prompt_length_errors( $post_data );
             if ( $prompt_errors ) {

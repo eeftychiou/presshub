@@ -2011,6 +2011,11 @@ class PressHub_AI_Audio_Synthesizer {
         // legal) and the post (measured SEO checks), then the configured status.
         PressHub_AI_Publish_Gate::release( $post_id, 'podcast', 'noon' === $edition ? 'podcast_noon' : 'podcast_morning' );
 
+        // #447: today's morning podcast is ready; tell the research run.
+        if ( 'morning' === $edition && class_exists( 'PressHub_AI_Research_Articles' ) && method_exists( 'PressHub_AI_Research_Articles', 'notify_morning_post_saved' ) ) {
+            PressHub_AI_Research_Articles::notify_morning_post_saved( (string) $date );
+        }
+
         return $post_id;
     }
 
@@ -2136,6 +2141,11 @@ class PressHub_AI_Audio_Synthesizer {
         // passes, and a live one that now fails goes back to Pending Review.
         require_once __DIR__ . '/class-publish-gate.php';
         PressHub_AI_Publish_Gate::release( $post_id, 'podcast', 'noon' === $edition ? 'podcast_noon' : 'podcast_morning' );
+
+        // #447: today's morning podcast is ready; tell the research run.
+        if ( 'morning' === $edition && class_exists( 'PressHub_AI_Research_Articles' ) && method_exists( 'PressHub_AI_Research_Articles', 'notify_morning_post_saved' ) ) {
+            PressHub_AI_Research_Articles::notify_morning_post_saved( (string) $date );
+        }
 
         return $post_id;
     }

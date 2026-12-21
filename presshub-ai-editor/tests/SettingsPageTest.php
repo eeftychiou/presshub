@@ -345,6 +345,10 @@ class SettingsPageTest
             'presshub_ai_journalist_team_max_comment_rounds',
             'presshub_ai_research_articles_status',
             'presshub_ai_research_articles_stagger_min',
+            // #447 — #411 slices 3/4: enable switch, fallback grace, category and settings validation.
+            'presshub_ai_research_articles_enabled',
+            'presshub_ai_research_trigger_fallback_min',
+            'presshub_ai_research_articles_category',
             // #428/#430 slice 1 — AI journalist team settings, prompts, model rows and Corrections budget.
             'presshub_ai_journalist_team_fact_checker_enabled',
             'presshub_ai_journalist_team_copy_editor_enabled',

@@ -208,14 +208,19 @@ $brief_id = 501;
 $pod_id   = 502;
 $GLOBALS['POSTS_STORE'][ $brief_id ] = [ 'ID' => $brief_id, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Πρωινή ενημέρωση', 'post_date_gmt' => gmdate( 'Y-m-d H:i:s', time() - 3600 ) ];
 $GLOBALS['POST_META_STORE'][ $brief_id ] = [ '_presshub_briefing_date' => $date, '_presshub_briefing_type' => 'text', '_presshub_briefing_edition' => 'morning' ];
-$GLOBALS['POSTS_STORE'][ $pod_id ] = [ 'ID' => $pod_id, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Πρωινό podcast', 'post_date_gmt' => gmdate( 'Y-m-d H:i:s', time() - 1800 ) ];
-$GLOBALS['POST_META_STORE'][ $pod_id ] = [ '_presshub_briefing_date' => $date, '_presshub_briefing_type' => 'podcast', '_presshub_briefing_edition' => 'morning' ];
-$GLOBALS['GET_POSTS_RESULT'] = [ $brief_id, $pod_id ];
+$GLOBALS['GET_POSTS_RESULT'] = [ $brief_id ];
 $has_notify = method_exists( $RA, 'notify_morning_post_saved' );
 $count_complete = static function () {
     return count( array_filter( (array) ( $GLOBALS['DO_ACTION_LOG'] ?? [] ), static function ( $e ) { return 'presshub_ai_morning_pipeline_complete' === ( $e['hook'] ?? '' ); } ) );
 };
 $before = $count_complete();
+if ( $has_notify ) {
+    $RA::notify_morning_post_saved( $date );
+}
+rp_check( 'morning completion does not fire from the brief alone', $has_notify && $count_complete() === $before );
+$GLOBALS['POSTS_STORE'][ $pod_id ] = [ 'ID' => $pod_id, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Πρωινό podcast', 'post_date_gmt' => gmdate( 'Y-m-d H:i:s', time() - 1800 ) ];
+$GLOBALS['POST_META_STORE'][ $pod_id ] = [ '_presshub_briefing_date' => $date, '_presshub_briefing_type' => 'podcast', '_presshub_briefing_edition' => 'morning' ];
+$GLOBALS['GET_POSTS_RESULT'] = [ $brief_id, $pod_id ];
 if ( $has_notify ) {
     $RA::notify_morning_post_saved( $date );
 }
@@ -280,6 +285,14 @@ $GLOBALS['GET_POSTS_RESULT'] = [ 602 ];
 $queue_openai( [ wp_json_encode( [ 'topics' => [], 'reason' => 'Ήσυχη μέρα.' ], JSON_UNESCAPED_UNICODE ) ] );
 $RA::handle_tick();
 rp_check( 'fallback grace 0 waits for the morning podcast and starts nothing', null === $RA::get_run_state( $today ) );
+// Inside the grace period the fallback waits too.
+$reset_world( [ 'presshub_ai_research_articles_enabled' => 1, 'presshub_ai_research_trigger_fallback_min' => 45 ] );
+$GLOBALS['POSTS_STORE'][606] = [ 'ID' => 606, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Fresh brief', 'post_date_gmt' => gmdate( 'Y-m-d H:i:s', time() - 600 ) ];
+$GLOBALS['POST_META_STORE'][606] = [ '_presshub_briefing_date' => $today, '_presshub_briefing_type' => 'text', '_presshub_briefing_edition' => 'morning' ];
+$GLOBALS['GET_POSTS_RESULT'] = [ 606 ];
+$queue_openai( [ wp_json_encode( [ 'topics' => [], 'reason' => 'Ήσυχη μέρα.' ], JSON_UNESCAPED_UNICODE ) ] );
+$RA::handle_tick();
+rp_check( 'fallback timer waits while the grace period has not elapsed', null === $RA::get_run_state( $today ) );
 // Noon brief does not start the research run.
 $reset_world( [ 'presshub_ai_research_articles_enabled' => 1, 'presshub_ai_research_trigger_fallback_min' => 45 ] );
 $GLOBALS['POSTS_STORE'][603] = [ 'ID' => 603, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Noon', 'post_date_gmt' => gmdate( 'Y-m-d H:i:s', time() - 86400 ) ];
@@ -330,7 +343,7 @@ if ( method_exists( $A, 'next_publish_slot' ) ) {
     $slot_public = $rm->isPublic();
 }
 $slot2 = $slot_public ? $A::next_publish_slot( 777 ) : 0;
-rp_check( 'shared publish slot helper skips the taken slot without colliding or backdating', $slot_public && $slot_ts > 0 && $slot2 >= $slot_ts + 90 * 60 );
+rp_check( 'shared publish slot helper skips the taken slot without colliding or backdating', $slot_public && $sched_ts > 0 && $slot2 >= $sched_ts + 90 * 60 );
 // Spacing 0 publishes immediately (existing behaviour kept).
 $reset_world( [ 'presshub_ai_research_articles_status' => 'publish', 'presshub_ai_research_articles_stagger_min' => 0 ] );
 $seed_state( $date );
@@ -339,6 +352,14 @@ $RA::step( $date );
 $st0 = $RA::get_run_state( $date );
 $pid_now = (int) ( $st0['topics'][0]['post_id'] ?? 0 );
 rp_check( 'team-off publish with spacing 0 publishes immediately', $pid_now > 0 && 'publish' === ( $GLOBALS['POSTS_STORE'][ $pid_now ]['post_status'] ?? '' ) );
+// Team-off Draft target saves the post as Draft.
+$reset_world( [ 'presshub_ai_research_articles_status' => 'draft', 'presshub_ai_research_articles_stagger_min' => 0 ] );
+$seed_state( $date );
+$queue_openai( [ $article_json( 'Άρθρο ως πρόχειρο' ) ] );
+$RA::step( $date );
+$st_draft = $RA::get_run_state( $date );
+$pid_draft = (int) ( $st_draft['topics'][0]['post_id'] ?? 0 );
+rp_check( 'team-off Draft target saves the article as Draft', $pid_draft > 0 && 'draft' === ( $GLOBALS['POSTS_STORE'][ $pid_draft ]['post_status'] ?? '' ) );
 // D17: images on and the image fails while target is Publish -> stay Pending + warning.
 $reset_world( [ 'presshub_ai_research_articles_status' => 'publish', 'presshub_ai_research_articles_stagger_min' => 0, 'presshub_ai_image_feature_enabled' => 1 ] );
 $seed_state( $date );
@@ -380,6 +401,15 @@ $memory = [];
 rp_check( 'briefing key and research key coexist (deep dive allowed)', [] === PressHub_Social_Story_Check::find_repeats( [ $short( 'research-roads' ) ], [ $told_entry( 'roads', 'Δρόμοι' ) ], $memory ) );
 rp_check( 'same research key without a new development is a repeat', count( PressHub_Social_Story_Check::find_repeats( [ $short( 'research-roads' ) ], [ $told_entry( 'research-roads', 'Δρόμοι' ) ], $memory ) ) === 1 );
 rp_check( 'same research key with a concrete new development is allowed', [] === PressHub_Social_Story_Check::find_repeats( [ $short( 'research-roads', 'Νέα απόφαση δήμου' ) ], [ $told_entry( 'research-roads', 'Δρόμοι' ) ], $memory ) );
+
+// ---------------------------------------------------------------------
+// 6b. Prune drops old morning-completion markers, keeps recent ones.
+// ---------------------------------------------------------------------
+$reset_world( [] );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_pipeline_fired'] = [ '2026-12-01' => 100, '2026-12-29' => 200 ];
+$RA::prune( '2026-12-30' );
+$fired_after = $GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_pipeline_fired'] ?? [];
+rp_check( 'prune removes old morning-completion markers and keeps recent ones', ! isset( $fired_after['2026-12-01'] ) && isset( $fired_after['2026-12-29'] ) );
 
 // ---------------------------------------------------------------------
 // 7. Setup Check reports a missing Web research key while the feature is on.
