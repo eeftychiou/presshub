@@ -261,6 +261,18 @@ sr_check( 'lock: released', ! isset( $mem->getValue()[ $name ] ) );
 $held->setValue( null, $mine );
 $S::release_run_lock( '2026-11-27', 'morning' );
 
+// Regression: a token whose hex suffix parses as a PHP exponent (e.g. `.222e9017`)
+// must still count as a fresh lock, not be cast to 0 and treated as stale.
+$rows = $mem->getValue();
+$rows[ $name ] = time() . '.222e9017';
+$mem->setValue( null, $rows );
+$held->setValue( null, [] );
+sr_check( 'lock: a fresh token with exponent-like hex suffix is not stale', ! $S::acquire_run_lock( '2026-11-27', 'morning' ) );
+$rows = $mem->getValue();
+unset( $rows[ $name ] );
+$mem->setValue( null, $rows );
+$held->setValue( null, [] );
+
 $res = ( new PressHub_AI_Audio_Synthesizer() )->synthesize_podcast( '2026-11-28', $script, 'noon' );
 sr_check( 'lock: a finished run releases its lock', is_array( $res ) && ! isset( $mem->getValue()[ $S::run_lock_name( '2026-11-28', 'noon' ) ] ) );
 

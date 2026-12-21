@@ -1389,7 +1389,10 @@ class PressHub_AI_Audio_Synthesizer {
                 return true;
             }
             $current = self::read_lock( $name );
-            if ( null !== $current && time() - (int) $current < self::RUN_LOCK_TTL ) {
+            // Parse only the timestamp before the dot: casting the whole token is
+            // unsafe because a hex suffix such as `.222e9017` reads as a PHP float exponent.
+            $stamp = null === $current ? 0 : (int) strstr( (string) $current, '.', true );
+            if ( null !== $current && time() - $stamp < self::RUN_LOCK_TTL ) {
                 return false;
             }
             self::delete_lock( $name, $current );
