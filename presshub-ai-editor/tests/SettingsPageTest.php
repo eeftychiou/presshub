@@ -336,6 +336,9 @@ class SettingsPageTest
             'presshub_ai_journalist_team_fallback_enabled',
             'presshub_ai_research_writer_prompt',
             'presshub_ai_research_article_image_template',
+            // #442 — #428 slice 4: questions to editors during drafting.
+            'presshub_ai_journalist_team_max_human_questions',
+            'presshub_ai_journalist_team_human_answer_wait_min',
             // #428/#430 slice 1 — AI journalist team settings, prompts, model rows and Corrections budget.
             'presshub_ai_journalist_team_fact_checker_enabled',
             'presshub_ai_journalist_team_copy_editor_enabled',
