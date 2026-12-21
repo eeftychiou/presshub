@@ -339,6 +339,12 @@ class SettingsPageTest
             // #442 — #428 slice 4: questions to editors during drafting.
             'presshub_ai_journalist_team_max_human_questions',
             'presshub_ai_journalist_team_human_answer_wait_min',
+            // #445 — #428 slice 5: Approval Editor, approval wait, comment rounds, target status and approval spacing.
+            'presshub_ai_journalist_team_approval_editor',
+            'presshub_ai_journalist_team_approval_wait_hours',
+            'presshub_ai_journalist_team_max_comment_rounds',
+            'presshub_ai_research_articles_status',
+            'presshub_ai_research_articles_stagger_min',
             // #428/#430 slice 1 — AI journalist team settings, prompts, model rows and Corrections budget.
             'presshub_ai_journalist_team_fact_checker_enabled',
             'presshub_ai_journalist_team_copy_editor_enabled',

@@ -79,6 +79,7 @@ class PressHub_AI_Journalist_History {
         '_presshub_research_article_path',
         '_presshub_research_article_fallback',
         '_presshub_research_article_fallback_reason',
+        '_presshub_journalist_team_approval',
     ];
 
     public static function now(): int {
@@ -888,6 +889,9 @@ class PressHub_AI_Journalist_History {
                 $state['updated_at']     = self::now();
                 self::save_run_state( self::work_key_for_post( $post_id ), $state );
             }
+            if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+                PressHub_AI_Journalist_Approval::on_content_change( $post_id, 'restore' );
+            }
         }
         if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
             PressHub_AI_Audit_Logger::log(
@@ -1007,6 +1011,9 @@ class PressHub_AI_Journalist_History {
                     wp_update_post( [ 'ID' => $post_id, 'post_status' => 'draft' ] );
                 } finally {
                     self::end_internal_write();
+                }
+                if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+                    PressHub_AI_Journalist_Approval::on_manual_edit( $post_id, 'manual_edit' );
                 }
             } else {
                 update_post_meta( $post_id, self::META_STATE, 'draft' );

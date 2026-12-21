@@ -720,12 +720,31 @@ class PressHub_AI_Research_Articles {
             }
             $verdict = (string) ( $prep['verdict'] ?? 'pass' );
             if ( in_array( $verdict, [ 'hold', 'error' ], true ) ) {
+                $hold_reason = trim( (string) ( $prep['feedback'] ?? '' ) ) ?: sprintf( /* translators: %s: verdict */ __( 'Held by QA (%s).', 'presshub-ai-editor' ), $verdict );
                 update_post_meta( $post_id, self::META_STATE, self::STATE_HELD );
                 update_post_meta( $post_id, '_presshub_research_article_path', $path );
+                if ( $team_on && class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+                    PressHub_AI_Journalist_Approval::on_qa_hold( $post_id, $hold_reason, $prep );
+                }
                 $topic['status'] = 'held';
-                $topic['error']  = trim( (string) ( $prep['feedback'] ?? '' ) ) ?: sprintf( /* translators: %s: verdict */ __( 'Held by QA (%s).', 'presshub-ai-editor' ), $verdict );
+                $topic['error']  = $hold_reason;
+            } elseif ( $team_on && PressHub_AI_Settings_Storage::get_qa_enabled() && class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+                // Team on (team or fallback article): the approval loop replaces Pending approval.
+                update_post_meta( $post_id, '_presshub_research_article_path', $path );
+                $approval = PressHub_AI_Journalist_Approval::start_approval( $post_id );
+                if ( is_wp_error( $approval ) ) {
+                    $topic['status'] = 'done';
+                    $topic['error']  = $approval->get_error_message();
+                    $topic['approval_blocked'] = true;
+                } else {
+                    $topic['status'] = 'done';
+                    $topic['error']  = $fallback ? (string) get_post_meta( $post_id, self::META_FALLBACK_REASON, true ) : '';
+                    $topic['approval_state'] = (string) ( $approval['approval_state'] ?? 'awaiting_approval' );
+                    $topic['approval_round'] = (int) ( $approval['round'] ?? 0 );
+                }
             } else {
-                $final_marker = ( 'fallback' === $path && $team_on ) ? self::STATE_FALLBACK : self::STATE_FINALISED;
+                $status_now = (string) ( get_post( $post_id )->post_status ?? 'pending' );
+                $final_marker = ( 'fallback' === $path && $team_on ) ? self::STATE_FALLBACK : ( 'publish' === $status_now ? 'published' : ( 'future' === $status_now ? 'scheduled' : self::STATE_FINALISED ) );
                 update_post_meta( $post_id, self::META_STATE, $final_marker );
                 update_post_meta( $post_id, '_presshub_research_article_path', $path );
                 $topic['status'] = 'done';
@@ -959,9 +978,10 @@ class PressHub_AI_Research_Articles {
     }
 
     /**
-     * Finalise the same post as Pending, then image, auto-SEO, internal links
-     * and the existing QA gate. Nothing is ever published here, whatever the
-     * #411 publish target option says.
+     * Finalise the same post, then image, auto-SEO, internal links and the
+     * existing QA gate. While the team is on the target is always Pending
+     * (approval or correction comes next); when the team is off the #411
+     * target status (pending/draft/publish) applies.
      *
      * @return array|WP_Error QA gate result (verdict pass/alert/hold/error).
      */
@@ -973,9 +993,14 @@ class PressHub_AI_Research_Articles {
         $title   = (string) ( $post->post_title ?? '' );
         $content = (string) ( $post->post_content ?? '' );
 
-        // Keep the post Pending and remember Pending as the only target; the
-        // QA gate reads this target and Held by QA uses it for held posts.
-        update_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, 'pending' );
+        // Team on: always Pending until the Approval Editor acts (#428 slice 5).
+        // Team off: the #411 target status setting applies (pending/draft/publish).
+        $team_on  = PressHub_AI_Settings_Storage::get_journalist_team_enabled();
+        $target   = $team_on ? 'pending' : PressHub_AI_Settings_Storage::get_research_articles_status();
+        if ( ! in_array( $target, [ 'pending', 'draft', 'publish' ], true ) ) {
+            $target = 'pending';
+        }
+        update_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, $target );
         if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
             PressHub_AI_Journalist_History::begin_internal_write();
         }
@@ -1034,7 +1059,7 @@ class PressHub_AI_Research_Articles {
                 PressHub_AI_Journalist_History::end_internal_write();
             }
         }
-        update_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, 'pending' );
+        update_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, $target );
 
         // 4. Existing QA gate (post context as in #427); hold/error notification is the existing one.
         $gate = PressHub_AI_Publish_Gate::release( $post_id, 'post', 'research_article' );
@@ -1132,6 +1157,9 @@ class PressHub_AI_Research_Articles {
                 }
             }
         }
+        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+            PressHub_AI_Journalist_Approval::on_team_switch_off();
+        }
     }
 
     /** Question deadline passed: blocking -> team failure/fallback; non-blocking -> open + continue. */
@@ -1226,6 +1254,9 @@ class PressHub_AI_Research_Articles {
     public static function handle_tick(): void {
         if ( class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
             PressHub_AI_Journalist_Questions::expire_due();
+        }
+        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+            PressHub_AI_Journalist_Approval::expire_due();
         }
         $index = get_option( self::RUN_INDEX, [] );
         $dates = is_array( $index ) ? $index : [];
@@ -1381,6 +1412,9 @@ class PressHub_AI_Research_Articles {
         }
         if ( class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
             $html .= PressHub_AI_Journalist_Questions::render_hub_section( $date );
+        }
+        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+            $html .= PressHub_AI_Journalist_Approval::render_hub_section( $date );
         }
         $html .= '</section>';
         return $html;

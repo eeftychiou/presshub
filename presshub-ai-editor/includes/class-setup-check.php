@@ -56,6 +56,21 @@ class PressHub_Setup_Check {
             }
         }
 
+        // #445: the team is switched on but no usable Approval Editor is chosen.
+        if ( class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_journalist_team_enabled() ) {
+            $approval_editor = PressHub_AI_Settings_Storage::get_journalist_approval_editor();
+            $approver_ok     = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::is_valid_approver( $approval_editor ) : ( $approval_editor > 0 );
+            if ( ! $approver_ok ) {
+                $text = __( 'The AI journalist team is switched on, but no valid Approval Editor is chosen; finished team articles cannot be sent for approval or published.', 'presshub-ai-editor' );
+                $problems[ $text ] = [
+                    'text'  => $text,
+                    'url'   => PressHub_Settings_Sections::url( 'daily-briefing', 'presshub_ai_journalist_team_approval_editor' ),
+                    'link'  => __( 'Choose an Approval Editor', 'presshub-ai-editor' ),
+                    'level' => 'error',
+                ];
+            }
+        }
+
         // Press inbox: switched on but the login is incomplete.
         $inbox_on = class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_press_inbox_enabled();
         if ( $inbox_on && ( '' === PressHub_AI_Settings_Storage::get_press_inbox_host() || '' === PressHub_AI_Settings_Storage::get_press_inbox_username() || '' === PressHub_AI_Settings_Storage::get_press_inbox_password() ) ) {
