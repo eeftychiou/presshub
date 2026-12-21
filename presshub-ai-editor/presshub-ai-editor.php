@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.123.0
+ * Version: 2.124.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.123.0' );
+define( 'PRESSHUB_AI_VERSION', '2.124.0' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -277,6 +277,7 @@ require_once PRESSHUB_AI_DIR . 'includes/class-research-evidence.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-research-topic-selector.php';
 // AI journalist team drafting pipeline core, research profile and Preview (#428/#430).
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-team.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-journalist-history.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-research-profile.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-pipeline.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-research-writer.php';
@@ -385,6 +386,9 @@ function presshub_ai_activate() {
     PressHub_AI_Generation_Recorder::create_table();
     PressHub_AI_Prompt_Versions::create_tables();
     PressHub_AI_QA_Review_Store::create_table();
+    if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+        PressHub_AI_Journalist_History::create_table();
+    }
     if ( function_exists( 'presshub_ai_schedule_briefing_crons' ) ) {
         presshub_ai_schedule_briefing_crons();
     }
@@ -519,6 +523,9 @@ function presshub_ai_init() {
     PressHub_AI_Fact_Checks::register_hooks();
     PressHub_AI_Corrections::register_hooks();
     PressHub_AI_Journalist_Team::register_hooks();
+    if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+        PressHub_AI_Journalist_History::register_hooks();
+    }
     PressHub_AI_Daily_Dossier::register_hooks();
     PressHub_AI_Gemini_Batch_Probe::register_hooks();
     PressHub_AI_Memory_Bridge::register_hooks();

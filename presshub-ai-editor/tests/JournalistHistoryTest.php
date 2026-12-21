@@ -266,9 +266,16 @@ $pack = [
 ];
 add_filter( 'presshub_ai_research_articles_evidence_pack', static function () use ( $pack ) { return $pack; }, 10, 3 );
 $body_text = 'Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης με στόχο την ασφάλεια πεζών και ποδηλάτων. ';
-$body_html = '<p>' . str_repeat( $body_text, 20 ) . '</p><p>Περισσότερα: <a href="https://news.example/a">Πηγή 1</a> και <a href="https://news.example/b">Πηγή 2</a>.</p>';
+$body_text .= 'Σύμφωνα με την επίσημη ενημέρωση τα έργα θα εκτελεστούν σε φάσεις και οι αρμόδιες υπηρεσίες θα ενημερώνουν καθημερινά το κοινό για τις αλλαγές στη διαδρομή των λεωφορείων. ';
+$body_text .= 'Τοπικοί φορείς ζητούν διαφάνεια και έγκαιρη πληροφόρηση ενώ οι έμποροι εκφράζουν ανησυχία για την κίνηση πελατών στην περιοχή. ';
+$body_html = '<p>' . str_repeat( $body_text, 3 ) . '</p>';
+foreach ( [ 1, 2 ] as $i ) {
+    $body_html .= '<h2>Ενότητα ' . $i . '</h2><p>' . str_repeat( $body_text, 2 ) . '</p>';
+}
+$body_html .= '<p>Ο εκπρόσωπος δήλωσε: «Η αλλαγή ισχύει από τη Δευτέρα στην κεντρική λεωφόρο.» και παρέπεμψε στις ανακοινώσεις.</p>';
+$body_html .= '<p>Περισσότερα: <a href="https://news.example/a">Πηγή 1</a> και <a href="https://news.example/b">Πηγή 2</a>.</p>';
 $article_json = wp_json_encode( [ 'headline' => 'Τελικός τίτλος ομάδας', 'summary' => 'Σύνοψη ομάδας.', 'body' => $body_html, 'source_ids' => [ 'web1', 'web2' ] ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-$team_answers = static function () use ( $article_json ): array {
+$team_answers = static function () use ( $article_json, $body_html ): array {
     return [
         wp_json_encode( [ 'decision' => 'write', 'plan' => 'Πλάνο.', 'angle' => 'Γωνία', 'sections' => [ 'Α', 'Β' ], 'roles' => [ 'researcher', 'investigator', 'writer' ], 'ready_when' => 'Έτοιμο.' ], JSON_UNESCAPED_UNICODE ),
         wp_json_encode( [ 'notes' => 'Δύο πηγές.', 'gaps' => [], 'searches' => [], 'sources' => [] ], JSON_UNESCAPED_UNICODE ),
@@ -296,6 +303,10 @@ jh_check( 'team run completes on the human-edited draft', ! is_wp_error( $run ) 
 $writer_prompt = '';
 foreach ( $GLOBALS['BH_REQUESTS'] as $req ) {
     $b = (string) ( $req['args']['body'] ?? '' );
+    $decoded = json_decode( $b, true );
+    if ( is_array( $decoded ) && isset( $decoded['messages'] ) && is_array( $decoded['messages'] ) ) {
+        $b = implode( "\n", array_map( static function ( $m ) { return (string) ( $m['content'] ?? '' ); }, $decoded['messages'] ) );
+    }
     if ( false !== strpos( $b, 'Previous draft to revise' ) ) {
         $writer_prompt = $b;
     }
@@ -355,8 +366,9 @@ $GLOBALS['POST_META_STORE'][ $post_id ]['_presshub_research_article_topic_key'] 
 $GLOBALS['POST_META_STORE'][ $post_id ]['_presshub_journalist_team_state'] = 'draft';
 $RA::save_run_state( '2026-12-20', [ 'date' => '2026-12-20', 'status' => 'done', 'topics' => [ [ 'slug' => 'roads', 'title' => 'Θέμα δρόμων', 'status' => 'done', 'post_id' => $post_id ] ], 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
 $hub = $RA::render_hub_card( '2026-12-20' );
-jh_check( 'Daily Briefing Hub research card links to Team history', false !== strpos( $hub, 'post.php?post=' . $post_id . '&action=edit#presshub-team-history' ) );
+jh_check( 'Daily Briefing Hub research card links to Team history', false !== strpos( $hub, 'post.php?post=' . $post_id . '&amp;action=edit#presshub-team-history' ) );
 $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts' ];
+add_filter( 'presshub_ai_briefing_cap', static function () { return 'manage_options'; } );
 $box_denied = $H::render_history_box( get_post( $post_id ) );
 jh_check( 'Team history box hides all entries without Daily Briefing permission', '' === $box_denied );
 
@@ -367,6 +379,7 @@ $_POST = [ 'post_id' => $post_id, 'version_id' => (int) $v1['id'] ];
 $denied = false;
 try { $H::handle_restore(); } catch ( RuntimeException $e ) { $denied = 0 === strpos( $e->getMessage(), 'wp_die:' ); }
 jh_check( 'restore handler requires Daily Briefing permission', $denied );
+remove_all_filters( 'presshub_ai_briefing_cap' );
 $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', PressHub_Capabilities::briefing() ];
 $GLOBALS['NONCE_VALID'] = 0;
 $bad_nonce = false;
@@ -384,10 +397,12 @@ $_POST = [];
 // Team generation records need Daily Briefing permission in the inspector.
 $rec_id = PressHub_AI_Generation_Recorder::record( [ 'kind' => 'journalist_writer', 'status' => 'success', 'system_prompt' => 's', 'user_prompt' => 'u', 'response' => 'r', 'config' => [ 'role' => 'writer', 'user_id' => 7 ], 'post_id' => $post_id ] );
 $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts' ];
+add_filter( 'presshub_ai_briefing_cap', static function () { return 'manage_options'; } );
 jh_check( 'team generation record is hidden without Daily Briefing permission', $rec_id > 0 && ! PressHub_AI_Generation_Inspector::can_view_record( (int) $rec_id ) );
+remove_all_filters( 'presshub_ai_briefing_cap' );
 $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', PressHub_Capabilities::briefing() ];
 jh_check( 'team generation record opens with Daily Briefing permission', PressHub_AI_Generation_Inspector::can_view_record( (int) $rec_id ) );
-jh_check( 'team kinds are not interactive author kinds', ! in_array( 'journalist_writer', PressHub_AI_Generation_Recorder::AUTHOR_KINDS, true ) && ! PressHub_AI_Generation_Recorder::user_can_open( 'journalist_writer', 7, 7 ) === false );
+jh_check( 'team kinds are not interactive author kinds', ! in_array( 'journalist_writer', PressHub_AI_Generation_Recorder::AUTHOR_KINDS, true ) && PressHub_AI_Generation_Recorder::user_can_open( 'journalist_writer', 7, 7 ) );
 
 // ---------------------------------------------------------------------
 // 7. Scoped prune: active post run survives, terminal/preview/no-post prune.
@@ -418,7 +433,7 @@ $preview_opt = $H::run_option( $preview_key );
 $H::save_run_state( $preview_key, [ 'output_type' => 'research_article', 'work_key' => $preview_key, 'post_id' => 0, 'updated_at' => strtotime( '2026-12-01 00:00:00' ), 'created_at' => strtotime( '2026-12-01 00:00:00' ) ] );
 $GLOBALS['OPTIONS_STORE'][ $H::run_lock_option( $preview_key ) ] = time() + 3600;
 $removed = $H::prune( '2027-01-10' );
-jh_check( 'preview and no-post rows are pruned after 7 days', $removed >= 3 && ! isset( $wpdb->tables[ $table ][ $preview['id'] ] ) && 'preview' !== ( $H::get( (int) $preview['id'] )['kind'] ?? '' ) && ! is_array( get_option( $preview_opt, null ) ) && ! isset( $GLOBALS['OPTIONS_STORE'][ $H::run_lock_option( $preview_key ) ] ) );
+jh_check( 'preview and no-post rows are pruned after 7 days', $removed >= 3 && null === $H::get( (int) $preview['id'] ) && ! is_array( get_option( $preview_opt, null ) ) && ! isset( $GLOBALS['OPTIONS_STORE'][ $H::run_lock_option( $preview_key ) ] ) );
 // Terminal post run state prunes; history rows and marker stay.
 $post_term = 52;
 $GLOBALS['POSTS_STORE'][ $post_term ] = [ 'ID' => $post_term, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Τερματικό', 'post_content' => '<p>Τελικό κείμενο.</p>', 'post_excerpt' => '' ];

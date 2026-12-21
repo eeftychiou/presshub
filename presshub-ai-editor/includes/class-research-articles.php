@@ -530,6 +530,14 @@ class PressHub_AI_Research_Articles {
                 return self::failed_topic( $topic, $pack->get_error_message(), $post_id );
             }
 
+            // #441: snapshot the work request/evidence pack and current draft before drafting.
+            $current_draft = null;
+            if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+                $base_req = PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $date, $topic, $pack, $post_id, $team_on ? 'team' : 'single' );
+                PressHub_AI_Journalist_History::record_work_request( $post_id, $base_req, $pack );
+                $current_draft = PressHub_AI_Journalist_History::draft_for_request( $post_id );
+            }
+
             $all_records      = self::post_records( $post_id );
             $prompt_refs      = [];
             $wrote            = false;
@@ -545,12 +553,16 @@ class PressHub_AI_Research_Articles {
                 $path           = 'team';
                 $topic['path']  = 'team';
                 $req = PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $date, $topic, $pack, $post_id, 'team' );
+                if ( is_array( $current_draft ) ) {
+                    $req['current_draft_version'] = $current_draft;
+                }
                 $out = PressHub_AI_Journalist_Pipeline::run( $req );
+                self::record_team_history( $post_id, $out );
                 $last_out = $out;
                 $all_records = self::merge_records( $post_id, $all_records, (array) ( $out['generation_record_ids'] ?? [] ) );
                 $prompt_refs = array_merge( $prompt_refs, (array) ( $out['prompt_version_refs'] ?? [] ) );
                 if ( 'done' === (string) ( $out['status'] ?? '' ) && is_array( $out['draft'] ?? null ) ) {
-                    self::save_draft( $post_id, $date, $topic, $out['draft'], $pack, $all_records, $prompt_refs, 'team', false, '' );
+                    self::save_draft( $post_id, $date, $topic, $out['draft'], $pack, $all_records, $prompt_refs, 'team', false, '', $out );
                     $wrote = true;
                 } else {
                     $team_error = trim( (string) ( $out['reason'] ?? '' ) );
@@ -603,7 +615,7 @@ class PressHub_AI_Research_Articles {
                 $reason_text = $team_attempted
                     ? sprintf( /* translators: %s: team failure */ __( 'Team drafting failed: %s', 'presshub-ai-editor' ), $team_error )
                     : ( $switch_off_mid_run ? __( 'The AI journalist team switch was turned off mid-run; the single writer finished the article.', 'presshub-ai-editor' ) : '' );
-                self::save_draft( $post_id, $date, $topic, $out['draft'], $pack, $all_records, $prompt_refs, $path, $fallback, $reason_text );
+                self::save_draft( $post_id, $date, $topic, $out['draft'], $pack, $all_records, $prompt_refs, $path, $fallback, $reason_text, $out );
                 $wrote = true;
                 if ( '' !== $team_error ) {
                     $last_out = $last_out ?: [];
@@ -639,6 +651,78 @@ class PressHub_AI_Research_Articles {
             return $topic;
         } finally {
             self::release_post_lock( $date, $slug );
+        }
+    }
+
+    /** Prompt versions as a compact value for the history row. */
+    private static function history_prompt_ref( array $refs ): string {
+        $ids = [];
+        foreach ( $refs as $ref ) {
+            if ( is_array( $ref ) && ! empty( $ref['version_id'] ) ) {
+                $ids[] = (int) $ref['version_id'];
+            }
+        }
+        return implode( ',', array_values( array_unique( $ids ) ) );
+    }
+
+    /** Provider and model of a generation record, for the history row. */
+    private static function history_record_model( int $record_id ): array {
+        if ( $record_id <= 0 || ! class_exists( 'PressHub_AI_Generation_Recorder' ) ) {
+            return [ '', '' ];
+        }
+        $rec = PressHub_AI_Generation_Recorder::get( $record_id );
+        if ( ! is_array( $rec ) ) {
+            return [ '', '' ];
+        }
+        $cfg = is_array( $rec['config'] ?? null ) ? $rec['config'] : [];
+        $provider = (string) ( $cfg['provider'] ?? ( $rec['provider'] ?? '' ) );
+        $model    = (string) ( $cfg['model'] ?? ( $rec['model'] ?? '' ) );
+        return [ $provider, $model ];
+    }
+
+    /** Record the team's role contributions and editor decisions in history (#441). */
+    private static function record_team_history( int $post_id, array $out ): void {
+        if ( $post_id <= 0 || ! class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            return;
+        }
+        $cuts = (array) ( $out['cuts'] ?? [] );
+        foreach ( (array) ( $out['contributions'] ?? [] ) as $contribution ) {
+            if ( ! is_array( $contribution ) ) {
+                continue;
+            }
+            $role_slug = sanitize_key( (string) ( $contribution['role_slug'] ?? '' ) );
+            if ( '' === $role_slug ) {
+                continue;
+            }
+            $record_id = (int) ( $contribution['generation_record_id'] ?? 0 );
+            list( $provider, $model ) = self::history_record_model( $record_id );
+            $row = [
+                'post_id'              => $post_id,
+                'round'                => max( 0, (int) ( $contribution['round'] ?? 0 ) ),
+                'role'                 => $role_slug,
+                'provider'             => $provider,
+                'model'                => $model,
+                'prompt_version'       => self::history_prompt_ref( (array) ( $contribution['prompt_versions'] ?? [] ) ),
+                'generation_record_id' => $record_id,
+                'author_type'          => 'ai_role',
+                'title'                => trim( PressHub_AI_Journalist_Team::role_label( $role_slug ) . ' ' . (string) ( $contribution['stage'] ?? '' ) ),
+                'content'              => (string) ( $contribution['summary'] ?? '' ),
+                'data'                 => [
+                    'action'          => (string) ( $contribution['action'] ?? '' ),
+                    'stage'           => (string) ( $contribution['stage'] ?? '' ),
+                    'role_slug'       => $role_slug,
+                    'summary'         => (string) ( $contribution['summary'] ?? '' ),
+                    'findings'        => (array) ( $contribution['data']['findings'] ?? ( $contribution['data']['ledger'] ?? [] ) ),
+                    'prompt_versions' => (array) ( $contribution['prompt_versions'] ?? [] ),
+                    'cuts'            => (array) ( $cuts[ $role_slug ] ?? [] ),
+                    'result'          => (array) ( $contribution['data'] ?? [] ),
+                ],
+            ];
+            if ( 'editor' === $role_slug ) {
+                PressHub_AI_Journalist_History::record_decision( $row );
+            } else {
+                PressHub_AI_Journalist_History::record_contribution( $row );
+            }
         }
     }
 
@@ -682,7 +766,7 @@ class PressHub_AI_Research_Articles {
     }
 
     /** Save the accepted draft onto the working post (still Draft until prepare_post). */
-    private static function save_draft( int $post_id, string $date, array $topic, array $draft, array $pack, array $records, array $prompt_refs, string $path, bool $fallback, string $reason ): void {
+    private static function save_draft( int $post_id, string $date, array $topic, array $draft, array $pack, array $records, array $prompt_refs, string $path, bool $fallback, string $reason, array $team_out = [] ): void {
         $title   = sanitize_text_field( (string) ( $draft['headline'] ?? '' ) );
         $summary = sanitize_textarea_field( (string) ( $draft['summary'] ?? '' ) );
         $body    = (string) ( $draft['body'] ?? '' );
@@ -712,13 +796,77 @@ class PressHub_AI_Research_Articles {
             delete_post_meta( $post_id, self::META_FALLBACK );
             delete_post_meta( $post_id, self::META_FALLBACK_REASON );
         }
-        wp_update_post( [
-            'ID'           => $post_id,
-            'post_title'   => $title,
-            'post_content' => $content,
-            'post_excerpt' => $summary,
-            'post_status'  => 'draft',
-        ] );
+        if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            PressHub_AI_Journalist_History::begin_internal_write();
+        }
+        try {
+            wp_update_post( [
+                'ID'           => $post_id,
+                'post_title'   => $title,
+                'post_content' => $content,
+                'post_excerpt' => $summary,
+                'post_status'  => 'draft',
+            ] );
+        } finally {
+            if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+                PressHub_AI_Journalist_History::end_internal_write();
+            }
+        }
+        if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            if ( $fallback ) {
+                $kind        = 'system_fallback';
+                $author_type = 'system';
+                $role        = 'single_writer';
+            } elseif ( 'team' === $path ) {
+                $kind        = 'version';
+                $author_type = 'ai_role';
+                $role        = 'writer';
+            } else {
+                $kind        = 'version';
+                $author_type = 'system';
+                $role        = 'single_writer';
+            }
+            $gen_record = 0;
+            if ( 'team' === $path && ! empty( $team_out['contributions'] ) ) {
+                foreach ( (array) $team_out['contributions'] as $contribution ) {
+                    if ( is_array( $contribution ) && (int) ( $contribution['generation_record_id'] ?? 0 ) > 0 ) {
+                        $gen_record = (int) $contribution['generation_record_id'];
+                        if ( 'writer' === (string) ( $contribution['role_slug'] ?? '' ) ) {
+                            $role = 'writer';
+                        }
+                    }
+                }
+            } elseif ( ! empty( $records ) ) {
+                $gen_record = (int) end( $records );
+            }
+            list( $provider, $model ) = self::history_record_model( $gen_record );
+            PressHub_AI_Journalist_History::record_version( [
+                'post_id'              => $post_id,
+                'kind'                 => $kind,
+                'author_type'          => $author_type,
+                'role'                 => $role,
+                'provider'             => $provider,
+                'model'                => $model,
+                'prompt_version'       => self::history_prompt_ref( $prompt_refs ),
+                'generation_record_id' => $gen_record,
+                'title'                => $title,
+                'content'              => $content,
+                'data'                 => [
+                    'date'                  => $date,
+                    'topic_key'             => $slug,
+                    'story_key'             => $story,
+                    'summary'               => $summary,
+                    'source_ids'            => array_values( array_map( 'strval', (array) ( $draft['source_ids'] ?? [] ) ) ),
+                    'path'                  => $path,
+                    'fallback'              => (bool) $fallback,
+                    'fallback_reason'       => $reason,
+                    'cuts'                  => (array) ( $team_out['cuts'] ?? [] ),
+                    'checks'                => (array) ( $team_out['checks'] ?? [] ),
+                    'generation_record_ids' => array_values( array_map( 'intval', $records ) ),
+                    'prompt_versions'       => (array) $prompt_refs,
+                ],
+            ] );
+        }
     }
 
     /**
@@ -739,7 +887,16 @@ class PressHub_AI_Research_Articles {
         // Keep the post Pending and remember Pending as the only target; the
         // QA gate reads this target and Held by QA uses it for held posts.
         update_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, 'pending' );
-        wp_update_post( [ 'ID' => $post_id, 'post_status' => 'pending' ] );
+        if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            PressHub_AI_Journalist_History::begin_internal_write();
+        }
+        try {
+            wp_update_post( [ 'ID' => $post_id, 'post_status' => 'pending' ] );
+        } finally {
+            if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+                PressHub_AI_Journalist_History::end_internal_write();
+            }
+        }
 
         // 1. Featured image (same automatic image flow; failure never publishes).
         self::maybe_set_image( $post_id, $title, $content );
@@ -772,22 +929,34 @@ class PressHub_AI_Research_Articles {
         // Force Pending again and update the linked content before the QA gate.
         $post = get_post( $post_id ) ?: $post;
         $excerpt = (string) ( $post->post_excerpt ?? '' );
-        wp_update_post( [
-            'ID'           => $post_id,
-            'post_title'   => $title,
-            'post_content' => $content,
-            'post_excerpt' => $excerpt,
-            'post_status'  => 'pending',
-        ] );
+        if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            PressHub_AI_Journalist_History::begin_internal_write();
+        }
+        try {
+            wp_update_post( [
+                'ID'           => $post_id,
+                'post_title'   => $title,
+                'post_content' => $content,
+                'post_excerpt' => $excerpt,
+                'post_status'  => 'pending',
+            ] );
+        } finally {
+            if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+                PressHub_AI_Journalist_History::end_internal_write();
+            }
+        }
         update_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, 'pending' );
 
         // 4. Existing QA gate (post context as in #427); hold/error notification is the existing one.
         $gate = PressHub_AI_Publish_Gate::release( $post_id, 'post', 'research_article' );
-        if ( ! is_array( $gate ) ) {
-            // QA disabled: post stays Pending; no publication happens.
-            return [ 'verdict' => 'pass', 'context' => 'post', 'checks' => [] ];
+        $result = is_array( $gate ) ? $gate : [ 'verdict' => 'pass', 'context' => 'post', 'checks' => [] ];
+        if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            // Keep history in step with the final post (internal links / Πηγές)
+            // and record the QA result against that current version.
+            PressHub_AI_Journalist_History::sync_post_version( $post_id );
+            PressHub_AI_Journalist_History::record_qa_result( $post_id, $result );
         }
-        return $gate;
+        return $result;
     }
 
     /** Automatic featured image using the Research articles template row (#439). */
@@ -961,6 +1130,7 @@ class PressHub_AI_Research_Articles {
                 }
                 if ( $pid > 0 ) {
                     $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit' ) ) . '">' . esc_html__( 'Open draft', 'presshub-ai-editor' ) . '</a>';
+                    $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit#presshub-team-history' ) ) . '">' . esc_html__( 'Team history', 'presshub-ai-editor' ) . '</a>';
                 }
                 $html .= '</li>';
             }
