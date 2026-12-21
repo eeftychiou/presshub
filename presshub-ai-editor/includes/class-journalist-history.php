@@ -10,7 +10,7 @@
  * pointer live in non-autoloaded presshub_ options keyed by output/work key.
  *
  * @package PressHub_AI_Editor
- * @since 2.124.0
+ * @since 2.126.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
