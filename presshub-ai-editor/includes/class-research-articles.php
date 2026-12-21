@@ -1,0 +1,1101 @@
+<?php
+/**
+ * PressHub_AI_Research_Articles — the #411 daily research-article run state
+ * machine and the #428 slice 2 integration with the AI journalist team.
+ *
+ * One working draft post per date + topic key; topic choice and the evidence
+ * pack come from #411 slices 1-2 (#429, #433, #434). The team replaces only
+ * the drafting stage when its master switch is on; when it is off, or after a
+ * team failure with the fallback switch on, the single writer (#411 path)
+ * drafts the same post. All articles stay Pending and pass the existing image,
+ * automatic SEO, internal links and QA gate steps; nothing is published
+ * automatically in this slice.
+ *
+ * State (not settings):
+ *  - option `presshub_ai_research_articles_run_<date>`: daily run record;
+ *  - option `presshub_ai_research_articles_lock`: the short daily lock;
+ *  - option `presshub_ai_research_articles_runs`: dates with a run record;
+ *  - option `presshub_ai_research_articles_posts`: date:topic => working post ID;
+ *  - option `presshub_ai_journalist_team_lock_<md5(date:topic)>`: per-post lock.
+ * Run/lock state is pruned after 7 days only when no active team marker
+ * (draft/fallback/awaiting_approval/comments_open/corrected_pending_gate)
+ * remains; post markers and history stay. Uninstall removes it all.
+ *
+ * @package PressHub_AI_Editor
+ * @since 2.123.0
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+class PressHub_AI_Research_Articles {
+
+    const RUN_PREFIX      = 'presshub_ai_research_articles_run_';
+    const RUN_INDEX       = 'presshub_ai_research_articles_runs';
+    const POSTS_OPTION    = 'presshub_ai_research_articles_posts';
+    const LOCK_OPTION     = 'presshub_ai_research_articles_lock';
+    const POST_LOCK_PREFIX = 'presshub_ai_journalist_team_lock_';
+
+    const META_DATE        = '_presshub_research_article_date';
+    const META_TOPIC_KEY   = '_presshub_research_article_topic_key';
+    const META_STORY_KEY   = '_presshub_research_article_story_key';
+    const META_SOURCES     = '_presshub_research_article_sources';
+    const META_STATE       = '_presshub_journalist_team_state';
+    const META_FALLBACK    = '_presshub_research_article_fallback';
+    const META_FALLBACK_REASON = '_presshub_research_article_fallback_reason';
+    const META_LAST_FAILURE = '_presshub_journalist_team_last_failure';
+    const META_RECORDS     = '_presshub_generation_record_ids';
+
+    const STATE_DRAFT       = 'draft';
+    const STATE_FALLBACK    = 'fallback';
+    const STATE_HELD        = 'held';
+    const STATE_FINALISED   = 'finalised';
+    const ACTIVE_MARKERS    = [ 'draft', 'fallback', 'awaiting_approval', 'comments_open', 'corrected_pending_gate' ];
+    const TERMINAL_MARKERS  = [ 'finalised', 'held', 'scheduled', 'published' ];
+
+    const RUN_ACTION       = 'presshub_ai_research_articles_run_now';
+    const RETRY_ACTION     = 'presshub_ai_research_articles_retry_topic';
+    const TICK_HOOK        = 'presshub_ai_research_articles_tick';
+    const STEP_HOOK        = 'presshub_ai_research_articles_step';
+    const COMPLETE_HOOK    = 'presshub_ai_morning_pipeline_complete';
+
+    const LOCK_TTL         = 900;
+    const POST_LOCK_TTL    = 900;
+    const MAX_ATTEMPTS     = 3;
+    const PRUNE_DAYS       = 7;
+    const ATTEMPT_PREFIX   = 'presshub_ai_research_article_attempt_';
+
+    public static function today(): string {
+        return function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', time() ) : gmdate( 'Y-m-d' );
+    }
+
+    public static function register_hooks(): void {
+        add_action( 'admin_post_' . self::RUN_ACTION, [ __CLASS__, 'handle_run_now' ] );
+        add_action( 'admin_post_' . self::RETRY_ACTION, [ __CLASS__, 'handle_retry_topic' ] );
+        add_action( self::TICK_HOOK, [ __CLASS__, 'handle_tick' ] );
+        add_action( self::STEP_HOOK, [ __CLASS__, 'handle_step' ] );
+        add_action( self::COMPLETE_HOOK, [ __CLASS__, 'on_morning_pipeline_complete' ] );
+        add_action( 'presshub_ai_prune_memory_entries', [ __CLASS__, 'prune' ] );
+        add_action( 'update_option_presshub_ai_journalist_team_enabled', [ __CLASS__, 'on_team_switch_changed' ], 10, 2 );
+        add_action( 'transition_post_status', [ __CLASS__, 'on_post_status_transition' ], 10, 3 );
+        add_action( self::TICK_HOOK . '_schedule', [ __CLASS__, 'handle_tick' ] );
+    }
+
+    // ------------------------------------------------------------------
+    // Run state, locks and working posts.
+    // ------------------------------------------------------------------
+
+    public static function get_run_state( string $date ): ?array {
+        $state = get_option( self::RUN_PREFIX . $date, null );
+        return is_array( $state ) ? $state : null;
+    }
+
+    public static function save_run_state( string $date, array $state ): void {
+        $state['date']       = $date;
+        $state['updated_at'] = time();
+        update_option( self::RUN_PREFIX . $date, $state, false );
+        $index = get_option( self::RUN_INDEX, [] );
+        $index = is_array( $index ) ? $index : [];
+        if ( ! in_array( $date, $index, true ) ) {
+            $index[] = $date;
+            update_option( self::RUN_INDEX, array_values( array_unique( $index ) ), false );
+        }
+    }
+
+    private static function delete_run_state( string $date ): void {
+        delete_option( self::RUN_PREFIX . $date );
+        $index = get_option( self::RUN_INDEX, [] );
+        if ( is_array( $index ) ) {
+            $index = array_values( array_filter( $index, static function ( $d ) use ( $date ) { return (string) $d !== $date; } ) );
+            update_option( self::RUN_INDEX, $index, false );
+        }
+    }
+
+    public static function post_lock_option( string $date, string $topic_key ): string {
+        return self::POST_LOCK_PREFIX . md5( $date . ':' . sanitize_key( $topic_key ) );
+    }
+
+    /** Acquire the per-post lock; a stale lock (past its expiry) is taken over. */
+    public static function acquire_post_lock( string $date, string $topic_key, int $ttl = self::POST_LOCK_TTL ) {
+        $option  = self::post_lock_option( $date, $topic_key );
+        $current = get_option( $option, 0 );
+        $expires = is_array( $current ) ? (int) ( $current['expires_at'] ?? 0 ) : (int) $current;
+        if ( $expires > time() ) {
+            return new WP_Error( 'research_post_locked', __( 'Another worker is already drafting this research article. Try again in a few minutes.', 'presshub-ai-editor' ) );
+        }
+        update_option( $option, time() + max( 1, $ttl ), false );
+        return true;
+    }
+
+    public static function release_post_lock( string $date, string $topic_key ): void {
+        delete_option( self::post_lock_option( $date, $topic_key ) );
+    }
+
+    /** Acquire the short daily run lock. Returns a token or WP_Error. */
+    public static function acquire_date_lock( string $date, int $ttl = self::LOCK_TTL ) {
+        $current = get_option( self::LOCK_OPTION, null );
+        if ( is_array( $current ) && (int) ( $current['expires_at'] ?? 0 ) > time() ) {
+            return new WP_Error( 'research_articles_busy', __( 'A research articles run is already running. Try again in a few minutes.', 'presshub-ai-editor' ) );
+        }
+        $token = 'run_' . $date . '_' . wp_rand( 100000, 999999 );
+        update_option( self::LOCK_OPTION, [ 'date' => $date, 'expires_at' => time() + max( 1, $ttl ), 'token' => $token ], false );
+        return $token;
+    }
+
+    public static function release_date_lock( string $token ): void {
+        $current = get_option( self::LOCK_OPTION, null );
+        if ( is_array( $current ) && hash_equals( (string) ( $current['token'] ?? '' ), $token ) ) {
+            delete_option( self::LOCK_OPTION );
+        }
+    }
+
+    /** Existing working post IDs for one date + topic key, found by post markers. */
+    public static function find_working_posts( string $date, string $topic_key ): array {
+        $slug = sanitize_title( $topic_key );
+        if ( '' === $slug ) {
+            return [];
+        }
+        $ids = [];
+        if ( function_exists( 'get_posts' ) ) {
+            $found = get_posts( [
+                'post_type'        => 'post',
+                'post_status'      => 'any',
+                'posts_per_page'   => 20,
+                'fields'           => 'ids',
+                'no_found_rows'    => true,
+                'suppress_filters' => false,
+                'meta_query'       => [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded lookup by research post markers.
+                    'relation' => 'AND',
+                    [ 'key' => self::META_DATE, 'value' => $date ],
+                    [ 'key' => self::META_TOPIC_KEY, 'value' => $slug ],
+                ],
+            ] );
+            foreach ( (array) $found as $item ) {
+                $id = is_object( $item ) ? (int) ( $item->ID ?? 0 ) : (int) $item;
+                if ( $id > 0 ) {
+                    $ids[] = $id;
+                }
+            }
+        }
+        $index = get_option( self::POSTS_OPTION, [] );
+        $key   = $date . ':' . $slug;
+        if ( is_array( $index ) && ! empty( $index[ $key ] ) ) {
+            $ids[] = (int) $index[ $key ];
+        }
+        $ids = array_values( array_unique( $ids ) );
+        $out = [];
+        foreach ( $ids as $id ) {
+            $post = function_exists( 'get_post' ) ? get_post( $id ) : null;
+            if ( ! $post || 'post' !== (string) ( $post->post_type ?? 'post' ) || 'trash' === (string) ( $post->post_status ?? '' ) ) {
+                continue;
+            }
+            if ( $date !== (string) get_post_meta( $id, self::META_DATE, true ) ) {
+                continue;
+            }
+            $post_slug = (string) get_post_meta( $id, self::META_TOPIC_KEY, true );
+            if ( '' === $post_slug ) {
+                $post_slug = (string) get_post_meta( $id, '_topic_key', true );
+            }
+            if ( $slug !== sanitize_title( $post_slug ) ) {
+                continue;
+            }
+            $out[] = $id;
+        }
+        return array_values( array_unique( $out ) );
+    }
+
+    /**
+     * Find or create the one working draft post for a date + topic key.
+     *
+     * @return int|WP_Error Post ID, or WP_Error when an existing post stops the run.
+     */
+    public static function ensure_working_post( string $date, array $topic ) {
+        $slug = sanitize_title( (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) );
+        if ( '' === $slug || ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            return new WP_Error( 'research_invalid_topic', __( 'The research topic key or date is invalid.', 'presshub-ai-editor' ) );
+        }
+        $existing = self::find_working_posts( $date, $slug );
+        if ( count( $existing ) > 1 ) {
+            return new WP_Error( 'research_duplicate_posts', __( 'More than one research post exists for this date and topic; the run stopped instead of overwriting them.', 'presshub-ai-editor' ) );
+        }
+        if ( 1 === count( $existing ) ) {
+            $post_id = (int) $existing[0];
+            $marker  = (string) get_post_meta( $post_id, self::META_STATE, true );
+            if ( '' === $marker ) {
+                return new WP_Error( 'research_unmarked_post', __( 'An existing post for this date and topic has no team marker; it belongs to another workflow and was not reused.', 'presshub-ai-editor' ) );
+            }
+            if ( ! in_array( $marker, self::ACTIVE_MARKERS, true ) ) {
+                return new WP_Error( 'research_closed_post', sprintf( /* translators: %s: marker */ __( 'An existing post for this date and topic is already finished (%s) and is not reopened.', 'presshub-ai-editor' ), $marker ) );
+            }
+            self::remember_post( $date, $slug, $post_id );
+            return $post_id;
+        }
+        $story_key = sanitize_title( (string) ( $topic['story_key'] ?? '' ) );
+        $author    = 0;
+        if ( function_exists( 'get_users' ) ) {
+            $admins = get_users( [ 'role' => 'administrator', 'number' => 1, 'orderby' => 'ID', 'order' => 'ASC', 'fields' => 'ID' ] );
+            if ( ! empty( $admins ) ) {
+                $author = (int) ( is_object( $admins[0] ) ? $admins[0]->ID : $admins[0] );
+            }
+        }
+        $postarr = [
+            'post_type'    => 'post',
+            'post_status'  => 'draft',
+            'post_title'   => sanitize_text_field( (string) ( $topic['title'] ?? '' ) ),
+            'post_content' => '',
+            'post_excerpt' => '',
+            'post_author'  => $author,
+            'meta_input'   => [
+                self::META_DATE              => $date,
+                self::META_TOPIC_KEY         => $slug,
+                self::META_STORY_KEY         => $story_key,
+                '_topic_key'                 => $slug,
+                '_story_key'                 => $story_key,
+                self::META_STATE             => self::STATE_DRAFT,
+                '_presshub_research_article_path' => 'draft',
+            ],
+        ];
+        $post_id = wp_insert_post( $postarr, true );
+        if ( is_wp_error( $post_id ) || (int) $post_id <= 0 ) {
+            return new WP_Error( 'research_post_create_failed', __( 'The working draft post could not be created.', 'presshub-ai-editor' ) );
+        }
+        $post_id = (int) $post_id;
+        self::remember_post( $date, $slug, $post_id );
+        return $post_id;
+    }
+
+    private static function remember_post( string $date, string $slug, int $post_id ): void {
+        $index = get_option( self::POSTS_OPTION, [] );
+        $index = is_array( $index ) ? $index : [];
+        $index[ $date . ':' . $slug ] = $post_id;
+        update_option( self::POSTS_OPTION, $index, false );
+    }
+
+    // ------------------------------------------------------------------
+    // Daily run: start, step, retry, watchdog.
+    // ------------------------------------------------------------------
+
+    /** Start the day's run once (topics chosen from #411's topic chooser). */
+    public static function start_run( string $date ) {
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            return new WP_Error( 'research_invalid_date', __( 'Invalid research date.', 'presshub-ai-editor' ) );
+        }
+        $existing = self::get_run_state( $date );
+        if ( is_array( $existing ) && ! empty( $existing['topics'] ) ) {
+            return $existing;
+        }
+        if ( ! class_exists( 'PressHub_AI_Research_Topic_Selector' ) ) {
+            return new WP_Error( 'research_topic_chooser_unavailable', __( 'The research topic chooser is unavailable.', 'presshub-ai-editor' ) );
+        }
+        $selected = PressHub_AI_Research_Topic_Selector::select( [ 'date' => $date ] );
+        if ( is_wp_error( $selected ) ) {
+            self::save_run_state( $date, [
+                'date' => $date, 'status' => 'failed', 'step' => 'topics', 'topics' => [],
+                'attempts' => 0, 'started_at' => time(), 'next_at' => 0,
+                'error' => $selected->get_error_message(),
+            ] );
+            return $selected;
+        }
+        $topics = [];
+        foreach ( (array) ( $selected['topics'] ?? [] ) as $topic ) {
+            if ( ! is_array( $topic ) ) {
+                continue;
+            }
+            $slug = sanitize_title( (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) );
+            if ( '' === $slug ) {
+                continue;
+            }
+            $topic['slug']                  = $slug;
+            $topic['topic_key']             = $slug;
+            $topic['status']                = 'pending';
+            $topic['post_id']               = 0;
+            $topic['attempts']              = 0;
+            $topic['next_at']               = 0;
+            $topic['path']                  = PressHub_AI_Settings_Storage::get_journalist_team_enabled() ? 'team' : '';
+            $topic['fallback']              = false;
+            $topic['error']                 = '';
+            $topic['generation_record_ids'] = [];
+            $topic['prompt_version_refs']   = [];
+            $topics[] = $topic;
+        }
+        $state = [
+            'date'       => $date,
+            'status'     => empty( $topics ) ? 'no_topics' : 'running',
+            'step'       => 'draft',
+            'topics'     => $topics,
+            'attempts'   => 0,
+            'started_at' => time(),
+            'next_at'    => 0,
+            'error'      => (string) ( $selected['reason'] ?? '' ),
+            'mode'       => (string) ( $selected['status'] ?? '' ),
+        ];
+        self::save_run_state( $date, $state );
+        return $state;
+    }
+
+    /** Run now: start (if needed) and process the day's pending topics. */
+    public static function run_now( string $date = '' ) {
+        $date = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
+        $state = self::start_run( $date );
+        if ( is_wp_error( $state ) ) {
+            return $state;
+        }
+        for ( $i = 0; $i < 20; $i++ ) {
+            $has_pending = false;
+            foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
+                if ( 'pending' === (string) ( $topic['status'] ?? '' ) ) {
+                    $has_pending = true;
+                    break;
+                }
+            }
+            if ( ! $has_pending ) {
+                break;
+            }
+            $next = self::step( $date );
+            if ( is_wp_error( $next ) ) {
+                return $next;
+            }
+            $state = $next;
+        }
+        return $state;
+    }
+
+    /** Process the next pending topic of a day (watchdog-safe; one short lock). */
+    public static function step( string $date = '' ) {
+        $date  = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
+        $state = self::get_run_state( $date );
+        if ( null === $state ) {
+            return new WP_Error( 'research_no_run', __( 'No research articles run exists for that date.', 'presshub-ai-editor' ) );
+        }
+        $lock = self::acquire_date_lock( $date );
+        if ( is_wp_error( $lock ) ) {
+            return $lock;
+        }
+        try {
+            $state = self::get_run_state( $date ) ?? $state;
+            $index = -1;
+            foreach ( (array) ( $state['topics'] ?? [] ) as $i => $topic ) {
+                if ( 'pending' === (string) ( $topic['status'] ?? '' ) ) {
+                    $index = (int) $i;
+                    break;
+                }
+            }
+            if ( $index < 0 ) {
+                $state = self::finalise_run_state( $state );
+                self::save_run_state( $date, $state );
+                return $state;
+            }
+            $topic = (array) $state['topics'][ $index ];
+            $topic['attempts'] = (int) ( $topic['attempts'] ?? 0 ) + 1;
+            $result            = self::run_topic( $date, $topic );
+            if ( is_wp_error( $result ) ) {
+                // Lock contention or a hard stop: leave the topic pending for the watchdog/retry.
+                return $result;
+            }
+            $state['topics'][ $index ] = $result;
+            $pending_left = false;
+            foreach ( (array) $state['topics'] as $t ) {
+                if ( 'pending' === (string) ( $t['status'] ?? '' ) ) {
+                    $pending_left = true;
+                    break;
+                }
+            }
+            $state = self::finalise_run_state( $state );
+            self::save_run_state( $date, $state );
+            if ( $pending_left && function_exists( 'wp_schedule_single_event' ) ) {
+                wp_schedule_single_event( time() + 60, self::STEP_HOOK, [ $date ] );
+            }
+            return $state;
+        } finally {
+            self::release_date_lock( (string) $lock );
+        }
+    }
+
+    /** Derive the run status from its topics. */
+    private static function finalise_run_state( array $state ): array {
+        $topics = (array) ( $state['topics'] ?? [] );
+        if ( empty( $topics ) ) {
+            return $state;
+        }
+        $pending = 0;
+        $failed  = 0;
+        $held    = 0;
+        $done    = 0;
+        foreach ( $topics as $topic ) {
+            $status = (string) ( $topic['status'] ?? 'pending' );
+            if ( 'pending' === $status ) {
+                $pending++;
+            } elseif ( 'failed' === $status ) {
+                $failed++;
+            } elseif ( 'held' === $status ) {
+                $held++;
+            } elseif ( 'done' === $status ) {
+                $done++;
+            }
+        }
+        if ( $pending > 0 ) {
+            $state['status'] = 'running';
+        } elseif ( 0 === $done && 0 === $held && $failed > 0 ) {
+            $state['status'] = 'failed';
+        } elseif ( $failed > 0 ) {
+            $state['status'] = 'partial';
+        } else {
+            $state['status'] = 'done';
+        }
+        return $state;
+    }
+
+    /** Watchdog/engine resume: step the date's run state when it exists. */
+    public static function resume( string $date = '' ) {
+        $date = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
+        if ( null === self::get_run_state( $date ) ) {
+            return new WP_Error( 'research_no_run', __( 'No research articles run exists for that date.', 'presshub-ai-editor' ) );
+        }
+        return self::step( $date );
+    }
+
+    /** Retry one failed/held topic by slug. */
+    public static function retry_topic( string $date, string $slug ) {
+        $date  = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
+        $slug  = sanitize_title( $slug );
+        $state = self::get_run_state( $date );
+        if ( null === $state ) {
+            return new WP_Error( 'research_no_run', __( 'No research articles run exists for that date.', 'presshub-ai-editor' ) );
+        }
+        $found = -1;
+        foreach ( (array) ( $state['topics'] ?? [] ) as $i => $topic ) {
+            if ( sanitize_title( (string) ( $topic['slug'] ?? '' ) ) === $slug ) {
+                $found = (int) $i;
+                break;
+            }
+        }
+        if ( $found < 0 ) {
+            return new WP_Error( 'research_topic_missing', __( 'That research topic is not part of the day\'s run.', 'presshub-ai-editor' ) );
+        }
+        $topic = (array) $state['topics'][ $found ];
+        if ( in_array( (string) ( $topic['status'] ?? '' ), [ 'done', 'held' ], true ) ) {
+            return new WP_Error( 'research_topic_not_retryable', __( 'That research topic is already finished and is not overwritten.', 'presshub-ai-editor' ) );
+        }
+        if ( (int) ( $topic['attempts'] ?? 0 ) >= self::MAX_ATTEMPTS ) {
+            return new WP_Error( 'research_attempts_exhausted', __( 'This research topic already used its 3 attempts for today; the editor was alerted.', 'presshub-ai-editor' ) );
+        }
+        $topic['status'] = 'pending';
+        $topic['error']  = '';
+        $topic['next_at'] = 0;
+        $state['topics'][ $found ] = $topic;
+        $state['status'] = 'running';
+        self::save_run_state( $date, $state );
+        return self::step( $date );
+    }
+
+    // ------------------------------------------------------------------
+    // Drafting one topic: evidence -> team (or single writer) -> post prep.
+    // ------------------------------------------------------------------
+
+    private static function build_evidence( string $date, array $topic ) {
+        $override = apply_filters( 'presshub_ai_research_articles_evidence_pack', null, $date, $topic );
+        if ( is_array( $override ) ) {
+            return $override;
+        }
+        if ( ! class_exists( 'PressHub_AI_Research_Evidence' ) ) {
+            return new WP_Error( 'research_evidence_unavailable', __( 'The research evidence layer is unavailable.', 'presshub-ai-editor' ) );
+        }
+        return PressHub_AI_Research_Evidence::build( $topic, [ 'date' => $date ] );
+    }
+
+    /** Process one topic into its working post. Returns the updated topic record or WP_Error on lock contention. */
+    public static function run_topic( string $date, array $topic ) {
+        $slug = sanitize_title( (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) );
+        if ( '' === $slug ) {
+            return self::failed_topic( $topic, __( 'The research topic has no key.', 'presshub-ai-editor' ) );
+        }
+        $lock = self::acquire_post_lock( $date, $slug );
+        if ( is_wp_error( $lock ) ) {
+            return $lock;
+        }
+        try {
+            $post = self::ensure_working_post( $date, $topic );
+            if ( is_wp_error( $post ) ) {
+                return self::failed_topic( $topic, $post->get_error_message() );
+            }
+            $post_id    = (int) $post;
+            $team_on    = PressHub_AI_Settings_Storage::get_journalist_team_enabled();
+            $fallback_on = PressHub_AI_Settings_Storage::get_journalist_team_fallback_enabled();
+            $started_path = (string) ( $topic['path'] ?? '' );
+            $was_team    = ( 'team' === $started_path );
+
+            $pack = self::build_evidence( $date, $topic );
+            if ( is_wp_error( $pack ) ) {
+                return self::failed_topic( $topic, $pack->get_error_message(), $post_id );
+            }
+
+            $all_records      = self::post_records( $post_id );
+            $prompt_refs      = [];
+            $wrote            = false;
+            $path             = '';
+            $fallback         = false;
+            $team_error       = '';
+            $last_out         = null;
+            $team_attempted   = false;
+
+            // 1. Team path when the master switch is on and this topic was not already switched off mid-run.
+            if ( $team_on ) {
+                $team_attempted = true;
+                $path           = 'team';
+                $topic['path']  = 'team';
+                $req = PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $date, $topic, $pack, $post_id, 'team' );
+                $out = PressHub_AI_Journalist_Pipeline::run( $req );
+                $last_out = $out;
+                $all_records = self::merge_records( $post_id, $all_records, (array) ( $out['generation_record_ids'] ?? [] ) );
+                $prompt_refs = array_merge( $prompt_refs, (array) ( $out['prompt_version_refs'] ?? [] ) );
+                if ( 'done' === (string) ( $out['status'] ?? '' ) && is_array( $out['draft'] ?? null ) ) {
+                    self::save_draft( $post_id, $date, $topic, $out['draft'], $pack, $all_records, $prompt_refs, 'team', false, '' );
+                    $wrote = true;
+                } else {
+                    $team_error = trim( (string) ( $out['reason'] ?? '' ) );
+                    if ( '' === $team_error ) {
+                        $team_error = (string) ( $out['code'] ?? __( 'The team could not draft the article.', 'presshub-ai-editor' ) );
+                    }
+                    update_post_meta( $post_id, self::META_LAST_FAILURE, [
+                        'status'               => 'failed',
+                        'code'                 => (string) ( $out['code'] ?? '' ),
+                        'reason'               => $team_error,
+                        'contributions'        => (array) ( $out['contributions'] ?? [] ),
+                        'generation_record_ids'=> array_map( 'intval', (array) ( $out['generation_record_ids'] ?? [] ) ),
+                        'at'                   => gmdate( 'c' ),
+                    ] );
+                }
+            }
+
+            // 2. Single-writer path: team off baseline, visible fallback, or switch-off mid-run.
+            if ( ! $wrote ) {
+                $switch_off_mid_run = ( ! $team_on && $was_team );
+                if ( $team_attempted ) {
+                    if ( ! $fallback_on ) {
+                        return self::failed_topic( $topic, sprintf( /* translators: %s: team failure */ __( 'Team drafting failed and the fallback switch is off: %s', 'presshub-ai-editor' ), $team_error ), $post_id, $all_records, $team_error );
+                    }
+                    $path     = 'fallback';
+                    $fallback = true;
+                } elseif ( $switch_off_mid_run ) {
+                    if ( ! $fallback_on ) {
+                        return self::failed_topic( $topic, __( 'The AI journalist team switch was turned off mid-run and the fallback switch is off, so the topic failed without another AI call.', 'presshub-ai-editor' ), $post_id, $all_records, 'team switch turned off mid-run' );
+                    }
+                    $path     = 'fallback';
+                    $fallback = true;
+                } else {
+                    $path = 'single';
+                }
+                $mode = 'single' === $path ? 'single' : 'fallback';
+                $req  = PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $date, $topic, $pack, $post_id, $mode );
+                $out  = PressHub_AI_Research_Writer::write( $req );
+                if ( is_wp_error( $out ) ) {
+                    $writer_error = $out->get_error_message();
+                    $message = $team_attempted
+                        ? sprintf( /* translators: 1: team error, 2: fallback error */ __( 'Team drafting failed (%1$s) and the single-writer fallback also failed: %2$s', 'presshub-ai-editor' ), $team_error, $writer_error )
+                        : ( $switch_off_mid_run
+                            ? sprintf( /* translators: 1: switch error, 2: fallback error */ __( 'The team switch was turned off mid-run and the single-writer fallback failed: %2$s', 'presshub-ai-editor' ), $writer_error )
+                            : $writer_error );
+                    return self::failed_topic( $topic, $message, $post_id, $all_records, $team_error );
+                }
+                $all_records = self::merge_records( $post_id, $all_records, (array) ( $out['generation_record_ids'] ?? [] ) );
+                $prompt_refs = array_merge( $prompt_refs, (array) ( $out['prompt_version_refs'] ?? [] ) );
+                $reason_text = $team_attempted
+                    ? sprintf( /* translators: %s: team failure */ __( 'Team drafting failed: %s', 'presshub-ai-editor' ), $team_error )
+                    : ( $switch_off_mid_run ? __( 'The AI journalist team switch was turned off mid-run; the single writer finished the article.', 'presshub-ai-editor' ) : '' );
+                self::save_draft( $post_id, $date, $topic, $out['draft'], $pack, $all_records, $prompt_refs, $path, $fallback, $reason_text );
+                $wrote = true;
+                if ( '' !== $team_error ) {
+                    $last_out = $last_out ?: [];
+                    $last_out['status'] = 'failed';
+                    $last_out['reason'] = $team_error;
+                }
+            }
+
+            // 3. Same-post final steps: Pending, image, auto-SEO, internal links, QA gate.
+            $prep = self::prepare_post( $post_id, $path, $date, $topic, $all_records, $prompt_refs, $fallback, $team_error );
+            if ( is_wp_error( $prep ) ) {
+                return self::failed_topic( $topic, $prep->get_error_message(), $post_id, $all_records, $team_error );
+            }
+            $verdict = (string) ( $prep['verdict'] ?? 'pass' );
+            if ( in_array( $verdict, [ 'hold', 'error' ], true ) ) {
+                update_post_meta( $post_id, self::META_STATE, self::STATE_HELD );
+                update_post_meta( $post_id, '_presshub_research_article_path', $path );
+                $topic['status'] = 'held';
+                $topic['error']  = trim( (string) ( $prep['feedback'] ?? '' ) ) ?: sprintf( /* translators: %s: verdict */ __( 'Held by QA (%s).', 'presshub-ai-editor' ), $verdict );
+            } else {
+                $final_marker = ( 'fallback' === $path && $team_on ) ? self::STATE_FALLBACK : self::STATE_FINALISED;
+                update_post_meta( $post_id, self::META_STATE, $final_marker );
+                update_post_meta( $post_id, '_presshub_research_article_path', $path );
+                $topic['status'] = 'done';
+                $topic['error']  = $fallback ? (string) get_post_meta( $post_id, self::META_FALLBACK_REASON, true ) : '';
+            }
+            $topic['post_id']               = $post_id;
+            $topic['path']                  = $path;
+            $topic['fallback']              = (bool) $fallback;
+            $topic['generation_record_ids'] = $all_records;
+            $topic['prompt_version_refs']   = $prompt_refs;
+            $topic['next_at']               = 0;
+            return $topic;
+        } finally {
+            self::release_post_lock( $date, $slug );
+        }
+    }
+
+    private static function failed_topic( array $topic, string $error, int $post_id = 0, array $records = [], string $team_error = '' ): array {
+        $topic['status'] = 'failed';
+        $topic['error']  = $error;
+        if ( $post_id > 0 ) {
+            $topic['post_id'] = $post_id;
+            if ( ! empty( $records ) ) {
+                self::merge_records( $post_id, self::post_records( $post_id ), $records );
+            }
+            update_post_meta( $post_id, self::META_LAST_FAILURE, [
+                'status' => 'failed',
+                'reason' => $error,
+                'team_reason' => $team_error,
+                'generation_record_ids' => array_map( 'intval', $records ),
+                'at' => gmdate( 'c' ),
+            ] );
+        }
+        if ( ! empty( $records ) ) {
+            $topic['generation_record_ids'] = array_values( array_unique( array_merge( (array) ( $topic['generation_record_ids'] ?? [] ), $records ) ) );
+        }
+        return $topic;
+    }
+
+    private static function post_records( int $post_id ): array {
+        $ids = get_post_meta( $post_id, self::META_RECORDS, true );
+        $ids = is_array( $ids ) ? array_map( 'intval', $ids ) : [];
+        $old = get_post_meta( $post_id, '_generation_record_ids', true );
+        if ( is_array( $old ) ) {
+            $ids = array_merge( $ids, array_map( 'intval', $old ) );
+        }
+        return array_values( array_unique( array_filter( $ids ) ) );
+    }
+
+    private static function merge_records( int $post_id, array $current, array $new ): array {
+        $ids = array_values( array_unique( array_filter( array_merge( array_map( 'intval', $current ), array_map( 'intval', $new ) ) ) ) );
+        update_post_meta( $post_id, self::META_RECORDS, $ids );
+        update_post_meta( $post_id, '_generation_record_ids', $ids );
+        return $ids;
+    }
+
+    /** Save the accepted draft onto the working post (still Draft until prepare_post). */
+    private static function save_draft( int $post_id, string $date, array $topic, array $draft, array $pack, array $records, array $prompt_refs, string $path, bool $fallback, string $reason ): void {
+        $title   = sanitize_text_field( (string) ( $draft['headline'] ?? '' ) );
+        $summary = sanitize_textarea_field( (string) ( $draft['summary'] ?? '' ) );
+        $body    = (string) ( $draft['body'] ?? '' );
+        $piges   = (string) ( $draft['piges'] ?? '' );
+        $content = wp_kses_post( $body . $piges );
+        $slug    = sanitize_title( (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) );
+        $story   = sanitize_title( (string) ( $topic['story_key'] ?? '' ) );
+        $sources = array_values( (array) ( $pack['verified_sources'] ?? [] ) );
+        update_post_meta( $post_id, self::META_DATE, $date );
+        update_post_meta( $post_id, self::META_TOPIC_KEY, $slug );
+        update_post_meta( $post_id, self::META_STORY_KEY, $story );
+        update_post_meta( $post_id, '_topic_key', $slug );
+        update_post_meta( $post_id, '_story_key', $story );
+        update_post_meta( $post_id, self::META_SOURCES, $sources );
+        update_post_meta( $post_id, '_sources', $sources );
+        update_post_meta( $post_id, self::META_RECORDS, array_values( array_map( 'intval', $records ) ) );
+        update_post_meta( $post_id, '_generation_record_ids', array_values( array_map( 'intval', $records ) ) );
+        if ( ! empty( $prompt_refs ) ) {
+            update_post_meta( $post_id, '_presshub_prompt_version_refs', $prompt_refs );
+        }
+        update_post_meta( $post_id, self::META_STATE, $fallback ? self::STATE_FALLBACK : self::STATE_DRAFT );
+        update_post_meta( $post_id, '_presshub_research_article_path', $path );
+        if ( $fallback ) {
+            update_post_meta( $post_id, self::META_FALLBACK, 1 );
+            update_post_meta( $post_id, self::META_FALLBACK_REASON, $reason );
+        } else {
+            delete_post_meta( $post_id, self::META_FALLBACK );
+            delete_post_meta( $post_id, self::META_FALLBACK_REASON );
+        }
+        wp_update_post( [
+            'ID'           => $post_id,
+            'post_title'   => $title,
+            'post_content' => $content,
+            'post_excerpt' => $summary,
+            'post_status'  => 'draft',
+        ] );
+    }
+
+    /**
+     * Finalise the same post as Pending, then image, auto-SEO, internal links
+     * and the existing QA gate. Nothing is ever published here, whatever the
+     * #411 publish target option says.
+     *
+     * @return array|WP_Error QA gate result (verdict pass/alert/hold/error).
+     */
+    public static function prepare_post( int $post_id, string $path, string $date, array $topic, array $records = [], array $prompt_refs = [], bool $fallback = false, string $team_error = '' ) {
+        $post = get_post( $post_id );
+        if ( ! $post ) {
+            return new WP_Error( 'research_post_missing', __( 'The working draft post no longer exists.', 'presshub-ai-editor' ) );
+        }
+        $title   = (string) ( $post->post_title ?? '' );
+        $content = (string) ( $post->post_content ?? '' );
+
+        // Keep the post Pending and remember Pending as the only target; the
+        // QA gate reads this target and Held by QA uses it for held posts.
+        update_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, 'pending' );
+        wp_update_post( [ 'ID' => $post_id, 'post_status' => 'pending' ] );
+
+        // 1. Featured image (same automatic image flow; failure never publishes).
+        self::maybe_set_image( $post_id, $title, $content );
+
+        // 2. Automatic SEO: the live journalist_writer row (mapped in PressHub_AI_SEO).
+        if ( class_exists( 'PressHub_AI_SEO' ) ) {
+            try {
+                PressHub_AI_SEO::auto_optimize_post( $post_id, $title, $content, 'research_article' );
+            } catch ( \Throwable $t ) {
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Research article automatic SEO failed: ' . $t->getMessage(), [ 'post_id' => $post_id ] );
+                }
+            }
+        }
+
+        // 3. Internal links (existing step), before Πηγές.
+        if ( class_exists( 'PressHub_AI_Briefing_SEO' ) ) {
+            try {
+                $linked = PressHub_AI_Briefing_SEO::add_internal_links( $post_id, $content );
+                if ( is_array( $linked ) && isset( $linked['html'] ) && (string) $linked['html'] !== $content ) {
+                    $content = (string) $linked['html'];
+                }
+            } catch ( \Throwable $t ) {
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Research article internal links failed: ' . $t->getMessage(), [ 'post_id' => $post_id ] );
+                }
+            }
+        }
+
+        // Force Pending again and update the linked content before the QA gate.
+        $post = get_post( $post_id ) ?: $post;
+        $excerpt = (string) ( $post->post_excerpt ?? '' );
+        wp_update_post( [
+            'ID'           => $post_id,
+            'post_title'   => $title,
+            'post_content' => $content,
+            'post_excerpt' => $excerpt,
+            'post_status'  => 'pending',
+        ] );
+        update_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, 'pending' );
+
+        // 4. Existing QA gate (post context as in #427); hold/error notification is the existing one.
+        $gate = PressHub_AI_Publish_Gate::release( $post_id, 'post', 'research_article' );
+        if ( ! is_array( $gate ) ) {
+            // QA disabled: post stays Pending; no publication happens.
+            return [ 'verdict' => 'pass', 'context' => 'post', 'checks' => [] ];
+        }
+        return $gate;
+    }
+
+    /** Automatic featured image using the Research articles template row (#439). */
+    private static function maybe_set_image( int $post_id, string $title, string $content ): void {
+        if ( ! class_exists( 'PressHub_AI_Settings_Storage' ) || ! PressHub_AI_Settings_Storage::get_image_feature_enabled() ) {
+            return;
+        }
+        try {
+            require_once __DIR__ . '/class-image-prompt-templates.php';
+            require_once __DIR__ . '/class-api-client.php';
+            $tpl    = PressHub_AI_Image_Prompt_Templates::resolve( PressHub_AI_Settings_Storage::get_auto_image_template( 'research_article' ), 'research_article', PressHub_AI_Settings_Storage::default_research_article_image_template() );
+            $client = new PressHub_AI_API_Client();
+            $prompt = $client->analyze_article_for_image_prompt( $content, $title, $tpl['template'], $tpl['id'] );
+            if ( is_wp_error( $prompt ) || '' === trim( (string) $prompt ) ) {
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Research article image prompt failed; the article stays Pending without a featured image.', [ 'post_id' => $post_id ] );
+                }
+                return;
+            }
+            $img = $client->generate_featured_image( (string) $prompt, '', $post_id );
+            $att = ( is_wp_error( $img ) || empty( $img['id'] ) ) ? 0 : (int) $img['id'];
+            if ( $att > 0 && function_exists( 'set_post_thumbnail' ) ) {
+                set_post_thumbnail( $post_id, $att );
+            }
+        } catch ( \Throwable $t ) {
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Research article featured image failed: ' . $t->getMessage(), [ 'post_id' => $post_id ] );
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Switch-off, watchdog, Hub and pruning.
+    // ------------------------------------------------------------------
+
+    /** When the team switch is turned off, finished Pending posts close to team automation. */
+    public static function on_team_switch_changed( $old_value, $new_value ): void {
+        if ( ! empty( $new_value ) ) {
+            return;
+        }
+        $index = get_option( self::RUN_INDEX, [] );
+        foreach ( (array) ( is_array( $index ) ? $index : [] ) as $date ) {
+            $state = self::get_run_state( (string) $date );
+            if ( null === $state ) {
+                continue;
+            }
+            $changed = false;
+            foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
+                $pid = (int) ( $topic['post_id'] ?? 0 );
+                if ( $pid <= 0 ) {
+                    continue;
+                }
+                $marker = (string) get_post_meta( $pid, self::META_STATE, true );
+                $post   = get_post( $pid );
+                if ( in_array( $marker, self::ACTIVE_MARKERS, true ) && $post && 'pending' === (string) ( $post->post_status ?? '' ) ) {
+                    update_post_meta( $pid, self::META_STATE, self::STATE_FINALISED );
+                    $changed = true;
+                }
+            }
+            if ( $changed ) {
+                self::save_run_state( (string) $date, $state );
+            }
+        }
+    }
+
+    /** Watchdog: resume unfinished runs that still have a pending topic (never starts a new run). */
+    public static function handle_tick(): void {
+        $index = get_option( self::RUN_INDEX, [] );
+        $dates = is_array( $index ) ? $index : [];
+        $today = self::today();
+        if ( ! in_array( $today, $dates, true ) ) {
+            $dates[] = $today;
+        }
+        foreach ( $dates as $date ) {
+            $date  = (string) $date;
+            $state = self::get_run_state( $date );
+            if ( null === $state ) {
+                continue;
+            }
+            $has_pending = false;
+            foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
+                if ( 'pending' === (string) ( $topic['status'] ?? '' ) ) {
+                    $has_pending = true;
+                    break;
+                }
+            }
+            if ( $has_pending ) {
+                self::step( $date );
+            }
+        }
+    }
+
+    public static function handle_step( $date = '' ): void {
+        $date = is_string( $date ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
+        if ( null !== self::get_run_state( $date ) ) {
+            self::step( $date );
+        }
+    }
+
+    /** Morning briefing/podcast completion event: resume an existing run, or start one when the team/feature is switched on. */
+    public static function on_morning_pipeline_complete( $date = '' ): void {
+        $date = is_string( $date ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
+        if ( null !== self::get_run_state( $date ) ) {
+            self::handle_step( $date );
+            return;
+        }
+        $enabled = PressHub_AI_Settings_Storage::get_journalist_team_enabled() || ! empty( get_option( 'presshub_ai_research_articles_enabled', 0 ) );
+        if ( $enabled ) {
+            self::run_now( $date );
+        }
+    }
+
+    /** Keep the post state marker in step with WordPress status changes (editor publish/schedule). */
+    public static function on_post_status_transition( $new_status, $old_status, $post ): void {
+        if ( ! is_object( $post ) || empty( $post->ID ) || 'post' !== (string) ( $post->post_type ?? '' ) ) {
+            return;
+        }
+        $post_id = (int) $post->ID;
+        if ( '' === (string) get_post_meta( $post_id, self::META_DATE, true ) || '' === (string) get_post_meta( $post_id, self::META_STATE, true ) ) {
+            return;
+        }
+        if ( 'publish' === $new_status && 'publish' !== $old_status ) {
+            update_post_meta( $post_id, self::META_STATE, 'published' );
+        } elseif ( 'future' === $new_status && 'future' !== $old_status ) {
+            update_post_meta( $post_id, self::META_STATE, 'scheduled' );
+        }
+    }
+
+    /** Hub card: today's research run, team status, Run now and Retry failed topic. */
+    public static function render_hub_card( string $date = '' ): string {
+        if ( function_exists( 'current_user_can' ) && ! current_user_can( PressHub_Capabilities::briefing() ) ) {
+            return '';
+        }
+        $date  = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
+        $state = self::get_run_state( $date );
+        $team  = PressHub_AI_Settings_Storage::get_journalist_team_enabled();
+        $html  = '<section class="presshub-section-container presshub-research-articles-card" id="presshub-research-articles-card">';
+        $html .= '<div class="presshub-section-header"><div class="presshub-section-title-wrap"><h2>📰 ' . esc_html__( 'Research articles', 'presshub-ai-editor' ) . '</h2>';
+        $html .= '<p class="description">' . esc_html( $team
+            ? __( 'The AI journalist team drafts research articles when it is switched on. Articles stay Pending; nothing is published automatically.', 'presshub-ai-editor' )
+            : __( 'The AI journalist team is off, so the single-writer research path runs. Articles stay Pending; nothing is published automatically.', 'presshub-ai-editor' ) ) . '</p>';
+        $html .= '</div></div>';
+
+        $status = $state ? (string) ( $state['status'] ?? 'running' ) : 'not_started';
+        $labels = [
+            'not_started' => __( 'Not started today', 'presshub-ai-editor' ),
+            'running'     => __( 'Running', 'presshub-ai-editor' ),
+            'done'        => __( 'Finished', 'presshub-ai-editor' ),
+            'partial'     => __( 'Finished with failures', 'presshub-ai-editor' ),
+            'failed'      => __( 'Failed', 'presshub-ai-editor' ),
+            'no_topics'   => __( 'No suitable topics today', 'presshub-ai-editor' ),
+        ];
+        $html .= '<p class="presshub-research-status"><strong>' . esc_html__( 'Today\'s run:', 'presshub-ai-editor' ) . '</strong> ' . esc_html( $labels[ $status ] ?? $status );
+        if ( $state && ! empty( $state['error'] ) ) {
+            $html .= ' — ' . esc_html( (string) $state['error'] );
+        }
+        $html .= '</p>';
+
+        if ( $state && ! empty( $state['topics'] ) ) {
+            $html .= '<ul class="presshub-research-topics">';
+            foreach ( (array) $state['topics'] as $topic ) {
+                $pid     = (int) ( $topic['post_id'] ?? 0 );
+                $tstatus = (string) ( $topic['status'] ?? 'pending' );
+                $line    = (string) ( $topic['title'] ?? ( $topic['slug'] ?? '' ) );
+                $html   .= '<li><strong>' . esc_html( $line ) . '</strong> — ' . esc_html( $tstatus );
+                if ( ! empty( $topic['fallback'] ) ) {
+                    $html .= ' · ' . esc_html__( 'fallback: single writer', 'presshub-ai-editor' );
+                }
+                if ( ! empty( $topic['error'] ) ) {
+                    $html .= ' — <span class="presshub-research-error">' . esc_html( (string) $topic['error'] ) . '</span>';
+                }
+                if ( $pid > 0 ) {
+                    $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit' ) ) . '">' . esc_html__( 'Open draft', 'presshub-ai-editor' ) . '</a>';
+                }
+                $html .= '</li>';
+            }
+            $html .= '</ul>';
+        }
+
+        // Run now: permission + single-use security code checked in handle_run_now().
+        $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-run-now">';
+        $html .= '<input type="hidden" name="action" value="' . esc_attr( self::RUN_ACTION ) . '" />';
+        $html .= '<input type="hidden" name="date" value="' . esc_attr( $date ) . '" />';
+        $html .= wp_nonce_field( self::RUN_ACTION, '_wpnonce', false, false );
+        $html .= '<button type="submit" class="button button-primary">' . esc_html__( 'Run now', 'presshub-ai-editor' ) . '</button>';
+        $html .= '</form>';
+
+        // Retry failed topic (one form per failed topic; a disabled hint when none failed).
+        $failed = [];
+        foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
+            if ( 'failed' === (string) ( $topic['status'] ?? '' ) ) {
+                $failed[] = $topic;
+            }
+        }
+        if ( $failed ) {
+            foreach ( $failed as $topic ) {
+                $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-retry">';
+                $html .= '<input type="hidden" name="action" value="' . esc_attr( self::RETRY_ACTION ) . '" />';
+                $html .= '<input type="hidden" name="date" value="' . esc_attr( $date ) . '" />';
+                $html .= '<input type="hidden" name="slug" value="' . esc_attr( (string) ( $topic['slug'] ?? '' ) ) . '" />';
+                $html .= wp_nonce_field( self::RETRY_ACTION, '_wpnonce', false, false );
+                $html .= '<button type="submit" class="button button-secondary">' . esc_html__( 'Retry failed topic', 'presshub-ai-editor' ) . '</button>';
+                $html .= '</form>';
+            }
+        } else {
+            $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-retry">';
+            $html .= '<input type="hidden" name="action" value="' . esc_attr( self::RETRY_ACTION ) . '" />';
+            $html .= wp_nonce_field( self::RETRY_ACTION, '_wpnonce', false, false );
+            $html .= '<button type="button" class="button button-secondary" disabled="disabled">' . esc_html__( 'Retry failed topic', 'presshub-ai-editor' ) . '</button> <span class="description">' . esc_html__( 'No failed topic to retry.', 'presshub-ai-editor' ) . '</span>';
+            $html .= '</form>';
+        }
+        $html .= '</section>';
+        return $html;
+    }
+
+    public static function handle_run_now(): void {
+        if ( ! current_user_can( PressHub_Capabilities::briefing() ) ) {
+            wp_die( esc_html__( 'You are not allowed to do this.', 'presshub-ai-editor' ), 403 );
+        }
+        check_admin_referer( self::RUN_ACTION );
+        $date = isset( $_POST['date'] ) ? sanitize_text_field( wp_unslash( $_POST['date'] ) ) : self::today();
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            $date = self::today();
+        }
+        $result = self::run_now( $date );
+        $state  = self::get_run_state( $date );
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( 'research_articles_run_now', 'research_run', $date, [
+                'status' => is_wp_error( $result ) ? 'error' : (string) ( $state['status'] ?? 'done' ),
+                'error'  => is_wp_error( $result ) ? $result->get_error_code() : '',
+            ] );
+        }
+        $back = function_exists( 'wp_get_referer' ) ? wp_get_referer() : '';
+        wp_safe_redirect( $back ? $back : admin_url( 'admin.php?page=presshub-ai&section=daily-briefing' ) );
+        exit;
+    }
+
+    public static function handle_retry_topic(): void {
+        if ( ! current_user_can( PressHub_Capabilities::briefing() ) ) {
+            wp_die( esc_html__( 'You are not allowed to do this.', 'presshub-ai-editor' ), 403 );
+        }
+        check_admin_referer( self::RETRY_ACTION );
+        $date = isset( $_POST['date'] ) ? sanitize_text_field( wp_unslash( $_POST['date'] ) ) : self::today();
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            $date = self::today();
+        }
+        $slug   = isset( $_POST['slug'] ) ? sanitize_text_field( wp_unslash( $_POST['slug'] ) ) : '';
+        $result = self::retry_topic( $date, $slug );
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( 'research_articles_retry_topic', 'research_topic', $slug, [
+                'date'   => $date,
+                'status' => is_wp_error( $result ) ? 'error' : 'done',
+                'error'  => is_wp_error( $result ) ? $result->get_error_message() : '',
+            ] );
+        }
+        $back = function_exists( 'wp_get_referer' ) ? wp_get_referer() : '';
+        wp_safe_redirect( $back ? $back : admin_url( 'admin.php?page=presshub-ai&section=daily-briefing' ) );
+        exit;
+    }
+
+    /**
+     * Daily pruning: remove run/lock state older than 7 days only when no
+     * active team marker remains; post markers and history stay.
+     *
+     * @return int Number of run records removed.
+     */
+    public static function prune( $today = null ): int {
+        $today = is_string( $today ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $today ) ? $today : self::today();
+        $cutoff = gmdate( 'Y-m-d', strtotime( $today . ' -' . self::PRUNE_DAYS . ' days' ) );
+        $index  = get_option( self::RUN_INDEX, [] );
+        $index  = is_array( $index ) ? $index : [];
+        $removed = 0;
+        foreach ( $index as $date ) {
+            $date = (string) $date;
+            if ( $date >= $cutoff ) {
+                continue;
+            }
+            $state = self::get_run_state( $date );
+            if ( null === $state ) {
+                self::delete_run_state( $date );
+                continue;
+            }
+            $all_terminal = true;
+            foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
+                $pid = (int) ( $topic['post_id'] ?? 0 );
+                if ( $pid <= 0 ) {
+                    $all_terminal = false;
+                    break;
+                }
+                $marker = (string) get_post_meta( $pid, self::META_STATE, true );
+                if ( in_array( $marker, self::ACTIVE_MARKERS, true ) || '' === $marker ) {
+                    $all_terminal = false;
+                    break;
+                }
+                if ( ! in_array( $marker, self::TERMINAL_MARKERS, true ) && 'failed' !== (string) ( $topic['status'] ?? '' ) ) {
+                    $all_terminal = false;
+                    break;
+                }
+            }
+            if ( $all_terminal ) {
+                self::delete_run_state( $date );
+                $removed++;
+            }
+        }
+        $lock = get_option( self::LOCK_OPTION, null );
+        if ( is_array( $lock ) && (int) ( $lock['expires_at'] ?? 0 ) <= time() ) {
+            delete_option( self::LOCK_OPTION );
+        }
+        return $removed;
+    }
+}

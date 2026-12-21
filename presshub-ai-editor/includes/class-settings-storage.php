@@ -507,6 +507,10 @@ class PressHub_AI_Settings_Storage {
             'sanitize_callback' => [ __CLASS__, 'sanitize_light_story_image_template' ],
             'type'              => 'string',
         ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_article_image_template', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_article_image_template' ],
+            'type'              => 'string',
+        ] );
         foreach ( [ 'presshub_ai_briefing_noon_image_template', 'presshub_ai_briefing_noon_podcast_image_template' ] as $tpl_option ) {
             PressHub_Settings_Registry::register( 'presshub_ai_options', $tpl_option, [
                 'sanitize_callback' => [ __CLASS__, 'sanitize_briefing_image_template' ],
@@ -721,6 +725,22 @@ class PressHub_AI_Settings_Storage {
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_timeout', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_optional_timeout' ],
             'type'              => 'integer',
+        ] );
+
+        // #439: #428 slice 2 team switches and the single-writer article prompt.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_team_enabled', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_checkbox' ],
+            'type'              => 'integer',
+            'default'           => 0,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_team_fallback_enabled', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_checkbox' ],
+            'type'              => 'integer',
+            'default'           => 1,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_writer_prompt', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_writer_prompt' ],
+            'type'              => 'string',
         ] );
 
         // #434: Daily News Research Articles slice 2B: topic chooser settings,
@@ -4568,10 +4588,29 @@ class PressHub_AI_Settings_Storage {
         return null !== PressHub_AI_Image_Prompt_Templates::get( $id ) ? $id : self::default_light_story_image_template();
     }
 
+    /** Research articles image template (2.123.0): Editorial photo. */
+    public static function default_research_article_image_template(): string {
+        return 'editorial_photo';
+    }
+
+    public static function sanitize_research_article_image_template( $value ): string {
+        $id = sanitize_key( (string) $value );
+        if ( '' === $id ) {
+            return self::default_research_article_image_template();
+        }
+        if ( ! class_exists( 'PressHub_AI_Image_Prompt_Templates' ) ) {
+            require_once __DIR__ . '/class-image-prompt-templates.php';
+        }
+        return null !== PressHub_AI_Image_Prompt_Templates::get( $id ) ? $id : self::default_research_article_image_template();
+    }
+
     /** Default template of one automatic post type. */
     public static function default_auto_image_template( string $kind ): string {
         if ( 'social_trending' === $kind ) {
             return self::default_social_trending_image_template();
+        }
+        if ( 'research_article' === $kind ) {
+            return self::default_research_article_image_template();
         }
         return 'light_story' === $kind ? self::default_light_story_image_template() : self::default_briefing_image_template();
     }
@@ -4588,6 +4627,7 @@ class PressHub_AI_Settings_Storage {
             'podcast_noon'     => 'presshub_ai_briefing_noon_podcast_image_template',
             'social_trending'  => 'presshub_ai_social_trending_image_template',
             'light_story'      => 'presshub_ai_light_story_image_template',
+            'research_article' => 'presshub_ai_research_article_image_template',
         ];
     }
 
@@ -5445,6 +5485,37 @@ class PressHub_AI_Settings_Storage {
             require_once __DIR__ . '/class-prompt-loader.php';
         }
         return PressHub_AI_Prompt_Loader::get_research_topic_selector_prompt();
+    }
+
+    // ------------------------------------------------------------------
+    // Daily News Research Articles slice 2 (#428/#439): team switches and
+    // the single-writer article prompt (#411 off/fallback only).
+    // ------------------------------------------------------------------
+
+    /** Whether the AI journalist team drafts research articles (default off). */
+    public static function get_journalist_team_enabled(): bool {
+        return (bool) get_option( 'presshub_ai_journalist_team_enabled', 0 );
+    }
+
+    /** Whether a failed team article falls back to the single writer (default on). */
+    public static function get_journalist_team_fallback_enabled(): bool {
+        return (bool) get_option( 'presshub_ai_journalist_team_fallback_enabled', 1 );
+    }
+
+    public static function sanitize_research_writer_prompt( $value ): string {
+        return is_scalar( $value ) ? (string) sanitize_textarea_field( wp_unslash( $value ) ) : '';
+    }
+
+    /** Single-writer article prompt text; an empty value uses the built-in asset. */
+    public static function get_research_writer_prompt(): string {
+        $stored = get_option( 'presshub_ai_research_writer_prompt', '' );
+        if ( is_string( $stored ) && '' !== trim( $stored ) ) {
+            return $stored;
+        }
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        return PressHub_AI_Prompt_Loader::get_research_article_writer_prompt();
     }
 
 }

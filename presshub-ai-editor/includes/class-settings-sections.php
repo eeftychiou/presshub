@@ -81,6 +81,7 @@ class PressHub_Settings_Sections {
     /** Single options whose home is not their old tab's section. */
     const KEY_SECTIONS = [
         'presshub_ai_remove_github_token'          => 'connections',
+        'presshub_ai_research_article_image_template' => 'writing-qa',
         // #247: every secret is in Connections.
         // #247: the press inbox login is in Connections; folders and filters stay in Daily Briefing.
         'presshub_ai_press_inbox_host'             => 'connections',

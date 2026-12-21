@@ -287,6 +287,16 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     foreach ( $presshub_ai_options as $presshub_ai_option ) {
         delete_option( $presshub_ai_option );
     }
+    // Dynamic research runtime state (#439): fixed option names and the dated
+    // run records named by the run index (the prefix SQL below catches any
+    // leftovers on a real WordPress install).
+    $presshub_ai_research_run_index = get_option( 'presshub_ai_research_articles_runs', [] );
+    foreach ( [ 'presshub_ai_research_articles_lock', 'presshub_ai_research_articles_posts', 'presshub_ai_research_articles_runs' ] as $presshub_ai_research_option ) {
+        delete_option( $presshub_ai_research_option );
+    }
+    foreach ( (array) ( is_array( $presshub_ai_research_run_index ) ? $presshub_ai_research_run_index : [] ) as $presshub_ai_research_date ) {
+        delete_option( 'presshub_ai_research_articles_run_' . (string) $presshub_ai_research_date );
+    }
     if ( function_exists( 'delete_transient' ) ) {
         foreach ( [
             'presshub_connection_status',
@@ -304,7 +314,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     // no-JS save result, YouTube OAuth state, TTS pacing), and the audio run
     // locks of each date and edition (2.74.0), and the daily dossiers (2.93.0).
     if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'esc_like' ) ) {
-        foreach ( [ '_transient_presshub_', '_transient_timeout_presshub_', 'presshub_ai_audio_run_lock_', 'presshub_ai_dossier_day_', 'presshub_ai_dossier_lock_', 'presshub_ai_memory_recall_', 'presshub_ai_document_portal_body_' ] as $presshub_ai_prefix ) {
+        foreach ( [ '_transient_presshub_', '_transient_timeout_presshub_', 'presshub_ai_audio_run_lock_', 'presshub_ai_dossier_day_', 'presshub_ai_dossier_lock_', 'presshub_ai_memory_recall_', 'presshub_ai_document_portal_body_', 'presshub_ai_research_articles_', 'presshub_ai_journalist_team_lock_' ] as $presshub_ai_prefix ) {
             $wpdb->query( $wpdb->prepare(
                 "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
                 $wpdb->esc_like( $presshub_ai_prefix ) . '%'
@@ -339,6 +349,10 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         delete_post_meta_by_key( '_presshub_trending_ai_release_pending' );
         delete_post_meta_by_key( '_presshub_trending_ai_watchdog_release' );
         delete_post_meta_by_key( '_presshub_trending_ai_image_cuts' );
+        delete_post_meta_by_key( '_presshub_journalist_team_state' );
+        delete_post_meta_by_key( '_presshub_journalist_team_last_failure' );
+        delete_post_meta_by_key( '_presshub_research_article_fallback' );
+        delete_post_meta_by_key( '_presshub_research_article_fallback_reason' );
         delete_post_meta_by_key( '_presshub_light_story_source' );
         delete_post_meta_by_key( '_presshub_light_story_date' );
         delete_post_meta_by_key( '_presshub_ai_seo_review' );

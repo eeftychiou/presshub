@@ -331,6 +331,11 @@ class SettingsPageTest
             'presshub_ai_research_writer_temperature',
             'presshub_ai_research_writer_max_tokens',
             'presshub_ai_research_writer_timeout',
+            // #439 — #428 slice 2: team switches, single-writer prompt and research image template.
+            'presshub_ai_journalist_team_enabled',
+            'presshub_ai_journalist_team_fallback_enabled',
+            'presshub_ai_research_writer_prompt',
+            'presshub_ai_research_article_image_template',
             // #428/#430 slice 1 — AI journalist team settings, prompts, model rows and Corrections budget.
             'presshub_ai_journalist_team_fact_checker_enabled',
             'presshub_ai_journalist_team_copy_editor_enabled',

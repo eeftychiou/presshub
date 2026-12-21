@@ -297,8 +297,9 @@ class PressHub_AI_SEO {
         }
         try {
             $modules = [
-                'briefing_text' => 'briefing_text',
-                'podcast'       => 'briefing_podcast',
+                'briefing_text'    => 'briefing_text',
+                'podcast'          => 'briefing_podcast',
+                'research_article' => 'journalist_writer',
             ];
             $seo = self::generate_post_seo( $title, $content, $post_id, $modules[ $context ] ?? 'coauthor' );
             if ( is_wp_error( $seo ) ) {

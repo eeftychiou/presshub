@@ -171,8 +171,8 @@ class PressHub_AI_Journalist_Pipeline {
             'checks'       => [],
             'prompt_refs'  => [],
         ];
-        if ( 'preview' !== $req['mode'] ) {
-            return self::failure( $state, 'mode_not_supported', __( 'Only the preview mode is part of this build; a live post, email or approval token is not created.', 'presshub-ai-editor' ) );
+        if ( ! in_array( (string) $req['mode'], [ 'preview', 'team' ], true ) ) {
+            return self::failure( $state, 'mode_not_supported', __( 'This engine build runs preview and team drafts only; a live post, email or approval token is not created by the engine.', 'presshub-ai-editor' ) );
         }
 
         // Preflight every active role before the first AI call so a missing
@@ -432,7 +432,7 @@ class PressHub_AI_Journalist_Pipeline {
                     'role'     => $role,
                     'stage'    => $stage,
                     'work_key' => (string) $state['work_key'],
-                    'mode'     => 'preview',
+                    'mode'     => (string) ( $state['req']['mode'] ?? 'preview' ),
                 ]
             );
             $record_id = 0;
@@ -451,7 +451,7 @@ class PressHub_AI_Journalist_Pipeline {
                             'work_key'        => (string) $state['work_key'],
                             'date'            => (string) ( $state['req']['date'] ?? '' ),
                             'round'           => (int) ( $context['round'] ?? 0 ),
-                            'mode'            => 'preview',
+                            'mode'            => (string) ( $state['req']['mode'] ?? 'preview' ),
                             'prompt_versions' => $prompt_versions,
                         ],
                         'inputs' => [
@@ -461,7 +461,7 @@ class PressHub_AI_Journalist_Pipeline {
                                 'date'      => (string) ( $state['req']['date'] ?? '' ),
                                 'topic_key' => (string) ( $state['req']['topic_key'] ?? '' ),
                                 'story_key' => (string) ( $state['req']['story_key'] ?? '' ),
-                                'mode'      => 'preview',
+                                'mode'      => (string) ( $state['req']['mode'] ?? 'preview' ),
                             ],
                         ],
                     ]
@@ -587,6 +587,19 @@ class PressHub_AI_Journalist_Pipeline {
                 (string) ( $source['type'] ?? 'fetched_page' )
             );
             $lines[] = 'TEXT: ' . (string) ( $source['text'] ?? '' );
+            $lines[] = '';
+        }
+        foreach ( (array) ( $req['evidence_pack']['sources'] ?? [] ) as $pack_source ) {
+            if ( ! is_array( $pack_source ) || '' !== (string) ( $pack_source['url'] ?? '' ) ) {
+                continue;
+            }
+            $lines[] = sprintf(
+                '[%s] %s | internal | %s',
+                (string) ( $pack_source['id'] ?? '' ),
+                (string) ( $pack_source['title'] ?? '' ),
+                (string) ( $pack_source['kind'] ?? 'internal' )
+            );
+            $lines[] = 'TEXT: ' . (string) ( $pack_source['content'] ?? '' );
             $lines[] = '';
         }
         $notes = (string) ( $req['evidence_pack']['notes'] ?? '' );
@@ -1039,7 +1052,7 @@ class PressHub_AI_Journalist_Pipeline {
     private static function base_result( array $state ): array {
         return [
             'status'               => 'failed',
-            'mode'                 => 'preview',
+            'mode'                 => (string) ( $state['req']['mode'] ?? 'preview' ),
             'reason'               => '',
             'code'                 => '',
             'work_key'             => (string) ( $state['work_key'] ?? '' ),
