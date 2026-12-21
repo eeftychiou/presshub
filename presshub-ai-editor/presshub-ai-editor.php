@@ -416,6 +416,9 @@ function presshub_ai_activate() {
         wp_schedule_event( time(), 'daily', 'presshub_ai_prune_log_files' );
     }
     PressHub_AI_Memory_Rollup_Builder::ensure_cron_scheduled();
+    if ( class_exists( 'PressHub_AI_Research_Articles' ) ) {
+        PressHub_AI_Research_Articles::ensure_cron_scheduled();
+    }
     if ( class_exists( 'PressHub_Social_Activator' ) ) {
         PressHub_Social_Activator::activate();
     }
@@ -443,6 +446,7 @@ function presshub_ai_deactivate() {
     wp_clear_scheduled_hook( PressHub_AI_Social_Trending::CRON_HOOK );
     wp_clear_scheduled_hook( PressHub_AI_Social_Trending::SLOT_HOOK );
     wp_clear_scheduled_hook( PressHub_Social_Light_Story::CRON_HOOK );
+    wp_clear_scheduled_hook( PressHub_AI_Research_Articles::TICK_HOOK );
     if ( function_exists( 'wp_unschedule_hook' ) ) {
         wp_unschedule_hook( PressHub_AI_Social_Trending::AI_IMAGE_HOOK ); // Its events carry arguments.
         wp_unschedule_hook( PressHub_AI_Podcast_Mp3::DELETE_WAV_HOOK );

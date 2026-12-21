@@ -98,11 +98,13 @@ update_option( 'presshub_ai_research_max_sources_per_topic', 8 );
 update_option( 'presshub_ai_research_deepseek_fetch_top', 4 );
 update_option( 'presshub_ai_research_memory_wait_min', 15 );
 update_option( 'presshub_ai_research_articles_stagger_min', 45 );
+update_option( 'presshub_ai_research_trigger_fallback_min', 25 );
+update_option( 'presshub_ai_research_articles_category', 77 );
 $page2 = PressHub_AI_Help_Admin::build_page();
-foreach ( [ 456, 888, 41, 55, 35, 12, 15, 45 ] as $value ) {
+foreach ( [ 456, 888, 41, 55, 35, 12, 15, 45, 25, 77 ] as $value ) {
     rh_check( "Help text follows live setting {$value}", false !== strpos( $page2, (string) $value ) );
 }
-rh_check( 'Help prose shows live research count, repeat window and role rounds', false !== strpos( $page2, '4 ' ) && false !== strpos( $page2, '11 ' ) && false !== strpos( $page2, '3 drafting' ) );
+rh_check( 'Help shows live research count, repeat window, role rounds, fallback grace and category', false !== strpos( $page2, '4 ' ) && false !== strpos( $page2, '11 ' ) && false !== strpos( $page2, '3 drafting' ) && false !== strpos( $page2, '25 minutes' ) && false !== strpos( $page2, 'category ID 77' ) );
 rh_check( 'Help section status/info changed when settings changed', $page2 !== $page444 );
 
 // Task table includes research and team tasks from real action names.

@@ -168,7 +168,7 @@ $GLOBALS['CAPTURED_REQUESTS'] = [];
 $GLOBALS['CAPTURED_GETS']     = [];
 $daily = presshub_test_render_section( 'daily-briefing' );
 rws_check( 'Daily Briefing renders the Research articles group', false !== strpos( $daily, 'id="briefing-research"' ) );
-rws_check( 'Research group explains articles stay Pending and nothing is published automatically', false !== strpos( $daily, 'Research articles' ) && false !== strpos( $daily, 'Articles stay Pending' ) && false !== strpos( $daily, 'nothing is published automatically' ) );
+rws_check( 'Research group explains the daily switch, approval and target status', false !== strpos( $daily, 'Research articles' ) && false !== strpos( $daily, 'When switched on, a daily run starts after the morning briefing and podcast' ) && false !== strpos( $daily, 'Team articles wait for the Approval Editor' ) && false !== strpos( $daily, 'single-writer articles follow the target status when the team is off' ) );
 $mode_html = preg_match( '/<select[^>]+name="presshub_ai_research_search_mode".*?<\/select>/s', $daily, $mm ) ? $mm[0] : '';
 rws_check( 'search mode select offers gemini_search and deepseek_search_api only', '' !== $mode_html && false !== strpos( $mode_html, 'value="gemini_search"' ) && false !== strpos( $mode_html, 'value="deepseek_search_api"' ) && false === strpos( $mode_html, 'deepseek_web_tools' ) );
 foreach ( [ 'presshub_ai_research_max_queries_per_topic', 'presshub_ai_research_max_sources_per_topic', 'presshub_ai_research_deepseek_fetch_top' ] as $opt ) {

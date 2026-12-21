@@ -1445,6 +1445,11 @@ class PressHub_AI_News_Curator {
             PressHub_AI_Memory_Digest_Builder::schedule_for_post( (int) $post_id, 30 );
         }
 
+        // #447: today's morning text briefing is ready; tell the research run.
+        if ( 'morning' === $edition && class_exists( 'PressHub_AI_Research_Articles' ) && method_exists( 'PressHub_AI_Research_Articles', 'notify_morning_post_saved' ) ) {
+            PressHub_AI_Research_Articles::notify_morning_post_saved( (string) $date );
+        }
+
         return $post_id;
     }
 

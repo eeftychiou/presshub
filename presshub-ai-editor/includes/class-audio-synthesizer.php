@@ -1389,7 +1389,10 @@ class PressHub_AI_Audio_Synthesizer {
                 return true;
             }
             $current = self::read_lock( $name );
-            if ( null !== $current && time() - (int) $current < self::RUN_LOCK_TTL ) {
+            // Parse only the timestamp before the dot: casting the whole token is
+            // unsafe because a hex suffix such as `.222e9017` reads as a PHP float exponent.
+            $stamp = null === $current ? 0 : (int) strstr( (string) $current, '.', true );
+            if ( null !== $current && time() - $stamp < self::RUN_LOCK_TTL ) {
                 return false;
             }
             self::delete_lock( $name, $current );
@@ -2011,6 +2014,11 @@ class PressHub_AI_Audio_Synthesizer {
         // legal) and the post (measured SEO checks), then the configured status.
         PressHub_AI_Publish_Gate::release( $post_id, 'podcast', 'noon' === $edition ? 'podcast_noon' : 'podcast_morning' );
 
+        // #447: today's morning podcast is ready; tell the research run.
+        if ( 'morning' === $edition && class_exists( 'PressHub_AI_Research_Articles' ) && method_exists( 'PressHub_AI_Research_Articles', 'notify_morning_post_saved' ) ) {
+            PressHub_AI_Research_Articles::notify_morning_post_saved( (string) $date );
+        }
+
         return $post_id;
     }
 
@@ -2136,6 +2144,11 @@ class PressHub_AI_Audio_Synthesizer {
         // passes, and a live one that now fails goes back to Pending Review.
         require_once __DIR__ . '/class-publish-gate.php';
         PressHub_AI_Publish_Gate::release( $post_id, 'podcast', 'noon' === $edition ? 'podcast_noon' : 'podcast_morning' );
+
+        // #447: today's morning podcast is ready; tell the research run.
+        if ( 'morning' === $edition && class_exists( 'PressHub_AI_Research_Articles' ) && method_exists( 'PressHub_AI_Research_Articles', 'notify_morning_post_saved' ) ) {
+            PressHub_AI_Research_Articles::notify_morning_post_saved( (string) $date );
+        }
 
         return $post_id;
     }

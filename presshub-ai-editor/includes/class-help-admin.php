@@ -279,6 +279,8 @@ class PressHub_AI_Help_Admin {
         $target  = PressHub_AI_Settings_Storage::get_research_articles_status();
         $team_on = PressHub_AI_Settings_Storage::get_journalist_team_enabled();
         $auto    = self::research_enabled();
+        $grace   = method_exists( 'PressHub_AI_Settings_Storage', 'get_research_trigger_fallback_min' ) ? PressHub_AI_Settings_Storage::get_research_trigger_fallback_min() : 45;
+        $category = method_exists( 'PressHub_AI_Settings_Storage', 'get_research_articles_category' ) ? PressHub_AI_Settings_Storage::get_research_articles_category() : 0;
         $html    = self::p( __( 'Daily research articles are original, attributed Greek articles written by PressHub on selected stories. They go deeper than the morning briefing: a topic chooser picks the day\'s topics, an evidence pack gathers verified sources, the writer drafts the article, code checks its links, quotes and Πηγές list, and the existing quality gate and editor approval decide whether it may be published.', 'presshub-ai-editor' ) );
         $html   .= self::h3( __( 'How a day works', 'presshub-ai-editor' ) );
         $html   .= self::ul( [
@@ -314,16 +316,18 @@ class PressHub_AI_Help_Admin {
         $html .= self::ul( [
             sprintf(
                 /* translators: %s: on/off state */
-                __( 'Automatic daily runs: %s. They start after the morning briefing and podcast are ready; when the podcast is late, the fallback grace waits or starts the run. The hourly watchdog resumes unfinished runs and retries a missed day. Manual Run now and Retry failed topic on the Daily Briefing Hub work for editors with the Daily Briefing permission and are audited.', 'presshub-ai-editor' ),
-                $auto ? __( 'On', 'presshub-ai-editor' ) : __( 'Off (the enable switch is off by default)', 'presshub-ai-editor' )
+                __( 'Automatic daily runs: %s. They start after the morning briefing and podcast are ready; when the podcast is late, the run starts without it after %d minutes (0 waits for the podcast). Noon never starts a run. The hourly watchdog resumes unfinished runs and starts a missed day. Manual Run now and Retry failed topic on the Daily Briefing Hub work for editors with the Daily Briefing permission and are audited.', 'presshub-ai-editor' ),
+                $auto ? __( 'On', 'presshub-ai-editor' ) : __( 'Off (the enable switch is off by default)', 'presshub-ai-editor' ),
+                $grace
             ),
             __( 'The Daily Briefing Hub shows today\'s run, each topic\'s state, fallback labels, errors and warnings, the Research articles card, the Team question box and the approval section. Preview runs the team on a sample work request without creating a post, sending an email or changing a ledger.', 'presshub-ai-editor' ),
             sprintf(
                 /* translators: 1: team state, 2: target status, 3: spacing minutes */
-                __( 'The AI journalist team is %1$s. When the team is off, the #411 single-writer path applies the target status "%2$s" after a passing gate (Pending, Draft or Publish); when it is on, team and fallback articles always wait as Pending for approval. Approval publish spacing is %3$d minutes (0 publishes immediately).', 'presshub-ai-editor' ),
+                __( 'The AI journalist team is %1$s. When the team is off, the #411 single-writer path applies the target status "%2$s" after a passing gate (Pending, Draft or Publish); when it is on, team and fallback articles always wait as Pending for approval. Approval publish spacing is %3$d minutes (0 publishes immediately). The working post uses category ID %4$d (0 means the site default) and pre-fills the research story tag.', 'presshub-ai-editor' ),
                 $team_on ? __( 'On', 'presshub-ai-editor' ) : __( 'Off', 'presshub-ai-editor' ),
                 $target,
-                $stagger
+                $stagger,
+                $category
             ),
         ] );
         return self::section( 'research', $html );

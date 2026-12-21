@@ -71,6 +71,27 @@ class PressHub_Setup_Check {
             }
         }
 
+        // #447: daily research articles are switched on but web search has no usable provider/key.
+        if ( class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_enabled() && class_exists( 'PressHub_AI_Web_Search' ) ) {
+            try {
+                $search_config = PressHub_AI_Web_Search::resolve_provider_config( PressHub_AI_Settings_Storage::get_research_search_mode() );
+            } catch ( \Throwable $t ) {
+                $search_config = new WP_Error( 'research_search_check_failed', $t->getMessage() );
+            }
+            if ( is_wp_error( $search_config ) ) {
+                $code = (string) $search_config->get_error_code();
+                $providers_issue = in_array( $code, [ 'missing_search_api_key', 'search_provider_disabled' ], true );
+                /* translators: %s: the reason web search cannot run */
+                $text = sprintf( __( 'Daily research articles are switched on, but web search cannot run: %s', 'presshub-ai-editor' ), $search_config->get_error_message() );
+                $problems[ $text ] = [
+                    'text'  => $text,
+                    'url'   => PressHub_Settings_Sections::url( $providers_issue ? 'connections' : 'ai-models', $providers_issue ? 'ai-providers' : 'model-research-search' ),
+                    'link'  => $providers_issue ? __( 'Add a Web research provider key', 'presshub-ai-editor' ) : __( 'Fix the Web research model', 'presshub-ai-editor' ),
+                    'level' => 'error',
+                ];
+            }
+        }
+
         // Press inbox: switched on but the login is incomplete.
         $inbox_on = class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_press_inbox_enabled();
         if ( $inbox_on && ( '' === PressHub_AI_Settings_Storage::get_press_inbox_host() || '' === PressHub_AI_Settings_Storage::get_press_inbox_username() || '' === PressHub_AI_Settings_Storage::get_press_inbox_password() ) ) {
