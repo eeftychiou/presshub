@@ -1263,6 +1263,14 @@ class PressHub_AI_Settings_Render {
                             <p class="description"><?php echo esc_html__( 'Active working time across the article, excluding human waits and scheduled-task idle time (5 to 120 minutes). Default: 45.', 'presshub-ai-editor' ); ?></p>
                         </td>
                     </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_max_human_questions"><?php echo esc_html__( 'Maximum questions to human editors per article', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_journalist_team_max_human_questions_field(); ?></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_journalist_team_human_answer_wait_min"><?php echo esc_html__( 'Wait for a human answer', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_journalist_team_human_answer_wait_min_field(); ?></td>
+                    </tr>
                     <?php foreach ( $prompts as $role => $label ) : ?>
                         <?php
                         $option  = 'presshub_ai_journalist_team_prompt_' . $role;
@@ -1290,6 +1298,24 @@ class PressHub_AI_Settings_Render {
             </table>
             <p class="description"><?php echo esc_html__( 'The eight role models are in Settings → AI models (each follows the Research writer row unless changed). The Corrections budget is in Editorial knowledge → Advanced. Preview runs from the Daily Briefing Hub.', 'presshub-ai-editor' ); ?></p>
 
+        <?php
+    }
+
+    /** #442: Maximum questions to human editors per article (0-3, default 1). */
+    public function render_journalist_team_max_human_questions_field() {
+        $option = 'presshub_ai_journalist_team_max_human_questions';
+        ?>
+        <input type="number" min="0" max="3" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_journalist_max_human_questions() ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Questions the AI Editor may ask human editors during drafting for one article (0 to 3). 0 turns asking off, and one question may wait at a time. Default: 1.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #442: Wait for a human answer per question in minutes (5-120, default 30). */
+    public function render_journalist_team_human_answer_wait_min_field() {
+        $option = 'presshub_ai_journalist_team_human_answer_wait_min';
+        ?>
+        <input type="number" min="5" max="120" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_journalist_human_answer_wait_min() ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'How long one question to human editors waits before it expires (5 to 120 minutes). Waiting does not count against active work time. Default: 30.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

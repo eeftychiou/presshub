@@ -975,6 +975,17 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 45,
         ] );
+        // #442 (#428 slice 4): questions to editors during drafting.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_team_max_human_questions', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_journalist_max_human_questions' ],
+            'type'              => 'integer',
+            'default'           => 1,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_team_human_answer_wait_min', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_journalist_human_answer_wait_min' ],
+            'type'              => 'integer',
+            'default'           => 30,
+        ] );
         foreach ( [ 'editor', 'researcher', 'investigator', 'writer', 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $team_role ) {
             PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_journalist_team_prompt_' . $team_role, [
                 'sanitize_callback' => [ __CLASS__, 'sanitize_journalist_prompt' ],
@@ -5384,6 +5395,32 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_journalist_max_active_minutes(): int {
         return self::sanitize_journalist_max_active_minutes( get_option( 'presshub_ai_journalist_team_max_active_minutes', 45 ) );
+    }
+
+    /** Maximum questions to human editors per article (0-3, default 1; 0 turns asking off). */
+    public static function sanitize_journalist_max_human_questions( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        if ( ! is_numeric( $value ) ) {
+            return 1;
+        }
+        return max( 0, min( 3, (int) $value ) );
+    }
+
+    public static function get_journalist_max_human_questions(): int {
+        return self::sanitize_journalist_max_human_questions( get_option( 'presshub_ai_journalist_team_max_human_questions', 1 ) );
+    }
+
+    /** Wait for a human answer per question in minutes (5-120, default 30). */
+    public static function sanitize_journalist_human_answer_wait_min( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        if ( ! is_numeric( $value ) ) {
+            return 30;
+        }
+        return max( 5, min( 120, (int) $value ) );
+    }
+
+    public static function get_journalist_human_answer_wait_min(): int {
+        return self::sanitize_journalist_human_answer_wait_min( get_option( 'presshub_ai_journalist_team_human_answer_wait_min', 30 ) );
     }
 
     public static function get_journalist_fact_checker_enabled(): bool {
