@@ -218,7 +218,11 @@ class PressHub_AI_Journalist_Team {
             wp_die( esc_html__( 'You do not have permission to run the AI journalist team preview.', 'presshub-ai-editor' ) );
         }
         $output = PressHub_AI_Journalist_Pipeline::run( PressHub_AI_Journalist_Research_Profile::sample_work_request() );
-        $id     = self::store_preview( $output, function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+        $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        $id     = self::store_preview( $output, $user_id );
+        if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            PressHub_AI_Journalist_History::record_preview( $output, $user_id, [ 'date' => gmdate( 'Y-m-d' ), 'topic_key' => 'preview', 'work_key' => 'preview:' . $id ] );
+        }
         if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
             PressHub_AI_Audit_Logger::log(
                 'journalist_team_preview_run',
@@ -245,7 +249,7 @@ class PressHub_AI_Journalist_Team {
     public static function store_preview( array $output, int $user_id = 0 ): string {
         self::prune_previews();
         $records = self::previews();
-        $id      = 'p' . substr( md5( wp_json_encode( $output ) . '|' . microtime( true ) . '|' . mt_rand( 1, 999999 ) ), 0, 12 );
+        $id      = 'p' . substr( md5( wp_json_encode( $output ) . '|' . microtime( true ) . '|' . wp_rand( 1, 999999 ) ), 0, 12 );
         $records[ $id ] = [
             'id'         => $id,
             'created_at' => self::now(),

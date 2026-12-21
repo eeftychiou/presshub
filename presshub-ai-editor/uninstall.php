@@ -211,6 +211,8 @@ $presshub_ai_options = array_merge( $presshub_ai_options, [
     'presshub_ai_memory_backfill_state',
     // AI journalist team preview records (#428/#430); team settings are registry options.
     'presshub_ai_journalist_team_previews',
+    'presshub_ai_journalist_team_run_index',
+    'presshub_ai_journalist_team_history_db_version',
     // #434 research topic repeat ledger (runtime state).
     'presshub_ai_research_articles_recent',
     'presshub_ai_log_file_suffix',
@@ -319,7 +321,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     // no-JS save result, YouTube OAuth state, TTS pacing), and the audio run
     // locks of each date and edition (2.74.0), and the daily dossiers (2.93.0).
     if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'esc_like' ) ) {
-        foreach ( [ '_transient_presshub_', '_transient_timeout_presshub_', 'presshub_ai_audio_run_lock_', 'presshub_ai_dossier_day_', 'presshub_ai_dossier_lock_', 'presshub_ai_memory_recall_', 'presshub_ai_document_portal_body_', 'presshub_ai_research_articles_', 'presshub_ai_journalist_team_lock_' ] as $presshub_ai_prefix ) {
+        foreach ( [ '_transient_presshub_', '_transient_timeout_presshub_', 'presshub_ai_audio_run_lock_', 'presshub_ai_dossier_day_', 'presshub_ai_dossier_lock_', 'presshub_ai_memory_recall_', 'presshub_ai_document_portal_body_', 'presshub_ai_research_articles_', 'presshub_ai_journalist_team_lock_', 'presshub_ai_journalist_team_run_' ] as $presshub_ai_prefix ) {
             $wpdb->query( $wpdb->prepare(
                 "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
                 $wpdb->esc_like( $presshub_ai_prefix ) . '%'
@@ -356,6 +358,12 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         delete_post_meta_by_key( '_presshub_trending_ai_image_cuts' );
         delete_post_meta_by_key( '_presshub_journalist_team_state' );
         delete_post_meta_by_key( '_presshub_journalist_team_last_failure' );
+        delete_post_meta_by_key( '_presshub_drafting_version_hash' );
+        delete_post_meta_by_key( '_presshub_research_article_date' );
+        delete_post_meta_by_key( '_presshub_research_article_topic_key' );
+        delete_post_meta_by_key( '_presshub_research_article_story_key' );
+        delete_post_meta_by_key( '_presshub_research_article_sources' );
+        delete_post_meta_by_key( '_presshub_research_article_path' );
         delete_post_meta_by_key( '_presshub_journalist_team_human_contributions' );
         delete_post_meta_by_key( '_presshub_journalist_team_open_questions' );
         delete_post_meta_by_key( '_presshub_research_article_fallback' );
@@ -365,6 +373,12 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         delete_post_meta_by_key( '_presshub_ai_seo_review' );
         delete_post_meta_by_key( '_presshub_policy_source_hash' );
         delete_post_meta_by_key( '_presshub_stakeholders_source_hash' );
+    }
+
+    // #428 slice 3 (#441): drop the team history table (prefix presshub_ makes it part of backups).
+    if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->prefix ) && method_exists( $wpdb, 'query' ) ) {
+        $presshub_ai_history_table = $wpdb->prefix . 'presshub_journalist_team_history';
+        $wpdb->query( "DROP TABLE IF EXISTS `{$presshub_ai_history_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- validated plugin table name.
     }
 
     // Belt-and-braces: no scheduled work may survive uninstall.

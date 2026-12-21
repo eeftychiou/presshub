@@ -91,7 +91,7 @@ class PressHub_AI_Journalist_Questions {
         if ( function_exists( 'dbDelta' ) ) {
             dbDelta( $sql );
         } else {
-            $wpdb->query( $sql );
+            $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- static DDL for the plugin's own table.
         }
     }
 
@@ -138,7 +138,7 @@ class PressHub_AI_Journalist_Questions {
         global $wpdb;
         self::ensure_table();
         $table = self::table();
-        $rows  = method_exists( $wpdb, 'get_results' ) ? $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id ASC", ARRAY_A ) : [];
+        $rows  = method_exists( $wpdb, 'get_results' ) ? $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id ASC", ARRAY_A ) : []; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from the plugin prefix.
         $out   = [];
         foreach ( (array) $rows as $row ) {
             $out[] = is_array( $row ) ? self::cast_row( $row ) : self::cast_row( (array) $row );
@@ -528,6 +528,9 @@ class PressHub_AI_Journalist_Questions {
         $list = json_decode( (string) $row['contributions'], true );
         $list = is_array( $list ) ? $list : [];
         $list[] = $contribution;
+        if ( (int) $row['post_id'] > 0 && class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            PressHub_AI_Journalist_History::record_question_contribution( (int) $row['post_id'], $contribution );
+        }
         if ( $update_post_meta && (int) $row['post_id'] > 0 && function_exists( 'update_post_meta' ) ) {
             $meta = get_post_meta( (int) $row['post_id'], self::META_CONTRIBUTIONS, true );
             $meta = is_array( $meta ) ? $meta : [];

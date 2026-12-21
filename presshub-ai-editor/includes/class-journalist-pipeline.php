@@ -173,6 +173,18 @@ class PressHub_AI_Journalist_Pipeline {
             'human_answers'=> [],
             'asked_questions' => [],
         ];
+        // #441: when the article already has a current version (for example a
+        // human edit during an active run), the next team step revises that
+        // text instead of overwriting it from scratch.
+        $current_draft = $req['current_draft_version'] ?? null;
+        if ( is_array( $current_draft ) && ( '' !== trim( (string) ( $current_draft['headline'] ?? '' ) ) || '' !== trim( (string) ( $current_draft['body'] ?? '' ) ) ) ) {
+            $state['draft'] = [
+                'headline'   => (string) ( $current_draft['headline'] ?? '' ),
+                'summary'    => (string) ( $current_draft['summary'] ?? '' ),
+                'body'       => (string) ( $current_draft['body'] ?? '' ),
+                'source_ids' => array_values( array_map( 'strval', (array) ( $current_draft['source_ids'] ?? [] ) ) ),
+            ];
+        }
         if ( ! in_array( (string) $req['mode'], [ 'preview', 'team' ], true ) ) {
             return self::failure( $state, 'mode_not_supported', __( 'This engine build runs preview and team drafts only; a live post, email or approval token is not created by the engine.', 'presshub-ai-editor' ) );
         }
@@ -290,7 +302,8 @@ class PressHub_AI_Journalist_Pipeline {
             }
             $state['rounds'] = $round;
             if ( 'write' === $stage ) {
-                $writer = self::invoke_role( 'writer', 1 === $round ? 'write' : 'revise', [ 'round' => $round, 'instructions' => $instructions, 'previous_draft' => $state['draft'] ], $state );
+                $writer_stage = ( ! empty( $state['draft'] ) || 1 !== $round ) ? 'revise' : 'write';
+                $writer = self::invoke_role( 'writer', $writer_stage, [ 'round' => $round, 'instructions' => $instructions, 'previous_draft' => $state['draft'] ], $state );
                 if ( empty( $writer['ok'] ) ) {
                     return self::failure( $state, (string) $writer['code'], (string) $writer['reason'] );
                 }
@@ -396,7 +409,7 @@ class PressHub_AI_Journalist_Pipeline {
                     return self::pause_for_question( $state, 'done_refused', $round, $instructions, $refusal_text, (array) $refusal['data'] );
                 }
                 if ( 'fail' === $fd || 'research' === $fd ) {
-                    return self::failure( $state, 'checks_failed', sprintf( /* translators: %s: failed checks */ __( 'Done refused: %s. The Editor then stopped the draft: %s', 'presshub-ai-editor' ), $refusal_text, (string) ( $refusal['data']['reason'] ?? '' ) ) );
+                    return self::failure( $state, 'checks_failed', sprintf( /* translators: %s: failed checks */ __( 'Done refused: %1$s. The Editor then stopped the draft: %2$s', 'presshub-ai-editor' ), $refusal_text, (string) ( $refusal['data']['reason'] ?? '' ) ) );
                 }
                 if ( $round >= $limits['max_drafting_rounds'] ) {
                     return self::failure( $state, 'max_drafting_rounds', sprintf( /* translators: %s: failed checks */ __( 'Done refused: %s. Maximum drafting rounds reached, so no further revision is allowed.', 'presshub-ai-editor' ), $refusal_text ) );
