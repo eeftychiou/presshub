@@ -46,6 +46,9 @@ class PressHub_AI_Research_Articles {
     const META_FALLBACK_REASON = '_presshub_research_article_fallback_reason';
     const META_LAST_FAILURE = '_presshub_journalist_team_last_failure';
     const META_RECORDS     = '_presshub_generation_record_ids';
+    const META_WARNING     = '_presshub_research_article_warning';
+    const META_SCHEDULED_SLOT = '_presshub_research_article_slot';
+    const PIPELINE_FIRED_OPTION = 'presshub_ai_research_articles_pipeline_fired';
 
     const STATE_DRAFT       = 'draft';
     const STATE_FALLBACK    = 'fallback';
@@ -86,6 +89,58 @@ class PressHub_AI_Research_Articles {
         add_action( 'update_option_presshub_ai_journalist_team_enabled', [ __CLASS__, 'on_team_switch_changed' ], 10, 2 );
         add_action( 'transition_post_status', [ __CLASS__, 'on_post_status_transition' ], 10, 3 );
         add_action( self::TICK_HOOK . '_schedule', [ __CLASS__, 'handle_tick' ] );
+        self::ensure_cron_scheduled();
+    }
+
+    /** Schedule the hourly watchdog tick once (WP-Cron). */
+    public static function ensure_cron_scheduled(): void {
+        if ( function_exists( 'wp_next_scheduled' ) && ! wp_next_scheduled( self::TICK_HOOK ) && function_exists( 'wp_schedule_event' ) ) {
+            wp_schedule_event( time() + 600, 'hourly', self::TICK_HOOK );
+        }
+    }
+
+    /**
+     * Semantic settings check: the research article category must be 0 (site
+     * default) or an existing WordPress category.
+     *
+     * @param array $post_data Posted settings values.
+     * @return array<string,string> option => error message.
+     */
+    public static function validate_settings( array $post_data ): array {
+        $key = 'presshub_ai_research_articles_category';
+        if ( ! array_key_exists( $key, $post_data ) ) {
+            return [];
+        }
+        $category = class_exists( 'PressHub_AI_Settings_Storage' )
+            ? PressHub_AI_Settings_Storage::sanitize_category_id( $post_data[ $key ] )
+            : max( 0, (int) $post_data[ $key ] );
+        if ( $category > 0 && ! self::category_exists( $category ) ) {
+            return [ $key => __( 'Choose an existing WordPress category, or 0 for the site default category.', 'presshub-ai-editor' ) ];
+        }
+        return [];
+    }
+
+    /** Whether a WordPress category ID exists (no remote calls). */
+    public static function category_exists( int $category_id ): bool {
+        if ( $category_id <= 0 ) {
+            return false;
+        }
+        if ( function_exists( 'term_exists' ) ) {
+            return (bool) term_exists( $category_id, 'category' );
+        }
+        if ( function_exists( 'get_term' ) ) {
+            $term = get_term( $category_id, 'category' );
+            return is_object( $term ) || is_array( $term );
+        }
+        if ( function_exists( 'get_terms' ) ) {
+            foreach ( (array) get_terms( [ 'taxonomy' => 'category', 'hide_empty' => false, 'include' => [ $category_id ] ] ) as $term ) {
+                $id = (int) ( is_object( $term ) ? ( $term->term_id ?? 0 ) : ( $term['term_id'] ?? 0 ) );
+                if ( $id === $category_id ) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------
@@ -245,7 +300,8 @@ class PressHub_AI_Research_Articles {
                 $author = (int) ( is_object( $admins[0] ) ? $admins[0]->ID : $admins[0] );
             }
         }
-        $postarr = [
+        $category = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_articles_category() : 0;
+        $postarr  = [
             'post_type'    => 'post',
             'post_status'  => 'draft',
             'post_title'   => sanitize_text_field( (string) ( $topic['title'] ?? '' ) ),
@@ -262,6 +318,13 @@ class PressHub_AI_Research_Articles {
                 '_presshub_research_article_path' => 'draft',
             ],
         ];
+        if ( $category > 0 ) {
+            if ( self::category_exists( $category ) ) {
+                $postarr['post_category'] = [ $category ];
+            } elseif ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Research article category does not exist; the post uses the site default category.', [ 'category_id' => $category ] );
+            }
+        }
         $post_id = wp_insert_post( $postarr, true );
         if ( is_wp_error( $post_id ) || (int) $post_id <= 0 ) {
             return new WP_Error( 'research_post_create_failed', __( 'The working draft post could not be created.', 'presshub-ai-editor' ) );
@@ -904,6 +967,17 @@ class PressHub_AI_Research_Articles {
             delete_post_meta( $post_id, self::META_FALLBACK );
             delete_post_meta( $post_id, self::META_FALLBACK_REASON );
         }
+        // D4: pre-fill the research-keyed social story tag from the topic's
+        // Dossier story key. Concrete new-development text only; never the angle.
+        if ( '' !== $story ) {
+            $social_topic = '' !== $title ? $title : trim( (string) ( $topic['title'] ?? '' ) );
+            update_post_meta( $post_id, '_presshub_social_story', [
+                'story_key' => 'research-' . $story,
+                'topic'     => $social_topic,
+                'whats_new' => trim( (string) ( $topic['whats_new'] ?? '' ) ),
+                'dev_hash'  => '',
+            ] );
+        }
         if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
             PressHub_AI_Journalist_History::begin_internal_write();
         }
@@ -1012,8 +1086,21 @@ class PressHub_AI_Research_Articles {
             }
         }
 
-        // 1. Featured image (same automatic image flow; failure never publishes).
-        self::maybe_set_image( $post_id, $title, $content );
+        // 1. Featured image (same automatic image flow; D17: an image failure
+        //    keeps a would-be-published article Pending with a recorded warning).
+        $image = self::maybe_set_image( $post_id, $title, $content );
+        if ( $image['enabled'] && ! $image['ok'] ) {
+            $warning = __( 'The featured image could not be made; the article stays Pending for the editor instead of publishing without one.', 'presshub-ai-editor' );
+            update_post_meta( $post_id, self::META_WARNING, $warning );
+            if ( in_array( $target, [ 'publish', 'future' ], true ) ) {
+                $target = 'pending';
+            }
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Research article featured image failed; keeping it Pending instead of publishing without one.', [ 'post_id' => $post_id ] );
+            }
+        } elseif ( $image['enabled'] && $image['ok'] && function_exists( 'delete_post_meta' ) ) {
+            delete_post_meta( $post_id, self::META_WARNING );
+        }
 
         // 2. Automatic SEO: the live journalist_writer row (mapped in PressHub_AI_SEO).
         if ( class_exists( 'PressHub_AI_SEO' ) ) {
@@ -1040,6 +1127,31 @@ class PressHub_AI_Research_Articles {
             }
         }
 
+        // Team off with the Publish target and spacing > 0: reserve the next
+        // free future slot and schedule the same post instead of publishing now.
+        $schedule = [];
+        if ( ! $team_on && 'publish' === $target ) {
+            $spacing = PressHub_AI_Settings_Storage::get_research_articles_stagger_min();
+            if ( $spacing > 0 ) {
+                $slot = (int) get_post_meta( $post_id, self::META_SCHEDULED_SLOT, true );
+                if ( $slot <= time() && class_exists( 'PressHub_AI_Journalist_Approval' ) && method_exists( 'PressHub_AI_Journalist_Approval', 'next_publish_slot' ) ) {
+                    $slot = (int) PressHub_AI_Journalist_Approval::next_publish_slot( $post_id );
+                    if ( $slot > 0 ) {
+                        update_post_meta( $post_id, self::META_SCHEDULED_SLOT, $slot );
+                    }
+                }
+                if ( $slot > time() ) {
+                    $target   = 'future';
+                    $gmt      = gmdate( 'Y-m-d H:i:s', $slot );
+                    $local    = function_exists( 'wp_date' ) ? wp_date( 'Y-m-d H:i:s', $slot ) : $gmt;
+                    $schedule = [
+                        'post_date'     => $local,
+                        'post_date_gmt' => $gmt,
+                    ];
+                }
+            }
+        }
+
         // Force Pending again and update the linked content before the QA gate.
         $post = get_post( $post_id ) ?: $post;
         $excerpt = (string) ( $post->post_excerpt ?? '' );
@@ -1047,13 +1159,13 @@ class PressHub_AI_Research_Articles {
             PressHub_AI_Journalist_History::begin_internal_write();
         }
         try {
-            wp_update_post( [
+            wp_update_post( array_merge( [
                 'ID'           => $post_id,
                 'post_title'   => $title,
                 'post_content' => $content,
                 'post_excerpt' => $excerpt,
                 'post_status'  => 'pending',
-            ] );
+            ], $schedule ) );
         } finally {
             if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
                 PressHub_AI_Journalist_History::end_internal_write();
@@ -1073,11 +1185,16 @@ class PressHub_AI_Research_Articles {
         return $result;
     }
 
-    /** Automatic featured image using the Research articles template row (#439). */
-    private static function maybe_set_image( int $post_id, string $title, string $content ): void {
+    /**
+     * Automatic featured image using the Research articles template row (#439).
+     *
+     * @return array{enabled:bool,ok:bool} Whether automatic images ran and whether a thumbnail was set.
+     */
+    private static function maybe_set_image( int $post_id, string $title, string $content ): array {
         if ( ! class_exists( 'PressHub_AI_Settings_Storage' ) || ! PressHub_AI_Settings_Storage::get_image_feature_enabled() ) {
-            return;
+            return [ 'enabled' => false, 'ok' => false ];
         }
+        $ok = false;
         try {
             require_once __DIR__ . '/class-image-prompt-templates.php';
             require_once __DIR__ . '/class-api-client.php';
@@ -1088,18 +1205,22 @@ class PressHub_AI_Research_Articles {
                 if ( class_exists( 'PressHub_AI_Logger' ) ) {
                     PressHub_AI_Logger::warning( 'Research article image prompt failed; the article stays Pending without a featured image.', [ 'post_id' => $post_id ] );
                 }
-                return;
+                return [ 'enabled' => true, 'ok' => false ];
             }
             $img = $client->generate_featured_image( (string) $prompt, '', $post_id );
             $att = ( is_wp_error( $img ) || empty( $img['id'] ) ) ? 0 : (int) $img['id'];
-            if ( $att > 0 && function_exists( 'set_post_thumbnail' ) ) {
-                set_post_thumbnail( $post_id, $att );
+            if ( $att > 0 ) {
+                if ( function_exists( 'set_post_thumbnail' ) ) {
+                    set_post_thumbnail( $post_id, $att );
+                }
+                $ok = true;
             }
         } catch ( \Throwable $t ) {
             if ( class_exists( 'PressHub_AI_Logger' ) ) {
                 PressHub_AI_Logger::warning( 'Research article featured image failed: ' . $t->getMessage(), [ 'post_id' => $post_id ] );
             }
         }
+        return [ 'enabled' => true, 'ok' => $ok ];
     }
 
     // ------------------------------------------------------------------
@@ -1281,6 +1402,118 @@ class PressHub_AI_Research_Articles {
                 self::step( $date );
             }
         }
+        // Fallback timer: start today's missed run when the feature is on and
+        // the morning brief is ready (with the podcast, or after the grace period).
+        if ( class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_enabled() && null === self::get_run_state( $today ) && self::morning_pipeline_due( $today ) ) {
+            self::run_now( $today );
+        }
+    }
+
+    /** Find today's morning text briefing or morning podcast post ID, or 0. */
+    private static function find_morning_post( string $date, string $type ): int {
+        if ( ! function_exists( 'get_posts' ) || ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) || ! in_array( $type, [ 'text', 'podcast' ], true ) ) {
+            return 0;
+        }
+        $found = get_posts( [
+            'post_type'        => 'post',
+            'post_status'      => [ 'publish', 'future', 'pending', 'draft' ],
+            'posts_per_page'   => 20,
+            'fields'           => 'ids',
+            'no_found_rows'    => true,
+            'suppress_filters' => false,
+            'meta_query'       => [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded lookup by briefing date/type.
+                'relation' => 'AND',
+                [ 'key' => '_presshub_briefing_date', 'value' => $date ],
+                [ 'key' => '_presshub_briefing_type', 'value' => $type ],
+                [ 'key' => '_presshub_briefing_edition', 'value' => 'morning' ],
+            ],
+        ] );
+        foreach ( (array) $found as $item ) {
+            $id = is_object( $item ) ? (int) ( $item->ID ?? 0 ) : (int) $item;
+            if ( $id <= 0 ) {
+                continue;
+            }
+            $post = function_exists( 'get_post' ) ? get_post( $id ) : null;
+            if ( ! $post || 'post' !== (string) ( $post->post_type ?? 'post' ) || 'trash' === (string) ( $post->post_status ?? '' ) ) {
+                continue;
+            }
+            if ( $date !== (string) get_post_meta( $id, '_presshub_briefing_date', true )
+                || $type !== (string) get_post_meta( $id, '_presshub_briefing_type', true )
+                || 'morning' !== (string) get_post_meta( $id, '_presshub_briefing_edition', true ) ) {
+                continue;
+            }
+            return $id;
+        }
+        return 0;
+    }
+
+    /**
+     * Fire presshub_ai_morning_pipeline_complete once when both today's morning
+     * text briefing and morning podcast exist (called by the Curator and the
+     * Audio Synthesizer after they save a morning post).
+     */
+    public static function notify_morning_post_saved( string $date ): void {
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            return;
+        }
+        $brief_id   = self::find_morning_post( $date, 'text' );
+        $podcast_id = self::find_morning_post( $date, 'podcast' );
+        if ( $brief_id <= 0 || $podcast_id <= 0 ) {
+            return;
+        }
+        $fired = get_option( self::PIPELINE_FIRED_OPTION, [] );
+        $fired = is_array( $fired ) ? $fired : [];
+        if ( ! empty( $fired[ $date ] ) ) {
+            return;
+        }
+        $fired[ $date ] = time();
+        update_option( self::PIPELINE_FIRED_OPTION, $fired, false );
+        if ( function_exists( 'do_action' ) ) {
+            do_action( self::COMPLETE_HOOK, $date, $brief_id, $podcast_id );
+        }
+    }
+
+    /** Whether the fallback timer / watchdog should start today's run now. */
+    public static function morning_pipeline_due( string $date, ?int $now = null ): bool {
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            return false;
+        }
+        if ( ! class_exists( 'PressHub_AI_Settings_Storage' ) || ! PressHub_AI_Settings_Storage::get_research_articles_enabled() ) {
+            return false;
+        }
+        if ( null !== self::get_run_state( $date ) ) {
+            return false;
+        }
+        $brief_id = self::find_morning_post( $date, 'text' );
+        if ( $brief_id <= 0 ) {
+            return false;
+        }
+        if ( self::find_morning_post( $date, 'podcast' ) > 0 ) {
+            return true;
+        }
+        $fallback = PressHub_AI_Settings_Storage::get_research_trigger_fallback_min();
+        if ( $fallback <= 0 ) {
+            return false;
+        }
+        $post = function_exists( 'get_post' ) ? get_post( $brief_id ) : null;
+        if ( ! $post ) {
+            return false;
+        }
+        $ts = 0;
+        $gmt = trim( (string) ( $post->post_date_gmt ?? '' ) );
+        if ( '' !== $gmt && '0000-00-00 00:00:00' !== $gmt ) {
+            $ts = (int) strtotime( $gmt . ' UTC' );
+        }
+        if ( $ts <= 0 ) {
+            $local = trim( (string) ( $post->post_date ?? '' ) );
+            if ( '' !== $local ) {
+                $ts = (int) strtotime( $local );
+            }
+        }
+        if ( $ts <= 0 ) {
+            return false;
+        }
+        return ( $now ?? time() ) >= $ts + $fallback * 60;
     }
 
     public static function handle_step( $date = '' ): void {
@@ -1290,17 +1523,17 @@ class PressHub_AI_Research_Articles {
         }
     }
 
-    /** Morning briefing/podcast completion event: resume an existing run, or start one when the team/feature is switched on. */
+    /** Morning briefing/podcast completion event: resume an existing run, or start one when the enable switch is on. */
     public static function on_morning_pipeline_complete( $date = '' ): void {
         $date = is_string( $date ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
+        if ( ! class_exists( 'PressHub_AI_Settings_Storage' ) || ! PressHub_AI_Settings_Storage::get_research_articles_enabled() ) {
+            return;
+        }
         if ( null !== self::get_run_state( $date ) ) {
             self::handle_step( $date );
             return;
         }
-        $enabled = PressHub_AI_Settings_Storage::get_journalist_team_enabled() || ! empty( get_option( 'presshub_ai_research_articles_enabled', 0 ) );
-        if ( $enabled ) {
-            self::run_now( $date );
-        }
+        self::run_now( $date );
     }
 
     /** Keep the post state marker in step with WordPress status changes (editor publish/schedule). */
@@ -1368,6 +1601,12 @@ class PressHub_AI_Research_Articles {
                 }
                 if ( ! empty( $topic['error'] ) ) {
                     $html .= ' — <span class="presshub-research-error">' . esc_html( (string) $topic['error'] ) . '</span>';
+                }
+                if ( $pid > 0 ) {
+                    $warning = (string) get_post_meta( $pid, self::META_WARNING, true );
+                    if ( '' !== $warning ) {
+                        $html .= ' — <span class="presshub-research-warning">' . esc_html( $warning ) . '</span>';
+                    }
                 }
                 if ( $pid > 0 ) {
                     $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit' ) ) . '">' . esc_html__( 'Open draft', 'presshub-ai-editor' ) . '</a>';
@@ -1512,6 +1751,18 @@ class PressHub_AI_Research_Articles {
         $lock = get_option( self::LOCK_OPTION, null );
         if ( is_array( $lock ) && (int) ( $lock['expires_at'] ?? 0 ) <= time() ) {
             delete_option( self::LOCK_OPTION );
+        }
+        $fired = get_option( self::PIPELINE_FIRED_OPTION, [] );
+        if ( is_array( $fired ) ) {
+            $kept = [];
+            foreach ( $fired as $date => $at ) {
+                if ( (string) $date >= $cutoff ) {
+                    $kept[ (string) $date ] = (int) $at;
+                }
+            }
+            if ( count( $kept ) !== count( $fired ) ) {
+                update_option( self::PIPELINE_FIRED_OPTION, $kept, false );
+            }
         }
         return $removed;
     }

@@ -1130,9 +1130,17 @@ class PressHub_AI_Settings_Render {
 
                     <section id="briefing-research" class="presshub-settings-group" aria-labelledby="briefing-research-title">
                     <h3 id="briefing-research-title" class="presshub-settings-group-title"><?php echo esc_html__( 'Research articles', 'presshub-ai-editor' ); ?></h3>
-                    <p class="description"><?php echo esc_html__( 'The settings for the daily research articles: web search, topic choice, article length, the single-writer article prompt and the AI journalist team. They do not run on a schedule yet: press Run now on the Daily Briefing Hub. Articles stay Pending; nothing is published automatically in this version.', 'presshub-ai-editor' ); ?></p>
+                    <p class="description"><?php echo esc_html__( 'The settings for the daily research articles: the enable switch, schedule fallback, web search, topic choice, category, article length, the single-writer article prompt and the AI journalist team. When switched on, a daily run starts after the morning briefing and podcast (or after the fallback grace below); otherwise press Run now on the Daily Briefing Hub. Team articles wait for the Approval Editor; single-writer articles follow the target status when the team is off.', 'presshub-ai-editor' ); ?></p>
                     <table class="form-table" role="presentation">
                         <tbody>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_articles_enabled"><?php echo esc_html__( 'Enable daily research articles', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_switch_field( 'presshub_ai_research_articles_enabled', __( 'Enable daily research articles', 'presshub-ai-editor' ), __( 'Master switch for the automatic daily research article run after the morning briefing and podcast. When off, nothing starts automatically; Run now on the Daily Briefing Hub still works. Default: off.', 'presshub-ai-editor' ) ); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_trigger_fallback_min"><?php echo esc_html__( 'Run without the podcast after (minutes)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_trigger_fallback_min_field(); ?></td>
+                            </tr>
                             <tr>
                                 <th scope="row"><label for="presshub_ai_research_search_mode"><?php echo esc_html__( 'Web search provider', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_search_mode_field(); ?></td>
@@ -1170,11 +1178,15 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_articles_max_words_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_articles_category"><?php echo esc_html__( 'Research article category', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_articles_category_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><label for="presshub_ai_research_articles_status"><?php echo esc_html__( 'Research article target status (team off)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_articles_status_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_articles_stagger_min"><?php echo esc_html__( 'Approval publish spacing (minutes)', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_articles_stagger_min"><?php echo esc_html__( 'Publish spacing (minutes)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_articles_stagger_min_field(); ?></td>
                             </tr>
                             <tr>
@@ -1353,13 +1365,56 @@ class PressHub_AI_Settings_Render {
         <?php
     }
 
-    /** #445: spacing between approved research articles (0-360 minutes, default 90). */
+    /** #445/#447: spacing between published research articles (0-360 minutes, default 90). */
     public function render_research_articles_stagger_min_field() {
         $option = 'presshub_ai_research_articles_stagger_min';
         ?>
         <input type="number" min="0" max="360" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_research_articles_stagger_min() ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Minimum spacing between approved research articles when the Approval Editor approves (0 to 360 minutes). 0 publishes immediately; above 0 each approval reserves the next free future slot and never backdates. Default: 90.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Minimum spacing between published research articles for automatic Publish targets and Approval Editor approvals (0 to 360 minutes). 0 publishes immediately; above 0 each article reserves the next free future slot and never backdates. Default: 90.', 'presshub-ai-editor' ); ?></p>
         <?php
+    }
+
+    /** #447: fallback grace after the morning brief before running without the podcast (0-240 min, default 45). */
+    public function render_research_trigger_fallback_min_field() {
+        $option = 'presshub_ai_research_trigger_fallback_min';
+        ?>
+        <input type="number" min="0" max="240" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_research_trigger_fallback_min() ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Minutes after the morning text briefing before the daily research run starts without the morning podcast (0 to 240). 0 always waits for the podcast. Default: 45.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #447: category assigned to research articles (0 = site default). */
+    public function render_research_articles_category_field() {
+        $option   = 'presshub_ai_research_articles_category';
+        $selected = PressHub_AI_Settings_Storage::get_research_articles_category();
+        if ( function_exists( 'wp_dropdown_categories' ) ) {
+            wp_dropdown_categories( [
+                'taxonomy'          => 'category',
+                'hide_empty'        => false,
+                'name'              => $option,
+                'id'                => $option,
+                'selected'          => $selected,
+                'hierarchical'      => true,
+                'show_option_none'  => __( 'Default Category', 'presshub-ai-editor' ),
+                'option_none_value' => '0',
+                'class'             => 'presshub-category-dropdown',
+            ] );
+        } else {
+            echo '<select name="' . esc_attr( $option ) . '" id="' . esc_attr( $option ) . '" class="presshub-category-dropdown">';
+            echo '<option value="0">' . esc_html__( 'Default Category', 'presshub-ai-editor' ) . '</option>';
+            if ( function_exists( 'get_terms' ) ) {
+                foreach ( (array) get_terms( [ 'taxonomy' => 'category', 'hide_empty' => false ] ) as $term ) {
+                    $term_id   = (int) ( is_object( $term ) ? ( $term->term_id ?? 0 ) : ( $term['term_id'] ?? 0 ) );
+                    $term_name = (string) ( is_object( $term ) ? ( $term->name ?? '' ) : ( $term['name'] ?? '' ) );
+                    if ( $term_id <= 0 ) {
+                        continue;
+                    }
+                    echo '<option value="' . esc_attr( (string) $term_id ) . '" ' . selected( $selected, $term_id, false ) . '>' . esc_html( $term_name ) . '</option>';
+                }
+            }
+            echo '</select>';
+        }
+        echo '<p class="description">' . esc_html__( 'WordPress category assigned to research articles (0 uses the site default category). Choose an existing category. Default: 0.', 'presshub-ai-editor' ) . '</p>';
     }
 
     /** #445: maximum comment rounds (1-5, default 2). */
