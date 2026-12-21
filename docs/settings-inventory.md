@@ -279,7 +279,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_search_mode` | Web search provider | string |  | ai / briefing |  |
 | `presshub_ai_research_max_queries_per_topic` | Web search queries per topic | integer | queries | ai / briefing |  |
 | `presshub_ai_research_max_sources_per_topic` | External sources kept per topic | integer | sources | ai / briefing |  |
-| `presshub_ai_research_deepseek_fetch_top` | Full pages fetched per topic (DeepSeek API only) | integer | pages | ai / briefing |  |
+| `presshub_ai_research_deepseek_fetch_top` | Full pages fetched per topic (DeepSeek Search API only) | integer | pages | ai / briefing |  |
 | `presshub_ai_research_articles_count` | Research articles per day | integer | articles | ai / briefing |  |
 | `presshub_ai_research_articles_dedup_days` | Do not repeat a research topic for (days) | integer | days | ai / briefing |  |
 | `presshub_ai_research_articles_min_words` | Article minimum length (words) | integer | words | ai / briefing |  |

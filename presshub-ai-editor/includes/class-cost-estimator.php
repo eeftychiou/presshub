@@ -47,7 +47,9 @@
  * - Research web search (2.121.0 / #436): Gemini Search Grounding rows add
  *   $0.014 per query in metadata.queries_run (model tokens are priced separately);
  *   DeepSeek Search/Fetch rows cost $0.00075 per successful request; failed requests
- *   cost nothing.
+ *   cost nothing. DeepSeek Web Tools (2.131.0 / #452) marks its token rows with
+ *   metadata.operation = web_tools, so they are priced as deepseek-flash text
+ *   tokens and never as a per-search request (server-side searches are free).
  * - Free: the web scraper, the podcast_audio_run summary row and the "stitched" podcast
  *   audio rows (their characters are already on the per-turn rows).
  *

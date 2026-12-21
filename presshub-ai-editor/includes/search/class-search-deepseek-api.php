@@ -7,7 +7,8 @@
  * through POST /v1/tools/fetch. Results are deduplicated, ranked, low
  * relevance results (< 1.5) dropped when enough sources remain, capped to
  * max_sources_per_topic, and every source URL is checked by the safe-fetch
- * guard before it is kept. DeepSeek Web Tools (D6) is deferred and not built.
+ * guard before it is kept. DeepSeek Web Tools (D6, #452) has its own
+ * Chat Completions adapter in class-search-deepseek-tools.php.
  *
  * @package PressHub_AI_Editor
  */
