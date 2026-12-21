@@ -100,6 +100,7 @@ class PressHub_Model_Catalog {
             'codestral-latest'      => self::TEXT,
         ],
         'deepseek'      => [
+            'deepseek-flash'    => self::TEXT,
             'deepseek-chat'     => self::TEXT,
             'deepseek-reasoner' => self::TEXT,
         ],

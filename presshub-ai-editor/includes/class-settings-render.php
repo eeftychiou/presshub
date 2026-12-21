@@ -1154,7 +1154,7 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_max_sources_per_topic_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_deepseek_fetch_top"><?php echo esc_html__( 'Full pages fetched per topic (DeepSeek API only)', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_deepseek_fetch_top"><?php echo esc_html__( 'Full pages fetched per topic (DeepSeek Search API only)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_deepseek_fetch_top_field(); ?></td>
                             </tr>
                             <tr>
@@ -4895,8 +4895,9 @@ class PressHub_AI_Settings_Render {
         <select name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>">
             <option value="gemini_search" <?php echo 'gemini_search' === $value ? 'selected="selected"' : ''; ?>><?php echo esc_html__( 'Gemini Search Grounding', 'presshub-ai-editor' ); ?></option>
             <option value="deepseek_search_api" <?php echo 'deepseek_search_api' === $value ? 'selected="selected"' : ''; ?>><?php echo esc_html__( 'DeepSeek Search API', 'presshub-ai-editor' ); ?></option>
+            <option value="deepseek_web_tools" <?php echo 'deepseek_web_tools' === $value ? 'selected="selected"' : ''; ?>><?php echo esc_html__( 'DeepSeek Web Tools', 'presshub-ai-editor' ); ?></option>
         </select>
-        <p class="description"><?php echo esc_html__( 'Which web search provider research articles use. The Web research provider in AI models must match this choice. Default: Gemini Search Grounding.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Which web search provider research articles use. The Web research provider in AI models must match this choice; DeepSeek Web Tools needs the deepseek-flash model. Default: Gemini Search Grounding.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -4936,7 +4937,7 @@ class PressHub_AI_Settings_Render {
         $value  = PressHub_AI_Settings_Storage::get_research_deepseek_fetch_top();
         ?>
         <input type="number" min="0" max="5" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'How many of the top sources one topic reads through the DeepSeek Fetch API when DeepSeek Search API is chosen (0 to 5). Gemini Search Grounding does not use this. Default: 3.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'How many of the top sources one topic reads through the DeepSeek Fetch API when DeepSeek Search API is chosen (0 to 5). Gemini Search Grounding and DeepSeek Web Tools do not use this. Default: 3.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

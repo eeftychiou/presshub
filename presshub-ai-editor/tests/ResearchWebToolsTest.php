@@ -189,7 +189,8 @@ $GLOBALS['OPTIONS_STORE'] = array_merge( [ 'presshub_ai_configured_providers' =>
     'presshub_ai_research_search_model'    => 'deepseek-flash',
 ] );
 $r = wt_ajax_save( 'ai-models', [ 'presshub_ai_research_search_provider' => 'gemini-main' ] );
-wt_check( 'staging a non-DeepSeek Web research provider warns while deepseek_web_tools is selected', $has_mode && is_array( $r ) && true === $r['success'] && ! empty( $r['data']['model_warning_fields']['presshub_ai_research_search_provider'] ) );
+$warn_fields = (array) ( $r['data']['model_warning_fields'] ?? [] );
+wt_check( 'staging a non-DeepSeek Web research provider warns while deepseek_web_tools is selected', $has_mode && is_array( $r ) && true === $r['success'] && ! empty( $warn_fields['presshub_ai_research_search_provider'] ) );
 
 $GLOBALS['OPTIONS_STORE'] = array_merge( [ 'presshub_ai_configured_providers' => wt_providers() ], [
     'presshub_ai_research_search_mode'     => 'deepseek_web_tools',
@@ -311,10 +312,35 @@ if ( $recs ) {
 }
 wt_check( 'successful Web Tools call logs no ERROR', false === strpos( (string) file_get_contents( $log_file ), '[ERROR]' ) );
 
+// A query cut made by the queries-per-topic limit is sent capped and recorded.
+$wt_store( [ 'presshub_ai_research_max_queries_per_topic' => '1' ] );
+wt_reset_tables();
+file_put_contents( $log_file, '' );
+$GLOBALS['CAPTURED_REQUESTS'] = [];
+$cap_body = '';
+$fixture_cap = wt_chat_response();
+$GLOBALS['CAPTURE_FILTER'] = static function ( $existing, $req ) use ( &$cap_body, $fixture_cap ) {
+    $cap_body = (string) ( $req[1]['body'] ?? '' );
+    return $fixture_cap['response'];
+};
+PressHub_AI_Web_Search::search( [ 'first query', 'second query' ], [ 'max_queries' => 1 ] );
+$cap_json = json_decode( $cap_body, true );
+$cap_user = (string) ( $cap_json['messages'][1]['content'] ?? '' );
+wt_check( 'queries cut by the per-topic limit are recorded and only the kept query reaches Web Tools', false !== strpos( $cap_user, 'first query' ) && false === strpos( $cap_user, 'second query' ) && false !== strpos( (string) file_get_contents( $log_file ), 'Web search queries clipped' ) && false !== strpos( (string) file_get_contents( $log_file ), 'query_cap' ) );
+
 // ---------------------------------------------------------------------
 // D. Errors: missing key/wrong model fail before HTTP; no retry on
 //    400/401/402/403/404/413; retry only 408/429/5xx; bad JSON/error body.
 // ---------------------------------------------------------------------
+$wt_store();
+wt_reset_tables();
+$GLOBALS['CAPTURED_REQUESTS'] = [];
+$GLOBALS['CAPTURE_FILTER'] = static function () {
+    return new WP_Error( 'http_request_failed', 'connection down' );
+};
+$v = PressHub_AI_Web_Search::search( [ 'q' ] );
+wt_check( 'Web Tools transport error is not retried and fails with deepseek_tools_transport_error', is_wp_error( $v ) && 'deepseek_tools_transport_error' === $v->get_error_code() && 1 === count( $GLOBALS['CAPTURED_REQUESTS'] ) );
+
 $wt_store( [ 'presshub_ai_research_search_model' => 'deepseek-chat' ] );
 wt_reset_tables();
 file_put_contents( $log_file, '' );

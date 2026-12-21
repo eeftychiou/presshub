@@ -5336,12 +5336,12 @@ class PressHub_AI_Settings_Storage {
         return 'gemini_search';
     }
 
-    /** Allowed search modes (DeepSeek Web Tools is deferred by Decision D6). */
+    /** Allowed search modes (Gemini Search Grounding, DeepSeek Search API, DeepSeek Web Tools). */
     public static function research_search_modes(): array {
-        return [ 'gemini_search', 'deepseek_search_api' ];
+        return [ 'gemini_search', 'deepseek_search_api', 'deepseek_web_tools' ];
     }
 
-    /** Sanitize the search mode: one of the two approved providers, else the default. */
+    /** Sanitize the search mode: one of the three providers, else the default. */
     public static function sanitize_research_search_mode( $value ): string {
         $clean = sanitize_key( trim( (string) wp_unslash( $value ) ) );
         return in_array( $clean, self::research_search_modes(), true ) ? $clean : self::default_research_search_mode();
