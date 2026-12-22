@@ -870,6 +870,16 @@ class PressHub_AI_Journalist_Pipeline {
         $brief = (array) ( $req['brief'] ?? [] );
         $lines[] = 'Work request title: ' . (string) ( $brief['title'] ?? '' );
         $lines[] = 'Angle: ' . (string) ( $brief['angle'] ?? '' );
+        if ( ! empty( $req['story_summary'] ) ) {
+            $lines[] = 'One story summary: ' . (string) $req['story_summary'];
+        }
+        if ( is_array( $req['key_names'] ?? null ) ) {
+            foreach ( [ 'el', 'en', 'tr' ] as $lang ) {
+                if ( ! empty( $req['key_names'][ $lang ] ) ) {
+                    $lines[] = 'Key names (' . $lang . '): ' . implode( ', ', (array) $req['key_names'][ $lang ] );
+                }
+            }
+        }
         if ( ! empty( $brief['questions'] ) ) {
             $lines[] = 'Reporting questions:';
             foreach ( (array) $brief['questions'] as $q ) {
@@ -1315,6 +1325,9 @@ class PressHub_AI_Journalist_Pipeline {
         $add( 'length', $profile::check_length( $draft, $request ) );
         // 8. Structure (headline, summary, two to four subheadings).
         $add( 'structure', $profile::check_structure( $draft, $request ) );
+        // 9. One story per article (#460): every section heading belongs to
+        // the story, every section cites a source, at least two sections.
+        $add( 'sections', $profile::check_sections( $draft, $request ) );
         return $checks;
     }
 

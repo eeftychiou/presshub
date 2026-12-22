@@ -83,7 +83,7 @@ if ( class_exists( $export_class ) ) {
         $req2 = $t;
     }
     dx_check( 'Research date expands the window to the whole day', is_array( $req2 ) && ( $req2['from_local'] ?? '' ) === '2026-12-22 00:00' && ( $req2['to_local'] ?? '' ) === '2026-12-22 23:59:59' && ! empty( $req2['parts']['research_day'] ) );
-    dx_check( 'Research date returns 2.133.0 plugin version', defined( 'PRESSHUB_AI_VERSION' ) && '2.133.0' === PRESSHUB_AI_VERSION );
+    dx_check( 'Research date returns 2.134.0 plugin version', defined( 'PRESSHUB_AI_VERSION' ) && '2.134.0' === PRESSHUB_AI_VERSION );
 }
 
 
@@ -274,7 +274,7 @@ dx_check( 'Generation record has decoded config/inputs/usage and prompt versions
 dx_check( 'QA reviews in range decoded', count( $parts['qa_reviews']['rows'] ?? [] ) === 2 && ( $parts['qa_reviews']['rows'][0]['details']['feedback'] ?? '' ) === 'good' );
 dx_check( 'Prompt templates include full version history and shipped assets', count( array_filter( $parts['prompt_templates']['prompts'] ?? [], static function ( $p ) { return ( $p['key'] ?? '' ) === 'presshub_ai_research_writer_prompt' && count( $p['versions'] ?? [] ) === 2 && in_array( 102, $p['versions'][0]['used_by_records'] ?? [], true ); } ) ) === 1 && count( array_filter( $parts['prompt_templates']['prompts'] ?? [], static function ( $p ) { return ( $p['kind'] ?? '' ) === 'shipped_asset' && ( $p['path'] ?? '' ) === 'research/topic_selector.txt'; } ) ) === 1 );
 dx_check( 'Settings snapshot has options and no provider keys', count( $parts['settings']['options'] ?? [] ) >= 1 && isset( $parts['settings']['secrets_left_out'] ) && isset( $parts['settings']['connections'] ) );
-dx_check( 'Environment includes versions, extensions and debug status', count( array_filter( $parts['environment']['items'] ?? [], static function ( $i ) { return ( $i['key'] ?? '' ) === 'presshub_version' && ( $i['value'] ?? '' ) === '2.133.0'; } ) ) === 1 && count( array_filter( $parts['environment']['items'] ?? [], static function ( $i ) { return ( $i['key'] ?? '' ) === 'php_extensions'; } ) ) === 1 && ( $parts['environment']['debug_log']['status'] ?? '' ) === 'disabled_by_site' );
+dx_check( 'Environment includes versions, extensions and debug status', count( array_filter( $parts['environment']['items'] ?? [], static function ( $i ) { return ( $i['key'] ?? '' ) === 'presshub_version' && ( $i['value'] ?? '' ) === '2.134.0'; } ) ) === 1 && count( array_filter( $parts['environment']['items'] ?? [], static function ( $i ) { return ( $i['key'] ?? '' ) === 'php_extensions'; } ) ) === 1 && ( $parts['environment']['debug_log']['status'] ?? '' ) === 'disabled_by_site' );
 $cron_events = $parts['cron']['events'] ?? [];
 dx_check( 'Cron includes only presshub_* hooks', count( $cron_events ) === 2 && count( array_filter( $cron_events, static function ( $e ) { return 0 === strpos( (string) ( $e['hook'] ?? '' ), 'presshub_' ); } ) ) === 2 );
 $social_items = $parts['social_state']['items'] ?? [];

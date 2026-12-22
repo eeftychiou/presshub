@@ -140,6 +140,17 @@ class PressHub_AI_Research_Topic_Selector {
             $lines[] = sprintf( '%d. [%s] %s', $i + 1, (string) ( $topic['slug'] ?? '' ), (string) ( $topic['title'] ?? '' ) );
             $lines[] = '   Story key: ' . (string) ( $topic['story_key'] ?? '' );
             $lines[] = '   Angle: ' . (string) ( $topic['angle'] ?? '' );
+            if ( ! empty( $topic['story_summary'] ) ) {
+                $lines[] = '   Story summary: ' . (string) $topic['story_summary'];
+            }
+            if ( ! empty( $topic['key_names'] ) && is_array( $topic['key_names'] ) ) {
+                foreach ( [ 'el', 'en', 'tr' ] as $lang ) {
+                    $names = self::string_list( $topic['key_names'][ $lang ] ?? [] );
+                    if ( $names ) {
+                        $lines[] = '   Key names (' . $lang . '): ' . implode( ', ', $names );
+                    }
+                }
+            }
             if ( ! empty( $topic['whats_new'] ) ) {
                 $lines[] = '   New development: ' . (string) $topic['whats_new'];
             }
@@ -303,9 +314,11 @@ class PressHub_AI_Research_Topic_Selector {
         $calls         = 0;
         $last_error    = '';
         $attempt       = 0;
+        $story_dropped = [];
 
         while ( $attempt < self::MAX_ATTEMPTS ) {
             $attempt++;
+            $story_dropped = [];
             $context    = self::build_context( $date );
             $user       = self::build_user_prompt( $date, $count, $max_queries, $context );
             if ( $attempt > 1 ) {
@@ -435,6 +448,49 @@ class PressHub_AI_Research_Topic_Selector {
                 }
             }
 
+            // Fixed one-story check (#455 slice 1, #460): tie to one dossier
+            // story, queries that mention the story, questions that stay on it.
+            $scope_results = [];
+            $scope_fails   = [];
+            foreach ( $parsed['topics'] as $i => $topic ) {
+                $scope                 = self::check_story_scope( $topic, $date );
+                $scope_results[ $i ]   = $scope;
+                if ( ! empty( $scope['passed'] ) ) {
+                    continue;
+                }
+                $scope_fails[] = $scope['reason'];
+                $rejections[]  = [
+                    'attempt'   => $attempt,
+                    'slug'      => (string) $topic['slug'],
+                    'story_key' => (string) $topic['story_key'],
+                    'title'     => (string) ( $topic['title'] ?? '' ),
+                    'reason'    => (string) $scope['reason'],
+                ];
+            }
+            if ( $scope_fails ) {
+                $scope_reason = implode( ' ', array_values( array_unique( $scope_fails ) ) );
+                $last_error   = $scope_reason;
+                if ( $attempt < self::MAX_ATTEMPTS ) {
+                    continue;
+                }
+                foreach ( $parsed['topics'] as $i => $topic ) {
+                    if ( empty( $scope_results[ $i ]['passed'] ) ) {
+                        $story_dropped[] = [
+                            'slug'      => (string) $topic['slug'],
+                            'story_key' => (string) $topic['story_key'],
+                            'title'     => (string) ( $topic['title'] ?? '' ),
+                            'reason'    => (string) ( $scope_results[ $i ]['reason'] ?? '' ),
+                        ];
+                    }
+                }
+                $parsed['topics'] = array_values( array_filter( $parsed['topics'], static function ( $i ) use ( $scope_results ) {
+                    return ! empty( $scope_results[ $i ]['passed'] );
+                }, ARRAY_FILTER_USE_KEY ) );
+                if ( empty( $parsed['topics'] ) ) {
+                    return self::no_topics_result( $date, $cfg, $records, $prompt_refs, $rejections, $attempt, $calls, $scope_reason, $story_dropped );
+                }
+            }
+
             // Code-level repeat check against the recent research ledger.
             $valid = [];
             $excluded = [];
@@ -501,6 +557,7 @@ class PressHub_AI_Research_Topic_Selector {
                 'topics'                => $valid,
                 'excluded'              => $excluded_last,
                 'rejections'            => $rejections,
+                'rejected_slots'        => $story_dropped,
                 'reason'                => '',
                 'generation_record_ids' => $records,
                 'prompt_version_refs'   => $prompt_refs,
@@ -512,17 +569,18 @@ class PressHub_AI_Research_Topic_Selector {
             ];
         }
 
-        return self::no_topics_result( $date, $cfg, $records, $prompt_refs, $rejections, $attempt, $calls, '' !== $last_error ? $last_error : __( 'No usable topic was proposed.', 'presshub-ai-editor' ) );
+        return self::no_topics_result( $date, $cfg, $records, $prompt_refs, $rejections, $attempt, $calls, '' !== $last_error ? $last_error : __( 'No usable topic was proposed.', 'presshub-ai-editor' ), $story_dropped );
     }
 
     /** Build the no-topics result (never filler). */
-    private static function no_topics_result( string $date, array $cfg, array $records, array $prompt_refs, array $rejections, int $attempts, int $calls, string $reason ): array {
+    private static function no_topics_result( string $date, array $cfg, array $records, array $prompt_refs, array $rejections, int $attempts, int $calls, string $reason, array $rejected_slots = [] ): array {
         return [
             'date'                  => $date,
             'status'                => 'no_topics',
             'topics'                => [],
             'excluded'              => [],
             'rejections'            => $rejections,
+            'rejected_slots'        => $rejected_slots,
             'reason'                => $reason,
             'generation_record_ids' => $records,
             'prompt_version_refs'   => $prompt_refs,
@@ -610,6 +668,36 @@ class PressHub_AI_Research_Topic_Selector {
                 /* translators: %d: topic number */
                 return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs a title and an angle.', 'presshub-ai-editor' ), $n ) );
             }
+            $story_summary = is_scalar( $topic['story_summary'] ?? null ) ? trim( (string) preg_replace( '/\s+/u', ' ', (string) $topic['story_summary'] ) ) : '';
+            if ( '' === $story_summary ) {
+                /* translators: %d: topic number */
+                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs a one-sentence story_summary and key_names in el, en and tr.', 'presshub-ai-editor' ), $n ) );
+            }
+            if ( preg_match_all( '/[.!?;]+(?:\s|$)/u', $story_summary ) > 1 ) {
+                /* translators: %d: topic number */
+                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs a one-sentence story_summary (one sentence, not several).', 'presshub-ai-editor' ), $n ) );
+            }
+            $raw_key_names = $topic['key_names'] ?? null;
+            if ( ! is_array( $raw_key_names ) ) {
+                /* translators: %d: topic number */
+                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs key_names with el, en and tr lists.', 'presshub-ai-editor' ), $n ) );
+            }
+            $key_names = [];
+            foreach ( [ 'el', 'en', 'tr' ] as $lang ) {
+                $names = self::string_list( $raw_key_names[ $lang ] ?? [] );
+                if ( empty( $names ) ) {
+                    return new WP_Error(
+                        'topic_schema',
+                        sprintf(
+                            /* translators: 1: topic number, 2: language code */
+                            __( 'topic %1$d needs at least one key name in "key_names.%2$s".', 'presshub-ai-editor' ),
+                            $n,
+                            $lang
+                        )
+                    );
+                }
+                $key_names[ $lang ] = $names;
+            }
             $story_key = self::normalize_key( is_scalar( $topic['story_key'] ?? null ) ? (string) $topic['story_key'] : '' );
             if ( '' === $story_key ) {
                 /* translators: %d: topic number */
@@ -664,6 +752,8 @@ class PressHub_AI_Research_Topic_Selector {
                 'topic_key'            => $slug,
                 'title'                => $title,
                 'angle'                => $angle,
+                'story_summary'        => $story_summary,
+                'key_names'            => $key_names,
                 'story_key'            => $story_key,
                 'key_questions'        => $questions,
                 'web_queries'          => $queries,
@@ -689,6 +779,224 @@ class PressHub_AI_Research_Topic_Selector {
             }
         }
         return $out;
+    }
+
+    // ------------------------------------------------------------------
+    // One-story fixed check (#455 slice 1, #460).
+    // ------------------------------------------------------------------
+
+    /**
+     * Load the day's Dossier stories keyed by story key.
+     *
+     * @return array<string,array>
+     */
+    private static function dossier_stories( string $date ): array {
+        if ( ! class_exists( 'PressHub_AI_Daily_Dossier' ) ) {
+            return [];
+        }
+        $dossier = PressHub_AI_Daily_Dossier::usable( $date );
+        if ( null === $dossier ) {
+            $loaded = PressHub_AI_Daily_Dossier::load( $date );
+            if ( is_array( $loaded ) && ! empty( $loaded['stories'] ) ) {
+                $dossier = $loaded;
+            }
+        }
+        $out = [];
+        if ( is_array( $dossier ) ) {
+            foreach ( (array) ( $dossier['stories'] ?? [] ) as $skey => $story ) {
+                if ( ! is_array( $story ) ) {
+                    continue;
+                }
+                if ( empty( $story['key'] ) && is_string( $skey ) ) {
+                    $story['key'] = $skey;
+                }
+                $key = self::normalize_key( (string) ( $story['key'] ?? '' ) );
+                if ( '' !== $key ) {
+                    $out[ $key ] = $story;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Story identity terms of a topic: the one-story fields it names plus the
+     * chosen Dossier story's own text. Used by the fixed check and the article
+     * section check (via the work request).
+     *
+     * @param array      $topic         Topic.
+     * @param array|null $dossier_story Chosen Dossier story, if any.
+     * @return string[]
+     */
+    public static function topic_scope_terms( array $topic, ?array $dossier_story = null ): array {
+        $terms = [];
+        foreach ( [ 'title', 'angle', 'story_summary' ] as $field ) {
+            if ( isset( $topic[ $field ] ) && is_scalar( $topic[ $field ] ) && '' !== trim( (string) $topic[ $field ] ) ) {
+                $terms[] = trim( (string) $topic[ $field ] );
+            }
+        }
+        foreach ( (array) ( $topic['key_names'] ?? [] ) as $lang => $names ) {
+            if ( ! in_array( (string) $lang, [ 'el', 'en', 'tr' ], true ) ) {
+                continue;
+            }
+            foreach ( self::string_list( $names ) as $name ) {
+                $terms[] = $name;
+            }
+        }
+        foreach ( self::string_list( $topic['matched_entities'] ?? [] ) as $item ) {
+            $terms[] = $item;
+        }
+        if ( is_array( $dossier_story ) ) {
+            foreach ( [ 'title', 'summary', 'whats_new' ] as $field ) {
+                if ( isset( $dossier_story[ $field ] ) && is_scalar( $dossier_story[ $field ] ) && '' !== trim( (string) $dossier_story[ $field ] ) ) {
+                    $terms[] = trim( (string) $dossier_story[ $field ] );
+                }
+            }
+            foreach ( (array) ( $dossier_story['facts'] ?? [] ) as $fact ) {
+                if ( is_scalar( $fact ) && '' !== trim( (string) $fact ) ) {
+                    $terms[] = trim( (string) $fact );
+                }
+            }
+            foreach ( (array) ( $dossier_story['quotes'] ?? [] ) as $quote ) {
+                if ( ! is_array( $quote ) ) {
+                    continue;
+                }
+                foreach ( [ 'speaker', 'text' ] as $field ) {
+                    if ( isset( $quote[ $field ] ) && is_scalar( $quote[ $field ] ) && '' !== trim( (string) $quote[ $field ] ) ) {
+                        $terms[] = trim( (string) $quote[ $field ] );
+                    }
+                }
+            }
+        }
+        return array_values( array_unique( array_filter( $terms, 'strlen' ) ) );
+    }
+
+    /**
+     * Fixed check (no AI call): a topic is about exactly ONE story.
+     *
+     * Rejects a topic tied to more than one Dossier story, a web query that
+     * does not mention the story, and a question naming a person/body from
+     * another story of the day.
+     *
+     * @return array{passed:bool,reason:string}
+     */
+    public static function check_story_scope( array $topic, string $date = '' ): array {
+        $date      = '' !== $date ? $date : self::today();
+        $story_key = self::normalize_key( (string) ( $topic['story_key'] ?? '' ) );
+        $matched   = [];
+        foreach ( self::string_list( $topic['matched_dossier_keys'] ?? [] ) as $key ) {
+            $nk = self::normalize_key( $key );
+            if ( '' !== $nk && ! in_array( $nk, $matched, true ) ) {
+                $matched[] = $nk;
+            }
+        }
+        $dossier = self::dossier_stories( $date );
+        $tied    = $matched;
+        if ( '' !== $story_key && isset( $dossier[ $story_key ] ) && ! in_array( $story_key, $tied, true ) ) {
+            $tied[] = $story_key;
+        }
+        if ( count( $tied ) > 1 ) {
+            return [
+                'passed' => false,
+                'reason' => sprintf(
+                    /* translators: %s: dossier story keys */
+                    __( 'the topic is tied to more than one dossier story (%s); it must cover exactly one story.', 'presshub-ai-editor' ),
+                    implode( ', ', $tied )
+                ),
+            ];
+        }
+        $target_key = '';
+        foreach ( array_merge( [ $story_key ], $matched ) as $k ) {
+            if ( '' !== $k && isset( $dossier[ $k ] ) ) {
+                $target_key = $k;
+                break;
+            }
+        }
+        if ( '' === $target_key ) {
+            $target_key = '' !== $story_key ? $story_key : ( $matched[0] ?? '' );
+        }
+        $target_story = ( '' !== $target_key && isset( $dossier[ $target_key ] ) ) ? $dossier[ $target_key ] : null;
+        $joined       = PressHub_AI_Research_Story_Scope::separate_event_sentence( [
+            'title'   => (string) ( $topic['title'] ?? '' ),
+            'summary' => (string) ( $topic['story_summary'] ?? '' ),
+            'facts'   => [],
+        ] );
+        if ( '' !== $joined ) {
+            return [
+                'passed' => false,
+                'reason' => sprintf(
+                    /* translators: %s: story summary excerpt */
+                    __( 'the story_summary joins a second event ("%s"); it must describe exactly one story.', 'presshub-ai-editor' ),
+                    mb_substr( $joined, 0, 160, 'UTF-8' )
+                ),
+            ];
+        }
+        $terms        = self::topic_scope_terms( $topic, $target_story );
+        if ( empty( $terms ) ) {
+            return [
+                'passed' => false,
+                'reason' => __( 'the topic has no story content to check; give a title, a story_summary and key_names for one story.', 'presshub-ai-editor' ),
+            ];
+        }
+        foreach ( (array) ( $topic['web_queries'] ?? [] ) as $i => $query ) {
+            if ( ! is_scalar( $query ) || '' === trim( (string) $query ) ) {
+                continue;
+            }
+            if ( '' === PressHub_AI_Research_Story_Scope::matched_term( trim( (string) $query ), $terms ) ) {
+                return [
+                    'passed' => false,
+                    'reason' => sprintf(
+                        /* translators: 1: query position, 2: query text */
+                        __( 'web query %1$d ("%2$s") does not mention the story; every search term must name the story.', 'presshub-ai-editor' ),
+                        (int) $i + 1,
+                        trim( (string) $query )
+                    ),
+                ];
+            }
+        }
+        $own_text = implode( ' ', $terms );
+        $questions = self::string_list( $topic['key_questions'] ?? [] );
+        foreach ( $dossier as $other_key => $other ) {
+            if ( (string) $other_key === $target_key ) {
+                continue;
+            }
+            $other_quotes = [];
+            foreach ( (array) ( $other['quotes'] ?? [] ) as $quote ) {
+                if ( is_array( $quote ) ) {
+                    $other_quotes[] = (string) ( $quote['speaker'] ?? '' ) . ' ' . (string) ( $quote['text'] ?? '' );
+                }
+            }
+            $other_text = trim(
+                (string) ( $other['title'] ?? '' ) . ' ' .
+                (string) ( $other['summary'] ?? '' ) . ' ' .
+                (string) ( $other['whats_new'] ?? '' ) . ' ' .
+                implode( ' ', array_map( 'strval', (array) ( $other['facts'] ?? [] ) ) ) . ' ' .
+                implode( ' ', $other_quotes )
+            );
+            if ( '' === $other_text ) {
+                continue;
+            }
+            foreach ( PressHub_AI_Research_Story_Scope::named_entities( $other_text ) as $entity ) {
+                if ( '' === $entity || PressHub_AI_Research_Story_Scope::term_in_text( $entity, $own_text ) ) {
+                    continue;
+                }
+                foreach ( $questions as $qi => $question ) {
+                    if ( PressHub_AI_Research_Story_Scope::term_in_text( $entity, $question ) ) {
+                        return [
+                            'passed' => false,
+                            'reason' => sprintf(
+                                /* translators: 1: question position, 2: name found, 3: other dossier story key */
+                                __( 'question %1$d names "%2$s" from another dossier story "%3$s"; every question must stay on the one chosen story.', 'presshub-ai-editor' ),
+                                (int) $qi + 1,
+                                $entity,
+                                (string) $other_key
+                            ),
+                        ];
+                    }
+                }
+            }
+        }
+        return [ 'passed' => true, 'reason' => '' ];
     }
 
     // ------------------------------------------------------------------

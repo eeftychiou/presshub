@@ -185,13 +185,12 @@ $fixture_body = static function ( array $req ): string {
     $p .= 'Σύμφωνα με την επίσημη ενημέρωση, τα έργα θα εκτελεστούν σε φάσεις και θα διαρκέσουν αρκετές εβδομάδες, ενώ οι αρμόδιες υπηρεσίες θα ενημερώνουν καθημερινά το κοινό για τις αλλαγές στη διαδρομή των λεωφορείων. ';
     $p .= 'Τοπικοί φορείς ζητούν διαφάνεια και έγκαιρη ενημέρωση των πολιτών, ενώ οι έμποροι της περιοχής εκφράζουν ανησυχία για τον αντίκτυπο στην κίνηση πελατών. ';
     $body = '';
-    foreach ( [ 1, 2 ] as $i ) {
-        $body .= '<h2>Ενότητα ' . $i . '</h2><p>' . str_repeat( $p, 2 ) . '</p>';
+    $headings = [ 'Νέες κυκλοφοριακές ρυθμίσεις', 'Αντιδράσεις κατοίκων' ];
+    foreach ( $headings as $i => $heading ) {
+        $src = $sources[ $i ] ?? $sources[0];
+        $body .= '<h2>' . $heading . '</h2><p>' . str_repeat( $p, 2 ) . ' <a href="' . esc_url( $src['url'] ) . '">' . esc_html( $src['title'] ) . '</a>.</p>';
     }
     $body .= '<p>Ο εκπρόσωπος δήλωσε: «' . $q . '» και παρέπεμψε στις σχετικές ανακοινώσεις.</p>';
-    foreach ( array_slice( $sources, 0, 2 ) as $src ) {
-        $body .= '<p>Περισσότερα: <a href="' . esc_url( $src['url'] ) . '">' . esc_html( $src['title'] ) . '</a>.</p>';
-    }
     return '<p>' . str_repeat( $p, 3 ) . '</p>' . $body;
 };
 $valid_article = static function ( array $req, string $headline = 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο' ) use ( $fixture_body ): string {
@@ -282,7 +281,7 @@ jt_check( 'all eight role kinds used on the all-on path', 8 === count( array_uni
 $draft = $out['draft'] ?? null;
 jt_check( 'draft has headline/summary/full_html', is_array( $draft ) && '' !== $draft['headline'] && '' !== $draft['summary'] && false !== strpos( $draft['full_html'], '<h2>Πηγές</h2>' ) );
 jt_check( 'Πηγές built by code lists source 1 and 2', false !== strpos( $draft['piges'], $req['verified_sources'][0]['url'] ) && false !== strpos( $draft['piges'], $req['verified_sources'][1]['url'] ) );
-jt_check( 'final check order recorded', array_column( $out['checks'], 'name' ) === [ 'draft', 'blocking_findings', 'links', 'quotes', 'sources', 'unsafe_code', 'length', 'structure' ] );
+jt_check( 'final check order recorded', array_column( $out['checks'], 'name' ) === [ 'draft', 'blocking_findings', 'links', 'quotes', 'sources', 'unsafe_code', 'length', 'structure', 'sections' ] );
 jt_check( 'all final checks passed', ! in_array( false, array_column( $out['checks'], 'passed' ), true ) );
 jt_check( 'preview result has seo suggestions', is_array( $out['seo'] ?? null ) && 'kykloforiakes-rythmiseis' === ( $out['seo']['slug'] ?? '' ) );
 jt_check( 'preview result has no requests/approval token', [] === ( $out['requests'] ?? null ) && ! isset( $out['approval_token'] ) );
@@ -498,7 +497,7 @@ $bad_draft = [
     'source_ids' => [ 's1', 's2' ],
 ];
 $bad_checks = $P::run_final_checks( $bad_draft, $base_request() );
-jt_check( 'final checks keep order for bad draft', array_column( $bad_checks, 'name' ) === [ 'draft', 'blocking_findings', 'links', 'quotes', 'sources', 'unsafe_code', 'length', 'structure' ] );
+jt_check( 'final checks keep order for bad draft', array_column( $bad_checks, 'name' ) === [ 'draft', 'blocking_findings', 'links', 'quotes', 'sources', 'unsafe_code', 'length', 'structure', 'sections' ] );
 $missing_checks = $P::run_final_checks( null, $base_request() );
 jt_check( 'missing draft fails the draft check', false === $missing_checks[0]['passed'] );
 $valid_for_checks = json_decode( $valid_article( $base_request() ), true );
@@ -511,6 +510,28 @@ jt_check( 'bad link and fake quote fail their own checks on an otherwise valid d
 $by_name = [];
 foreach ( $bad_checks as $c ) { $by_name[ $c['name'] ] = $c; }
 jt_check( 'bad link fails links check', false === $by_name['links']['passed'] );
+jt_check( 'bad draft fails the one-story sections check', isset( $by_name['sections'] ) && false === $by_name['sections']['passed'] );
+// #460: every section heading belongs to the story, every section cites a source, at least two sections.
+$req_sections = $base_request();
+$valid_map = json_decode( $valid_article( $req_sections ), true );
+$no_cite = $valid_map;
+$no_cite['body'] = '<h2>Νέες κυκλοφοριακές ρυθμίσεις</h2><p>Κείμενο με πηγή. <a href="https://news.example.cy/road-changes">Πρώτη πηγή</a></p><h2>Αντιδράσεις κατοίκων</h2><p>Κείμενο χωρίς πηγή.</p>';
+$nc = [];
+foreach ( $P::run_final_checks( $no_cite, $req_sections ) as $c ) { $nc[ $c['name'] ] = $c; }
+jt_check( 'a section without a source fails the sections check', isset( $nc['sections'] ) && false === $nc['sections']['passed'] && false !== stripos( $nc['sections']['reason'], 'cites no verified source' ) );
+$other_story = $valid_map;
+$other_story['body'] = '<h2>Νέες κυκλοφοριακές ρυθμίσεις</h2><p>Κείμενο με πηγή. <a href="https://news.example.cy/road-changes">Πρώτη πηγή</a></p><h2>Περιφερειακές κινήσεις στο Ισραήλ και ο ρόλος των ΗΠΑ</h2><p>Κείμενο. <a href="https://news.example.cy/city-response">Δεύτερη πηγή</a></p>';
+$os = [];
+foreach ( $P::run_final_checks( $other_story, $req_sections ) as $c ) { $os[ $c['name'] ] = $c; }
+jt_check( 'a section heading from another story fails the sections check', isset( $os['sections'] ) && false === $os['sections']['passed'] && false !== stripos( $os['sections']['reason'], 'does not belong to the story' ) );
+$one_section = $valid_map;
+$one_section['body'] = '<h2>Νέες κυκλοφοριακές ρυθμίσεις</h2><p>Κείμενο. <a href="https://news.example.cy/road-changes">Πρώτη πηγή</a> <a href="https://news.example.cy/city-response">Δεύτερη πηγή</a></p>';
+$one = [];
+foreach ( $P::run_final_checks( $one_section, $req_sections ) as $c ) { $one[ $c['name'] ] = $c; }
+jt_check( 'a draft with fewer than two sections fails the sections check', isset( $one['sections'] ) && false === $one['sections']['passed'] && false !== stripos( $one['sections']['reason'], 'at least two sections' ) );
+$vs = [];
+foreach ( $P::run_final_checks( $valid_for_checks, $req_sections ) as $c ) { $vs[ $c['name'] ] = $c; }
+jt_check( 'the valid fixture passes the sections check', isset( $vs['sections'] ) && true === $vs['sections']['passed'] );
 jt_check( 'bad quote fails quotes check', false === $by_name['quotes']['passed'] );
 jt_check( 'unsafe code removed by filtering check', true === $by_name['unsafe_code']['passed'] && false === stripos( $P::last_filtered_body(), '<script' ) );
 jt_check( 'short draft fails length check', false === $by_name['length']['passed'] );
@@ -528,7 +549,16 @@ $done = wp_json_encode( [ 'decision' => 'done', 'reason' => 'Έτοιμο.', 'in
 $decision_revise = wp_json_encode( [ 'decision' => 'revise', 'reason' => 'Αποτυχία ελέγχων.', 'instructions' => 'Διόρθωσε.' ], JSON_UNESCAPED_UNICODE );
 $queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_article, $done, $decision_revise ] );
 $out = $P::run( $req );
-jt_check( 'done refused when code final checks fail', 'failed' === ( $out['status'] ?? '' ) && ( false !== stripos( $out['reason'] ?? '', 'refused' ) || false !== stripos( $out['reason'] ?? '', 'Maximum drafting' ) ) );
+jt_check( 'done refused when code final checks fail', 'failed' === ( $out['status'] ?? '' ) && ( false !== stripos( $out['reason'] ?? '', 'refused' ) || false !== stripos( $out['reason'] ?? '', 'Maximum drafting' ) ) && false !== stripos( $out['reason'] ?? '', 'sections' ) );
+// #460: the team gets one revision for a failed section check; then the topic fails visibly.
+$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 2;
+$bad_sections_data = json_decode( $valid_article( $req ), true );
+$bad_sections_data['body'] = str_replace( 'Αντιδράσεις κατοίκων', 'Περιφερειακές κινήσεις στο Ισραήλ και ο ρόλος των ΗΠΑ', $bad_sections_data['body'] );
+$bad_sections_json = wp_json_encode( $bad_sections_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+$queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_sections_json, $done, $decision_revise, $bad_sections_json, $done, $decision_revise ] );
+$out2 = $P::run( $req );
+jt_check( 'team path revises a failed section draft once then fails visibly', 'failed' === ( $out2['status'] ?? '' ) && false !== stripos( $out2['reason'] ?? '', 'does not belong to the story' ) && false !== stripos( $out2['reason'] ?? '', 'Maximum drafting' ) );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 1;
 foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $slug ) {
     unset( $GLOBALS['OPTIONS_STORE'][ 'presshub_ai_journalist_team_' . $slug . '_enabled' ] );
 }

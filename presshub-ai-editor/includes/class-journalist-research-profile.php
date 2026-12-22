@@ -59,6 +59,13 @@ class PressHub_AI_Journalist_Research_Profile {
             'date'                  => function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d' ) : gmdate( 'Y-m-d' ),
             'topic_key'             => 'sample-road-changes',
             'story_key'             => 'road-changes',
+            'story_summary'         => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της Λευκωσίας από τη Δευτέρα και οι αντιδράσεις εμπόρων και κατοίκων.',
+            'key_names'             => [
+                'el' => [ 'Λευκωσία', 'κυκλοφοριακές ρυθμίσεις' ],
+                'en' => [ 'Nicosia', 'traffic changes' ],
+                'tr' => [ 'Lefkoşa', 'trafik düzenlemesi' ],
+            ],
+            'matched_entities'      => [ 'Δήμος Λευκωσίας', 'έμποροι', 'κάτοικοι' ],
             'brief'                 => [
                 'title'           => 'Αλλαγές στην κυκλοφορία στο κέντρο της Λευκωσίας',
                 'angle'           => 'Τι αλλάζει από τη Δευτέρα και πώς αντιδρούν έμποροι και κάτοικοι',
@@ -135,12 +142,20 @@ class PressHub_AI_Journalist_Research_Profile {
                 $limits[ $key ] = (int) $request['limits'][ $key ];
             }
         }
+        $key_names = is_array( $request['key_names'] ?? null ) ? $request['key_names'] : [];
         return [
             'output_type'           => (string) ( $request['output_type'] ?? self::OUTPUT_TYPE ),
             'post_id'               => max( 0, (int) ( $request['post_id'] ?? 0 ) ),
             'date'                  => preg_match( '/^\d{4}-\d{2}-\d{2}$/', (string) ( $request['date'] ?? '' ) ) ? (string) $request['date'] : gmdate( 'Y-m-d' ),
             'topic_key'             => sanitize_key( (string) ( $request['topic_key'] ?? '' ) ),
             'story_key'             => sanitize_key( (string) ( $request['story_key'] ?? '' ) ),
+            'story_summary'         => is_scalar( $request['story_summary'] ?? null ) ? sanitize_textarea_field( (string) $request['story_summary'] ) : '',
+            'key_names'             => [
+                'el' => self::clean_string_list( $key_names['el'] ?? [] ),
+                'en' => self::clean_string_list( $key_names['en'] ?? [] ),
+                'tr' => self::clean_string_list( $key_names['tr'] ?? [] ),
+            ],
+            'matched_entities'      => self::clean_string_list( $request['matched_entities'] ?? [] ),
             'brief'                 => [
                 'title'          => sanitize_text_field( (string) ( $brief['title'] ?? '' ) ),
                 'angle'          => sanitize_text_field( (string) ( $brief['angle'] ?? '' ) ),
@@ -256,6 +271,9 @@ class PressHub_AI_Journalist_Research_Profile {
             'date'             => $date,
             'topic_key'        => $slug,
             'story_key'        => $story_key,
+            'story_summary'    => (string) ( $topic['story_summary'] ?? '' ),
+            'key_names'        => is_array( $topic['key_names'] ?? null ) ? $topic['key_names'] : [],
+            'matched_entities' => is_array( $topic['matched_entities'] ?? null ) ? $topic['matched_entities'] : [],
             'brief'            => [
                 'title'           => $title,
                 'angle'           => $angle,
@@ -466,6 +484,65 @@ class PressHub_AI_Journalist_Research_Profile {
         return [ 'passed' => true, 'reason' => '' ];
     }
 
+    /**
+     * One-story section check (#455 slice 1, #460): every section heading
+     * belongs to the story, every section cites at least one verified source,
+     * and the draft has at least two sections.
+     */
+    public static function check_sections( $draft, array $request ): array {
+        if ( ! is_array( $draft ) ) {
+            return [ 'passed' => false, 'reason' => 'No draft to check sections.' ];
+        }
+        $body     = (string) ( $draft['body'] ?? '' );
+        $sections = self::extract_sections( $body );
+        $count    = count( $sections );
+        if ( $count < 2 ) {
+            return [
+                'passed' => false,
+                'reason' => sprintf( 'The draft has %d sections; at least two sections are required.', $count ),
+            ];
+        }
+        $terms = self::story_scope_terms( $request );
+        if ( empty( $terms ) ) {
+            return [ 'passed' => false, 'reason' => 'The work request has no story content to check the section headings.' ];
+        }
+        $verified_urls = self::verified_urls( $request );
+        foreach ( $sections as $section ) {
+            $heading = trim( (string) ( $section['heading'] ?? '' ) );
+            if ( '' === PressHub_AI_Research_Story_Scope::matched_term( $heading, $terms ) ) {
+                return [
+                    'passed' => false,
+                    'reason' => sprintf( 'Section heading "%s" does not belong to the story.', $heading ),
+                ];
+            }
+            $content = (string) ( $section['content'] ?? '' );
+            $cited   = false;
+            foreach ( self::extract_links( $content ) as $href ) {
+                $norm = self::norm_url( html_entity_decode( $href, ENT_QUOTES, 'UTF-8' ) );
+                if ( in_array( $norm, $verified_urls, true ) ) {
+                    $cited = true;
+                    break;
+                }
+            }
+            if ( ! $cited && preg_match_all( '#https?://[^\s"\'<>]+#i', $content, $m ) ) {
+                foreach ( $m[0] as $url ) {
+                    $norm = self::norm_url( html_entity_decode( rtrim( (string) $url, '.,;:!?)' ), ENT_QUOTES, 'UTF-8' ) );
+                    if ( in_array( $norm, $verified_urls, true ) ) {
+                        $cited = true;
+                        break;
+                    }
+                }
+            }
+            if ( ! $cited ) {
+                return [
+                    'passed' => false,
+                    'reason' => sprintf( 'Section "%s" cites no verified source.', $heading ),
+                ];
+            }
+        }
+        return [ 'passed' => true, 'reason' => '' ];
+    }
+
     /** Headline, summary and two to four subheadings. */
     public static function check_structure( $draft, array $request ): array {
         if ( ! is_array( $draft ) ) {
@@ -485,6 +562,93 @@ class PressHub_AI_Journalist_Research_Profile {
     // ------------------------------------------------------------------
     // Helpers.
     // ------------------------------------------------------------------
+
+    /** @return string[] Cleaned non-empty text values. */
+    private static function clean_string_list( $value ): array {
+        $out = [];
+        foreach ( (array) $value as $item ) {
+            if ( ! is_scalar( $item ) ) {
+                continue;
+            }
+            $item = sanitize_text_field( trim( (string) $item ) );
+            if ( '' !== $item ) {
+                $out[ $item ] = true;
+            }
+        }
+        return array_keys( $out );
+    }
+
+    /** Story identity terms of a work request for the section check. @return string[] */
+    private static function story_scope_terms( array $request ): array {
+        $terms = [];
+        $brief = is_array( $request['brief'] ?? null ) ? $request['brief'] : [];
+        foreach ( [ 'title', 'angle' ] as $field ) {
+            if ( isset( $brief[ $field ] ) && is_scalar( $brief[ $field ] ) && '' !== trim( (string) $brief[ $field ] ) ) {
+                $terms[] = trim( (string) $brief[ $field ] );
+            }
+        }
+        foreach ( (array) ( $brief['questions'] ?? [] ) as $question ) {
+            if ( is_scalar( $question ) && '' !== trim( (string) $question ) ) {
+                $terms[] = trim( (string) $question );
+            }
+        }
+        if ( isset( $request['story_summary'] ) && is_scalar( $request['story_summary'] ) && '' !== trim( (string) $request['story_summary'] ) ) {
+            $terms[] = trim( (string) $request['story_summary'] );
+        }
+        foreach ( (array) ( $request['key_names'] ?? [] ) as $names ) {
+            foreach ( self::clean_string_list( $names ) as $name ) {
+                $terms[] = $name;
+            }
+        }
+        foreach ( self::clean_string_list( $request['matched_entities'] ?? [] ) as $entity ) {
+            $terms[] = $entity;
+        }
+        return array_values( array_unique( array_filter( $terms, 'strlen' ) ) );
+    }
+
+    /**
+     * Sections under <h2> headings (or leading markdown ## headings).
+     * Each item is [ 'heading' => string, 'content' => string ].
+     *
+     * @return array<int,array{heading:string,content:string}>
+     */
+    private static function extract_sections( string $body ): array {
+        $sections = [];
+        if ( preg_match_all( '/<h2\b[^>]*>.*?<\/h2>/is', $body ) ) {
+            $parts   = preg_split( '/(<h2\b[^>]*>.*?<\/h2>)/is', $body, -1, PREG_SPLIT_DELIM_CAPTURE );
+            $current = null;
+            foreach ( (array) $parts as $part ) {
+                if ( preg_match( '/^<h2\b[^>]*>(.*?)<\/h2>$/is', (string) $part, $m ) ) {
+                    if ( null !== $current ) {
+                        $sections[] = $current;
+                    }
+                    $current = [ 'heading' => trim( wp_strip_all_tags( html_entity_decode( $m[1], ENT_QUOTES, 'UTF-8' ) ) ), 'content' => '' ];
+                } elseif ( null !== $current ) {
+                    $current['content'] .= (string) $part;
+                }
+            }
+            if ( null !== $current ) {
+                $sections[] = $current;
+            }
+            return $sections;
+        }
+        $lines   = preg_split( '/\r\n|\r|\n/', $body ) ?: [];
+        $current = null;
+        foreach ( $lines as $line ) {
+            if ( preg_match( '/^\s*##\s+(.+)$/', (string) $line, $m ) ) {
+                if ( null !== $current ) {
+                    $sections[] = $current;
+                }
+                $current = [ 'heading' => trim( (string) $m[1] ), 'content' => '' ];
+            } elseif ( null !== $current ) {
+                $current['content'] .= (string) $line . "\n";
+            }
+        }
+        if ( null !== $current ) {
+            $sections[] = $current;
+        }
+        return $sections;
+    }
 
     /** Normalized verified URLs. @return string[] */
     public static function verified_urls( array $request ): array {

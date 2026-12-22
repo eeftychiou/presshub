@@ -356,14 +356,21 @@ class PressHub_AI_Research_Evidence {
                 }
                 $stories[] = $story;
             }
-            $candidates = [];
-            $order      = 0;
+            $candidates  = [];
+            $order       = 0;
+            $has_chosen  = '' !== $story_key || ! empty( $matched_keys );
             foreach ( $stories as $story ) {
                 $key = (string) ( $story['key'] ?? '' );
                 if ( '' === $key ) {
                     continue;
                 }
-                $matched = ( '' !== $story_key && $key === $story_key ) || in_array( $key, $matched_keys, true ) || self::matches_text( wp_json_encode( $story ), $terms );
+                // #455 slice 1 (#460): a topic that names a Dossier story gets
+                // only the story (or keys) it names; loose text matching must
+                // not add another story of the day to the evidence pack.
+                $matched = ( '' !== $story_key && $key === $story_key ) || in_array( $key, $matched_keys, true );
+                if ( ! $has_chosen ) {
+                    $matched = self::matches_text( wp_json_encode( $story ), $terms );
+                }
                 if ( ! $matched ) {
                     continue;
                 }
@@ -940,11 +947,19 @@ class PressHub_AI_Research_Evidence {
     }
 
     private static function terms( array $topic ): array {
+        $key_names = [];
+        foreach ( (array) ( $topic['key_names'] ?? [] ) as $names ) {
+            foreach ( self::string_list( $names ) as $name ) {
+                $key_names[] = $name;
+            }
+        }
         $text = implode( ' ', array_filter( [
             (string) ( $topic['title'] ?? '' ),
             (string) ( $topic['angle'] ?? '' ),
+            (string) ( $topic['story_summary'] ?? '' ),
             (string) ( $topic['whats_new'] ?? '' ),
             (string) ( $topic['story_key'] ?? '' ),
+            implode( ' ', $key_names ),
             implode( ' ', self::string_list( $topic['key_questions'] ?? [] ) ),
             implode( ' ', self::string_list( $topic['matched_entities'] ?? [] ) ),
             implode( ' ', self::string_list( $topic['matched_dossier_keys'] ?? [] ) ),

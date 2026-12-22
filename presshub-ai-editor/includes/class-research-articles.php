@@ -398,6 +398,7 @@ class PressHub_AI_Research_Articles {
             'next_at'    => 0,
             'error'      => (string) ( $selected['reason'] ?? '' ),
             'mode'       => (string) ( $selected['status'] ?? '' ),
+            'rejections' => array_values( (array) ( $selected['rejected_slots'] ?? [] ) ),
         ];
         self::save_run_state( $date, $state );
         return $state;
@@ -1618,6 +1619,20 @@ class PressHub_AI_Research_Articles {
                 $html .= '</li>';
             }
             $html .= '</ul>';
+        }
+        if ( $state && ! empty( $state['rejections'] ) ) {
+            $html .= '<div class="presshub-research-rejections"><p><strong>' . esc_html__( 'Topics left out (one story check):', 'presshub-ai-editor' ) . '</strong></p><ul>';
+            foreach ( (array) $state['rejections'] as $rejection ) {
+                if ( ! is_array( $rejection ) ) {
+                    continue;
+                }
+                $rlabel = trim( (string) ( $rejection['title'] ?? '' ) );
+                if ( '' === $rlabel ) {
+                    $rlabel = (string) ( $rejection['slug'] ?? ( $rejection['story_key'] ?? '' ) );
+                }
+                $html .= '<li><strong>' . esc_html( $rlabel ) . '</strong> — <span class="presshub-research-error">' . esc_html( (string) ( $rejection['reason'] ?? '' ) ) . '</span></li>';
+            }
+            $html .= '</ul></div>';
         }
 
         // Run now: permission + single-use security code checked in handle_run_now().
