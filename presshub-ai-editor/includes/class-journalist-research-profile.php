@@ -113,14 +113,15 @@ class PressHub_AI_Journalist_Research_Profile {
                 $id = 's' . ( count( $sources ) + 1 );
             }
             $sources[] = [
-                'id'        => $id,
-                'title'     => sanitize_text_field( (string) ( $source['title'] ?? '' ) ),
-                'url'       => esc_url_raw( (string) ( $source['url'] ?? '' ) ),
-                'publisher' => sanitize_text_field( (string) ( $source['publisher'] ?? ( $source['source_type'] ?? '' ) ) ),
-                'date'      => sanitize_text_field( (string) ( $source['date'] ?? '' ) ),
-                'language'  => sanitize_text_field( (string) ( $source['language'] ?? '' ) ),
-                'type'      => sanitize_key( (string) ( $source['type'] ?? ( $source['kind'] ?? 'fetched_page' ) ) ),
-                'text'      => (string) ( $source['text'] ?? ( $source['content'] ?? ( $source['snippet'] ?? '' ) ) ),
+                'id'          => $id,
+                'title'       => sanitize_text_field( (string) ( $source['title'] ?? '' ) ),
+                'url'         => esc_url_raw( (string) ( $source['url'] ?? '' ) ),
+                'publisher'   => sanitize_text_field( (string) ( $source['publisher'] ?? ( $source['source_type'] ?? '' ) ) ),
+                'date'        => sanitize_text_field( (string) ( $source['date'] ?? '' ) ),
+                'language'    => sanitize_text_field( (string) ( $source['language'] ?? '' ) ),
+                'type'        => sanitize_key( (string) ( $source['type'] ?? ( $source['kind'] ?? 'fetched_page' ) ) ),
+                'source_type' => sanitize_key( (string) ( $source['source_type'] ?? '' ) ),
+                'text'        => (string) ( $source['text'] ?? ( $source['content'] ?? ( $source['snippet'] ?? '' ) ) ),
             ];
         }
         $pack_sources = [];
@@ -209,8 +210,9 @@ class PressHub_AI_Journalist_Research_Profile {
                 $pack_by_ref[ $ref ] = $source;
             }
         }
-        $verified = [];
-        $seen_ids = [];
+        $verified      = [];
+        $seen_ids      = [];
+        $verified_refs = [];
         foreach ( (array) ( $pack['verified_sources'] ?? [] ) as $verified_source ) {
             if ( ! is_array( $verified_source ) ) {
                 continue;
@@ -223,23 +225,29 @@ class PressHub_AI_Journalist_Research_Profile {
             if ( '' === $ref ) {
                 $ref = 's' . ( count( $verified ) + 1 );
             }
-            $base = $ref;
-            $n    = 2;
+            $base        = $ref;
+            $full        = $pack_by_ref[ $base ] ?? [];
+            $source_type = sanitize_key( (string) ( $verified_source['source_type'] ?? ( $full['source_type'] ?? '' ) ) );
+            if ( '' !== $source_type && class_exists( 'PressHub_AI_Research_Evidence' ) && ! PressHub_AI_Research_Evidence::is_citable_source_type( $source_type ) ) {
+                continue;
+            }
+            $n = 2;
             while ( isset( $seen_ids[ $ref ] ) ) {
                 $ref = $base . $n;
                 $n++;
             }
-            $seen_ids[ $ref ] = true;
-            $full             = $pack_by_ref[ $base ] ?? [];
-            $verified[]       = [
-                'id'        => $ref,
-                'title'     => sanitize_text_field( (string) ( $verified_source['title'] ?? ( $full['title'] ?? '' ) ) ),
-                'url'       => esc_url_raw( $url ),
-                'publisher' => sanitize_text_field( (string) ( $verified_source['source_type'] ?? ( $full['source_type'] ?? '' ) ) ),
-                'date'      => sanitize_text_field( (string) ( $verified_source['date'] ?? ( $full['date'] ?? '' ) ) ),
-                'language'  => 'el',
-                'type'      => sanitize_key( (string) ( $verified_source['kind'] ?? ( $full['kind'] ?? 'fetched_page' ) ) ),
-                'text'      => (string) ( $full['content'] ?? ( $full['text'] ?? '' ) ),
+            $seen_ids[ $ref ]       = true;
+            $verified_refs[ $base ] = true;
+            $verified[]             = [
+                'id'          => $ref,
+                'title'       => sanitize_text_field( (string) ( $verified_source['title'] ?? ( $full['title'] ?? '' ) ) ),
+                'url'         => esc_url_raw( $url ),
+                'publisher'   => sanitize_text_field( (string) ( $verified_source['source_type'] ?? ( $full['source_type'] ?? '' ) ) ),
+                'date'        => sanitize_text_field( (string) ( $verified_source['date'] ?? ( $full['date'] ?? '' ) ) ),
+                'language'    => 'el',
+                'type'        => sanitize_key( (string) ( $verified_source['kind'] ?? ( $full['kind'] ?? 'fetched_page' ) ) ),
+                'source_type' => $source_type,
+                'text'        => (string) ( $full['content'] ?? ( $full['text'] ?? '' ) ),
             ];
         }
         $internal_sources = [];
@@ -247,12 +255,12 @@ class PressHub_AI_Journalist_Research_Profile {
             if ( ! is_array( $source ) ) {
                 continue;
             }
-            $url = trim( (string) ( $source['url'] ?? '' ) );
-            if ( '' !== $url ) {
+            $ref = sanitize_key( (string) ( $source['ref'] ?? $source['id'] ?? '' ) );
+            if ( '' !== $ref && isset( $verified_refs[ $ref ] ) ) {
                 continue; // citable sources are already in verified_sources.
             }
             $internal_sources[] = [
-                'id'      => sanitize_key( (string) ( $source['ref'] ?? $source['id'] ?? '' ) ),
+                'id'      => $ref,
                 'title'   => sanitize_text_field( (string) ( $source['title'] ?? '' ) ),
                 'url'     => '',
                 'kind'    => sanitize_key( (string) ( $source['kind'] ?? $source['source_type'] ?? '' ) ),
@@ -301,15 +309,32 @@ class PressHub_AI_Journalist_Research_Profile {
         return (string) ( $request['date'] ?? '' ) . ':' . (string) ( $request['topic_key'] ?? '' );
     }
 
-    /** Verified source map keyed by source id. */
+    /** Verified source map keyed by source id (only approved citable types). */
     public static function sources_by_id( array $request ): array {
         $out = [];
         foreach ( (array) ( $request['verified_sources'] ?? [] ) as $source ) {
-            if ( is_array( $source ) && ! empty( $source['id'] ) ) {
+            if ( is_array( $source ) && ! empty( $source['id'] ) && self::is_citable_verified_source( $source ) ) {
                 $out[ (string) $source['id'] ] = $source;
             }
         }
         return $out;
+    }
+
+    /** Whether a verified_sources entry is allowed to be cited or linked. */
+    private static function is_citable_verified_source( array $source ): bool {
+        $url = trim( (string) ( $source['url'] ?? '' ) );
+        if ( '' === $url ) {
+            return false;
+        }
+        $source_type = sanitize_key( (string) ( $source['source_type'] ?? '' ) );
+        if ( '' !== $source_type && class_exists( 'PressHub_AI_Research_Evidence' ) ) {
+            return PressHub_AI_Research_Evidence::is_citable_source_type( $source_type );
+        }
+        $type = sanitize_key( (string) ( $source['type'] ?? '' ) );
+        if ( in_array( $type, [ 'internal', 'dossier', 'dossier_story', 'correction', 'memory', 'ledger' ], true ) ) {
+            return false;
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------
@@ -650,10 +675,13 @@ class PressHub_AI_Journalist_Research_Profile {
         return $sections;
     }
 
-    /** Normalized verified URLs. @return string[] */
+    /** Normalized verified URLs (only approved citable types). @return string[] */
     public static function verified_urls( array $request ): array {
         $out = [];
         foreach ( (array) ( $request['verified_sources'] ?? [] ) as $source ) {
+            if ( ! is_array( $source ) || ! self::is_citable_verified_source( $source ) ) {
+                continue;
+            }
             $url = trim( (string) ( $source['url'] ?? '' ) );
             if ( '' !== $url ) {
                 $out[] = self::norm_url( $url );

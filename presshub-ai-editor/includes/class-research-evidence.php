@@ -65,6 +65,24 @@ class PressHub_AI_Research_Evidence {
     private const TRENDING_OPTION = 'presshub_ai_social_trending_candidates';
     private const TRENDING_POOL   = 'presshub_ai_social_trending_briefing_pool';
 
+    /**
+     * Approved public source types that may become citable and appear in Πηγές.
+     * Dossier entries, editor corrections, memory and ledger items are always internal.
+     */
+    const CITABLE_SOURCE_TYPES = [
+        'web_search',
+        'press_release',
+        'document',
+        'social_post',
+        'trending',
+        'archive',
+    ];
+
+    /** Whether a source_type is on the approved public citable list. */
+    public static function is_citable_source_type( string $source_type ): bool {
+        return in_array( sanitize_key( $source_type ), self::CITABLE_SOURCE_TYPES, true );
+    }
+
     public static function today(): string {
         return function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', time() ) : gmdate( 'Y-m-d' );
     }
@@ -415,20 +433,13 @@ class PressHub_AI_Research_Evidence {
                     $render_story['quotes']  = $quotes;
                     $content                 = trim( PressHub_AI_Daily_Dossier::render_story( $render_story, $dossier, true ) );
                     $content                 = self::clip( $content, self::INTERNAL_SOURCE_CHARS, 'dossier story ' . $key, $cuts );
-                    $url                     = '';
-                    foreach ( (array) ( $story['sources'] ?? [] ) as $source_ref ) {
-                        $url = isset( $dossier_items[ $source_ref ]['meta']['url'] ) ? trim( (string) $dossier_items[ $source_ref ]['meta']['url'] ) : '';
-                        if ( '' !== $url ) {
-                            break;
-                        }
-                    }
-                    $story_date = substr( (string) ( $story['updated_at'] ?? '' ), 0, 10 );
+                    $story_date              = substr( (string) ( $story['updated_at'] ?? '' ), 0, 10 );
                     $sources[]  = [
                         'ref'         => 'dossier:' . $key,
                         'kind'        => 'internal',
                         'source_type' => 'dossier_story',
                         'title'       => self::clean( (string) $story['title'] ),
-                        'url'         => $url,
+                        'url'         => '',
                         'date'        => preg_match( '/^\d{4}-\d{2}-\d{2}$/', $story_date ) ? $story_date : $date,
                         'snippet'     => self::clean( (string) ( $story['summary'] ?? '' ) ),
                         'content'     => $content,
@@ -824,9 +835,15 @@ class PressHub_AI_Research_Evidence {
         }
 
         // ------------------------------------------------------------------
-        // 9. Verify addresses: only validated URLs are citable/linked.
+        // 9. Verify addresses: only approved public source types with
+        //    validated URLs are citable/linked.
         // ------------------------------------------------------------------
         foreach ( $sources as $i => $source ) {
+            $source_type = (string) ( $source['source_type'] ?? '' );
+            if ( ! self::is_citable_source_type( $source_type ) ) {
+                $sources[ $i ]['citable'] = false;
+                continue;
+            }
             $url = (string) ( $source['url'] ?? '' );
             if ( '' === $url ) {
                 $sources[ $i ]['citable'] = false;
@@ -853,7 +870,7 @@ class PressHub_AI_Research_Evidence {
                 'url'         => (string) $sources[ $i ]['url'],
                 'title'       => (string) ( $source['title'] ?? '' ),
                 'date'        => (string) ( $source['date'] ?? '' ),
-                'source_type' => (string) ( $source['source_type'] ?? '' ),
+                'source_type' => $source_type,
                 'kind'        => (string) ( $source['kind'] ?? '' ),
             ];
         }
