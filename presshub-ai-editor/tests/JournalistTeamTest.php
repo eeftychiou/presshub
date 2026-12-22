@@ -558,6 +558,18 @@ $bad_sections_json = wp_json_encode( $bad_sections_data, JSON_UNESCAPED_UNICODE 
 $queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_sections_json, $done, $decision_revise, $bad_sections_json, $done, $decision_revise ] );
 $out2 = $P::run( $req );
 jt_check( 'team path revises a failed section draft once then fails visibly', 'failed' === ( $out2['status'] ?? '' ) && false !== stripos( $out2['reason'] ?? '', 'does not belong to the story' ) && false !== stripos( $out2['reason'] ?? '', 'Maximum drafting' ) );
+// #461: source-only objection at max_drafting_rounds gets one source-only writer repair step.
+$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 1;
+$bad_sources_data = json_decode( $valid_article( $req ), true );
+$bad_sources_data['source_ids'] = [ 'dossierinternal' ];
+$bad_sources_json = wp_json_encode( $bad_sources_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+$queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_sources_json, $done, $decision_revise, $valid_article( $req ) ] );
+$out_repaired = $P::run( $req );
+jt_check( 'source-only objection at max_drafting_rounds is fixed by source-only repair', 'done' === ( $out_repaired['status'] ?? '' ) && false !== strpos( (string) ( $out_repaired['draft']['piges'] ?? '' ), $req['verified_sources'][0]['url'] ) );
+// #461: non-source objection at max_drafting_rounds does not trigger source-only repair.
+$queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_article, $done, $decision_revise ] );
+$out_non_source = $P::run( $req );
+jt_check( 'non-source objection at max_drafting_rounds still fails without repair', 'failed' === ( $out_non_source['status'] ?? '' ) && 'max_drafting_rounds' === ( $out_non_source['code'] ?? '' ) );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 1;
 foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $slug ) {
     unset( $GLOBALS['OPTIONS_STORE'][ 'presshub_ai_journalist_team_' . $slug . '_enabled' ] );

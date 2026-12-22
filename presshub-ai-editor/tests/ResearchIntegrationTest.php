@@ -338,6 +338,41 @@ ri_check( 'team failure details saved on the post', is_array( $failure_meta ) &&
 ri_check( 'single evidence pack shared by team and fallback', 1 === $GLOBALS['RT_PACK_CALLS'] );
 $fail_meta = get_post_meta( $post_id, '_presshub_journalist_team_last_failure', true );
 ri_check( 'fallback topic records the team failure reason', false !== stripos( (string) ( $step['topics'][0]['error'] ?? '' ), 'team' ) && false !== stripos( (string) ( is_array( $fail_meta ) ? ( $fail_meta['reason'] ?? '' ) : '' ), 'editor' ) );
+$hub_fallback = $RA::render_hub_card( $date );
+ri_check( 'Briefing Hub card labels single-writer fallback and reason', false !== strpos( $hub_fallback, 'single-writer fallback' ) && false !== stripos( $hub_fallback, 'editor' ) );
+if ( class_exists( 'PressHub_AI_Log_Paths' ) ) {
+    $app_log = PressHub_AI_Log_Paths::get_file( 'app' );
+    $log_txt = ( is_string( $app_log ) && file_exists( $app_log ) ) ? (string) file_get_contents( $app_log ) : '';
+    ri_check( 'log line records single-writer fallback and reason', false !== strpos( $log_txt, 'single-writer fallback' ) && false !== stripos( $log_txt, 'editor' ) );
+}
+
+// #461: source-only objection at max_drafting_rounds is fixed by team without fallback.
+$reset_world( [ 'presshub_ai_journalist_team_enabled' => 1, 'presshub_ai_journalist_team_fallback_enabled' => 1, 'presshub_ai_journalist_team_max_drafting_rounds' => 1 ] );
+foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $slug ) {
+    $GLOBALS['OPTIONS_STORE'][ 'presshub_ai_journalist_team_' . $slug . '_enabled' ] = 0;
+}
+$seed_state( $date );
+$bad_src_article = wp_json_encode( [
+    'headline'   => 'Ομάδα με διόρθωση πηγών',
+    'summary'    => 'Σύνοψη.',
+    'body'       => json_decode( $article_json( 'Ομάδα' ), true )['body'],
+    'source_ids' => [ 'dossierinternal' ],
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+$queue_openai( [
+    wp_json_encode( [ 'decision' => 'write', 'plan' => 'Πλάνο.', 'angle' => 'Γωνία.', 'sections' => [ 'Α', 'Β' ], 'roles' => [ 'researcher', 'investigator', 'writer' ], 'ready_when' => 'Δύο πηγές.' ], JSON_UNESCAPED_UNICODE ),
+    wp_json_encode( [ 'notes' => 'Σημειώσεις.', 'gaps' => [], 'searches' => [], 'sources' => [] ], JSON_UNESCAPED_UNICODE ),
+    wp_json_encode( [ 'summary' => 'ΟΚ.', 'findings' => [] ], JSON_UNESCAPED_UNICODE ),
+    wp_json_encode( [ 'decision' => 'write', 'reason' => 'ΟΚ.', 'instructions' => 'Γράψε.' ], JSON_UNESCAPED_UNICODE ),
+    $bad_src_article,
+    wp_json_encode( [ 'decision' => 'done', 'reason' => 'Έτοιμο.', 'instructions' => '', 'question' => '' ], JSON_UNESCAPED_UNICODE ),
+    wp_json_encode( [ 'decision' => 'revise', 'reason' => 'Διόρθωσε πηγές.', 'instructions' => 'Χρησιμοποίησε μόνο verified_sources.' ], JSON_UNESCAPED_UNICODE ),
+    $article_json( 'Ομάδα μετά από διόρθωση πηγών' ),
+] );
+$step_repaired = $RA::step( $date );
+ri_check( 'source-only objection fixed by team without falling back', ! is_wp_error( $step_repaired ) && 'done' === ( $step_repaired['topics'][0]['status'] ?? '' ) && 'team' === ( $step_repaired['topics'][0]['path'] ?? '' ) && empty( $step_repaired['topics'][0]['fallback'] ) );
+foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $slug ) {
+    unset( $GLOBALS['OPTIONS_STORE'][ 'presshub_ai_journalist_team_' . $slug . '_enabled' ] );
+}
 
 // Fallback disabled: topic fails loudly, no single-writer call, no publication.
 $reset_world( [ 'presshub_ai_journalist_team_enabled' => 1, 'presshub_ai_journalist_team_fallback_enabled' => 0 ] );

@@ -964,6 +964,15 @@ class PressHub_AI_Research_Articles {
         if ( $fallback ) {
             update_post_meta( $post_id, self::META_FALLBACK, 1 );
             update_post_meta( $post_id, self::META_FALLBACK_REASON, $reason );
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Research article used single-writer fallback.', [
+                    'action'    => 'research_article',
+                    'post_id'   => $post_id,
+                    'date'      => $date,
+                    'topic_key' => $slug,
+                    'reason'    => $reason,
+                ] );
+            }
         } else {
             delete_post_meta( $post_id, self::META_FALLBACK );
             delete_post_meta( $post_id, self::META_FALLBACK_REASON );
@@ -1601,7 +1610,7 @@ class PressHub_AI_Research_Articles {
                 $line    = (string) ( $topic['title'] ?? ( $topic['slug'] ?? '' ) );
                 $html   .= '<li data-status="' . esc_attr( $tstatus ) . '"><strong>' . esc_html( $line ) . '</strong> — ' . esc_html( $tlabels[ $tstatus ] ?? $tstatus );
                 if ( ! empty( $topic['fallback'] ) ) {
-                    $html .= ' · ' . esc_html__( 'fallback: single writer', 'presshub-ai-editor' );
+                    $html .= ' · ' . esc_html__( 'single-writer fallback', 'presshub-ai-editor' );
                 }
                 if ( ! empty( $topic['error'] ) ) {
                     $html .= ' — <span class="presshub-research-error">' . esc_html( (string) $topic['error'] ) . '</span>';
