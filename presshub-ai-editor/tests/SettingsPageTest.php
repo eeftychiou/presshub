@@ -316,6 +316,10 @@ class SettingsPageTest
             // #429 — Daily News Research Articles slice 1: search settings and Web research model row.
             'presshub_ai_research_search_mode',
             'presshub_ai_research_max_queries_per_topic',
+            'presshub_ai_research_search_languages',
+            'presshub_ai_research_extra_search_languages',
+            'presshub_ai_research_max_sources_per_website',
+            'presshub_ai_research_min_source_languages',
             'presshub_ai_research_max_sources_per_topic',
             'presshub_ai_research_deepseek_fetch_top',
             'presshub_ai_research_search_provider',

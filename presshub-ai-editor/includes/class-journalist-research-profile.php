@@ -163,7 +163,7 @@ class PressHub_AI_Journalist_Research_Profile {
                 'title'          => sanitize_text_field( (string) ( $brief['title'] ?? '' ) ),
                 'angle'          => sanitize_text_field( (string) ( $brief['angle'] ?? '' ) ),
                 'questions'      => array_values( array_map( 'sanitize_text_field', array_map( 'strval', (array) ( $brief['questions'] ?? [] ) ) ) ),
-                'search_queries' => array_values( array_map( 'sanitize_text_field', array_map( 'strval', (array) ( $brief['search_queries'] ?? [] ) ) ) ),
+                'search_queries' => self::clean_string_list( self::query_strings( $brief['search_queries'] ?? [] ) ),
                 'memory_queries' => array_values( array_map( 'sanitize_text_field', array_map( 'strval', (array) ( $brief['memory_queries'] ?? [] ) ) ) ),
             ],
             'evidence_pack'         => [
@@ -199,7 +199,7 @@ class PressHub_AI_Journalist_Research_Profile {
         $title     = trim( (string) ( $topic['title'] ?? ( $pack['topic']['title'] ?? '' ) ) );
         $angle     = trim( (string) ( $topic['angle'] ?? ( $pack['topic']['angle'] ?? '' ) ) );
         $questions = $topic['key_questions'] ?? ( $topic['questions'] ?? [] );
-        $queries   = $topic['web_queries'] ?? ( $topic['search_queries'] ?? [] );
+        $queries   = self::query_strings( $topic['web_queries'] ?? ( $topic['search_queries'] ?? [] ) );
         $memory    = $topic['hindsight_queries'] ?? ( $topic['memory_queries'] ?? [] );
 
         $pack_by_ref = [];
@@ -249,7 +249,7 @@ class PressHub_AI_Journalist_Research_Profile {
                 'url'         => esc_url_raw( $url ),
                 'publisher'   => sanitize_text_field( (string) ( $verified_source['source_type'] ?? ( $full['source_type'] ?? '' ) ) ),
                 'date'        => sanitize_text_field( (string) ( $verified_source['date'] ?? ( $full['date'] ?? '' ) ) ),
-                'language'    => 'el',
+                'language'    => sanitize_key( (string) ( $verified_source['language'] ?? ( $full['language'] ?? '' ) ) ),
                 'type'        => sanitize_key( (string) ( $verified_source['kind'] ?? ( $full['kind'] ?? 'fetched_page' ) ) ),
                 'source_type' => $source_type,
                 'text'        => (string) ( $full['content'] ?? ( $full['text'] ?? '' ) ),
@@ -454,6 +454,27 @@ class PressHub_AI_Journalist_Research_Profile {
         if ( count( $ids ) < 2 ) {
             return [ [ 'passed' => false, 'reason' => 'The draft cites fewer than two verified external sources.' ], '', [] ];
         }
+        $supported_langs = class_exists( 'PressHub_AI_Web_Search' )
+            ? PressHub_AI_Web_Search::supported_languages()
+            : array_values( array_unique( array_merge( PressHub_AI_Settings_Storage::research_search_languages(), PressHub_AI_Settings_Storage::research_extra_search_languages() ) ) );
+        $required_langs = [];
+        $cited_langs    = [];
+        foreach ( $sources as $sid => $source ) {
+            $lang = sanitize_key( (string) ( $source['language'] ?? '' ) );
+            if ( '' !== $lang && 'unknown' !== $lang && in_array( $lang, $supported_langs, true ) ) {
+                $required_langs[ $lang ] = true;
+                if ( ! empty( $ids[ $sid ] ) ) {
+                    $cited_langs[ $lang ] = true;
+                }
+            }
+        }
+        $missing_langs = array_values( array_diff( array_keys( $required_langs ), array_keys( $cited_langs ) ) );
+        if ( $missing_langs ) {
+            return [ [
+                'passed' => false,
+                'reason' => sprintf( 'The draft must cite at least one verified source in each language it was given: missing %s.', implode( ', ', $missing_langs ) ),
+            ], '', [] ];
+        }
         $html = '<h2>Πηγές</h2><ul>';
         foreach ( array_keys( $sources ) as $id ) {
             if ( empty( $ids[ $id ] ) ) {
@@ -585,6 +606,24 @@ class PressHub_AI_Journalist_Research_Profile {
     // ------------------------------------------------------------------
     // Helpers.
     // ------------------------------------------------------------------
+
+    /** Query strings from a list of strings or query objects. @return array */
+    private static function query_strings( $value ): array {
+        $out = [];
+        foreach ( (array) $value as $item ) {
+            if ( is_array( $item ) ) {
+                $q = isset( $item['query'] ) && is_scalar( $item['query'] ) ? (string) $item['query'] : '';
+            } elseif ( is_scalar( $item ) ) {
+                $q = (string) $item;
+            } else {
+                $q = '';
+            }
+            if ( '' !== trim( $q ) ) {
+                $out[] = trim( $q );
+            }
+        }
+        return $out;
+    }
 
     /** @return string[] Cleaned non-empty text values. */
     private static function clean_string_list( $value ): array {

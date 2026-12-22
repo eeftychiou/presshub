@@ -138,7 +138,11 @@ $topic = [
     'story_summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στους δρόμους της πόλης από τη Δευτέρα και αντιδράσεις κατοίκων.',
     'key_names' => [ 'el' => [ 'Λευκωσία', 'δρόμοι' ], 'en' => [ 'Nicosia', 'roads' ], 'tr' => [ 'Lefkoşa', 'yollar' ] ],
     'key_questions' => [ 'Ποιες αλλαγές ισχύουν;', 'Από πότε;', 'Πώς αντιδρούν;' ],
-    'web_queries' => [ 'αλλαγές δρόμοι', 'κυκλοφορία Λευκωσία' ],
+    'web_queries' => [
+        [ 'query' => 'αλλαγές δρόμοι Λευκωσία', 'language' => 'el', 'reason' => '' ],
+        [ 'query' => 'Nicosia roads traffic changes', 'language' => 'en', 'reason' => '' ],
+        [ 'query' => 'Lefkoşa yollar trafik düzenlemesi', 'language' => 'tr', 'reason' => '' ],
+    ],
     'hindsight_queries' => [ 'παλιά κίνηση' ],
     'matched_dossier_keys' => [ 'roads' ], 'matched_entities' => [ 'Δήμος' ],
     'whats_new' => '', 'suggested_category' => 'Τοπικά',
@@ -394,7 +398,11 @@ $un_topic_over = [
         'tr' => [ 'BM', 'BM Genel Sekreteri', 'Kıbrıs' ],
     ],
     'key_questions' => [ 'Ποιος είναι ο επόμενος ΓΓ του ΟΗΕ;', 'Τι σημαίνει για την Κύπρο;', 'Ποια είναι τα επόμενα βήματα;' ],
-    'web_queries' => [ 'διαδοχή ΓΓ ΟΗΕ Κύπρος', 'UN Secretary-General succession Cyprus' ],
+    'web_queries' => [
+        [ 'query' => 'διαδοχή ΓΓ ΟΗΕ Κύπρος', 'language' => 'el', 'reason' => '' ],
+        [ 'query' => 'UN Secretary-General succession Cyprus', 'language' => 'en', 'reason' => '' ],
+        [ 'query' => 'BM Genel Sekreteri seçimi Kıbrıs', 'language' => 'tr', 'reason' => '' ],
+    ],
     'matched_dossier_keys' => [ 'kyvernisi-kypriako-epafes' ], 'matched_entities' => [ 'ΟΗΕ' ],
 ];
 $un_para = str_repeat( 'Η διαδικασία επιλογής του επόμενου Γενικού Γραμματέα του ΟΗΕ συνεχίζεται με διπλωματικές επαφές και δηλώσεις αξιωματούχων για το μέλλον της διαδικασίας. ', 14 );

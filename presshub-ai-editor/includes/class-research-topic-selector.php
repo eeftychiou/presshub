@@ -158,7 +158,21 @@ class PressHub_AI_Research_Topic_Selector {
                 $lines[] = '   Questions: ' . implode( ' | ', (array) $topic['key_questions'] );
             }
             if ( ! empty( $topic['web_queries'] ) ) {
-                $lines[] = '   Web queries: ' . implode( ' | ', (array) $topic['web_queries'] );
+                $qbits = [];
+                foreach ( (array) $topic['web_queries'] as $entry ) {
+                    if ( is_array( $entry ) ) {
+                        $bit = trim( (string) ( $entry['query'] ?? '' ) );
+                        $lang = trim( (string) ( $entry['language'] ?? '' ) );
+                        $reason = trim( (string) ( $entry['reason'] ?? '' ) );
+                        if ( '' !== $lang ) {
+                            $bit .= ' [' . $lang . ( '' !== $reason ? ' — ' . $reason : '' ) . ']';
+                        }
+                        $qbits[] = $bit;
+                    } elseif ( is_scalar( $entry ) ) {
+                        $qbits[] = trim( (string) $entry );
+                    }
+                }
+                $lines[] = '   Web queries: ' . implode( ' | ', $qbits );
             }
             if ( ! empty( $topic['hindsight_queries'] ) ) {
                 $lines[] = '   Memory queries: ' . implode( ' | ', (array) $topic['hindsight_queries'] );
@@ -370,6 +384,8 @@ class PressHub_AI_Research_Topic_Selector {
                             'count'         => $count,
                             'max_queries'   => $max_queries,
                             'dedup_days'    => PressHub_AI_Settings_Storage::get_research_articles_dedup_days(),
+                            'search_languages' => PressHub_AI_Settings_Storage::get_research_search_languages(),
+                            'extra_search_languages' => PressHub_AI_Settings_Storage::get_research_extra_search_languages(),
                         ],
                     ]
                 );
@@ -640,8 +656,7 @@ class PressHub_AI_Research_Topic_Selector {
             }
             return [ 'topics' => [], 'quiet_reason' => $reason ];
         }
-        $min_q = min( 2, max( 1, $max_queries ) );
-        $max_q = 4;
+        $max_q = max( 1, min( 6, $max_queries ) );
         $out   = [];
         $seen_slugs = [];
         $seen_keys  = [];
@@ -715,17 +730,52 @@ class PressHub_AI_Research_Topic_Selector {
                 /* translators: %d: topic number */
                 return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs 3 to 5 key_questions.', 'presshub-ai-editor' ), $n ) );
             }
-            $queries = self::string_list( $topic['web_queries'] ?? null );
-            $queries = array_values( array_unique( $queries ) );
-            if ( count( $queries ) < $min_q || count( $queries ) > $max_q ) {
+            $raw_queries = $topic['web_queries'] ?? null;
+            if ( ! is_array( $raw_queries ) || empty( $raw_queries ) ) {
+                /* translators: %d: topic number */
+                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs a non-empty web_queries list of query objects.', 'presshub-ai-editor' ), $n ) );
+            }
+            $queries = [];
+            foreach ( array_values( $raw_queries ) as $qi => $entry ) {
+                if ( ! is_array( $entry ) || ! isset( $entry['query'] ) || ! is_scalar( $entry['query'] ) || '' === trim( (string) $entry['query'] ) ) {
+                    return new WP_Error(
+                        'topic_schema',
+                        sprintf(
+                            /* translators: 1: topic number, 2: query number */
+                            __( 'topic %1$d web query %2$d needs a non-empty "query".', 'presshub-ai-editor' ),
+                            $n,
+                            (int) $qi + 1
+                        )
+                    );
+                }
+                if ( ! isset( $entry['language'] ) || ! is_scalar( $entry['language'] ) || '' === trim( (string) $entry['language'] ) ) {
+                    return new WP_Error(
+                        'topic_schema',
+                        sprintf(
+                            /* translators: 1: topic number, 2: query number */
+                            __( 'topic %1$d web query %2$d needs a non-empty "language".', 'presshub-ai-editor' ),
+                            $n,
+                            (int) $qi + 1
+                        )
+                    );
+                }
+                $queries[] = [
+                    'query'    => trim( (string) $entry['query'] ),
+                    'language' => sanitize_key( trim( (string) $entry['language'] ) ),
+                    'reason'   => isset( $entry['reason'] ) && is_scalar( $entry['reason'] ) ? trim( (string) $entry['reason'] ) : '',
+                ];
+            }
+            $queries_valid = class_exists( 'PressHub_AI_Web_Search' )
+                ? PressHub_AI_Web_Search::validate_query_entries( $queries, $max_q )
+                : true;
+            if ( is_wp_error( $queries_valid ) ) {
                 return new WP_Error(
                     'topic_schema',
                     sprintf(
-                        /* translators: 1: topic number, 2: minimum queries, 3: maximum queries */
-                        __( 'topic %1$d needs %2$d to %3$d distinct web_queries.', 'presshub-ai-editor' ),
+                        /* translators: 1: topic number, 2: query validation error */
+                        __( 'topic %1$d %2$s', 'presshub-ai-editor' ),
                         $n,
-                        $min_q,
-                        $max_q
+                        $queries_valid->get_error_message()
                     )
                 );
             }
@@ -938,18 +988,19 @@ class PressHub_AI_Research_Topic_Selector {
                 'reason' => __( 'the topic has no story content to check; give a title, a story_summary and key_names for one story.', 'presshub-ai-editor' ),
             ];
         }
-        foreach ( (array) ( $topic['web_queries'] ?? [] ) as $i => $query ) {
-            if ( ! is_scalar( $query ) || '' === trim( (string) $query ) ) {
+        foreach ( (array) ( $topic['web_queries'] ?? [] ) as $i => $entry ) {
+            $query = is_array( $entry ) ? (string) ( $entry['query'] ?? '' ) : ( is_scalar( $entry ) ? (string) $entry : '' );
+            if ( '' === trim( $query ) ) {
                 continue;
             }
-            if ( '' === PressHub_AI_Research_Story_Scope::matched_term( trim( (string) $query ), $terms ) ) {
+            if ( '' === PressHub_AI_Research_Story_Scope::matched_term( trim( $query ), $terms ) ) {
                 return [
                     'passed' => false,
                     'reason' => sprintf(
                         /* translators: 1: query position, 2: query text */
                         __( 'web query %1$d ("%2$s") does not mention the story; every search term must name the story.', 'presshub-ai-editor' ),
                         (int) $i + 1,
-                        trim( (string) $query )
+                        trim( $query )
                     ),
                 ];
             }
@@ -1459,7 +1510,17 @@ class PressHub_AI_Research_Topic_Selector {
     private static function build_user_prompt( string $date, int $count, int $max_queries, string $context ): string {
         $lines = [];
         $lines[] = sprintf( 'Choose up to %d research topic(s) for %s.', $count, $date );
-        $lines[] = sprintf( 'Maximum web queries per topic: %d. Minimum 2 (or the maximum if it is 1).', $max_queries );
+        $languages = PressHub_AI_Settings_Storage::get_research_search_languages();
+        $extra_on  = PressHub_AI_Settings_Storage::get_research_extra_search_languages();
+        $extra     = PressHub_AI_Settings_Storage::research_extra_search_languages();
+        $lines[]   = "Required search languages: " . implode( ', ', $languages ) . ". Every topic needs at least one web query in each required search language, written in that language's native script and terms.";
+        if ( $extra_on ) {
+            $lines[] = 'Other relevant languages are on. A spare query may use one of: ' . implode( ', ', $extra ) . '. Every spare query must give a non-empty reason.';
+        } else {
+            $lines[] = 'Other relevant languages are off. Use only the required search languages.';
+        }
+        $lines[] = sprintf( 'Maximum web queries per topic: %d (at most; at least one per required search language).', $max_queries );
+        $lines[] = sprintf( 'Minimum source languages per topic: %d.', PressHub_AI_Settings_Storage::get_research_min_source_languages() );
         $lines[] = sprintf( 'Repeat window: %d days; a repeated research story key needs a concrete new development in "whats_new".', PressHub_AI_Settings_Storage::get_research_articles_dedup_days() );
         $lines[] = 'Return only the JSON object in the format required by your instructions.';
         $lines[] = '';

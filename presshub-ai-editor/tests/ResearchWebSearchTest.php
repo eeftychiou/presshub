@@ -818,6 +818,112 @@ if ( class_exists( 'PressHub_AI_Web_Search' ) ) {
     unset( $GLOBALS['CAPTURE_FILTER'] );
 }
 
+// =========================================================================
+// G. #462 (#455 slice 3): search language settings and source language tags.
+// =========================================================================
+$S462 = 'PressHub_AI_Settings_Storage';
+$new_search_options = [
+    'presshub_ai_research_search_languages',
+    'presshub_ai_research_extra_search_languages',
+    'presshub_ai_research_max_sources_per_website',
+    'presshub_ai_research_min_source_languages',
+];
+foreach ( $new_search_options as $opt ) {
+    $entry = PressHub_Settings_Registry::get( $opt );
+    rws_check( "setting {$opt} is registered, active and rendered", is_array( $entry ) && 'active' === ( $entry['status'] ?? '' ) && ! empty( $entry['rendered'] ) && 'daily-briefing' === PressHub_Settings_Sections::section_of( $opt ) );
+}
+rws_check( 'search languages default is el,en,tr', [ 'el', 'en', 'tr' ] === PressHub_Settings_Registry::default_value( 'presshub_ai_research_search_languages' ) );
+rws_check( 'extra languages default is on', 1 === (int) PressHub_Settings_Registry::default_value( 'presshub_ai_research_extra_search_languages' ) );
+rws_check( 'max sources per website default is 2', 2 === (int) PressHub_Settings_Registry::default_value( 'presshub_ai_research_max_sources_per_website' ) );
+rws_check( 'min source languages default is 2', 2 === (int) PressHub_Settings_Registry::default_value( 'presshub_ai_research_min_source_languages' ) );
+$has_462_methods = method_exists( $S462, 'research_search_languages' ) && method_exists( $S462, 'research_extra_search_languages' ) && method_exists( $S462, 'sanitize_research_search_languages' ) && method_exists( $S462, 'get_research_search_languages' ) && method_exists( $S462, 'sanitize_research_extra_search_languages' ) && method_exists( $S462, 'get_research_extra_search_languages' ) && method_exists( $S462, 'sanitize_research_max_sources_per_website' ) && method_exists( $S462, 'get_research_max_sources_per_website' ) && method_exists( $S462, 'sanitize_research_min_source_languages' ) && method_exists( $S462, 'get_research_min_source_languages' );
+rws_check( 'new search settings have fixed language lists, sanitizers and getters', $has_462_methods );
+if ( $has_462_methods ) {
+    rws_check( 'fixed search languages are el,en,tr and extra languages ar,he,fr,de,ru,es,it,zh', [ 'el', 'en', 'tr' ] === $S462::research_search_languages() && [ 'ar', 'he', 'fr', 'de', 'ru', 'es', 'it', 'zh' ] === $S462::research_extra_search_languages() );
+    rws_check( 'search languages sanitizer keeps known codes in order and defaults when empty', [ 'el', 'en', 'tr' ] === $S462::sanitize_research_search_languages( [ 'tr', 'xx', 'el', 'en' ] ) && [ 'en', 'tr' ] === $S462::sanitize_research_search_languages( [ 'tr', 'en' ] ) && [ 'el', 'en', 'tr' ] === $S462::sanitize_research_search_languages( [] ) && [ 'el', 'en', 'tr' ] === $S462::get_research_search_languages() );
+    rws_check( 'extra languages sanitizer is a checkbox and getter defaults on', 1 === $S462::sanitize_research_extra_search_languages( '1' ) && 0 === $S462::sanitize_research_extra_search_languages( '0' ) && true === $S462::get_research_extra_search_languages() );
+    rws_check( 'max sources per website clamps 1-6 and defaults to 2', 1 === $S462::sanitize_research_max_sources_per_website( 0 ) && 6 === $S462::sanitize_research_max_sources_per_website( 99 ) && 2 === $S462::sanitize_research_max_sources_per_website( 'abc' ) && 2 === $S462::get_research_max_sources_per_website() );
+    rws_check( 'min source languages clamps 1-3 and defaults to 2', 1 === $S462::sanitize_research_min_source_languages( 0 ) && 3 === $S462::sanitize_research_min_source_languages( 99 ) && 2 === $S462::sanitize_research_min_source_languages( 'abc' ) && 2 === $S462::get_research_min_source_languages() );
+}
+$daily462 = presshub_test_render_section( 'daily-briefing' );
+foreach ( [ 'presshub_ai_research_search_languages', 'presshub_ai_research_max_sources_per_website', 'presshub_ai_research_min_source_languages' ] as $opt ) {
+    rws_check( "field rendered for {$opt}", false !== strpos( $daily462, 'name="' . $opt ) );
+}
+rws_check( 'extra languages checkbox rendered', false !== strpos( $daily462, 'name="presshub_ai_research_extra_search_languages"' ) );
+// Settings refuse queries below languages and min languages above languages.
+$GLOBALS['OPTIONS_STORE'] = array_merge( [ 'presshub_ai_configured_providers' => rws_providers() ], [
+    'presshub_ai_research_search_mode' => 'gemini_search',
+    'presshub_ai_research_search_provider' => 'gemini-main',
+    'presshub_ai_research_search_languages' => [ 'el', 'en', 'tr' ],
+    'presshub_ai_research_max_queries_per_topic' => '3',
+    'presshub_ai_research_min_source_languages' => '2',
+] );
+$val_queries = PressHub_AI_Web_Search::validate_settings( [ 'presshub_ai_research_max_queries_per_topic' => '1' ] );
+rws_check( 'settings refuse queries per topic below the number of search languages', ! empty( $val_queries['presshub_ai_research_max_queries_per_topic'] ) );
+$val_min = PressHub_AI_Web_Search::validate_settings( [ 'presshub_ai_research_search_languages' => [ 'el', 'en' ], 'presshub_ai_research_min_source_languages' => '3' ] );
+rws_check( 'settings refuse min source languages above the number of search languages', ! empty( $val_min['presshub_ai_research_min_source_languages'] ) );
+rws_check( 'valid search language/query/min language values have no error', [] === PressHub_AI_Web_Search::validate_settings( [ 'presshub_ai_research_search_languages' => [ 'el', 'en' ], 'presshub_ai_research_max_queries_per_topic' => '2', 'presshub_ai_research_min_source_languages' => '2' ] ) );
+$r = rws_ajax_save( 'daily-briefing', [ 'presshub_ai_research_max_queries_per_topic' => '1', 'presshub_ai_research_search_languages' => [ 'el', 'en', 'tr' ] ] );
+rws_check( 'save refuses queries per topic below languages before writing', is_array( $r ) && false === $r['success'] && ! empty( $r['data']['field_errors']['presshub_ai_research_max_queries_per_topic'] ) && '3' === (string) get_option( 'presshub_ai_research_max_queries_per_topic' ) );
+$r = rws_ajax_save( 'daily-briefing', [ 'presshub_ai_research_search_languages' => [ 'el', 'en' ], 'presshub_ai_research_max_queries_per_topic' => '2', 'presshub_ai_research_min_source_languages' => '2', 'presshub_ai_research_max_sources_per_website' => '3', 'presshub_ai_research_extra_search_languages' => '0' ] );
+rws_check( 'save accepts valid multilingual search settings', is_array( $r ) && true === $r['success'] && [ 'el', 'en' ] === get_option( 'presshub_ai_research_search_languages' ) && '3' === (string) get_option( 'presshub_ai_research_max_sources_per_website' ) && '0' === (string) get_option( 'presshub_ai_research_extra_search_languages' ) );
+
+// DeepSeek Search tags each result with the language of the query that found it.
+if ( class_exists( 'PressHub_AI_Web_Search' ) && class_exists( 'PressHub_AI_Research_Web_Fetch' ) ) {
+    $GLOBALS['OPTIONS_STORE'] = array_merge( [ 'presshub_ai_configured_providers' => rws_providers() ], [
+        'presshub_ai_research_search_mode' => 'deepseek_search_api',
+        'presshub_ai_research_search_provider' => 'deepseek-main',
+        'presshub_ai_research_max_queries_per_topic' => '3',
+        'presshub_ai_research_max_sources_per_topic' => '4',
+        'presshub_ai_research_deepseek_fetch_top' => '0',
+    ] );
+    rws_reset_tables();
+    $GLOBALS['CAPTURED_REQUESTS'] = [];
+    $GLOBALS['CAPTURE_FILTER'] = static function ( $existing, $req ) {
+        [ $url, $args ] = $req;
+        $body = json_decode( (string) ( $args['body'] ?? '' ), true );
+        if ( 'https://api.deepseek.com/v1/tools/search' === $url ) {
+            $q = (string) ( $body['query'] ?? '' );
+            $results = false !== strpos( $q, 'ελληνική' )
+                ? [ [ 'title' => 'Ελληνική πηγή', 'url' => 'https://93.184.216.40/el1', 'snippet' => 'Ελληνικό κείμενο', 'score' => 3.0 ] ]
+                : [ [ 'title' => 'English source', 'url' => 'https://93.184.216.40/en1', 'snippet' => 'English text', 'score' => 2.9 ] ];
+            return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'results' => $results ] ) ];
+        }
+        return [ 'response' => [ 'code' => 404 ], 'body' => 'unexpected' ];
+    };
+    $res = PressHub_AI_Web_Search::search( [
+        [ 'query' => 'ελληνική έρευνα', 'language' => 'el', 'reason' => '' ],
+        [ 'query' => 'english research', 'language' => 'en', 'reason' => '' ],
+    ], [ 'max_queries' => 2, 'max_sources' => 4, 'fetch_top' => 0 ] );
+    $by_url = [];
+    if ( is_array( $res ) ) {
+        foreach ( (array) ( $res['sources'] ?? [] ) as $src ) { $by_url[ $src['url'] ?? '' ] = $src; }
+    }
+    rws_check( 'DeepSeek Search tags each source with its query language', is_array( $res ) && 'el' === ( $by_url['https://93.184.216.40/el1']['language'] ?? '' ) && 'en' === ( $by_url['https://93.184.216.40/en1']['language'] ?? '' ) );
+    rws_check( 'search result keeps query entries with language and reason', is_array( $res ) && 'el' === ( $res['queries'][0]['language'] ?? '' ) && 'en' === ( $res['queries'][1]['language'] ?? '' ) );
+    // Gemini mixed list: language is told from the text itself; unknown is never assumed Greek.
+    $GLOBALS['OPTIONS_STORE'] = array_merge( [ 'presshub_ai_configured_providers' => rws_providers() ], [
+        'presshub_ai_research_search_mode' => 'gemini_search',
+        'presshub_ai_research_search_provider' => 'gemini-main',
+        'presshub_ai_research_max_queries_per_topic' => '1',
+        'presshub_ai_research_max_sources_per_topic' => '6',
+    ] );
+    rws_reset_tables();
+    $GLOBALS['CAPTURE_FILTER'] = static function () {
+        return rws_gemini_response( [
+            [ 'uri' => 'https://93.184.216.34/gr', 'title' => 'Νέα για την Κύπρο και την κυβέρνηση' ],
+            [ 'uri' => 'https://93.184.216.34/en', 'title' => 'Cyprus news update from the government' ],
+            [ 'uri' => 'https://93.184.216.34/unknown', 'title' => '12345' ],
+        ], 'Mixed answer', [ 'query' ] );
+    };
+    $gres = PressHub_AI_Web_Search::search( [ [ 'query' => 'query', 'language' => 'el', 'reason' => '' ] ], [ 'max_queries' => 1 ] );
+    $glangs = [];
+    if ( is_array( $gres ) ) {
+        foreach ( (array) ( $gres['sources'] ?? [] ) as $src ) { $glangs[ $src['url'] ?? '' ] = $src['language'] ?? ''; }
+    }
+    rws_check( 'Gemini mixed results are tagged from their text (el, en) and unknown is not Greek', is_array( $gres ) && 'el' === ( $glangs['https://93.184.216.34/gr'] ?? '' ) && 'en' === ( $glangs['https://93.184.216.34/en'] ?? '' ) && 'unknown' === ( $glangs['https://93.184.216.34/unknown'] ?? '' ) );
+}
+
 rws_check( 'generation kinds include the three research kinds', in_array( 'research_topic_selection', PressHub_AI_Generation_Recorder::KINDS, true ) && in_array( 'research_web_search', PressHub_AI_Generation_Recorder::KINDS, true ) && in_array( 'research_article', PressHub_AI_Generation_Recorder::KINDS, true ) );
 rws_check( 'generation kind labels exist for the research kinds', 'Research topic selection' === PressHub_AI_Generation_Inspector::kind_label( 'research_topic_selection' ) && 'Research web search' === PressHub_AI_Generation_Inspector::kind_label( 'research_web_search' ) && 'Research article' === PressHub_AI_Generation_Inspector::kind_label( 'research_article' ) );
 

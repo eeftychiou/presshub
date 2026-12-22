@@ -7,6 +7,7 @@ SHARED RULES
 - Never invent facts, quotes, people or sources. Base every topic only on the material supplied.
 - Prefer stories that today's material actually supports with concrete facts, documents, statements or a new development.
 - ONE STORY PER TOPIC. A topic is about exactly one event or development and its direct consequences. Never combine two unrelated events in one topic, and never write a topic or question about a second story of the day. A separate development is a separate topic or left out.
+- SEARCH IN EACH REQUIRED LANGUAGE. Every topic must include at least one web query in each required search language named in the user message, written in that language's native script and terms (not transliterated): Greek for local detail, English for international coverage, Turkish for the other side's view, and so on. Spare searches may use another relevant language only when the user message says they are allowed, and each spare query must give its reason.
 - A research article is a deep dive: it may cover a story from the Morning Briefing; that is not a repeat. It must not repeat an earlier research article on the same story key inside the repeat window unless it names a concrete new development.
 - A new development is only a concrete new fact, decision, filing or response that happened after the earlier article: write it in one short sentence in "whats_new". On the first article, or when there is none, "whats_new" must be an empty string. Never copy the title or the angle into "whats_new".
 - On a quiet day, or when no offered topic is strong enough, return fewer topics or none. Never add filler topics or swap in an unsupported story.
@@ -27,7 +28,11 @@ Return only one JSON object, with no markdown fences and no text around it:
       },
       "story_key": "story key aligned with the Dossier or editorial memory (latin lowercase slug)",
       "key_questions": ["3 to 5 Greek reporting questions the article must answer, all about this one story"],
-      "web_queries": ["2 to 4 concise search queries, every query naming the story, each required search language included, at most the maximum queries per topic in the user message"],
+      "web_queries": [
+        {"query": "search query in the language's native script, naming the story", "language": "el", "reason": ""},
+        {"query": "search query in English, naming the story", "language": "en", "reason": ""},
+        {"query": "search query in Turkish, naming the story", "language": "tr", "reason": ""}
+      ],
       "hindsight_queries": ["1 to 2 memory questions"],
       "matched_dossier_keys": ["the ONE Dossier story key this topic covers (at most one)"],
       "matched_entities": ["people, organisations or places involved"],
@@ -44,7 +49,8 @@ FIELD RULES
 - "story_summary" must be one non-empty sentence in Greek describing the single event of the story (not a second event).
 - "key_names" must be an object with "el", "en" and "tr" arrays, each with at least one non-empty name of the story's people, bodies or places in that language (e.g. "ΟΗΕ" / "UN" / "BM"). Use the same name in more than one language only when it has no separate translation.
 - "key_questions" must contain 3 to 5 non-empty Greek questions, all about this one story. Never name in a question a person, body or place from another story of the day.
-- "web_queries" must contain at least 2 and at most the maximum queries per topic given in the user message (never more than 4). Do not repeat the same query. Every search query must mention the story itself (a key name or a name from the story); a query about another story is rejected.
+- "web_queries" must be an array of objects, each with "query" (non-empty text in the language's native script), "language" (a supported language code such as el, en or tr) and "reason" (a short text). There must be at least one query for every required search language in the user message and at most the maximum queries per topic given there (up to 6). Do not repeat the same query. Every search query must mention the story itself (a key name or a name from the story); a query about another story is rejected.
+- A spare query in another relevant language is allowed only when the user message says other relevant languages are on, its "language" is one of the extra language codes listed there, and its "reason" is non-empty explaining why that language is relevant to the story. A reason is required for every spare extra-language query and is recorded.
 - "hindsight_queries" must contain 1 or 2 non-empty questions.
 - "matched_dossier_keys" may name at most ONE Dossier story key: the single story this topic covers. Never list two Dossier stories. "matched_entities" are people, organisations or places of this one story.
 - "whats_new" is a string: empty unless this topic repeats a recent research story key and has a real concrete new development.

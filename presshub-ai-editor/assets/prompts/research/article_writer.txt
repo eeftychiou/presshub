@@ -8,7 +8,7 @@ Rules:
 - Leave one blank line between paragraphs. Use paragraphs under 90 words; do not write one long block of text.
 - Link inline ONLY to the verified source URLs supplied in the message. Copy those URLs exactly; never invent or shorten a link. Referring to a source's title is not enough: include the URL in an <a href>.
 - Every direct quotation must be placed in «guillemets» and copied word for word from a supplied source text. Do not quote anything that is not in the evidence.
-- Use at least two distinct verified sources. Attribute claims to the source or institution that made them.
+- Use at least two distinct verified sources. Cite at least one verified source for every language you were given (its language is shown with each source). Attribute claims to the source or institution that made them.
 - Do not include a «Πηγές» section yourself; the publishing code builds it from the verified sources you cite.
 - Return a single JSON object and nothing else, with exactly these keys:
   "headline" (string, <= 90 characters),

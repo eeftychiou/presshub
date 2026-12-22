@@ -291,7 +291,7 @@ class PressHub_AI_Search_Gemini implements PressHub_AI_Web_Search_Provider {
                 ];
             }
 
-            $merged  = PressHub_AI_Web_Search::merge_sources( $raw_sources, (int) ( $options['max_sources'] ?? $this->config['max_sources'] ?? 6 ), false );
+            $merged  = PressHub_AI_Web_Search::merge_sources( $raw_sources, (int) ( $options['max_sources'] ?? $this->config['max_sources'] ?? 6 ), false, empty( $options['defer_selection'] ) );
             $dropped = array_merge( $unsafe, $merged['dropped'] );
 
             if ( '' === $synthesis && empty( $merged['sources'] ) ) {

@@ -288,6 +288,10 @@ class PressHub_AI_Help_Admin {
         $sources = PressHub_AI_Settings_Storage::get_research_max_sources_per_topic();
         $fetch   = PressHub_AI_Settings_Storage::get_research_deepseek_fetch_top();
         $wait    = PressHub_AI_Settings_Storage::get_research_memory_wait_min();
+        $langs   = PressHub_AI_Settings_Storage::get_research_search_languages();
+        $extra_on = PressHub_AI_Settings_Storage::get_research_extra_search_languages();
+        $min_langs = PressHub_AI_Settings_Storage::get_research_min_source_languages();
+        $per_site  = PressHub_AI_Settings_Storage::get_research_max_sources_per_website();
         $stagger = PressHub_AI_Settings_Storage::get_research_articles_stagger_min();
         $target  = PressHub_AI_Settings_Storage::get_research_articles_status();
         $team_on = PressHub_AI_Settings_Storage::get_journalist_team_enabled();
@@ -314,12 +318,16 @@ class PressHub_AI_Help_Admin {
                 $max
             ),
             sprintf(
-                /* translators: 1: search queries, 2: top sources, 3: fetched pages, 4: memory wait */
-                __( 'The evidence pack runs up to %1$d web search queries, keeps up to %2$d usable external sources, fetches up to %3$d top pages (DeepSeek Search API only) while checking public addresses, and waits up to %4$d minutes for long-term memory recall. With memory off or nothing cached, it reads exactly what it read before.', 'presshub-ai-editor' ),
+                /* translators: 1: search queries, 2: top sources, 3: fetched pages, 4: memory wait, 5: search languages, 6: extra languages on/off, 7: max sources per website, 8: min source languages */
+                __( 'The evidence pack runs up to %1$d web search queries, at least one per required search language (%5$s) in native terms; extra relevant languages are %6$s, with a reason recorded for every spare query. It keeps up to %2$d usable external sources picked in turns by language, at most %7$d per website, requires sources in at least %8$d languages (fewer fails the topic; an empty language gives a visible warning), fetches up to %3$d top pages (DeepSeek Search API only) while checking public addresses, and waits up to %4$d minutes for long-term memory recall. With memory off or nothing cached, it reads exactly what it read before.', 'presshub-ai-editor' ),
                 $queries,
                 $sources,
                 $fetch,
-                $wait
+                $wait,
+                implode( ', ', $langs ),
+                $extra_on ? __( 'on', 'presshub-ai-editor' ) : __( 'off', 'presshub-ai-editor' ),
+                $per_site,
+                $min_langs
             ),
             sprintf(
                 /* translators: %s: current web research provider label */
@@ -491,6 +499,9 @@ class PressHub_AI_Help_Admin {
         $sources = PressHub_AI_Settings_Storage::get_research_max_sources_per_topic();
         $fetch   = PressHub_AI_Settings_Storage::get_research_deepseek_fetch_top();
         $wait    = PressHub_AI_Settings_Storage::get_research_memory_wait_min();
+        $langs   = PressHub_AI_Settings_Storage::get_research_search_languages();
+        $min_langs = PressHub_AI_Settings_Storage::get_research_min_source_languages();
+        $per_site  = PressHub_AI_Settings_Storage::get_research_max_sources_per_website();
         $min     = PressHub_AI_Settings_Storage::get_research_articles_min_words();
         $max     = PressHub_AI_Settings_Storage::get_research_articles_max_words();
         $count   = PressHub_AI_Settings_Storage::get_research_articles_count();
@@ -507,12 +518,15 @@ class PressHub_AI_Help_Admin {
                 $max
             ),
             sprintf(
-                /* translators: 1: queries, 2: sources, 3: fetched pages, 4: memory wait minutes */
-                __( 'Web search and evidence: up to %1$d queries per topic, at least 2 usable external sources and at most %2$d, up to %3$d fetched pages (DeepSeek Search API only; Web Tools reads pages inside the model call on deepseek-flash), and a %4$d-minute memory recall wait. Without a usable provider, key or model the run fails loudly; the Setup Check flags it when enabled.', 'presshub-ai-editor' ),
+                /* translators: 1: queries, 2: sources, 3: fetched pages, 4: memory wait minutes, 5: search languages, 6: min source languages, 7: max sources per website */
+                __( 'Web search and evidence: up to %1$d queries per topic across the required search languages (%5$s), at least 2 usable external sources and at most %2$d, at least %6$d source languages and at most %7$d sources per website, up to %3$d fetched pages (DeepSeek Search API only; Web Tools reads pages inside the model call on deepseek-flash), and a %4$d-minute memory recall wait. Without a usable provider, key or model the run fails loudly; the Setup Check flags it when enabled.', 'presshub-ai-editor' ),
                 $queries,
                 $sources,
                 $fetch,
-                $wait
+                $wait,
+                implode( ', ', $langs ),
+                $min_langs,
+                $per_site
             ),
             sprintf(
                 /* translators: 1: team drafting rounds, 2: team calls, 3: active minutes, 4: questions, 5: question wait minutes */
