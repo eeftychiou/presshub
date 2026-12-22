@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.132.0
+ * Version: 2.133.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.132.0' );
+define( 'PRESSHUB_AI_VERSION', '2.133.0' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -295,6 +295,8 @@ require_once PRESSHUB_AI_DIR . 'includes/class-help-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-update-backup.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-settings-transfer.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-settings-cleanup.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-diagnostics-export.php';
+PressHub_AI_Diagnostics_Export::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-social-meta.php';
 
 // Social Auto-Post Subsystem Classes

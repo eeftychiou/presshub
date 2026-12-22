@@ -1582,6 +1582,13 @@ if ( ! class_exists( 'PressHub_Test_WPDB' ) ) {
                 if ( preg_match( "/(?<![A-Za-z0-9_])post_id = (\d+)/", $where, $m ) ) {
                     if ( (int) ( $row['post_id'] ?? 0 ) !== (int) $m[1] ) return false;
                 }
+                if ( preg_match( "/(?<![A-Za-z0-9_])trace_id = '([^']*)'/", $where, $m ) ) {
+                    if ( (string) ( $row['trace_id'] ?? '' ) !== stripslashes( $m[1] ) ) return false;
+                }
+                if ( preg_match( "/(?<![A-Za-z0-9_])trace_id IN \(([^)]*)\)/i", $where, $m ) ) {
+                    $allowed = array_map( static function ( $v ) { return stripslashes( trim( $v, " \t\n\r\0\x0B'\"" ) ); }, explode( ',', $m[1] ) );
+                    if ( ! in_array( (string) ( $row['trace_id'] ?? '' ), $allowed, true ) ) return false;
+                }
                 if ( preg_match( "/verdict = '([^']+)'/", $where, $m ) ) {
                     if ( ( $row['verdict'] ?? '' ) !== $m[1] ) return false;
                 }

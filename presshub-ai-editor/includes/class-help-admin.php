@@ -96,6 +96,7 @@ class PressHub_AI_Help_Admin {
         $html .= self::section_memory();
         $html .= self::section_limitations();
         $html .= self::section_where();
+        $html .= self::section_export();
         $html .= self::section_social();
         return $html . '</div>';
     }
@@ -117,6 +118,7 @@ class PressHub_AI_Help_Admin {
             'memory'     => __( 'Editorial memory', 'presshub-ai-editor' ),
             'limits'     => __( 'Limitations', 'presshub-ai-editor' ),
             'where'      => __( 'Where to change things and check what was sent', 'presshub-ai-editor' ),
+            'export'     => __( 'Export logs & diagnostics', 'presshub-ai-editor' ),
             'social'     => __( 'Social posts: what is made, where and when', 'presshub-ai-editor' ),
         ];
     }
@@ -886,6 +888,17 @@ class PressHub_AI_Help_Admin {
         $html  = self::table( [ __( 'To…', 'presshub-ai-editor' ), __( 'Go to', 'presshub-ai-editor' ) ], $rows, true );
         $html .= self::p( __( 'Every briefing, podcast and other AI call has a generation record. Its "Editorial knowledge sent" section lists the agenda version, the people and the policy fiches (with their versions) that went into that call, and the system prompt shows them exactly as sent. When an output surprises you, start there: it tells you whether the AI ignored a fiche or never received it.', 'presshub-ai-editor' ) );
         return self::section( 'where', $html );
+    }
+
+    private static function section_export(): string {
+        $limits = PressHub_Settings_Sections::url( 'site-system' ) . '#logging-retention';
+        $html   = self::p( __( 'PressHub → Usage & logs has an Export logs & diagnostics card. Choose a From and To date and time (site timezone, minute precision, default the last 24 hours), an optional Post ID to narrow one article, and an optional Research date to pull a whole day’s research run (its run state, ledger, topics, posts, final article text, history, generation records, QA reviews and trace-matched logs). Tick which parts to include and press Export logs & diagnostics; one JSON file is streamed directly to your browser.', 'presshub-ai-editor' ) );
+        $html  .= self::p( __( 'Logs: application log (active and rotated files), AI call log with metadata, audit log, generation records of every AI call kind with exact prompts and replies, and QA publish-gate reviews. Information: prompt templates and their version history, settings snapshot without keys, environment and setup, PressHub cron jobs, social queue and worker state, optional WordPress debug.log (off by default), and selected post details including final saved article text and allowlisted PressHub meta/history.', 'presshub-ai-editor' ) );
+        $html  .= self::p( __( 'Never exported: API keys, passwords, tokens, WordPress salts, provider records/headers, worker secrets/cookies/session files, approval tokens/reply codes/hashes, raw inbox emails, wholesale WordPress tables, other plugins’ files/logs, arbitrary paths, post passwords, or other posts’ content. Every part is allowlisted, stripped of secret-like keys and masked with the existing Secret Masker. The download is recorded in the audit log as logs_exported (or logs_export_refused with a reason code).', 'presshub-ai-editor' ) );
+        $html  .= self::p( __( 'Limits: the maximum time span (default 31 days, 1–366) and maximum download size (default 25 MB, 1–200) live in Settings → Site & system → Logging & retention. A wider span is refused on screen; if the file reaches the size limit it stops at a whole line/record, marks itself partial and lists every cut in the file. A part that cannot be read is marked unreadable in the file and shown on screen before download; nothing is silently left out.', 'presshub-ai-editor' ) );
+        $html  .= self::p( __( 'WordPress debug.log only records errors (for example a publishing failure) when WP_DEBUG and WP_DEBUG_LOG are enabled in wp-config.php; the export shows its status as disabled_by_site or empty when that is the case. The export never changes wp-config.php.', 'presshub-ai-editor' ) );
+        $html  .= self::p( self::link( $limits, __( 'Change export limits in Settings → Site & system → Logging & retention', 'presshub-ai-editor' ) ) );
+        return self::section( 'export', $html );
     }
 
     // ------------------------------------------------------------------

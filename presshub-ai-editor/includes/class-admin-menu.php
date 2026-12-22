@@ -140,6 +140,9 @@ class PressHub_Admin_Menu {
         if ( class_exists( 'PressHub_Settings_Cleanup' ) ) {
             PressHub_Settings_Cleanup::render_report();
         }
+        if ( class_exists( 'PressHub_AI_Diagnostics_Export' ) ) {
+            PressHub_AI_Diagnostics_Export::render_card();
+        }
         ( new PressHub_AI_Settings_Render() )->render_token_logs_tab();
         echo '</div>';
     }
