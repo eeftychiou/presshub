@@ -39,18 +39,20 @@ class PressHub_AI_Journalist_Research_Profile {
                 'url'       => 'https://news.example.cy/road-changes',
                 'publisher' => 'Πολιτική Ενημέρωση',
                 'date'      => '2026-12-19',
-                'language'  => 'el',
-                'type'      => 'fetched_page',
-                'text'      => 'Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης. Η αλλαγή ισχύει από τη Δευτέρα και θα διαρκέσει έξι εβδομάδες. Οι λεωφορειακές γραμμές 11 και 14 αλλάζουν διαδρομή και η δημοτική αστυνομία θα ρυθμίζει την κίνηση στις διασταυρώσεις.',
+                'language'    => 'el',
+                'type'        => 'fetched_page',
+                'source_type' => 'web_search',
+                'text'        => 'Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης. Η αλλαγή ισχύει από τη Δευτέρα και θα διαρκέσει έξι εβδομάδες. Οι λεωφορειακές γραμμές 11 και 14 αλλάζουν διαδρομή και η δημοτική αστυνομία θα ρυθμίζει την κίνηση στις διασταυρώσεις.',
             ],
             [
-                'id'        => 's2',
-                'title'     => 'Αντιδράσεις για τις κυκλοφοριακές αλλαγές',
-                'url'       => 'https://news.example.cy/city-response',
-                'publisher' => 'Πολιτική Ενημέρωση',
-                'date'      => '2026-12-19',
-                'language'  => 'el',
-                'type'      => 'fetched_page',
+                'id'          => 's2',
+                'title'       => 'Αντιδράσεις για τις κυκλοφοριακές αλλαγές',
+                'url'         => 'https://news.example.cy/city-response',
+                'publisher'   => 'Πολιτική Ενημέρωση',
+                'date'        => '2026-12-19',
+                'language'    => 'el',
+                'type'        => 'fetched_page',
+                'source_type' => 'web_search',
                 'text'      => 'Έμποροι και κάτοικοι ζητούν διαφάνεια και έγκαιρη ενημέρωση για τις αλλαγές. Ο εκπρόσωπος των εμπόρων δήλωσε ότι οι ρυθμίσεις πρέπει να συνοδευτούν από μέτρα στήριξης. Ο δήμος υποσχέθηκε καθημερινή ενημέρωση του κοινού.',
             ],
         ];
@@ -227,8 +229,11 @@ class PressHub_AI_Journalist_Research_Profile {
             }
             $base        = $ref;
             $full        = $pack_by_ref[ $base ] ?? [];
-            $source_type = sanitize_key( (string) ( $verified_source['source_type'] ?? ( $full['source_type'] ?? '' ) ) );
-            if ( '' !== $source_type && class_exists( 'PressHub_AI_Research_Evidence' ) && ! PressHub_AI_Research_Evidence::is_citable_source_type( $source_type ) ) {
+            $source_type = sanitize_key( (string) ( $verified_source['source_type'] ?? '' ) );
+            if ( '' === $source_type ) {
+                $source_type = sanitize_key( (string) ( $full['source_type'] ?? '' ) );
+            }
+            if ( ! class_exists( 'PressHub_AI_Research_Evidence' ) || ! PressHub_AI_Research_Evidence::is_citable_source_type( $source_type ) ) {
                 continue;
             }
             $n = 2;
@@ -320,21 +325,14 @@ class PressHub_AI_Journalist_Research_Profile {
         return $out;
     }
 
-    /** Whether a verified_sources entry is allowed to be cited or linked. */
+    /** Whether a verified_sources entry is allowed to be cited or linked (fail-closed). */
     private static function is_citable_verified_source( array $source ): bool {
         $url = trim( (string) ( $source['url'] ?? '' ) );
         if ( '' === $url ) {
             return false;
         }
         $source_type = sanitize_key( (string) ( $source['source_type'] ?? '' ) );
-        if ( '' !== $source_type && class_exists( 'PressHub_AI_Research_Evidence' ) ) {
-            return PressHub_AI_Research_Evidence::is_citable_source_type( $source_type );
-        }
-        $type = sanitize_key( (string) ( $source['type'] ?? '' ) );
-        if ( in_array( $type, [ 'internal', 'dossier', 'dossier_story', 'correction', 'memory', 'ledger' ], true ) ) {
-            return false;
-        }
-        return true;
+        return class_exists( 'PressHub_AI_Research_Evidence' ) && PressHub_AI_Research_Evidence::is_citable_source_type( $source_type );
     }
 
     // ------------------------------------------------------------------
