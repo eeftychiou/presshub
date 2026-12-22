@@ -200,7 +200,11 @@ $topic = static function ( string $slug, string $story_key, string $whats_new = 
         ],
         'story_key'            => $story_key,
         'key_questions'        => [ 'Ερώτηση 1;', 'Ερώτηση 2;', 'Ερώτηση 3;' ],
-        'web_queries'          => [ 'Αλλαγές στους δρόμους της Λευκωσίας', 'κυκλοφοριακές ρυθμίσεις Λευκωσία' ],
+        'web_queries'          => [
+            [ 'query' => 'Αλλαγές στους δρόμους της Λευκωσίας', 'language' => 'el', 'reason' => '' ],
+            [ 'query' => 'Nicosia roads traffic changes', 'language' => 'en', 'reason' => '' ],
+            [ 'query' => 'Lefkoşa yollar trafik düzenlemesi', 'language' => 'tr', 'reason' => '' ],
+        ],
         'hindsight_queries'    => [ 'memory question' ],
         'matched_dossier_keys' => [ $story_key ],
         'matched_entities'     => [ 'Δήμος Λευκωσίας' ],
@@ -264,7 +268,7 @@ $res = $TS::select( [ 'date' => '2026-12-20' ] );
 rt_check( 'selection succeeds on valid answer', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === count( $res['topics'] ?? [] ) );
 $t = $res['topics'][0] ?? [];
 rt_check( 'topic has slug/topic_key/title/angle/story_key', 'road-changes' === ( $t['slug'] ?? '' ) && 'road-changes' === ( $t['topic_key'] ?? '' ) && 'road-changes' === ( $t['story_key'] ?? '' ) && '' !== ( $t['title'] ?? '' ) && '' !== ( $t['angle'] ?? '' ) );
-rt_check( 'topic keeps questions/queries/matched keys/category', 3 === count( $t['key_questions'] ?? [] ) && 2 === count( $t['web_queries'] ?? [] ) && 1 === count( $t['hindsight_queries'] ?? [] ) && [ 'road-changes' ] === ( $t['matched_dossier_keys'] ?? [] ) && 'Τοπικά' === ( $t['suggested_category'] ?? '' ) && '' === ( $t['whats_new'] ?? '' ) );
+rt_check( 'topic keeps questions/queries/matched keys/category', 3 === count( $t['key_questions'] ?? [] ) && 3 === count( $t['web_queries'] ?? [] ) && [ 'el', 'en', 'tr' ] === array_column( (array) $t['web_queries'], 'language' ) && 1 === count( $t['hindsight_queries'] ?? [] ) && [ 'road-changes' ] === ( $t['matched_dossier_keys'] ?? [] ) && 'Τοπικά' === ( $t['suggested_category'] ?? '' ) && '' === ( $t['whats_new'] ?? '' ) );
 rt_check( 'selection made one HTTP call', 1 === count( $GLOBALS['JT_REQUESTS'] ) && 1 === ( $res['calls'] ?? 0 ) );
 $req_body = json_decode( (string) ( $GLOBALS['JT_REQUESTS'][0]['body'] ?? '{}' ), true );
 $user_prompt = (string) ( $req_body['contents'][0]['parts'][0]['text'] ?? '' );
@@ -446,7 +450,7 @@ rt_check( 'topic tied to more than one dossier story gets one retry with the rea
 $reset_world();
 $make_dossier( '2026-12-20' );
 $add_other_story();
-$bad_query = $topic( 'road-changes', 'road-changes', '', [ 'web_queries' => [ 'Πρόγραμμα εκδηλώσεων στη Λεμεσό', 'UN succession talks in Geneva' ] ] );
+$bad_query = $topic( 'road-changes', 'road-changes', '', [ 'web_queries' => [ [ 'query' => 'Πρόγραμμα εκδηλώσεων στη Λεμεσό', 'language' => 'el', 'reason' => '' ], [ 'query' => 'UN succession talks in Geneva', 'language' => 'en', 'reason' => '' ], [ 'query' => 'Lefkoşa yollar trafik düzenlemesi', 'language' => 'tr', 'reason' => '' ] ] ] );
 $GLOBALS['JT_QUEUE'] = [ $answer( [ $bad_query ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
 $retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
@@ -492,9 +496,81 @@ rt_check( 'all rejected story topics leave no topics with the reason and no fill
 // English and Turkish key names count as mentioning the story.
 $reset_world();
 $make_dossier( '2026-12-20' );
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes', '', [ 'web_queries' => [ 'Nicosia roads traffic changes', 'Lefkoşa yollar trafik düzenlemesi' ] ] ) ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes', '', [ 'web_queries' => [ [ 'query' => 'Nicosia roads traffic changes', 'language' => 'en', 'reason' => '' ], [ 'query' => 'Lefkoşa yollar trafik düzenlemesi', 'language' => 'tr', 'reason' => '' ], [ 'query' => 'Αλλαγές στους δρόμους της Λευκωσίας', 'language' => 'el', 'reason' => '' ] ] ] ) ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
 rt_check( 'English and Turkish key names let queries in those languages pass', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) );
+
+// ---------------------------------------------------------------------
+// 4c. #455 slice 3 (#462): Greek/English/Turkish queries and extra languages.
+// ---------------------------------------------------------------------
+$asset_462 = (string) file_get_contents( $asset_file );
+rt_check( 'topic prompt asks for query language, extra-language reason and native terms up to 6', false !== stripos( $asset_462, '"language"' ) && false !== stripos( $asset_462, '"reason"' ) && false !== stripos( $asset_462, 'native' ) && false === stripos( $asset_462, 'never more than 4' ) );
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$req_body = json_decode( (string) $GLOBALS['JT_REQUESTS'][0]['body'], true );
+$user_prompt = (string) ( $req_body['contents'][0]['parts'][0]['text'] ?? '' );
+rt_check( 'topic user prompt states required search languages and allowed extra languages', false !== stripos( $user_prompt, 'Required search languages: el, en, tr' ) && false !== stripos( $user_prompt, 'ar' ) && false !== stripos( $user_prompt, 'he' ) );
+// Missing one required search language is rejected with one retry.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$missing_tr = $topic( 'road-changes', 'road-changes' );
+$missing_tr['web_queries'] = array_slice( $missing_tr['web_queries'], 0, 2 );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $missing_tr ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
+rt_check( 'missing required search language is rejected and retried with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'search language' ) && false !== stripos( $retry_text, 'tr' ) );
+// The hidden cap of 4 queries is removed: 5 queries work when the setting is 6.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_queries_per_topic'] = 6;
+$five = $topic( 'road-changes', 'road-changes' );
+$five['web_queries'][] = [ 'query' => 'Αλλαγές στους δρόμους της Λευκωσίας νέες ρυθμίσεις', 'language' => 'el', 'reason' => '' ];
+$five['web_queries'][] = [ 'query' => 'Nicosia roads new traffic rules', 'language' => 'en', 'reason' => '' ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $five ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'five or six queries are accepted when queries per topic is 6 (no hidden 4 cap)', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 5 === count( $res['topics'][0]['web_queries'] ?? [] ) );
+// A spare search in an extra language is allowed when enabled, with its reason recorded.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_queries_per_topic'] = 4;
+$extra_q = $topic( 'road-changes', 'road-changes' );
+$extra_q['web_queries'][] = [ 'query' => 'Λευκωσία δρόμοι أخبار', 'language' => 'ar', 'reason' => 'Η ιστορία αφορά τη Μέση Ανατολή' ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $extra_q ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$last_q = $res['topics'][0]['web_queries'][3] ?? [];
+rt_check( 'extra-language query is allowed with its language and reason recorded', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 'ar' === ( $last_q['language'] ?? '' ) && 'Η ιστορία αφορά τη Μέση Ανατολή' === ( $last_q['reason'] ?? '' ) );
+// Extra language without a reason is rejected with a retry.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_queries_per_topic'] = 4;
+$no_reason = $topic( 'road-changes', 'road-changes' );
+$no_reason['web_queries'][] = [ 'query' => 'Λευκωσία δρόμοι أخبار', 'language' => 'ar', 'reason' => '' ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $no_reason ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
+rt_check( 'extra-language query needs a reason, retried with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'reason' ) );
+// Extra language is refused when the setting is off.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_queries_per_topic'] = 4;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_extra_search_languages'] = 0;
+$off_extra = $topic( 'road-changes', 'road-changes' );
+$off_extra['web_queries'][] = [ 'query' => 'Λευκωσία δρόμοι أخبار', 'language' => 'ar', 'reason' => 'Η ιστορία αφορά τη Μέση Ανατολή' ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $off_extra ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
+rt_check( 'extra-language query is rejected when other relevant languages are off', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'other relevant languages are off' ) );
+// Unknown language code is rejected.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$bad_lang = $topic( 'road-changes', 'road-changes' );
+$bad_lang['web_queries'][2]['language'] = 'xx';
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $bad_lang ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
+rt_check( 'unknown query language code is rejected, retried with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'not a supported search language' ) );
 
 // ---------------------------------------------------------------------
 // 5. Topic preview command (WP-CLI) and hooks.

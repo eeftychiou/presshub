@@ -620,6 +620,161 @@ $draft_linking_missing['body'] = '<h2>Α</h2><p>Δείτε <a href="https://93.1
 $link_notype_chk = PressHub_AI_Journalist_Research_Profile::check_links( $draft_linking_missing, $direct_req );
 rev_check( 'check_links fails closed on missing source_type', empty( $link_notype_chk['passed'] ) );
 
+// ---------------------------------------------------------------------
+// 7. #462 (#455 slice 3): multilingual queries, balanced sources, website cap,
+//    min source languages, empty-language warning and per-language citations.
+// ---------------------------------------------------------------------
+$fetch = 'PressHub_AI_Research_Web_Fetch';
+$fetch::set_resolver( static function ( $host ) {
+    $allowed = [ 'www.gr-site.test', 'gr-site.test', 'other.gr.test', 'en-site.test', 'tr-site.test', 'ar-site.test' ];
+    return in_array( $host, $allowed, true ) ? [ '93.184.216.34' ] : [];
+} );
+$ev462_options = static function ( array $extra = [] ): array {
+    return array_merge( [
+        'presshub_ai_configured_providers' => rev_providers(),
+        'presshub_ai_research_search_mode' => 'deepseek_search_api',
+        'presshub_ai_research_search_provider' => 'deepseek-main',
+        'presshub_ai_research_max_queries_per_topic' => '3',
+        'presshub_ai_research_max_sources_per_topic' => '4',
+        'presshub_ai_research_deepseek_fetch_top' => '0',
+        'presshub_ai_research_search_languages' => [ 'el', 'en', 'tr' ],
+        'presshub_ai_research_extra_search_languages' => 1,
+        'presshub_ai_research_max_sources_per_website' => 2,
+        'presshub_ai_research_min_source_languages' => 2,
+        'presshub_ai_memory_bridge_enabled' => 0,
+        'presshub_ai_dossier_enabled' => 0,
+    ], $extra );
+};
+$ev462_search = static function ( array $by_query ): callable {
+    return static function ( $existing, $req ) use ( $by_query ) {
+        [ $url, $args ] = $req;
+        $body = json_decode( (string) ( $args['body'] ?? '' ), true );
+        if ( 'https://api.deepseek.com/v1/tools/search' === $url ) {
+            $q = (string) ( $body['query'] ?? '' );
+            return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'results' => $by_query[ $q ] ?? [] ] ) ];
+        }
+        return [ 'response' => [ 'code' => 404 ], 'body' => 'unexpected' ];
+    };
+};
+$ev462_get = static function (): callable {
+    return static function ( $url, $args ) {
+        $html = false !== strpos( (string) $url, 'en-site.test' )
+            ? '<html><body><p>The government announced new measures for the citizens and the local community.</p></body></html>'
+            : ( false !== strpos( (string) $url, 'tr-site.test' )
+                ? '<html><body><p>Hükümet yeni önlemleri ve düzenlemeleri açıkladı.</p></body></html>'
+                : ( false !== strpos( (string) $url, 'ar-site.test' )
+                    ? '<html><body><p>أعلنت الحكومة عن إجراءات جديدة للمواطنين.</p></body></html>'
+                    : '<html><body><p>Η ελληνική κυβέρνηση ανακοίνωσε νέα μέτρα για τους πολίτες.</p></body></html>' ) );
+        return [ 'response' => [ 'code' => 200 ], 'headers' => [ 'Content-Type' => 'text/html' ], 'body' => $html ];
+    };
+};
+$ev462_topic = static function ( array $queries ): array {
+    return [
+        'slug' => 'budget-462', 'story_key' => 'budget', 'title' => 'Προϋπολογισμός 2027',
+        'angle' => 'Τι αλλάζει για τα νοικοκυριά', 'story_summary' => 'Νέες ρυθμίσεις για τα νοικοκυριά.',
+        'key_names' => [ 'el' => [ 'Κύπρος' ], 'en' => [ 'Cyprus' ], 'tr' => [ 'Kıbrıs' ] ],
+        'key_questions' => [ 'Τι αλλάζει;' ], 'web_queries' => $queries,
+        'hindsight_queries' => [], 'matched_dossier_keys' => [], 'matched_entities' => [], 'whats_new' => '',
+    ];
+};
+$ev462_default_queries = [
+    [ 'query' => 'ελληνική έρευνα', 'language' => 'el', 'reason' => '' ],
+    [ 'query' => 'english research', 'language' => 'en', 'reason' => '' ],
+    [ 'query' => 'türkçe araştırma', 'language' => 'tr', 'reason' => '' ],
+];
+
+// 7a. Turns by language, website cap (www and bare host count as one), empty language warning, safety drop.
+rev_reset_tables();
+rev_reset_globals();
+$GLOBALS['OPTIONS_STORE'] = $ev462_options();
+$GLOBALS['CAPTURE_FILTER'] = $ev462_search( [
+    'ελληνική έρευνα' => [
+        [ 'title' => 'Unsafe', 'url' => 'http://127.0.0.1/unsafe', 'snippet' => 'Unsafe', 'score' => 9.0 ],
+        [ 'title' => 'Ελληνική είδηση Α', 'url' => 'https://www.gr-site.test/a', 'snippet' => 'Ελληνικό κείμενο', 'score' => 3.0 ],
+        [ 'title' => 'Ελληνική είδηση Β', 'url' => 'https://gr-site.test/b', 'snippet' => 'Ελληνικό κείμενο', 'score' => 2.9 ],
+        [ 'title' => 'Ελληνική είδηση Γ', 'url' => 'https://www.gr-site.test/c', 'snippet' => 'Ελληνικό κείμενο', 'score' => 2.8 ],
+        [ 'title' => 'Ελληνική είδηση Δ', 'url' => 'https://other.gr.test/d', 'snippet' => 'Ελληνικό κείμενο', 'score' => 2.7 ],
+    ],
+    'english research' => [
+        [ 'title' => 'English news E', 'url' => 'https://en-site.test/e', 'snippet' => 'English text', 'score' => 2.6 ],
+    ],
+    'türkçe araştırma' => [],
+] );
+$GLOBALS['GET_RESPONSE_FILTER'] = $ev462_get();
+$pack462 = $E::build( $ev462_topic( $ev462_default_queries ), [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
+rev_check( 'multilingual evidence build succeeds with sources in two languages', is_array( $pack462 ) );
+if ( is_array( $pack462 ) ) {
+    $web462 = [];
+    foreach ( (array) $pack462['sources'] as $s ) {
+        if ( 'web' === ( $s['kind'] ?? '' ) ) { $web462[ $s['ref'] ] = $s; }
+    }
+    $web_urls = array_column( array_values( $web462 ), 'url' );
+    rev_check( 'sources are picked in language turns up to the sources limit', 4 === count( $web462 ) && count( array_intersect( [ 'https://www.gr-site.test/a', 'https://gr-site.test/b', 'https://other.gr.test/d', 'https://en-site.test/e' ], $web_urls ) ) === 4 );
+    rev_check( 'a source over the per-website cap is dropped and recorded', ! in_array( 'https://www.gr-site.test/c', $web_urls, true ) && in_array( 'website_cap', array_column( (array) ( $pack462['search']['dropped'] ?? [] ), 'reason' ), true ) );
+    rev_check( 'www host and bare host count as the same website', 2 === count( array_filter( $web_urls, static function ( $u ) { return false !== strpos( (string) $u, 'gr-site.test' ); } ) ) );
+    rev_check( 'web sources carry their language', in_array( 'el', array_column( array_values( $web462 ), 'language' ), true ) && in_array( 'en', array_column( array_values( $web462 ), 'language' ), true ) );
+    $warn_langs = array_column( (array) ( $pack462['search']['warnings'] ?? [] ), 'language' );
+    rev_check( 'an empty required language gives a visible warning', in_array( 'tr', $warn_langs, true ) );
+    rev_check( 'unsafe URL is dropped and never takes a slot', ! in_array( 'http://127.0.0.1/unsafe', $web_urls, true ) && in_array( 'unsafe_url', array_column( (array) ( $pack462['search']['dropped'] ?? [] ), 'reason' ), true ) );
+    rev_check( 'search metadata records the query languages', [ 'el', 'en', 'tr' ] === array_column( (array) ( $pack462['search']['queries'] ?? [] ), 'language' ) );
+    $ver_langs = array_column( (array) $pack462['verified_sources'], 'language' );
+    rev_check( 'verified sources keep language for the writer', in_array( 'el', $ver_langs, true ) && in_array( 'en', $ver_langs, true ) );
+}
+
+// 7b. Extra language query reason is recorded and the source can be selected.
+rev_reset_tables();
+rev_reset_globals();
+$GLOBALS['OPTIONS_STORE'] = $ev462_options( [ 'presshub_ai_research_max_queries_per_topic' => '4', 'presshub_ai_research_max_sources_per_topic' => '6', 'presshub_ai_research_min_source_languages' => 2 ] );
+$GLOBALS['CAPTURE_FILTER'] = $ev462_search( [
+    'ελληνική έρευνα' => [ [ 'title' => 'Ελληνική Α', 'url' => 'https://gr-site.test/a', 'snippet' => 'Ελληνικά', 'score' => 3.0 ], [ 'title' => 'Ελληνική Β', 'url' => 'https://other.gr.test/b', 'snippet' => 'Ελληνικά', 'score' => 2.8 ] ],
+    'english research' => [ [ 'title' => 'English A', 'url' => 'https://en-site.test/a', 'snippet' => 'English', 'score' => 2.9 ], [ 'title' => 'English B', 'url' => 'https://en-site.test/b', 'snippet' => 'English', 'score' => 2.7 ] ],
+    'türkçe araştırma' => [],
+    'Λευκωσία δρόμοι أخبار' => [ [ 'title' => 'خبر عربي', 'url' => 'https://ar-site.test/a', 'snippet' => 'خبر', 'score' => 2.6 ], [ 'title' => 'خبر ثان', 'url' => 'https://ar-site.test/b', 'snippet' => 'خبر', 'score' => 2.5 ] ],
+] );
+$GLOBALS['GET_RESPONSE_FILTER'] = $ev462_get();
+$queries462 = $ev462_default_queries;
+$queries462[] = [ 'query' => 'Λευκωσία δρόμοι أخبار', 'language' => 'ar', 'reason' => 'Η ιστορία αφορά τη Μέση Ανατολή' ];
+$pack462b = $E::build( $ev462_topic( $queries462 ), [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
+rev_check( 'extra-language query and its reason are recorded in the evidence metadata', is_array( $pack462b ) && false !== strpos( wp_json_encode( $pack462b['search']['queries'] ?? [], JSON_UNESCAPED_UNICODE ), 'Μέση Ανατολή' ) && in_array( 'ar', array_column( (array) ( $pack462b['search']['queries'] ?? [] ), 'language' ), true ) );
+if ( is_array( $pack462b ) ) {
+    rev_check( 'a spare extra-language source can be selected in turns', in_array( 'ar', array_column( array_values( array_filter( (array) $pack462b['sources'], static function ( $s ) { return 'web' === ( $s['kind'] ?? '' ); } ) ), 'language' ), true ) );
+}
+
+// 7c. Fewer languages than the minimum fails the topic with a visible reason.
+rev_reset_tables();
+rev_reset_globals();
+$GLOBALS['OPTIONS_STORE'] = $ev462_options( [ 'presshub_ai_research_max_sources_per_topic' => '6' ] );
+$GLOBALS['CAPTURE_FILTER'] = $ev462_search( [
+    'ελληνική έρευνα' => [ [ 'title' => 'Ελληνική Α', 'url' => 'https://gr-site.test/a', 'snippet' => 'Ελληνικά', 'score' => 3.0 ], [ 'title' => 'Ελληνική Β', 'url' => 'https://other.gr.test/b', 'snippet' => 'Ελληνικά', 'score' => 2.8 ] ],
+    'english research' => [],
+    'türkçe araştırma' => [],
+] );
+$GLOBALS['GET_RESPONSE_FILTER'] = $ev462_get();
+$fail462 = $E::build( $ev462_topic( $ev462_default_queries ), [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
+rev_check( 'fewer source languages than the minimum fails the topic with a visible reason', is_wp_error( $fail462 ) && 'research_insufficient_source_languages' === $fail462->get_error_code() && false !== stripos( $fail462->get_error_message(), 'languages' ) );
+
+// 7d. The writer must cite at least one verified source per language it was given.
+$req_lang = PressHub_AI_Journalist_Research_Profile::normalize( [
+    'verified_sources' => [
+        [ 'id' => 'el1', 'title' => 'Ελληνική 1', 'url' => 'https://news.example/a', 'source_type' => 'web_search', 'type' => 'web', 'language' => 'el', 'text' => 'Ελληνικό κείμενο.' ],
+        [ 'id' => 'el2', 'title' => 'Ελληνική 2', 'url' => 'https://news.example/b', 'source_type' => 'web_search', 'type' => 'web', 'language' => 'el', 'text' => 'Ελληνικό κείμενο 2.' ],
+        [ 'id' => 'en1', 'title' => 'English 1', 'url' => 'https://news.example/c', 'source_type' => 'web_search', 'type' => 'web', 'language' => 'en', 'text' => 'English text.' ],
+    ],
+] );
+$draft_el_only = [
+    'headline' => 'Τίτλος', 'summary' => 'Σύνοψη',
+    'body' => '<h2>Ελληνικά</h2><p><a href="https://news.example/a">1</a></p><h2>Ελληνικά Β</h2><p><a href="https://news.example/b">2</a></p>',
+    'source_ids' => [ 'el1', 'el2' ],
+];
+list( $piges_lang_chk, $piges_lang_html ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft_el_only, $req_lang );
+rev_check( 'writer draft citing only one language fails the per-language citation check', empty( $piges_lang_chk['passed'] ) && '' === $piges_lang_html && false !== stripos( (string) ( $piges_lang_chk['reason'] ?? '' ), 'language' ) );
+$draft_both = $draft_el_only;
+$draft_both['body'] = '<h2>Ελληνικά</h2><p><a href="https://news.example/a">1</a></p><h2>English</h2><p><a href="https://news.example/c">3</a></p>';
+$draft_both['source_ids'] = [ 'el1', 'en1' ];
+list( $piges_both_chk ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft_both, $req_lang );
+rev_check( 'writer draft citing a source per given language passes', ! empty( $piges_both_chk['passed'] ) );
+$fetch::set_resolver( null );
+
 if ( $failures ) {
     echo "FAIL\n";
     foreach ( $failures as $f ) {
