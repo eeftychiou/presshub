@@ -84,6 +84,8 @@ $date = '2026-12-20';
 $topic = [
     'slug' => 'roads', 'topic_key' => 'roads', 'story_key' => 'roads',
     'title' => 'Αλλαγές στους δρόμους της πόλης', 'angle' => 'Τι αλλάζει από τη Δευτέρα',
+    'story_summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα και αντιδράσεις κατοίκων.',
+    'key_names' => [ 'el' => [ 'Λευκωσία', 'δρόμοι' ], 'en' => [ 'Nicosia', 'roads' ], 'tr' => [ 'Lefkoşa', 'yollar' ] ],
     'key_questions' => [ 'Ποιες αλλαγές;', 'Από πότε;', 'Πώς αντιδρούν;' ],
     'web_queries' => [ 'αλλαγές δρόμοι', 'κυκλοφορία κέντρο' ], 'hindsight_queries' => [ 'παλιά κίνηση' ],
     'matched_dossier_keys' => [ 'roads' ], 'matched_entities' => [ 'Δήμος' ], 'whats_new' => '', 'suggested_category' => 'Τοπικά',
@@ -111,7 +113,7 @@ add_filter( 'presshub_ai_research_articles_evidence_pack', static function ( $pr
 }, 10, 3 );
 
 $para = 'Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης με στόχο την ασφάλεια πεζών και ποδηλάτων. Σύνοψη της ανακοίνωσης: τα έργα θα εκτελεστούν σε φάσεις και οι αρμόδιες υπηρεσίες θα ενημερώνουν καθημερινά το κοινό. Τοπικοί φορείς ζητούν διαφάνεια και έγκαιρη πληροφόρηση ενώ οι έμποροι εκφράζουν ανησυχία για την κίνηση πελατών στο κέντρο. ';
-$article_body = '<h2>Οι αλλαγές</h2><p>' . str_repeat( $para, 5 ) . '</p><h2>Αντιδράσεις</h2><p>' . str_repeat( $para, 5 ) . '</p><h2>Συνέχεια</h2><p>' . str_repeat( $para, 5 ) . '</p><p>Ο εκπρόσωπος δήλωσε: «Η αλλαγή ισχύει από τη Δευτέρα στην κεντρική λεωφόρο.» και παρέπεμψε στις ανακοινώσεις.</p><p>Περισσότερα: <a href="https://news.example/a">Πρώτη πηγή</a> και <a href="https://news.example/b">Δεύτερη πηγή</a>.</p>';
+$article_body = '<h2>Οι αλλαγές στους δρόμους</h2><p>' . str_repeat( $para, 5 ) . ' <a href="https://news.example/a">Πρώτη πηγή</a></p><h2>Αντιδράσεις κατοίκων</h2><p>' . str_repeat( $para, 5 ) . ' <a href="https://news.example/b">Δεύτερη πηγή</a></p><h2>Τι αλλάζει από τη Δευτέρα</h2><p>' . str_repeat( $para, 5 ) . ' <a href="https://news.example/a">Πρώτη πηγή</a></p><p>Ο εκπρόσωπος δήλωσε: «Η αλλαγή ισχύει από τη Δευτέρα στην κεντρική λεωφόρο.» και παρέπεμψε στις ανακοινώσεις.</p>';
 $article_json = wp_json_encode( [ 'headline' => 'Αλλαγές στους δρόμους της πόλης', 'summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο με φάσεις έργων.', 'body' => $article_body, 'source_ids' => [ 'web1', 'web2' ] ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 $plan_ans = wp_json_encode( [ 'decision' => 'write', 'plan' => 'Πλάνο.', 'angle' => 'Αλλαγές', 'sections' => [ 'Τι αλλάζει', 'Αντιδράσεις' ], 'roles' => [ 'researcher', 'investigator', 'writer' ], 'ready_when' => 'Έτοιμο.' ], JSON_UNESCAPED_UNICODE );
 $research_ans = wp_json_encode( [ 'notes' => 'Δύο πηγές.', 'gaps' => [], 'searches' => [], 'sources' => [] ], JSON_UNESCAPED_UNICODE );

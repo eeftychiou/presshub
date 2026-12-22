@@ -388,6 +388,53 @@ dd_check( 'knowledge: fact checks budget for the dossier', PressHub_AI_Fact_Chec
 dd_check( 'knowledge: no editorial agenda in the dossier', 0 === PressHub_AI_Editorial_Agenda::budget_for( 'daily_dossier' ) );
 dd_check( 'knowledge: prompts tell the AI the fiches are not material', false !== strpos( PressHub_AI_Prompt_Loader::load( 'dossier/build.txt' ), 'Καρτέλες προσώπων' ) && false !== strpos( PressHub_AI_Prompt_Loader::load( 'dossier/update.txt' ), 'Καρτέλες προσώπων' ) );
 
+// ---------------------------------------------------------------------
+// 11. #455 slice 1 (#460): one event per dossier story.
+// ---------------------------------------------------------------------
+$build_prompt  = PressHub_AI_Prompt_Loader::load( 'dossier/build.txt' );
+$update_prompt = PressHub_AI_Prompt_Loader::load( 'dossier/update.txt' );
+dd_check( 'one-event rule in dossier build prompt', false !== stripos( $build_prompt, 'δύο άσχετα γεγονότα' ) && false !== stripos( $build_prompt, 'Παράλληλα' ) );
+dd_check( 'one-event rule in dossier update prompt', false !== stripos( $update_prompt, 'δύο άσχετα γεγονότα' ) && false !== stripos( $update_prompt, 'Παράλληλα' ) );
+$items_3303 = [
+    [ 'ref' => 'I1', 'key' => 'id:3303', 'full' => 'Ο Γενικός Γραμματέας δήλωσε: «Η διαδικασία συνεχίζεται κανονικά». Ο Κωνσταντίνος Κόμπος πραγματοποίησε επαφές στο Ισραήλ για τον ρόλο των ΗΠΑ.' ],
+];
+$merged_3303 = json_encode( [ 'stories' => [ [
+    'key' => 'kyvernisi-kypriako-epafes', 'title' => 'Αδιέξοδο στη διαδοχή του ΓΓ του ΟΗΕ', 'category' => 'Κυπριακό', 'importance' => 4, 'status' => 'new',
+    'summary' => 'Η διαδικασία επιλογής του επόμενου ΓΓ του ΟΗΕ βρίσκεται σε αδιέξοδο. Παράλληλα, ο Κωνσταντίνος Κόμπος πραγματοποίησε διευρυμένες επαφές στο Ισραήλ για τον περιφερειακό ρόλο των ΗΠΑ.',
+    'facts' => [ 'Η διαδικασία συνεχίζεται κανονικά.' ],
+    'quotes' => [ [ 'text' => 'Η διαδικασία συνεχίζεται κανονικά', 'speaker' => 'Γενικός Γραμματέας', 'ref' => 'I1' ] ],
+    'sources' => [ 'I1' ],
+] ] ], JSON_UNESCAPED_UNICODE );
+$parsed_3303 = $D::parse_response( (string) $merged_3303, $items_3303 );
+dd_check( 'post 3303 dossier story joining two events is rejected', is_wp_error( $parsed_3303 ) && 'dossier_merged_story' === $parsed_3303->get_error_code() );
+dd_check( 'merged-story rejection names the story', is_wp_error( $parsed_3303 ) && false !== strpos( $parsed_3303->get_error_message(), 'kyvernisi-kypriako-epafes' ) );
+$same_event = json_encode( [ 'stories' => [ [
+    'key' => 'un-succession', 'title' => 'Ο ΓΓ του ΟΗΕ μίλησε για τη διαδικασία επιλογής', 'category' => 'Διεθνή', 'importance' => 4, 'status' => 'new',
+    'summary' => 'Ο ΓΓ του ΟΗΕ περιέγραψε τα επόμενα βήματα. Παράλληλα, ο ΓΓ του ΟΗΕ είπε ότι η διαδικασία συνεχίζεται κανονικά.',
+    'facts' => [ 'Η διαδικασία συνεχίζεται κανονικά.' ],
+    'quotes' => [ [ 'text' => 'Η διαδικασία συνεχίζεται κανονικά', 'speaker' => 'ΓΓ του ΟΗΕ', 'ref' => 'I1' ] ],
+    'sources' => [ 'I1' ],
+] ] ], JSON_UNESCAPED_UNICODE );
+$parsed_same = $D::parse_response( (string) $same_event, $items_3303 );
+dd_check( 'a consequence with the same actors is accepted, verbatim quote kept', is_array( $parsed_same ) && 1 === count( $parsed_same['stories'] ) && 1 === count( $parsed_same['stories'][0]['quotes'] ) );
+$split_3303 = json_encode( [ 'stories' => [
+    [
+        'key' => 'kyvernisi-kypriako-epafes', 'title' => 'Αδιέξοδο στη διαδοχή του ΓΓ του ΟΗΕ', 'category' => 'Κυπριακό', 'importance' => 4, 'status' => 'new',
+        'summary' => 'Η διαδικασία επιλογής του επόμενου ΓΓ του ΟΗΕ βρίσκεται σε αδιέξοδο.',
+        'facts' => [ 'Η διαδικασία συνεχίζεται κανονικά.' ],
+        'quotes' => [ [ 'text' => 'Η διαδικασία συνεχίζεται κανονικά', 'speaker' => 'Γενικός Γραμματέας', 'ref' => 'I1' ] ],
+        'sources' => [ 'I1' ],
+    ],
+    [
+        'key' => 'kombos-israel', 'title' => 'Ο Κωνσταντίνος Κόμπος στο Ισραήλ', 'category' => 'Διεθνή', 'importance' => 3, 'status' => 'new',
+        'summary' => 'Ο Κωνσταντίνος Κόμπος πραγματοποίησε επαφές στο Ισραήλ για τον ρόλο των ΗΠΑ.',
+        'facts' => [ 'Επαφές στο Ισραήλ.' ],
+        'quotes' => [], 'sources' => [ 'I1' ],
+    ],
+] ], JSON_UNESCAPED_UNICODE );
+$parsed_split = $D::parse_response( (string) $split_3303, $items_3303 );
+dd_check( 'post 3303 split into two single-event stories is accepted', is_array( $parsed_split ) && 2 === count( $parsed_split['stories'] ) && [ 'kyvernisi-kypriako-epafes', 'kombos-israel' ] === array_column( $parsed_split['stories'], 'key' ) );
+
 $D::set_ai_caller( null );
 $D::set_now( null );
 

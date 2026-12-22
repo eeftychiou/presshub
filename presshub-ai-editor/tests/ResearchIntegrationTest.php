@@ -135,6 +135,8 @@ $topic = [
     'slug' => 'roads', 'topic_key' => 'roads', 'story_key' => 'roads',
     'title' => 'Αλλαγές στους δρόμους της πόλης',
     'angle' => 'Τι αλλάζει από τη Δευτέρα και πώς αντιδρούν οι κάτοικοι',
+    'story_summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στους δρόμους της πόλης από τη Δευτέρα και αντιδράσεις κατοίκων.',
+    'key_names' => [ 'el' => [ 'Λευκωσία', 'δρόμοι' ], 'en' => [ 'Nicosia', 'roads' ], 'tr' => [ 'Lefkoşa', 'yollar' ] ],
     'key_questions' => [ 'Ποιες αλλαγές ισχύουν;', 'Από πότε;', 'Πώς αντιδρούν;' ],
     'web_queries' => [ 'αλλαγές δρόμοι', 'κυκλοφορία Λευκωσία' ],
     'hindsight_queries' => [ 'παλιά κίνηση' ],
@@ -170,11 +172,13 @@ $article_body = static function (): string {
     $p .= 'Σύμφωνα με την επίσημη ενημέρωση τα έργα θα εκτελεστούν σε φάσεις και οι αρμόδιες υπηρεσίες θα ενημερώνουν καθημερινά το κοινό για τις αλλαγές στη διαδρομή των λεωφορείων. ';
     $p .= 'Τοπικοί φορείς ζητούν διαφάνεια και έγκαιρη πληροφόρηση ενώ οι έμποροι εκφράζουν ανησυχία για την κίνηση πελατών στην περιοχή. ';
     $body = '';
-    foreach ( [ 1, 2 ] as $i ) {
-        $body .= '<h2>Ενότητα ' . $i . '</h2><p>' . str_repeat( $p, 2 ) . '</p>';
+    $headings = [ 'Νέες κυκλοφοριακές ρυθμίσεις', 'Αντιδράσεις κατοίκων' ];
+    $links    = [ 'https://news.example/a' => 'Πρώτη πηγή', 'https://news.example/b' => 'Δεύτερη πηγή' ];
+    foreach ( $headings as $i => $heading ) {
+        $url = array_keys( $links )[ $i ];
+        $body .= '<h2>' . $heading . '</h2><p>' . str_repeat( $p, 2 ) . ' Περισσότερα: <a href="' . esc_url( $url ) . '">' . esc_html( $links[ $url ] ) . '</a>.</p>';
     }
     $body .= '<p>Ο εκπρόσωπος δήλωσε: «Η αλλαγή ισχύει από τη Δευτέρα στην κεντρική λεωφόρο.» και παρέπεμψε στις ανακοινώσεις.</p>';
-    $body .= '<p>Περισσότερα: <a href="https://news.example/a">Πρώτη πηγή</a> και <a href="https://news.example/b">Δεύτερη πηγή</a>.</p>';
     return '<p>' . str_repeat( $p, 3 ) . '</p>' . $body;
 };
 $article_json = static function ( string $headline = 'Αλλαγές στους δρόμους της πόλης' ) use ( $article_body ): string {
@@ -377,6 +381,60 @@ $queue_openai( [] );
 $step = $RA::step( $date );
 ri_check( 'switch off mid-run with fallback off fails loudly without calls', 'failed' === ( $step['topics'][0]['status'] ?? '' ) && 0 === count( $GLOBALS['RT_REQUESTS'] ) );
 
+// #460: one story per article — the single-writer path runs the section check,
+// gets one revision (post 3303 case) and then fails visibly with the reason on the Hub.
+$un_topic_over = [
+    'slug' => 'un-succession', 'topic_key' => 'un-succession', 'story_key' => 'kyvernisi-kypriako-epafes',
+    'title' => 'Αδιέξοδο στη διαδοχή του ΓΓ του ΟΗΕ',
+    'angle' => 'Τι σημαίνει το αδιέξοδο στη διαδικασία επιλογής για την Κύπρο',
+    'story_summary' => 'Αδιέξοδο στη διαδικασία επιλογής του επόμενου ΓΓ του ΟΗΕ και οι επιπτώσεις για την Κύπρο.',
+    'key_names' => [
+        'el' => [ 'ΟΗΕ', 'ΓΓ ΟΗΕ', 'Κύπρος' ],
+        'en' => [ 'UN', 'UN Secretary-General', 'Cyprus' ],
+        'tr' => [ 'BM', 'BM Genel Sekreteri', 'Kıbrıs' ],
+    ],
+    'key_questions' => [ 'Ποιος είναι ο επόμενος ΓΓ του ΟΗΕ;', 'Τι σημαίνει για την Κύπρο;', 'Ποια είναι τα επόμενα βήματα;' ],
+    'web_queries' => [ 'διαδοχή ΓΓ ΟΗΕ Κύπρος', 'UN Secretary-General succession Cyprus' ],
+    'matched_dossier_keys' => [ 'kyvernisi-kypriako-epafes' ], 'matched_entities' => [ 'ΟΗΕ' ],
+];
+$un_para = str_repeat( 'Η διαδικασία επιλογής του επόμενου Γενικού Γραμματέα του ΟΗΕ συνεχίζεται με διπλωματικές επαφές και δηλώσεις αξιωματούχων για το μέλλον της διαδικασίας. ', 14 );
+$un_3303_bad = wp_json_encode( [
+    'headline' => 'Αδιέξοδο στη διαδοχή του ΓΓ του ΟΗΕ',
+    'summary' => 'Η διαδικασία επιλογής του επόμενου ΓΓ του ΟΗΕ βρίσκεται σε αδιέξοδο.',
+    'body' => '<h2>Διαδοχή ΓΓ ΟΗΕ</h2><p>' . $un_para . ' <a href="https://news.example/a">Πρώτη πηγή</a></p>'
+        . '<h2>Περιφερειακές κινήσεις στο Ισραήλ και ο ρόλος των ΗΠΑ</h2><p>' . $un_para . ' Κείμενο χωρίς πηγή για την επίσκεψη στο Ισραήλ.</p>',
+    'source_ids' => [ 'web1', 'web2' ],
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+$un_3303_good = wp_json_encode( [
+    'headline' => 'Αδιέξοδο στη διαδοχή του ΓΓ του ΟΗΕ',
+    'summary' => 'Η διαδικασία επιλογής του επόμενου ΓΓ του ΟΗΕ βρίσκεται σε αδιέξοδο.',
+    'body' => '<h2>Διαδοχή ΓΓ ΟΗΕ</h2><p>' . $un_para . ' <a href="https://news.example/a">Πρώτη πηγή</a></p>'
+        . '<h2>Επιπτώσεις στην Κύπρο</h2><p>' . $un_para . ' <a href="https://news.example/b">Δεύτερη πηγή</a></p>',
+    'source_ids' => [ 'web1', 'web2' ],
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+$reset_world( [ 'presshub_ai_journalist_team_enabled' => 0 ] );
+$seed_state( $date, $un_topic_over );
+$GLOBALS['RT_QUEUE'] = [ $un_3303_bad, $un_3303_good ];
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
+    $GLOBALS['RT_REQUESTS'][] = [ 'url' => (string) ( $args[0] ?? '' ), 'args' => (array) ( $args[1] ?? [] ) ];
+    $next = array_shift( $GLOBALS['RT_QUEUE'] );
+    return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'choices' => [ [ 'message' => [ 'content' => (string) $next ] ] ] ] ) ];
+};
+$step = $RA::step( $date );
+ri_check( 'single-writer section check lets a revised draft through', ! is_wp_error( $step ) && 'done' === ( $step['topics'][0]['status'] ?? '' ) && 2 === count( $GLOBALS['RT_REQUESTS'] ) );
+$reset_world( [ 'presshub_ai_journalist_team_enabled' => 0 ] );
+$seed_state( $date, $un_topic_over );
+$GLOBALS['RT_QUEUE'] = [ $un_3303_bad, $un_3303_bad ];
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
+    $GLOBALS['RT_REQUESTS'][] = [ 'url' => (string) ( $args[0] ?? '' ), 'args' => (array) ( $args[1] ?? [] ) ];
+    $next = array_shift( $GLOBALS['RT_QUEUE'] );
+    return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'choices' => [ [ 'message' => [ 'content' => (string) $next ] ] ] ] ) ];
+};
+$step = $RA::step( $date );
+ri_check( 'post 3303 bad section: one revision then the topic fails visibly', ! is_wp_error( $step ) && 'failed' === ( $step['topics'][0]['status'] ?? '' ) && 2 === count( $GLOBALS['RT_REQUESTS'] ) && false !== stripos( (string) ( $step['topics'][0]['error'] ?? '' ), 'does not belong to the story' ) );
+$card = $RA::render_hub_card( $date );
+ri_check( 'failed section reason is shown on the Briefing Hub', false !== stripos( $card, 'does not belong to the story' ) );
+
 // ---------------------------------------------------------------------
 // 7. QA hand-off on the same post: hold stays Held by QA with notification.
 // ---------------------------------------------------------------------
@@ -457,6 +515,7 @@ ri_check( 'watchdog tick resumes and completes the unfinished run', 'done' === (
 $reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_research_topic_prompt' => '' ] );
 $topic_answer = wp_json_encode( [ 'topics' => [ [
     'slug' => 'roads', 'title' => $topic['title'], 'angle' => $topic['angle'], 'story_key' => 'roads',
+    'story_summary' => $topic['story_summary'], 'key_names' => $topic['key_names'],
     'key_questions' => $topic['key_questions'], 'web_queries' => $topic['web_queries'], 'hindsight_queries' => $topic['hindsight_queries'],
     'matched_dossier_keys' => [ 'roads' ], 'matched_entities' => [ 'Δήμος' ], 'whats_new' => '', 'suggested_category' => 'Τοπικά',
 ] ], 'reason' => '' ], JSON_UNESCAPED_UNICODE );
@@ -524,6 +583,26 @@ foreach ( (array) ( $wpdb->tables ?? [] ) as $name => $rows ) { if ( false !== s
 $_POST = [];
 $state_retry = $RA::get_run_state( $date );
 ri_check( 'Hub Retry failed topic retries the same post and audits/redirects', 0 === strpos( $redirect, 'wp_safe_redirect:' ) && $audit_after > $audit_before && 'done' === ( $state_retry['topics'][0]['status'] ?? '' ) && $failed_post === (int) ( $state_retry['topics'][0]['post_id'] ?? 0 ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $failed_post ]['post_status'] ?? '' ) && 1 === count( $GLOBALS['POSTS_STORE'] ) );
+
+// #460: a topic slot rejected by the one-story check gets no article and its reason shows on the Hub.
+$reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_research_topic_prompt' => '' ] );
+$mixed_topic = [
+    'slug' => 'mixed', 'title' => 'Ανάμεικτο θέμα', 'angle' => 'Δύο ιστορίες μαζί', 'story_key' => 'mixed-story',
+    'story_summary' => $topic['story_summary'], 'key_names' => $topic['key_names'],
+    'key_questions' => $topic['key_questions'], 'web_queries' => $topic['web_queries'], 'hindsight_queries' => $topic['hindsight_queries'],
+    'matched_dossier_keys' => [ 'roads', 'israel-visit' ], 'matched_entities' => [ 'Δήμος' ], 'whats_new' => '', 'suggested_category' => 'Τοπικά',
+];
+$mixed_answer = wp_json_encode( [ 'topics' => [ json_decode( $topic_answer, true )['topics'][0], $mixed_topic ], 'reason' => '' ], JSON_UNESCAPED_UNICODE );
+$queue_openai( [ $mixed_answer, $mixed_answer, $article_json( 'Run now article' ) ] );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_count'] = 2;
+$GLOBALS['NONCE_VALID'] = true;
+$_POST = [ '_wpnonce' => 'valid', 'date' => $date ];
+$_REQUEST = $_POST;
+$r = $RA::run_now( $date );
+$_POST = [];
+$state_mixed = $RA::get_run_state( $date );
+$card_mixed  = $RA::render_hub_card( $date );
+ri_check( 'rejected slot gets no article and the Hub shows the reason', is_array( $r ) && 'done' === ( $r['status'] ?? '' ) && 1 === count( $r['topics'] ?? [] ) && 'roads' === ( $r['topics'][0]['slug'] ?? '' ) && ! empty( $state_mixed['rejections'] ) && false !== stripos( (string) ( $state_mixed['rejections'][0]['reason'] ?? '' ), 'more than one dossier story' ) && false !== stripos( $card_mixed, 'more than one dossier story' ) && false !== stripos( $card_mixed, 'Ανάμεικτο θέμα' ) );
 
 // Hub card renders controls and statuses.
 $card = $RA::render_hub_card( $date );

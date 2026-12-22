@@ -248,7 +248,7 @@ $GLOBALS['OPTIONS_STORE'] = [
 ];
 $GLOBALS['GET_POSTS_RESULT'] = [ $post_id ];
 $GLOBALS['BH_DATE'] = '2026-12-20';
-$topic = [ 'slug' => 'roads', 'topic_key' => 'roads', 'story_key' => 'roads', 'title' => 'Θέμα δρόμων', 'angle' => 'Γωνία', 'key_questions' => [ 'Ερώτηση;' ], 'web_queries' => [ 'q1' ], 'hindsight_queries' => [], 'matched_dossier_keys' => [], 'matched_entities' => [], 'whats_new' => '' ];
+$topic = [ 'slug' => 'roads', 'topic_key' => 'roads', 'story_key' => 'roads', 'title' => 'Θέμα δρόμων', 'angle' => 'Γωνία', 'story_summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα και αντιδράσεις κατοίκων.', 'key_names' => [ 'el' => [ 'Λευκωσία', 'δρόμοι' ], 'en' => [ 'Nicosia', 'roads' ], 'tr' => [ 'Lefkoşa', 'yollar' ] ], 'key_questions' => [ 'Ερώτηση;' ], 'web_queries' => [ 'q1' ], 'hindsight_queries' => [], 'matched_dossier_keys' => [], 'matched_entities' => [], 'whats_new' => '' ];
 $pack = [
     'date' => '2026-12-20',
     'topic' => [ 'topic_key' => 'roads', 'story_key' => 'roads', 'title' => 'Θέμα δρόμων', 'angle' => 'Γωνία' ],
@@ -269,11 +269,12 @@ $body_text = 'Η δημοτική αρχή ανακοίνωσε νέες κυκ�
 $body_text .= 'Σύμφωνα με την επίσημη ενημέρωση τα έργα θα εκτελεστούν σε φάσεις και οι αρμόδιες υπηρεσίες θα ενημερώνουν καθημερινά το κοινό για τις αλλαγές στη διαδρομή των λεωφορείων. ';
 $body_text .= 'Τοπικοί φορείς ζητούν διαφάνεια και έγκαιρη πληροφόρηση ενώ οι έμποροι εκφράζουν ανησυχία για την κίνηση πελατών στην περιοχή. ';
 $body_html = '<p>' . str_repeat( $body_text, 3 ) . '</p>';
-foreach ( [ 1, 2 ] as $i ) {
-    $body_html .= '<h2>Ενότητα ' . $i . '</h2><p>' . str_repeat( $body_text, 2 ) . '</p>';
+$hh_links  = [ 'https://news.example/a' => 'Πηγή 1', 'https://news.example/b' => 'Πηγή 2' ];
+foreach ( [ 'Νέες κυκλοφοριακές ρυθμίσεις', 'Αντιδράσεις κατοίκων' ] as $i => $heading ) {
+    $url = array_keys( $hh_links )[ $i ];
+    $body_html .= '<h2>' . $heading . '</h2><p>' . str_repeat( $body_text, 2 ) . ' <a href="' . esc_url( $url ) . '">' . esc_html( $hh_links[ $url ] ) . '</a>.</p>';
 }
 $body_html .= '<p>Ο εκπρόσωπος δήλωσε: «Η αλλαγή ισχύει από τη Δευτέρα στην κεντρική λεωφόρο.» και παρέπεμψε στις ανακοινώσεις.</p>';
-$body_html .= '<p>Περισσότερα: <a href="https://news.example/a">Πηγή 1</a> και <a href="https://news.example/b">Πηγή 2</a>.</p>';
 $article_json = wp_json_encode( [ 'headline' => 'Τελικός τίτλος ομάδας', 'summary' => 'Σύνοψη ομάδας.', 'body' => $body_html, 'source_ids' => [ 'web1', 'web2' ] ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 $team_answers = static function () use ( $article_json, $body_html ): array {
     return [

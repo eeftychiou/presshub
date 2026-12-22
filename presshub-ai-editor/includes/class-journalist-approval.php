@@ -444,6 +444,9 @@ class PressHub_AI_Journalist_Approval {
     public static function request_for_post( int $post_id ): array {
         $pack  = [];
         $brief = [ 'title' => (string) ( get_post( $post_id )->post_title ?? '' ), 'angle' => '', 'questions' => [], 'search_queries' => [], 'memory_queries' => [] ];
+        $story_summary    = '';
+        $key_names        = [];
+        $matched_entities = [];
         $date  = (string) get_post_meta( $post_id, '_presshub_research_article_date', true );
         $topic_key = sanitize_title( (string) get_post_meta( $post_id, '_presshub_research_article_topic_key', true ) );
         $story_key = sanitize_title( (string) get_post_meta( $post_id, '_presshub_research_article_story_key', true ) );
@@ -465,6 +468,15 @@ class PressHub_AI_Journalist_Approval {
                 if ( ! empty( $data['story_key'] ) ) {
                     $story_key = sanitize_title( (string) $data['story_key'] );
                 }
+                if ( ! empty( $data['story_summary'] ) && is_scalar( $data['story_summary'] ) ) {
+                    $story_summary = (string) $data['story_summary'];
+                }
+                if ( ! empty( $data['key_names'] ) && is_array( $data['key_names'] ) ) {
+                    $key_names = $data['key_names'];
+                }
+                if ( ! empty( $data['matched_entities'] ) && is_array( $data['matched_entities'] ) ) {
+                    $matched_entities = $data['matched_entities'];
+                }
                 if ( ! empty( $data['evidence_pack'] ) && is_array( $data['evidence_pack'] ) ) {
                     $pack = $data['evidence_pack'];
                 }
@@ -480,6 +492,7 @@ class PressHub_AI_Journalist_Approval {
         $topic = [
             'slug' => $topic_key, 'topic_key' => $topic_key, 'story_key' => $story_key,
             'title' => (string) ( $brief['title'] ?? '' ), 'angle' => (string) ( $brief['angle'] ?? '' ),
+            'story_summary' => $story_summary, 'key_names' => $key_names, 'matched_entities' => $matched_entities,
             'key_questions' => (array) ( $brief['questions'] ?? [] ),
             'web_queries' => (array) ( $brief['search_queries'] ?? [] ),
             'hindsight_queries' => (array) ( $brief['memory_queries'] ?? [] ),

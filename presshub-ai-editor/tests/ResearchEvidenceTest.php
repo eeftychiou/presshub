@@ -324,6 +324,10 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
                 'key' => 'unrelated-story', 'title' => 'Αθλητικά νέα', 'category' => 'Αθλητικά', 'importance' => 4, 'status' => 'new',
                 'summary' => 'Άσχετη σύνοψη', 'whats_new' => '', 'facts' => [], 'quotes' => [], 'sources' => [ 'id:a1' ], 'updated_at' => '2026-12-20T08:00:00Z',
             ],
+            'proypologismos-2027-other' => [
+                'key' => 'proypologismos-2027-other', 'title' => 'Προϋπολογισμός 2027: άλλη είδηση', 'category' => 'Οικονομία', 'importance' => 5, 'status' => 'new',
+                'summary' => 'Άλλη ξεχωριστή είδηση για τον προϋπολογισμό του 2027', 'whats_new' => '', 'facts' => [], 'quotes' => [], 'sources' => [ 'id:a1' ], 'updated_at' => '2026-12-20T08:00:00Z',
+            ],
         ],
     ];
     for ( $i = 2; $i <= 5; $i++ ) {
@@ -360,6 +364,7 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
         rev_check( 'pack has the three web sources', isset( $by_ref['web:1'], $by_ref['web:2'], $by_ref['web:3'] ) );
         rev_check( 'web source content is clipped to WEB_SOURCE_CHARS and marked verified/citable', isset( $by_ref['web:1'] ) && mb_strlen( (string) $by_ref['web:1']['content'] ) <= $E::WEB_SOURCE_CHARS + 1 && true === $by_ref['web:1']['citable'] && 'web_search' === $by_ref['web:1']['source_type'] );
         rev_check( 'matching Dossier story is included, unrelated story excluded', isset( $by_ref['dossier:proypologismos-2027'] ) && ! isset( $by_ref['dossier:unrelated-story'] ) && 'dossier_story' === $by_ref['dossier:proypologismos-2027']['source_type'] );
+        rev_check( 'a topic that names one dossier story gets only that story (no loose-text dossier expansion)', ! isset( $by_ref['dossier:proypologismos-2027-other'] ) && ! isset( $by_ref['dossier:proypologismos-2027-2'] ) && 1 === count( array_filter( array_keys( $by_ref ), static function ( $r ) { return 0 === strpos( (string) $r, 'dossier:' ); } ) ) );
         rev_check( 'Dossier quotes stay verbatim and a fabricated quote is dropped', isset( $by_ref['dossier:proypologismos-2027'] ) && 1 === count( $by_ref['dossier:proypologismos-2027']['quotes'] ) && 'Θα στηρίξουμε τα νοικοκυριά' === $by_ref['dossier:proypologismos-2027']['quotes'][0]['text'] && 1 === (int) ( $pack['quotes_dropped'] ?? 0 ) && false === strpos( (string) $by_ref['dossier:proypologismos-2027']['content'], 'Αυτή η δήλωση δεν υπάρχει' ) );
         rev_check( 'press release item is included as a source', isset( $by_ref['press:id:pr1'] ) && 'press_release' === $by_ref['press:id:pr1']['source_type'] );
         rev_check( 'matching Document Portal filing is included and clipped, unrelated excluded', isset( $by_ref['document:doc1'] ) && ! isset( $by_ref['document:doc2'] ) && mb_strlen( (string) $by_ref['document:doc1']['content'] ) <= $E::INTERNAL_SOURCE_CHARS + 1 && 'document' === $by_ref['document:doc1']['source_type'] );
@@ -383,14 +388,30 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
             if ( 'clipped' === ( $c['reason'] ?? '' ) && $E::INTERNAL_SOURCE_CHARS === (int) ( $c['limit'] ?? 0 ) && false !== strpos( (string) ( $c['item'] ?? '' ), 'document' ) ) { $has_doc_clip = true; }
             if ( 'max_items' === ( $c['reason'] ?? '' ) && $E::DOSSIER_MAX === (int) ( $c['limit'] ?? 0 ) && false !== strpos( (string) ( $c['item'] ?? '' ), 'dossier' ) ) { $has_dossier_cap = true; }
         }
-        rev_check( 'cuts record web content clip, document clip and dossier max_items', $has_web_clip && $has_doc_clip && $has_dossier_cap );
+        rev_check( 'cuts record web content clip and document clip', $has_web_clip && $has_doc_clip );
+        rev_check( 'no dossier cap cut when the topic names its one dossier story', false === $has_dossier_cap );
         rev_check( 'the pack does not copy shared guidance (fiches/fact checks) into its custom block', empty( array_filter( (array) $pack['sources'], static function ( $s ) { return in_array( $s['source_type'] ?? '', [ 'policy_fiche', 'stakeholder', 'fact_check' ], true ); } ) ) );
         rev_check( 'evidence build made no Hindsight HTTP call', empty( array_filter( $GLOBALS['CAPTURED_REQUESTS'], static function ( $r ) { return false !== strpos( (string) $r[0], '9178' ) || false !== strpos( (string) $r[0], 'hindsight' ); } ) ) );
         PressHub_AI_Knowledge_Cuts::start_call( 'research_article' );
         $last_cuts = PressHub_AI_Knowledge_Cuts::last_material();
-        rev_check( 'the pack cuts are pending for the research_article call record', is_array( $last_cuts ) && ! empty( $last_cuts ) && in_array( 'clipped', array_column( $last_cuts, 'reason' ), true ) && in_array( 'max_items', array_column( $last_cuts, 'reason' ), true ) );
+        rev_check( 'the pack cuts are pending for the research_article call record', is_array( $last_cuts ) && ! empty( $last_cuts ) && in_array( 'clipped', array_column( $last_cuts, 'reason' ), true ) );
         PressHub_AI_Knowledge_Cuts::clear_pending();
     }
+    // A topic that names no dossier story may still match dossier stories by text; its cap is recorded.
+    $cap_topic = $topic;
+    $cap_topic['story_key'] = '';
+    $cap_topic['matched_dossier_keys'] = [];
+    $cap_pack = $E::build( $cap_topic, [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
+    $cap_cut = false;
+    if ( is_array( $cap_pack ) ) {
+        foreach ( (array) ( $cap_pack['cuts'] ?? [] ) as $c ) {
+            if ( 'max_items' === ( $c['reason'] ?? '' ) && $E::DOSSIER_MAX === (int) ( $c['limit'] ?? 0 ) && false !== strpos( (string) ( $c['item'] ?? '' ), 'dossier' ) ) {
+                $cap_cut = true;
+            }
+        }
+    }
+    rev_check( 'dossier max_items cut is recorded when no dossier story is named', $cap_cut );
+    PressHub_AI_Knowledge_Cuts::clear_pending();
 
     // C2. Safe-fetch enrichment for web sources without content, and D11 two-source minimum.
     rev_reset_tables();

@@ -192,9 +192,15 @@ $topic = static function ( string $slug, string $story_key, string $whats_new = 
         'slug'                 => $slug,
         'title'                => 'Τίτλος θέματος ' . $slug,
         'angle'                => 'Γωνία κάλυψης για το θέμα ' . $slug,
+        'story_summary'        => 'Νέες κυκλοφοριακές ρυθμίσεις στους δρόμους της Λευκωσίας από τη Δευτέρα.',
+        'key_names'            => [
+            'el' => [ 'Λευκωσία', 'δρόμοι' ],
+            'en' => [ 'Nicosia', 'roads' ],
+            'tr' => [ 'Lefkoşa', 'yollar' ],
+        ],
         'story_key'            => $story_key,
         'key_questions'        => [ 'Ερώτηση 1;', 'Ερώτηση 2;', 'Ερώτηση 3;' ],
-        'web_queries'          => [ 'query one', 'query two' ],
+        'web_queries'          => [ 'Αλλαγές στους δρόμους της Λευκωσίας', 'κυκλοφοριακές ρυθμίσεις Λευκωσία' ],
         'hindsight_queries'    => [ 'memory question' ],
         'matched_dossier_keys' => [ $story_key ],
         'matched_entities'     => [ 'Δήμος Λευκωσίας' ],
@@ -398,6 +404,97 @@ rt_check( 'another role action not used for the topic call', 'research_topic_sel
 delete_option( 'presshub_ai_policy_fiches' );
 delete_option( 'presshub_ai_policy_fiches_budgets' );
 update_option( 'presshub_ai_dossier_prompt_chars', 40000, false );
+
+// ---------------------------------------------------------------------
+// 4b. #455 slice 1 (#460): one story per topic.
+// ---------------------------------------------------------------------
+$add_other_story = static function () use ( $D ): void {
+    $d = $D::load( '2026-12-20' );
+    if ( ! is_array( $d ) ) { return; }
+    $d['stories']['israel-visit'] = [
+        'key' => 'israel-visit', 'title' => 'Επίσκεψη Κόμπου στο Ισραήλ', 'summary' => 'Ο Κωνσταντίνος Κόμπος πραγματοποίησε διπλωματικές επαφές στο Ισραήλ για τον ρόλο των ΗΠΑ.',
+        'whats_new' => '', 'importance' => 4, 'category' => 'Διεθνή', 'status' => 'new',
+        'facts' => [ 'Ο Κωνσταντίνος Κόμπος συναντήθηκε με αξιωματούχους στο Ισραήλ.' ], 'quotes' => [], 'sources' => [ 'i1' ], 'updated_at' => '2026-12-20T06:00:00Z',
+    ];
+    $D::save( '2026-12-20', $d );
+};
+$reset_world();
+$make_dossier( '2026-12-20' );
+$add_other_story();
+$no_story_summary = $topic( 'road-changes', 'road-changes' );
+unset( $no_story_summary['story_summary'], $no_story_summary['key_names'] );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $no_story_summary ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
+rt_check( 'topic schema requires story_summary and key_names in el/en/tr', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'story_summary' ) && false !== stripos( $retry_text, 'key_names' ) );
+$reset_world();
+$make_dossier( '2026-12-20' );
+$multi_sentence = $topic( 'road-changes', 'road-changes' );
+$multi_sentence['story_summary'] = 'Πρώτη πρόταση για το θέμα. Δεύτερη πρόταση για δεύτερο γεγονός.';
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $multi_sentence ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
+rt_check( 'story_summary must be one sentence, retried with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'one-sentence story_summary' ) );
+$reset_world();
+$make_dossier( '2026-12-20' );
+$add_other_story();
+$multi = $topic( 'mixed', 'road-changes', '', [ 'matched_dossier_keys' => [ 'road-changes', 'israel-visit' ] ] );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $multi ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
+rt_check( 'topic tied to more than one dossier story gets one retry with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'more than one dossier story' ) );
+$reset_world();
+$make_dossier( '2026-12-20' );
+$add_other_story();
+$bad_query = $topic( 'road-changes', 'road-changes', '', [ 'web_queries' => [ 'Πρόγραμμα εκδηλώσεων στη Λεμεσό', 'UN succession talks in Geneva' ] ] );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $bad_query ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
+rt_check( 'a search term that does not mention the story is rejected with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'does not mention the story' ) );
+$reset_world();
+$make_dossier( '2026-12-20' );
+$add_other_story();
+$bad_question = $topic( 'road-changes', 'road-changes', '', [ 'key_questions' => [ 'Τι σημαίνει η επίσκεψη του Κόμπου στο Ισραήλ;', 'Ερώτηση 2;', 'Ερώτηση 3;' ] ] );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $bad_question ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
+rt_check( 'a question naming a person from another story of the day is rejected with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'another dossier story' ) );
+// An entity shared with another story (present in the chosen story too) is not a reason to reject.
+$d_shared = $D::load( '2026-12-20' );
+$d_shared['stories']['israel-visit']['summary'] = 'Ο Κωνσταντίνος Κόμπος πραγματοποίησε επαφές στο Ισραήλ για την Κύπρο.';
+$D::save( '2026-12-20', $d_shared );
+$shared_question = $topic( 'road-changes', 'road-changes', '', [
+    'key_names' => [ 'el' => [ 'Λευκωσία', 'Κύπρος' ], 'en' => [ 'Nicosia', 'Cyprus' ], 'tr' => [ 'Lefkoşa', 'Kıbrıs' ] ],
+    'key_questions' => [ 'Τι σημαίνει για την Κύπρο;', 'Ερώτηση 2;', 'Ερώτηση 3;' ],
+] );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $shared_question ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'a shared name from another story does not reject a topic that names it too', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) );
+// Final attempt keeps the valid slot, drops the rejected slot and records why (for the Hub).
+$reset_world();
+$make_dossier( '2026-12-20' );
+$add_other_story();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_count'] = 2;
+$multi_pair = $topic( 'mixed', 'mixed-story', '', [ 'matched_dossier_keys' => [ 'road-changes', 'israel-visit' ] ] );
+$GLOBALS['JT_QUEUE'] = [
+    $answer( [ $topic( 'road-changes', 'road-changes' ), $multi_pair ] ),
+    $answer( [ $topic( 'road-changes', 'road-changes' ), $multi_pair ] ),
+];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'rejected slot gets no article after one retry and keeps its reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === count( $res['topics'] ?? [] ) && 'road-changes' === ( $res['topics'][0]['slug'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && ! empty( $res['rejected_slots'] ) && false !== stripos( (string) ( $res['rejected_slots'][0]['reason'] ?? '' ), 'more than one dossier story' ) );
+// All rejected twice -> no topics, reason kept for the Hub, never filler.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$add_other_story();
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $multi ] ), $answer( [ $multi ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'all rejected story topics leave no topics with the reason and no filler', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && [] === ( $res['topics'] ?? null ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( (string) ( $res['reason'] ?? '' ), 'more than one dossier story' ) && ! empty( $res['rejected_slots'] ) );
+// English and Turkish key names count as mentioning the story.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes', '', [ 'web_queries' => [ 'Nicosia roads traffic changes', 'Lefkoşa yollar trafik düzenlemesi' ] ] ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'English and Turkish key names let queries in those languages pass', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) );
 
 // ---------------------------------------------------------------------
 // 5. Topic preview command (WP-CLI) and hooks.

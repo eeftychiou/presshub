@@ -97,6 +97,8 @@ $date  = '2026-12-20';
 $topic = [
     'slug' => 'roads', 'topic_key' => 'roads', 'story_key' => 'roads',
     'title' => 'Αλλαγές στους δρόμους της πόλης', 'angle' => 'Τι αλλάζει από τη Δευτέρα',
+    'story_summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα και αντιδράσεις κατοίκων.',
+    'key_names' => [ 'el' => [ 'Λευκωσία', 'δρόμοι' ], 'en' => [ 'Nicosia', 'roads' ], 'tr' => [ 'Lefkoşa', 'yollar' ] ],
     'key_questions' => [ 'Ποιες αλλαγές;', 'Από πότε;', 'Πώς αντιδρούν;' ],
     'web_queries' => [ 'αλλαγές δρόμοι' ], 'hindsight_queries' => [ 'παλιά κίνηση' ],
     'matched_dossier_keys' => [ 'roads' ], 'matched_entities' => [ 'Δήμος' ], 'whats_new' => '', 'suggested_category' => 'Τοπικά',
@@ -126,11 +128,13 @@ $article_body = static function (): string {
     $p .= 'Σύμφωνα με την επίσημη ενημέρωση τα έργα θα εκτελεστούν σε φάσεις και οι αρμόδιες υπηρεσίες θα ενημερώνουν καθημερινά το κοινό για τις αλλαγές στη διαδρομή των λεωφορείων. ';
     $p .= 'Τοπικοί φορείς ζητούν διαφάνεια και έγκαιρη πληροφόρηση ενώ οι έμποροι εκφράζουν ανησυχία για την κίνηση πελατών στην περιοχή. ';
     $body = '<p>' . str_repeat( $p, 3 ) . '</p>';
-    foreach ( [ 1, 2 ] as $i ) {
-        $body .= '<h2>Ενότητα ' . $i . '</h2><p>' . str_repeat( $p, 2 ) . '</p>';
+    $headings = [ 'Νέες κυκλοφοριακές ρυθμίσεις', 'Αντιδράσεις κατοίκων' ];
+    $links    = [ 'https://news.example/a' => 'Πρώτη πηγή', 'https://news.example/b' => 'Δεύτερη πηγή' ];
+    foreach ( $headings as $i => $heading ) {
+        $url = array_keys( $links )[ $i ];
+        $body .= '<h2>' . $heading . '</h2><p>' . str_repeat( $p, 2 ) . ' <a href="' . esc_url( $url ) . '">' . esc_html( $links[ $url ] ) . '</a>.</p>';
     }
     $body .= '<p>Ο εκπρόσωπος δήλωσε: «Η αλλαγή ισχύει από τη Δευτέρα στην κεντρική λεωφόρο.» και παρέπεμψε στις ανακοινώσεις.</p>';
-    $body .= '<p>Περισσότερα: <a href="https://news.example/a">Πρώτη πηγή</a> και <a href="https://news.example/b">Δεύτερη πηγή</a>.</p>';
     return $body;
 };
 $article_json = static function ( string $headline = 'Αλλαγές στους δρόμους της πόλης' ) use ( $article_body ): string {

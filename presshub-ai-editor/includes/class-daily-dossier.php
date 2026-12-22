@@ -900,6 +900,28 @@ class PressHub_AI_Daily_Dossier {
                     $facts[] = $f;
                 }
             }
+            $summary   = self::text( $s['summary'] ?? '', 1500 );
+            $whats_new = self::text( $s['whats_new'] ?? '', 800 );
+            // #455 slice 1 (#460): one event per story. A sentence that starts
+            // with a separate-event phrase and names a new actor/body joins a
+            // second event; reject it so the existing retry asks for a split.
+            if ( class_exists( 'PressHub_AI_Research_Story_Scope' ) ) {
+                $joined = PressHub_AI_Research_Story_Scope::separate_event_sentence( [
+                    'title'   => $title,
+                    'summary' => $summary,
+                    'facts'   => $facts,
+                ] );
+                if ( '' !== $joined ) {
+                    return new WP_Error(
+                        'dossier_merged_story',
+                        sprintf(
+                            'the story "%1$s" joins a second unrelated event ("%2$s"). Return one event per story: give the second event its own key, title, summary, facts, quotes and sources.',
+                            $key,
+                            mb_substr( $joined, 0, 200, 'UTF-8' )
+                        )
+                    );
+                }
+            }
             $status = (string) ( $s['status'] ?? 'new' );
             $stories[] = [
                 'key'        => $key,
@@ -907,8 +929,8 @@ class PressHub_AI_Daily_Dossier {
                 'category'   => self::text( $s['category'] ?? '', 60 ),
                 'importance' => max( 1, min( 5, (int) ( $s['importance'] ?? 3 ) ) ),
                 'status'     => in_array( $status, [ 'new', 'developing', 'resolved' ], true ) ? $status : 'new',
-                'summary'    => self::text( $s['summary'] ?? '', 1500 ),
-                'whats_new'  => self::text( $s['whats_new'] ?? '', 800 ),
+                'summary'    => $summary,
+                'whats_new'  => $whats_new,
                 'facts'      => $facts,
                 'quotes'     => $quotes,
                 'sources'    => array_keys( $sources ),
