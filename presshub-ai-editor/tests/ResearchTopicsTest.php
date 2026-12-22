@@ -572,6 +572,18 @@ $res = $TS::select( [ 'date' => '2026-12-20' ] );
 $retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
 rt_check( 'unknown query language code is rejected, retried with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'not a supported search language' ) );
 
+// #463: memory recall for the chosen topic is queued at selection time.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_memory_bridge_enabled'] = 1;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_dossier_enabled'] = 1;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_memory_bridge_queue'] = [];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$queued_recall = (array) ( $GLOBALS['OPTIONS_STORE']['presshub_ai_memory_bridge_queue'] ?? [] );
+$recall_ids = array_keys( $queued_recall );
+rt_check( 'chosen topic queues its memory recall before evidence build', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && in_array( 'recall:research:2026-12-20:road-changes', $recall_ids, true ) && 'memory question' === ( $queued_recall['recall:research:2026-12-20:road-changes']['query'] ?? '' ) );
+
 // ---------------------------------------------------------------------
 // 5. Topic preview command (WP-CLI) and hooks.
 // ---------------------------------------------------------------------

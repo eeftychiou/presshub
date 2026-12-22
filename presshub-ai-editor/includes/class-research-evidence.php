@@ -87,6 +87,125 @@ class PressHub_AI_Research_Evidence {
         return function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', time() ) : gmdate( 'Y-m-d' );
     }
 
+    /** Source kinds tracked on the Briefing Hub (kept / dropped and why). */
+    public static function source_kind_labels(): array {
+        return [
+            'web'           => __( 'Web sources', 'presshub-ai-editor' ),
+            'archive'       => __( 'Own published articles', 'presshub-ai-editor' ),
+            'social'        => __( 'Social posts', 'presshub-ai-editor' ),
+            'memory'        => __( 'Memory', 'presshub-ai-editor' ),
+            'dossier'       => __( 'Dossier stories', 'presshub-ai-editor' ),
+            'press_release' => __( 'Press releases', 'presshub-ai-editor' ),
+            'document'      => __( 'Documents', 'presshub-ai-editor' ),
+            'trending'      => __( 'Trending signals', 'presshub-ai-editor' ),
+            'correction'    => __( 'Editor corrections', 'presshub-ai-editor' ),
+            'ledger'        => __( 'Recent research ledger', 'presshub-ai-editor' ),
+        ];
+    }
+
+    /** Human label of a source kind key. */
+    public static function source_kind_label( string $kind ): string {
+        $labels = self::source_kind_labels();
+        return (string) ( $labels[ $kind ] ?? $kind );
+    }
+
+    /** Human label of a drop or citation reason code. */
+    public static function source_reason_label( string $reason ): string {
+        $labels = [
+            'not_relevant'                => __( 'none matched the topic', 'presshub-ai-editor' ),
+            'no_public_link'              => __( 'no public link', 'presshub-ai-editor' ),
+            'unsafe_url'                  => __( 'unsafe link', 'presshub-ai-editor' ),
+            'no_page_text'                => __( 'no page text', 'presshub-ai-editor' ),
+            'website_cap'                 => __( 'over the per-website limit', 'presshub-ai-editor' ),
+            'max_sources'                 => __( 'over the sources limit', 'presshub-ai-editor' ),
+            'max_items'                   => __( 'over the item limit', 'presshub-ai-editor' ),
+            'low_score'                   => __( 'low relevance score', 'presshub-ai-editor' ),
+            'current_article'             => __( 'this article itself', 'presshub-ai-editor' ),
+            'empty'                       => __( 'empty text', 'presshub-ai-editor' ),
+            'not_linked'                  => __( 'not tied to a published PressHub article', 'presshub-ai-editor' ),
+            'linked_article_not_published'=> __( 'linked article is no longer published', 'presshub-ai-editor' ),
+            'not_published'               => __( 'not published', 'presshub-ai-editor' ),
+            'not_public'                  => __( 'not public', 'presshub-ai-editor' ),
+            'not_research_article'        => __( 'linked record is not a PressHub article', 'presshub-ai-editor' ),
+            'citable_via_article'         => __( 'citable through its published PressHub article', 'presshub-ai-editor' ),
+        ];
+        return (string) ( $labels[ $reason ] ?? $reason );
+    }
+
+    /** Fresh per-kind stats structure. */
+    private static function new_source_stats(): array {
+        $stats = [];
+        foreach ( self::source_kind_labels() as $key => $label ) {
+            $stats[ $key ] = [
+                'label'   => $label,
+                'kept'    => 0,
+                'dropped' => 0,
+                'reasons' => [],
+                'notes'   => [],
+            ];
+        }
+        return $stats;
+    }
+
+    private static function stat_keep( array &$stats, string $kind, int $count = 1 ): void {
+        if ( ! isset( $stats[ $kind ] ) ) {
+            $stats[ $kind ] = [ 'label' => self::source_kind_label( $kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [] ];
+        }
+        $stats[ $kind ]['kept'] = (int) ( $stats[ $kind ]['kept'] ?? 0 ) + max( 0, $count );
+    }
+
+    private static function stat_drop( array &$stats, string $kind, string $reason, int $count = 1 ): void {
+        if ( $count <= 0 ) {
+            return;
+        }
+        if ( ! isset( $stats[ $kind ] ) ) {
+            $stats[ $kind ] = [ 'label' => self::source_kind_label( $kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [] ];
+        }
+        $stats[ $kind ]['dropped'] = (int) ( $stats[ $kind ]['dropped'] ?? 0 ) + $count;
+        $reason = '' !== $reason ? $reason : 'not_relevant';
+        $stats[ $kind ]['reasons'][ $reason ] = (int) ( $stats[ $kind ]['reasons'][ $reason ] ?? 0 ) + $count;
+    }
+
+    private static function stat_note( array &$stats, string $kind, string $reason, int $count = 1 ): void {
+        if ( $count <= 0 ) {
+            return;
+        }
+        if ( ! isset( $stats[ $kind ] ) ) {
+            $stats[ $kind ] = [ 'label' => self::source_kind_label( $kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [] ];
+        }
+        $stats[ $kind ]['notes'][ $reason ] = (int) ( $stats[ $kind ]['notes'][ $reason ] ?? 0 ) + $count;
+    }
+
+    /** Stats stored in a pack, or derived from its sources for older/simple packs. */
+    public static function pack_source_stats( array $pack ): array {
+        if ( isset( $pack['source_stats'] ) && is_array( $pack['source_stats'] ) && $pack['source_stats'] ) {
+            return $pack['source_stats'];
+        }
+        $stats = self::new_source_stats();
+        $map   = [
+            'web_search'    => 'web',
+            'archive'       => 'archive',
+            'social_post'   => 'social',
+            'memory'        => 'memory',
+            'dossier_story' => 'dossier',
+            'press_release' => 'press_release',
+            'document'      => 'document',
+            'trending'      => 'trending',
+            'correction'    => 'correction',
+            'ledger'        => 'ledger',
+        ];
+        foreach ( (array) ( $pack['sources'] ?? [] ) as $source ) {
+            if ( ! is_array( $source ) ) {
+                continue;
+            }
+            $kind = $map[ (string) ( $source['source_type'] ?? '' ) ] ?? '';
+            if ( '' !== $kind ) {
+                self::stat_keep( $stats, $kind );
+            }
+        }
+        return $stats;
+    }
+
     /** Register the WP-CLI evidence preview command. */
     public static function register_cli(): void {
         if ( defined( 'WP_CLI' ) && WP_CLI && class_exists( 'WP_CLI' ) ) {
@@ -293,6 +412,11 @@ class PressHub_AI_Research_Evidence {
         $search_dropped  = [];
         $search_warnings = [];
         $language_counts = [];
+        $source_stats    = self::new_source_stats();
+        $exclude_post_id = isset( $options['exclude_post_id'] ) && is_numeric( $options['exclude_post_id'] )
+            ? max( 0, (int) $options['exclude_post_id'] )
+            : max( 0, (int) ( $topic['post_id'] ?? 0 ) );
+        $archive_by_post_id = [];
 
         // ------------------------------------------------------------------
         // 1. Web search results (Slice 1) + page text + balanced language turns.
@@ -308,7 +432,20 @@ class PressHub_AI_Research_Evidence {
             return $search;
         }
         $fetch_pages    = ! array_key_exists( 'fetch_pages', $options ) || (bool) $options['fetch_pages'];
-        $search_dropped = isset( $search['dropped'] ) && is_array( $search['dropped'] ) ? array_values( $search['dropped'] ) : [];
+        $search_dropped = [];
+        if ( isset( $search['dropped'] ) && is_array( $search['dropped'] ) ) {
+            foreach ( $search['dropped'] as $sd ) {
+                if ( is_array( $sd ) ) {
+                    if ( isset( $sd['title'] ) && is_scalar( $sd['title'] ) ) {
+                        $sd['title'] = self::clean( (string) $sd['title'] );
+                    }
+                    if ( isset( $sd['url'] ) && is_scalar( $sd['url'] ) ) {
+                        $sd['url'] = trim( (string) $sd['url'] );
+                    }
+                    $search_dropped[] = $sd;
+                }
+            }
+        }
         $supported_langs = PressHub_AI_Web_Search::supported_languages();
         $candidates      = [];
         $candidate_index = 0;
@@ -493,8 +630,12 @@ class PressHub_AI_Research_Evidence {
             }
             if ( '' === $content ) {
                 $dropped[] = [ 'ref' => 'web:candidate-' . (int) $cand['index'], 'url' => $url, 'title' => (string) $cand['title'], 'reason' => 'no_page_text' ];
+                self::stat_drop( $source_stats, 'web', 'no_page_text' );
                 continue;
             }
+            // Search/page text is untrusted outside text: clean it before it is
+            // stored or shown anywhere (titles/snippets were cleaned above).
+            $content  = PressHub_AI_Web_Search::clean_text( $content );
             $language = (string) $cand['language'];
             if ( 'unknown' === $language || '' === $language ) {
                 $detected = PressHub_AI_Web_Search::detect_language( (string) $cand['title'] . ' ' . (string) $cand['snippet'] . ' ' . $content );
@@ -522,11 +663,16 @@ class PressHub_AI_Research_Evidence {
                 $source['authority'] = (int) $cand['authority'];
             }
             $sources[] = $source;
+            self::stat_keep( $source_stats, 'web' );
             if ( 'unknown' !== $language && in_array( $language, $supported_langs, true ) ) {
                 $language_counts[ $language ] = ( $language_counts[ $language ] ?? 0 ) + 1;
             }
         }
         $search_dropped = array_merge( $search_dropped, $selection_drops );
+        foreach ( $search_dropped as $sd ) {
+            $reason = is_array( $sd ) ? (string) ( $sd['reason'] ?? 'not_relevant' ) : 'not_relevant';
+            self::stat_drop( $source_stats, 'web', $reason );
+        }
         foreach ( $selection_drops as $drop ) {
             $dropped[] = $drop;
         }
@@ -625,6 +771,7 @@ class PressHub_AI_Research_Evidence {
                     $matched = self::matches_text( wp_json_encode( $story ), $terms );
                 }
                 if ( ! $matched ) {
+                    self::stat_drop( $source_stats, 'dossier', 'not_relevant' );
                     continue;
                 }
                 $prio = ( '' !== $story_key && $key === $story_key ? 40 : 0 )
@@ -639,6 +786,7 @@ class PressHub_AI_Research_Evidence {
                 $needed = count( $candidates );
                 if ( $needed > self::DOSSIER_MAX ) {
                     self::note_max( 'dossier stories', self::DOSSIER_MAX, $needed, $cuts );
+                    self::stat_drop( $source_stats, 'dossier', 'max_items', $needed - self::DOSSIER_MAX );
                     $candidates = array_slice( $candidates, 0, self::DOSSIER_MAX );
                 }
                 $dossier_items = (array) ( $dossier['items'] ?? [] );
@@ -681,6 +829,7 @@ class PressHub_AI_Research_Evidence {
                         'quotes'      => $quotes,
                         'citable'     => false,
                     ];
+                    self::stat_keep( $source_stats, 'dossier' );
                 }
             }
             if ( $quotes_dropped > 0 ) {
@@ -700,10 +849,12 @@ class PressHub_AI_Research_Evidence {
                 }
                 $text = (string) ( $item['meta']['title'] ?? '' ) . ' ' . (string) ( $item['full'] ?? ( $item['content'] ?? '' ) );
                 if ( ! self::matches_text( $text, $terms ) ) {
+                    self::stat_drop( $source_stats, 'press_release', 'not_relevant' );
                     continue;
                 }
                 $body = trim( (string) ( $item['full'] ?? ( $item['content'] ?? '' ) ) );
                 if ( '' === $body ) {
+                    self::stat_drop( $source_stats, 'press_release', 'empty' );
                     continue;
                 }
                 $when = substr( (string) ( $item['meta']['published_at'] ?? '' ), 0, 10 );
@@ -724,6 +875,7 @@ class PressHub_AI_Research_Evidence {
                 $needed = count( $press );
                 if ( $needed > self::PRESS_MAX ) {
                     self::note_max( 'press releases', self::PRESS_MAX, $needed, $cuts );
+                    self::stat_drop( $source_stats, 'press_release', 'max_items', $needed - self::PRESS_MAX );
                     $press = array_slice( $press, 0, self::PRESS_MAX );
                 }
                 foreach ( $press as $pr ) {
@@ -740,6 +892,7 @@ class PressHub_AI_Research_Evidence {
                         'quotes'      => [],
                         'citable'     => false,
                     ];
+                    self::stat_keep( $source_stats, 'press_release' );
                 }
             }
         }
@@ -752,9 +905,11 @@ class PressHub_AI_Research_Evidence {
             $matches = [];
             foreach ( $docs as $doc ) {
                 if ( ! is_array( $doc ) || empty( $doc['title'] ) ) {
+                    self::stat_drop( $source_stats, 'document', 'empty' );
                     continue;
                 }
                 if ( ! self::matches_text( (string) $doc['title'] . ' ' . (string) ( $doc['source_name'] ?? '' ), $terms ) ) {
+                    self::stat_drop( $source_stats, 'document', 'not_relevant' );
                     continue;
                 }
                 $matches[] = $doc;
@@ -765,6 +920,7 @@ class PressHub_AI_Research_Evidence {
             $needed = count( $matches );
             if ( $needed > self::DOCUMENTS_MAX ) {
                 self::note_max( 'documents', self::DOCUMENTS_MAX, $needed, $cuts );
+                self::stat_drop( $source_stats, 'document', 'max_items', $needed - self::DOCUMENTS_MAX );
                 $matches = array_slice( $matches, 0, self::DOCUMENTS_MAX );
             }
             foreach ( $matches as $doc ) {
@@ -775,6 +931,7 @@ class PressHub_AI_Research_Evidence {
                 $body = trim( $body );
                 if ( '' === $body ) {
                     self::log( 'warning', 'Research evidence: a Document Portal filing had no text.', [ 'action' => self::ACTION, 'ref' => 'document:' . $id ] );
+                    self::stat_drop( $source_stats, 'document', 'empty' );
                     continue;
                 }
                 $content = self::clip( $body, self::INTERNAL_SOURCE_CHARS, 'document ' . (string) $doc['title'], $cuts );
@@ -791,6 +948,7 @@ class PressHub_AI_Research_Evidence {
                     'quotes'      => [],
                     'citable'     => false,
                 ];
+                self::stat_keep( $source_stats, 'document' );
             }
         }
 
@@ -804,35 +962,78 @@ class PressHub_AI_Research_Evidence {
                 if ( ! is_array( $post ) ) {
                     continue;
                 }
-                $text = trim( (string) ( $post['text'] ?? '' ) );
-                if ( '' === $text || ! self::matches_text( $text . ' ' . (string) ( $post['platform'] ?? '' ) . ' ' . (string) ( $post['handle'] ?? '' ), $terms ) ) {
+                $raw_text = trim( (string) ( $post['text'] ?? '' ) );
+                $text     = self::clean( $raw_text );
+                if ( '' === $text ) {
+                    self::stat_drop( $source_stats, 'social', 'empty' );
                     continue;
                 }
-                $matches[] = $post;
+                $haystack = $text . ' ' . self::clean( (string) ( $post['platform'] ?? '' ) ) . ' ' . self::clean( (string) ( $post['handle'] ?? '' ) );
+                $score    = self::relevance_score( $haystack, $terms );
+                if ( $score < 1 ) {
+                    self::stat_drop( $source_stats, 'social', 'not_relevant' );
+                    continue;
+                }
+                // Public social posts need a public, safe link to be citable.
+                $url = trim( (string) ( $post['url'] ?? '' ) );
+                if ( '' === $url ) {
+                    self::stat_drop( $source_stats, 'social', 'no_public_link' );
+                    self::log( 'warning', 'Research evidence: a matching social post had no public link and was dropped.', [
+                        'action'    => self::ACTION,
+                        'social_id' => (string) ( $post['id'] ?? '' ),
+                        'reason'    => 'no_public_link',
+                    ] );
+                    continue;
+                }
+                $url_check = PressHub_AI_Research_Web_Fetch::validate_url( $url );
+                if ( is_wp_error( $url_check ) ) {
+                    self::stat_drop( $source_stats, 'social', 'unsafe_url' );
+                    $dropped[] = [
+                        'ref'    => 'social:' . (string) ( $post['id'] ?? '' ),
+                        'url'    => $url,
+                        'title'  => self::clean( (string) ( $post['handle'] ?? '' ) ),
+                        'reason' => 'unsafe_url',
+                    ];
+                    continue;
+                }
+                $matches[] = [
+                    'post'  => $post,
+                    'score' => $score,
+                    'text'  => $text,
+                    'url'   => $url,
+                    'ts'    => (int) ( $post['created_ts'] ?? 0 ),
+                ];
             }
             usort( $matches, static function ( $a, $b ) {
-                return (int) ( $b['created_ts'] ?? 0 ) <=> (int) ( $a['created_ts'] ?? 0 );
+                return ( $b['score'] <=> $a['score'] ) ?: ( (int) $b['ts'] <=> (int) $a['ts'] );
             } );
             if ( count( $matches ) > self::SOCIAL_MAX ) {
+                $over = count( $matches ) - self::SOCIAL_MAX;
                 self::note_max( 'social posts', self::SOCIAL_MAX, count( $matches ), $cuts );
+                self::stat_drop( $source_stats, 'social', 'max_items', $over );
                 $matches = array_slice( $matches, 0, self::SOCIAL_MAX );
             }
-            foreach ( $matches as $post ) {
+            foreach ( $matches as $match ) {
+                $post    = $match['post'];
                 $id      = (string) ( $post['id'] ?? '' );
-                $text    = self::clip( trim( (string) $post['text'] ), self::INTERNAL_SOURCE_CHARS, 'social post ' . $id, $cuts );
+                $handle  = self::clean( (string) ( $post['handle'] ?? '' ) );
+                $platform = self::clean( (string) ( $post['platform'] ?? '' ) );
+                $label   = sprintf( '@%s (%s)', ltrim( $handle, '@' ), $platform );
+                $text    = self::clip( $match['text'], self::INTERNAL_SOURCE_CHARS, 'social post ' . $id, $cuts );
                 $ts      = (int) ( $post['created_ts'] ?? 0 );
                 $sources[] = [
                     'ref'         => 'social:' . $id,
                     'kind'        => 'internal',
                     'source_type' => 'social_post',
-                    'title'       => sprintf( '@%s (%s)', (string) ( $post['handle'] ?? '' ), (string) ( $post['platform'] ?? '' ) ),
-                    'url'         => trim( (string) ( $post['url'] ?? '' ) ),
+                    'title'       => $label,
+                    'url'         => $match['url'],
                     'date'        => $ts > 0 ? gmdate( 'Y-m-d', $ts ) : $date,
                     'snippet'     => '',
                     'content'     => $text,
                     'quotes'      => [],
-                    'citable'     => false,
+                    'citable'     => true,
                 ];
+                self::stat_keep( $source_stats, 'social' );
             }
         }
         if ( class_exists( 'PressHub_AI_Social_Trending' ) ) {
@@ -846,16 +1047,19 @@ class PressHub_AI_Research_Evidence {
                 if ( ! is_array( $item ) ) {
                     continue;
                 }
-                $text = trim( (string) ( $item['text'] ?? ( $item['title'] ?? '' ) ) );
+                $text = self::clean( (string) ( $item['text'] ?? ( $item['title'] ?? '' ) ) );
                 if ( '' === $text || ! self::matches_text( $text, $terms ) ) {
+                    self::stat_drop( $source_stats, 'trending', 'not_relevant' );
                     continue;
                 }
                 $key = isset( $item['key'] ) && is_scalar( $item['key'] ) && '' !== (string) $item['key'] ? (string) $item['key'] : ( is_string( $ik ) && '' !== $ik ? $ik : 'item-' . $index );
-                $matches[] = [ 'key' => $key, 'text' => $text, 'platform' => (string) ( $item['platform'] ?? '' ), 'url' => trim( (string) ( $item['url'] ?? '' ) ), 'created_ts' => (int) ( $item['created_ts'] ?? 0 ) ];
+                $matches[] = [ 'key' => $key, 'text' => $text, 'platform' => self::clean( (string) ( $item['platform'] ?? '' ) ), 'url' => trim( (string) ( $item['url'] ?? '' ) ), 'created_ts' => (int) ( $item['created_ts'] ?? 0 ) ];
                 $index++;
             }
             if ( count( $matches ) > self::TRENDING_MAX ) {
+                $over = count( $matches ) - self::TRENDING_MAX;
                 self::note_max( 'trending signals', self::TRENDING_MAX, count( $matches ), $cuts );
+                self::stat_drop( $source_stats, 'trending', 'max_items', $over );
                 $matches = array_slice( $matches, 0, self::TRENDING_MAX );
             }
             foreach ( $matches as $it ) {
@@ -872,6 +1076,7 @@ class PressHub_AI_Research_Evidence {
                     'quotes'      => [],
                     'citable'     => false,
                 ];
+                self::stat_keep( $source_stats, 'trending' );
             }
         }
 
@@ -884,11 +1089,15 @@ class PressHub_AI_Research_Evidence {
         $memory_missing = [];
         $memory_count   = 0;
         if ( $bridge_on && $memory_queries && class_exists( 'PressHub_AI_Memory_Bridge' ) ) {
-            foreach ( $memory_queries as $i => $mq ) {
-                $memory_keys[] = $i === 0 ? $slug : $slug . '-' . ( $i + 1 );
-            }
-            foreach ( $memory_keys as $i => $mk ) {
-                PressHub_AI_Memory_Bridge::queue_research_recall( $date, $mk, $memory_queries[ $i ] );
+            if ( method_exists( 'PressHub_AI_Memory_Bridge', 'queue_research_topic' ) ) {
+                $memory_keys = PressHub_AI_Memory_Bridge::queue_research_topic( $date, $slug, $memory_queries );
+            } else {
+                foreach ( $memory_queries as $i => $mq ) {
+                    $memory_keys[] = $i === 0 ? $slug : $slug . '-' . ( $i + 1 );
+                }
+                foreach ( $memory_keys as $i => $mk ) {
+                    PressHub_AI_Memory_Bridge::queue_research_recall( $date, $mk, $memory_queries[ $i ] );
+                }
             }
             $wait = array_key_exists( 'wait_seconds', $options ) && null !== $options['wait_seconds']
                 ? max( 0, (int) $options['wait_seconds'] )
@@ -902,11 +1111,13 @@ class PressHub_AI_Research_Evidence {
             $needed = count( $memories );
             if ( $needed > self::MEMORY_MAX ) {
                 self::note_max( 'memories', self::MEMORY_MAX, $needed, $cuts );
+                self::stat_drop( $source_stats, 'memory', 'max_items', $needed - self::MEMORY_MAX );
                 $memories = array_slice( $memories, 0, self::MEMORY_MAX );
             }
             foreach ( $memories as $i => $memory ) {
-                $text    = (string) ( $memory['text'] ?? '' );
-                if ( '' === trim( $text ) ) {
+                $text = self::clean( (string) ( $memory['text'] ?? '' ) );
+                if ( '' === $text ) {
+                    self::stat_drop( $source_stats, 'memory', 'empty' );
                     continue;
                 }
                 $ns   = (string) ( $memory['key'] ?? 'research:' . $date . ':' . $slug );
@@ -924,53 +1135,47 @@ class PressHub_AI_Research_Evidence {
                     'quotes'      => [],
                     'citable'     => false,
                 ];
+                self::stat_keep( $source_stats, 'memory' );
                 $memory_count++;
+
+                // #463: a memory is citable ONLY through a still-published
+                // PressHub article found in our own database. The citation
+                // then points to and quotes that article, never a URL or
+                // summary supplied by memory. Other memory stays background.
+                $link = self::resolve_memory_article( $memory, $exclude_post_id );
+                $article = is_array( $link['article'] ?? null ) ? $link['article'] : null;
+                if ( null !== $article ) {
+                    $post_id = (int) ( $article['id'] ?? 0 );
+                    $url     = (string) ( $article['url'] ?? '' );
+                    if ( $post_id > 0 && '' !== $url ) {
+                        if ( ! isset( $archive_by_post_id[ $post_id ] ) ) {
+                            $sources[]                  = self::archive_source( $article, $cuts );
+                            $archive_by_post_id[ $post_id ] = count( $sources ) - 1;
+                            self::stat_keep( $source_stats, 'archive' );
+                        }
+                        self::stat_note( $source_stats, 'memory', 'citable_via_article' );
+                    } else {
+                        self::stat_note( $source_stats, 'memory', 'not_linked' );
+                    }
+                } else {
+                    self::stat_note( $source_stats, 'memory', (string) ( $link['reason'] ?? 'not_linked' ) );
+                }
             }
         }
 
         // ------------------------------------------------------------------
-        // 6. Related published archive posts.
+        // 6. Related published archive posts, ranked by relevance across the
+        //    topic's el/en/tr key names (never newest-first), excluding the
+        //    article being written.
         // ------------------------------------------------------------------
-        $archive = function_exists( 'get_posts' ) ? get_posts( [
-            'post_type'      => 'post',
-            'post_status'    => 'publish',
-            'posts_per_page' => self::ARCHIVE_SCAN_MAX,
-            'orderby'        => 'date',
-            'order'          => 'DESC',
-            'no_found_rows'  => true,
-        ] ) : [];
-        $matches = [];
-        foreach ( (array) $archive as $post ) {
-            $ptitle = is_object( $post ) ? (string) ( $post->post_title ?? '' ) : (string) ( $post['post_title'] ?? '' );
-            $pbody  = is_object( $post ) ? (string) ( $post->post_content ?? '' ) : (string) ( $post['post_content'] ?? '' );
-            $pid    = is_object( $post ) ? (int) ( $post->ID ?? 0 ) : (int) ( $post['ID'] ?? 0 );
-            if ( '' === trim( $ptitle ) || $pid <= 0 || ! self::matches_text( $ptitle . ' ' . $pbody, $terms ) ) {
+        $matches = self::archive_candidates( $topic, $terms, $date, $exclude_post_id, $source_stats, $cuts );
+        foreach ( $matches as $ap ) {
+            if ( isset( $archive_by_post_id[ (int) $ap['id'] ] ) ) {
                 continue;
             }
-            $pdate = substr( is_object( $post ) ? (string) ( $post->post_date ?? '' ) : (string) ( $post['post_date'] ?? '' ), 0, 10 );
-            $matches[] = [ 'id' => $pid, 'title' => trim( $ptitle ), 'content' => $pbody, 'date' => preg_match( '/^\d{4}-\d{2}-\d{2}$/', $pdate ) ? $pdate : $date ];
-        }
-        if ( count( $matches ) > self::ARCHIVE_MAX ) {
-            self::note_max( 'archive posts', self::ARCHIVE_MAX, count( $matches ), $cuts );
-            $matches = array_slice( $matches, 0, self::ARCHIVE_MAX );
-        }
-        foreach ( $matches as $ap ) {
-            $body    = trim( PressHub_AI_Research_Web_Fetch::strip_html( $ap['content'] ) );
-            $content = trim( $ap['title'] . ( '' !== $body ? "\n" . $body : '' ) );
-            $content = self::clip( $content, self::INTERNAL_SOURCE_CHARS, 'archive post ' . $ap['id'], $cuts );
-            $url     = function_exists( 'get_permalink' ) ? (string) get_permalink( $ap['id'] ) : '';
-            $sources[] = [
-                'ref'         => 'archive:' . $ap['id'],
-                'kind'        => 'internal',
-                'source_type' => 'archive',
-                'title'       => self::clean( $ap['title'] ),
-                'url'         => $url,
-                'date'        => $ap['date'],
-                'snippet'     => '',
-                'content'     => $content,
-                'quotes'      => [],
-                'citable'     => false,
-            ];
+            $sources[] = self::archive_source( $ap, $cuts );
+            $archive_by_post_id[ (int) $ap['id'] ] = count( $sources ) - 1;
+            self::stat_keep( $source_stats, 'archive' );
         }
 
         // ------------------------------------------------------------------
@@ -985,16 +1190,19 @@ class PressHub_AI_Research_Evidence {
                 $fact  = trim( (string) ( $c['fact'] ?? '' ) );
                 $wrong = trim( (string) ( $c['wrong'] ?? '' ) );
                 if ( '' === $fact ) {
+                    self::stat_drop( $source_stats, 'correction', 'empty' );
                     continue;
                 }
                 $hay = $fact . ' ' . $wrong . ' ' . implode( ' ', (array) ( $c['match'] ?? [] ) );
                 if ( ! self::matches_text( $hay, $terms ) ) {
+                    self::stat_drop( $source_stats, 'correction', 'not_relevant' );
                     continue;
                 }
                 $matches[] = $c;
             }
             if ( count( $matches ) > self::CORRECTIONS_MAX ) {
                 self::note_max( 'corrections', self::CORRECTIONS_MAX, count( $matches ), $cuts );
+                self::stat_drop( $source_stats, 'correction', 'max_items', count( $matches ) - self::CORRECTIONS_MAX );
                 $matches = array_slice( $matches, 0, self::CORRECTIONS_MAX );
             }
             foreach ( $matches as $c ) {
@@ -1016,6 +1224,7 @@ class PressHub_AI_Research_Evidence {
                     'quotes'      => [],
                     'citable'     => false,
                 ];
+                self::stat_keep( $source_stats, 'correction' );
             }
         }
 
@@ -1033,12 +1242,14 @@ class PressHub_AI_Research_Evidence {
                 $ekey  = (string) ( $entry['story_key'] ?? '' );
                 $hit   = ( '' !== $story_key && $ekey === $story_key ) || $eslug === $slug || self::matches_text( (string) ( $entry['title'] ?? '' ) . ' ' . (string) ( $entry['angle'] ?? '' ), $terms );
                 if ( ! $hit ) {
+                    self::stat_drop( $source_stats, 'ledger', 'not_relevant' );
                     continue;
                 }
                 $matches[] = $entry;
             }
             if ( count( $matches ) > self::LEDGER_MAX ) {
                 self::note_max( 'recent research ledger entries', self::LEDGER_MAX, count( $matches ), $cuts );
+                self::stat_drop( $source_stats, 'ledger', 'max_items', count( $matches ) - self::LEDGER_MAX );
                 $matches = array_slice( $matches, 0, self::LEDGER_MAX );
             }
             foreach ( $matches as $entry ) {
@@ -1066,6 +1277,7 @@ class PressHub_AI_Research_Evidence {
                     'quotes'      => [],
                     'citable'     => false,
                 ];
+                self::stat_keep( $source_stats, 'ledger' );
             }
         }
 
@@ -1100,13 +1312,18 @@ class PressHub_AI_Research_Evidence {
                 }
                 $sources[ $i ]['citable'] = true;
             }
+            $publisher = trim( (string) ( $sources[ $i ]['publisher'] ?? '' ) );
+            if ( '' === $publisher ) {
+                $publisher = self::publisher_for_source( $source_type, $sources[ $i ] );
+            }
             $verified[] = [
                 'ref'         => (string) ( $source['ref'] ?? '' ),
                 'url'         => (string) $sources[ $i ]['url'],
-                'title'       => (string) ( $source['title'] ?? '' ),
-                'date'        => (string) ( $source['date'] ?? '' ),
+                'title'       => (string) ( $sources[ $i ]['title'] ?? '' ),
+                'publisher'   => $publisher,
+                'date'        => (string) ( $sources[ $i ]['date'] ?? '' ),
                 'source_type' => $source_type,
-                'kind'        => (string) ( $source['kind'] ?? '' ),
+                'kind'        => (string) ( $sources[ $i ]['kind'] ?? '' ),
                 'language'    => (string) ( $sources[ $i ]['language'] ?? '' ),
             ];
         }
@@ -1122,6 +1339,7 @@ class PressHub_AI_Research_Evidence {
             'memory_keys'    => count( $memory_keys ),
             'memory_missing' => count( $memory_missing ),
             'cuts'           => count( $cuts ),
+            'source_stats'   => $source_stats,
         ] );
 
         return [
@@ -1135,6 +1353,7 @@ class PressHub_AI_Research_Evidence {
             'sources'          => $sources,
             'verified_sources' => $verified,
             'dropped'          => $dropped,
+            'source_stats'     => $source_stats,
             'warnings'         => $search_warnings,
             'cuts'             => $cuts,
             'quotes_dropped'   => $quotes_dropped,
@@ -1193,6 +1412,375 @@ class PressHub_AI_Research_Evidence {
         $cuts[] = [ 'item' => $what, 'reason' => 'max_items', 'limit' => $limit, 'needed' => $needed ];
     }
 
+    /**
+     * Related published archive posts ranked by relevance across the topic's
+     * el/en/tr key names (never newest-first). The article being written
+     * ($exclude_post_id) is always excluded and recorded.
+     *
+     * @return array<int, array{id:int,title:string,content:string,date:string,url:string}>
+     */
+    private static function archive_candidates( array $topic, array $terms, string $date, int $exclude_post_id, array &$stats, array &$cuts ): array {
+        $key_names = [];
+        if ( isset( $topic['key_names'] ) && is_array( $topic['key_names'] ) ) {
+            foreach ( $topic['key_names'] as $names ) {
+                foreach ( self::string_list( $names ) as $name ) {
+                    $key_names[] = $name;
+                }
+            }
+        }
+        $key_names = array_values( array_unique( array_filter( $key_names, 'strlen' ) ) );
+        $key_terms = [];
+        foreach ( $key_names as $name ) {
+            $folded = self::fold( $name );
+            if ( '' === $folded ) {
+                continue;
+            }
+            $key_terms[ $folded ] = true;
+            foreach ( preg_split( '/\s+/u', $folded, -1, PREG_SPLIT_NO_EMPTY ) ?: [] as $word ) {
+                if ( ( function_exists( 'mb_strlen' ) ? mb_strlen( $word ) : strlen( $word ) ) >= 3 ) {
+                    $key_terms[ $word ] = true;
+                }
+            }
+        }
+        $key_terms = array_keys( $key_terms );
+
+        $queries = $key_names;
+        if ( empty( $queries ) ) {
+            $fallback = trim( (string) ( $topic['title'] ?? '' ) );
+            if ( '' !== $fallback ) {
+                $queries[] = $fallback;
+            }
+        }
+        if ( empty( $queries ) || ! function_exists( 'get_posts' ) ) {
+            return [];
+        }
+
+        $raw = [];
+        foreach ( array_values( array_unique( $queries ) ) as $query ) {
+            $args = [
+                'post_type'      => 'post',
+                'post_status'    => 'publish',
+                'posts_per_page' => self::ARCHIVE_SCAN_MAX,
+                's'              => (string) $query,
+                'orderby'        => 'relevance',
+                'order'          => 'DESC',
+                'no_found_rows'  => true,
+            ];
+            if ( $exclude_post_id > 0 ) {
+                $args['post__not_in'] = [ $exclude_post_id ];
+            }
+            foreach ( (array) get_posts( $args ) as $post ) {
+                $pid = self::post_field( $post, 'ID', 0 );
+                if ( $pid <= 0 || isset( $raw[ $pid ] ) ) {
+                    continue;
+                }
+                $raw[ $pid ] = $post;
+            }
+        }
+
+        $candidates = [];
+        foreach ( $raw as $pid => $post ) {
+            $pid = (int) $pid;
+            $ptitle = trim( (string) self::post_field( $post, 'post_title', '' ) );
+            $pbody  = (string) self::post_field( $post, 'post_content', '' );
+            if ( $pid <= 0 || '' === $ptitle ) {
+                self::stat_drop( $stats, 'archive', 'empty' );
+                continue;
+            }
+            if ( $pid === $exclude_post_id ) {
+                self::stat_drop( $stats, 'archive', 'current_article' );
+                continue;
+            }
+            $status = (string) self::post_field( $post, 'post_status', '' );
+            if ( '' !== $status && 'publish' !== $status ) {
+                self::stat_drop( $stats, 'archive', 'not_published' );
+                continue;
+            }
+            $ptype = (string) self::post_field( $post, 'post_type', '' );
+            if ( '' !== $ptype && 'post' !== $ptype ) {
+                self::stat_drop( $stats, 'archive', 'not_relevant' );
+                continue;
+            }
+            $folded_title = self::fold( $ptitle );
+            $folded_body  = self::fold( $pbody );
+            $score        = 0;
+            if ( $key_terms ) {
+                foreach ( $key_terms as $term ) {
+                    if ( self::contains_term( $folded_title, $term ) ) {
+                        $score += 10;
+                    } elseif ( self::contains_term( $folded_body, $term ) ) {
+                        $score += 4;
+                    }
+                }
+                if ( $score < 1 ) {
+                    self::stat_drop( $stats, 'archive', 'not_relevant' );
+                    continue;
+                }
+            } else {
+                $score = self::relevance_score( $ptitle, $terms ) * 2 + self::relevance_score( $pbody, $terms );
+                if ( $score < 1 ) {
+                    self::stat_drop( $stats, 'archive', 'not_relevant' );
+                    continue;
+                }
+            }
+            $pdate = substr( (string) self::post_field( $post, 'post_date', '' ), 0, 10 );
+            if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $pdate ) ) {
+                $pdate = substr( (string) self::post_field( $post, 'post_date_gmt', '' ), 0, 10 );
+            }
+            $url = function_exists( 'get_permalink' ) ? (string) get_permalink( $pid ) : (string) self::post_field( $post, 'guid', '' );
+            $candidates[] = [
+                'id'      => $pid,
+                'title'   => $ptitle,
+                'content' => $pbody,
+                'date'    => preg_match( '/^\d{4}-\d{2}-\d{2}$/', $pdate ) ? $pdate : $date,
+                'url'     => $url,
+                'score'   => $score,
+            ];
+        }
+        usort( $candidates, static function ( $a, $b ) {
+            return ( (int) $b['score'] <=> (int) $a['score'] )
+                ?: strcmp( (string) $b['date'], (string) $a['date'] )
+                ?: ( (int) $b['id'] <=> (int) $a['id'] );
+        } );
+        $needed = count( $candidates );
+        if ( $needed > self::ARCHIVE_MAX ) {
+            self::note_max( 'archive posts', self::ARCHIVE_MAX, $needed, $cuts );
+            self::stat_drop( $stats, 'archive', 'max_items', $needed - self::ARCHIVE_MAX );
+            $candidates = array_slice( $candidates, 0, self::ARCHIVE_MAX );
+        }
+        return $candidates;
+    }
+
+    /** One archive source from a published PressHub article (citable as "PressHub, <date>"). */
+    private static function archive_source( array $article, array &$cuts ): array {
+        $body    = trim( PressHub_AI_Research_Web_Fetch::strip_html( (string) ( $article['content'] ?? '' ) ) );
+        $title   = self::clean( (string) ( $article['title'] ?? '' ) );
+        $content = trim( $title . ( '' !== $body ? "\n" . $body : '' ) );
+        $content = self::clip( $content, self::INTERNAL_SOURCE_CHARS, 'archive post ' . (int) ( $article['id'] ?? 0 ), $cuts );
+        return [
+            'ref'         => 'archive:' . (int) ( $article['id'] ?? 0 ),
+            'kind'        => 'internal',
+            'source_type' => 'archive',
+            'title'       => $title,
+            'publisher'   => 'PressHub',
+            'url'         => (string) ( $article['url'] ?? '' ),
+            'date'        => (string) ( $article['date'] ?? '' ),
+            'snippet'     => '',
+            'content'     => $content,
+            'quotes'      => [],
+            'citable'     => false,
+        ];
+    }
+
+    /** Publisher/label shown for a verified source kind. */
+    private static function publisher_for_source( string $source_type, array $source ): string {
+        if ( 'archive' === $source_type ) {
+            return 'PressHub';
+        }
+        // Social posts are titled "@account (platform)"; Πηγές then shows
+        // that label with the date, without repeating it as the publisher.
+        return '';
+    }
+
+    /**
+     * Resolve a memory item to a still-published PressHub article found in
+     * our own database. Never uses a URL or summary from the memory itself.
+     *
+     * @return array{article:?array,reason:string}
+     */
+    private static function resolve_memory_article( array $memory, int $exclude_post_id ): array {
+        $document_id = isset( $memory['document_id'] ) && is_scalar( $memory['document_id'] ) ? trim( (string) $memory['document_id'] ) : '';
+        $hint_id     = isset( $memory['post_id'] ) && is_numeric( $memory['post_id'] ) ? max( 0, (int) $memory['post_id'] ) : 0;
+        $doc_date    = '';
+        $doc_slug    = '';
+        if ( preg_match( '/^research:(\d{4}-\d{2}-\d{2}):(.+)$/u', $document_id, $m ) ) {
+            $doc_date = $m[1];
+            $doc_slug = sanitize_title( $m[2] );
+        }
+        if ( '' === $document_id && $hint_id <= 0 ) {
+            return [ 'article' => null, 'reason' => 'not_linked' ];
+        }
+
+        $origins = [];
+        $objects = [];
+        if ( $hint_id > 0 ) {
+            $origins[ $hint_id ][] = 'hint';
+            $hint_post = function_exists( 'get_post' ) ? get_post( $hint_id ) : null;
+            if ( is_object( $hint_post ) || is_array( $hint_post ) ) {
+                $objects[ $hint_id ] = $hint_post;
+            }
+        }
+        if ( class_exists( 'PressHub_AI_Memory_Bridge' ) && method_exists( 'PressHub_AI_Memory_Bridge', 'get_stored_research' ) ) {
+            foreach ( (array) PressHub_AI_Memory_Bridge::get_stored_research() as $stored_post_id => $row ) {
+                if ( is_array( $row ) && (int) $stored_post_id > 0 && '' !== $document_id && (string) ( $row['doc'] ?? '' ) === $document_id ) {
+                    $origins[ (int) $stored_post_id ][] = 'stored';
+                }
+            }
+        }
+        if ( '' !== $doc_date && '' !== $doc_slug && function_exists( 'get_posts' ) ) {
+            $meta_queries = [
+                [
+                    [ 'key' => '_presshub_research_article_date', 'value' => $doc_date ],
+                    [ 'key' => '_presshub_research_article_topic_key', 'value' => $doc_slug ],
+                ],
+                [
+                    [ 'key' => '_presshub_research_article_date', 'value' => $doc_date ],
+                    [ 'key' => '_presshub_research_article_story_key', 'value' => $doc_slug ],
+                ],
+            ];
+            foreach ( $meta_queries as $meta_query ) {
+                $found = get_posts( [
+                    'post_type'      => 'post',
+                    'post_status'    => 'publish',
+                    'posts_per_page' => self::ARCHIVE_SCAN_MAX,
+                    'meta_query'     => $meta_query,
+                    'no_found_rows'  => true,
+                ] );
+                foreach ( (array) $found as $post ) {
+                    $pid = (int) self::post_field( $post, 'ID', 0 );
+                    if ( $pid <= 0 ) {
+                        continue;
+                    }
+                    $origins[ $pid ][] = 'query';
+                    if ( ! isset( $objects[ $pid ] ) ) {
+                        $objects[ $pid ] = $post;
+                    }
+                }
+            }
+            if ( empty( $origins ) ) {
+                // Fallback for a database lookup that cannot run a meta query:
+                // scan recent published posts and check their own meta below.
+                foreach ( (array) get_posts( [
+                    'post_type'      => 'post',
+                    'post_status'    => 'publish',
+                    'posts_per_page' => self::ARCHIVE_SCAN_MAX,
+                    'no_found_rows'  => true,
+                ] ) as $post ) {
+                    $pid = (int) self::post_field( $post, 'ID', 0 );
+                    if ( $pid > 0 ) {
+                        $origins[ $pid ][] = 'scan';
+                        $objects[ $pid ]   = $post;
+                    }
+                }
+            }
+        }
+        if ( ! isset( $objects[ $hint_id ] ) && $hint_id > 0 && function_exists( 'get_posts' ) ) {
+            foreach ( (array) get_posts( [
+                'post_type'      => 'post',
+                'post_status'    => 'publish',
+                'posts_per_page' => self::ARCHIVE_SCAN_MAX,
+                'post__in'       => [ $hint_id ],
+                'no_found_rows'  => true,
+            ] ) as $post ) {
+                if ( (int) self::post_field( $post, 'ID', 0 ) === $hint_id ) {
+                    $objects[ $hint_id ] = $post;
+                    break;
+                }
+            }
+        }
+        if ( empty( $origins ) ) {
+            return [ 'article' => null, 'reason' => 'not_linked' ];
+        }
+
+        $reason = 'not_linked';
+        foreach ( $origins as $pid => $origin_list ) {
+            $pid = (int) $pid;
+            if ( $pid <= 0 ) {
+                continue;
+            }
+            if ( $pid === $exclude_post_id ) {
+                $reason = 'current_article';
+                continue;
+            }
+            $post = $objects[ $pid ] ?? null;
+            if ( null === $post ) {
+                continue;
+            }
+            $title   = trim( (string) self::post_field( $post, 'post_title', '' ) );
+            $content = (string) self::post_field( $post, 'post_content', '' );
+            if ( '' === $title ) {
+                $reason = 'not_linked';
+                continue;
+            }
+            $status = '';
+            if ( function_exists( 'get_post_status' ) ) {
+                $s = get_post_status( $pid );
+                if ( is_string( $s ) ) {
+                    $status = $s;
+                }
+            }
+            if ( '' === $status ) {
+                $status = (string) self::post_field( $post, 'post_status', '' );
+            }
+            if ( '' !== $status && 'publish' !== $status ) {
+                $reason = 'linked_article_not_published';
+                continue;
+            }
+            $ptype = (string) self::post_field( $post, 'post_type', '' );
+            if ( '' !== $ptype && 'post' !== $ptype ) {
+                $reason = 'not_research_article';
+                continue;
+            }
+            $password = (string) self::post_field( $post, 'post_password', '' );
+            if ( '' !== $password ) {
+                $reason = 'not_public';
+                continue;
+            }
+            $meta_date  = (string) get_post_meta( $pid, '_presshub_research_article_date', true );
+            $meta_topic = (string) get_post_meta( $pid, '_presshub_research_article_topic_key', true );
+            $meta_story = (string) get_post_meta( $pid, '_presshub_research_article_story_key', true );
+            if ( '' !== $meta_date || '' !== $meta_topic || '' !== $meta_story ) {
+                if ( '' !== $doc_date && '' !== $meta_date && $meta_date !== $doc_date ) {
+                    $reason = 'not_linked';
+                    continue;
+                }
+                if ( '' !== $doc_slug && $meta_topic !== $doc_slug && $meta_story !== $doc_slug ) {
+                    $reason = 'not_linked';
+                    continue;
+                }
+            } elseif ( '' !== $doc_slug ) {
+                $matched = in_array( 'stored', $origin_list, true ) || in_array( 'hint', $origin_list, true );
+                if ( ! $matched ) {
+                    $name_slug = sanitize_title( (string) self::post_field( $post, 'post_name', '' ) );
+                    $title_slug = sanitize_title( $title );
+                    $fold_title = self::fold( $title );
+                    $matched = $name_slug === $doc_slug || $title_slug === $doc_slug || false !== strpos( $fold_title, self::fold( $doc_slug ) );
+                }
+                if ( ! $matched ) {
+                    $reason = 'not_linked';
+                    continue;
+                }
+            }
+            $pdate = substr( (string) self::post_field( $post, 'post_date', '' ), 0, 10 );
+            if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $pdate ) ) {
+                $pdate = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $meta_date ) ? $meta_date : $doc_date;
+            }
+            $url = function_exists( 'get_permalink' ) ? (string) get_permalink( $pid ) : '';
+            return [
+                'article' => [
+                    'id'      => $pid,
+                    'title'   => $title,
+                    'content' => $content,
+                    'date'    => preg_match( '/^\d{4}-\d{2}-\d{2}$/', $pdate ) ? $pdate : self::today(),
+                    'url'     => $url,
+                ],
+                'reason'  => '',
+            ];
+        }
+        return [ 'article' => null, 'reason' => '' !== $reason ? $reason : 'not_linked' ];
+    }
+
+    /** Read a field from a post object or array returned by get_posts()/get_post(). */
+    private static function post_field( $post, string $field, $default = '' ) {
+        if ( is_object( $post ) ) {
+            return property_exists( $post, $field ) ? $post->$field : $default;
+        }
+        if ( is_array( $post ) ) {
+            return array_key_exists( $field, $post ) ? $post[ $field ] : $default;
+        }
+        return $default;
+    }
+
     private static function string_list( $value ): array {
         $out = [];
         foreach ( (array) $value as $v ) {
@@ -1207,10 +1795,24 @@ class PressHub_AI_Research_Evidence {
     }
 
     private static function terms( array $topic ): array {
-        $key_names = [];
+        $out = [];
+        // Key names in el/en/tr (including short names such as UN/BM) are the
+        // primary identity terms for matching social posts and own articles.
         foreach ( (array) ( $topic['key_names'] ?? [] ) as $names ) {
             foreach ( self::string_list( $names ) as $name ) {
-                $key_names[] = $name;
+                $folded = self::fold( $name );
+                if ( '' === $folded ) {
+                    continue;
+                }
+                $len = function_exists( 'mb_strlen' ) ? mb_strlen( $folded ) : strlen( $folded );
+                if ( $len >= 2 ) {
+                    $out[ $folded ] = true;
+                }
+                foreach ( preg_split( '/\s+/u', $folded, -1, PREG_SPLIT_NO_EMPTY ) ?: [] as $word ) {
+                    if ( ( function_exists( 'mb_strlen' ) ? mb_strlen( $word ) : strlen( $word ) ) >= 3 ) {
+                        $out[ $word ] = true;
+                    }
+                }
             }
         }
         $text = implode( ' ', array_filter( [
@@ -1219,13 +1821,11 @@ class PressHub_AI_Research_Evidence {
             (string) ( $topic['story_summary'] ?? '' ),
             (string) ( $topic['whats_new'] ?? '' ),
             (string) ( $topic['story_key'] ?? '' ),
-            implode( ' ', $key_names ),
             implode( ' ', self::string_list( $topic['key_questions'] ?? [] ) ),
             implode( ' ', self::string_list( $topic['matched_entities'] ?? [] ) ),
             implode( ' ', self::string_list( $topic['matched_dossier_keys'] ?? [] ) ),
         ] ) );
         $folded = self::fold( $text );
-        $out    = [];
         foreach ( preg_split( '/\s+/u', $folded, -1, PREG_SPLIT_NO_EMPTY ) ?: [] as $word ) {
             if ( ( function_exists( 'mb_strlen' ) ? mb_strlen( $word ) : strlen( $word ) ) >= 3 ) {
                 $out[ $word ] = true;
@@ -1234,22 +1834,37 @@ class PressHub_AI_Research_Evidence {
         return array_keys( $out );
     }
 
-    private static function matches_text( string $text, array $terms ): bool {
-        if ( empty( $terms ) ) {
+    private static function contains_term( string $folded, string $term ): bool {
+        if ( '' === $term || '' === $folded ) {
             return false;
+        }
+        $len = function_exists( 'mb_strlen' ) ? mb_strlen( $term ) : strlen( $term );
+        if ( $len <= 3 ) {
+            return 1 === preg_match( '/(?<![\p{L}\p{N}])' . preg_quote( $term, '/' ) . '(?![\p{L}\p{N}])/u', $folded );
+        }
+        $key = $len > 6 ? ( function_exists( 'mb_substr' ) ? mb_substr( $term, 0, 6 ) : substr( $term, 0, 6 ) ) : $term;
+        return '' !== $key && false !== strpos( $folded, $key );
+    }
+
+    private static function matches_text( string $text, array $terms ): bool {
+        return self::relevance_score( $text, $terms ) > 0;
+    }
+
+    private static function relevance_score( string $text, array $terms ): int {
+        if ( empty( $terms ) ) {
+            return 0;
         }
         $folded = self::fold( $text );
         if ( '' === $folded ) {
-            return false;
+            return 0;
         }
+        $score = 0;
         foreach ( $terms as $term ) {
-            $len = function_exists( 'mb_strlen' ) ? mb_strlen( $term ) : strlen( $term );
-            $key = $len > 6 ? ( function_exists( 'mb_substr' ) ? mb_substr( $term, 0, 6 ) : substr( $term, 0, 6 ) ) : $term;
-            if ( '' !== $key && false !== strpos( $folded, $key ) ) {
-                return true;
+            if ( self::contains_term( $folded, (string) $term ) ) {
+                $score++;
             }
         }
-        return false;
+        return $score;
     }
 
     private static function fold( string $text ): string {

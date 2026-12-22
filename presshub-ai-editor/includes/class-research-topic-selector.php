@@ -566,6 +566,22 @@ class PressHub_AI_Research_Topic_Selector {
                     ] );
                 }
             }
+            // #463: queue each chosen topic's long-term memory recall now, so
+            // the worker can fill the cache while the next topics are chosen
+            // and before the evidence pack's existing wait limit starts.
+            if ( class_exists( 'PressHub_AI_Memory_Bridge' ) && method_exists( 'PressHub_AI_Memory_Bridge', 'queue_research_topic' ) ) {
+                foreach ( $valid as $chosen ) {
+                    $chosen_slug = sanitize_title( (string) ( $chosen['slug'] ?? ( $chosen['topic_key'] ?? '' ) ) );
+                    if ( '' === $chosen_slug ) {
+                        continue;
+                    }
+                    PressHub_AI_Memory_Bridge::queue_research_topic(
+                        $date,
+                        $chosen_slug,
+                        (array) ( $chosen['hindsight_queries'] ?? [] )
+                    );
+                }
+            }
             $excluded_last = $excluded;
             return [
                 'date'                  => $date,

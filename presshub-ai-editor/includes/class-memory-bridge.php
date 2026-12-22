@@ -519,6 +519,38 @@ class PressHub_AI_Memory_Bridge {
     }
 
     /**
+     * Queue the research recalls of one chosen topic early (when the topic is
+     * chosen or the run starts), so the worker can fill the cache before the
+     * writer needs it. The keys match PressHub_AI_Research_Evidence::build():
+     * <slug>, <slug>-2, ... for the topic's hindsight_queries.
+     *
+     * @param string[] $queries Hindsight queries of the topic.
+     * @return string[] Cache keys queued (empty when the bridge is off).
+     */
+    public static function queue_research_topic( string $date, string $slug, array $queries ): array {
+        if ( ! self::enabled() ) {
+            return [];
+        }
+        $slug = sanitize_title( $slug );
+        if ( '' === $slug ) {
+            $slug = 'topic';
+        }
+        $queries = array_values( array_filter( array_map( static function ( $q ) {
+            return is_scalar( $q ) ? trim( (string) $q ) : '';
+        }, $queries ), 'strlen' ) );
+        if ( empty( $queries ) ) {
+            return [];
+        }
+        $keys = [];
+        foreach ( $queries as $i => $query ) {
+            $key = 0 === $i ? $slug : $slug . '-' . ( $i + 1 );
+            $keys[] = $key;
+            self::queue_research_recall( $date, $key, $query );
+        }
+        return $keys;
+    }
+
+    /**
      * Queue the recall of older coverage for one research topic question.
      * Uses the existing recall job kind and worker payload (no worker change);
      * the job carries source=research and the namespace research:<date>:<slug>
@@ -1646,6 +1678,14 @@ class PressHub_AI_Memory_Bridge {
             if ( '' !== $mid ) {
                 $item['id'] = $mid;
             }
+            // Keep the document tie so evidence can check whether it still
+            // points to a published PressHub article in our own database.
+            if ( '' !== $doc ) {
+                $item['document_id'] = $doc;
+            }
+            if ( isset( $m['metadata'] ) && is_array( $m['metadata'] ) && isset( $m['metadata']['post_id'] ) && is_numeric( $m['metadata']['post_id'] ) && (int) $m['metadata']['post_id'] > 0 ) {
+                $item['post_id'] = (int) $m['metadata']['post_id'];
+            }
             if ( $len > self::MEMORY_CHARS ) {
                 $item['_clip_needed'] = $len;
                 $item['_clip_when']   = $when;
@@ -1791,6 +1831,12 @@ class PressHub_AI_Memory_Bridge {
                 }
                 if ( ! empty( $m['id'] ) ) {
                     $row['id'] = (string) $m['id'];
+                }
+                if ( ! empty( $m['document_id'] ) ) {
+                    $row['document_id'] = (string) $m['document_id'];
+                }
+                if ( ! empty( $m['post_id'] ) ) {
+                    $row['post_id'] = (int) $m['post_id'];
                 }
                 $out[] = $row;
             }
