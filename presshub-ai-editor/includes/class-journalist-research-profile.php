@@ -114,15 +114,27 @@ class PressHub_AI_Journalist_Research_Profile {
             if ( '' === $id ) {
                 $id = 's' . ( count( $sources ) + 1 );
             }
+            $source_title = sanitize_text_field( (string) ( $source['title'] ?? '' ) );
+            $source_type  = sanitize_key( (string) ( $source['source_type'] ?? '' ) );
+            $publisher    = sanitize_text_field( (string) ( $source['publisher'] ?? '' ) );
+            if ( 'archive' === $source_type ) {
+                $publisher = 'PressHub';
+            } elseif ( 'social_post' === $source_type ) {
+                // The title already is "@account (platform)".
+                $publisher = '';
+            }
+            if ( '' === $publisher && 'social_post' !== $source_type ) {
+                $publisher = sanitize_text_field( (string) ( $source_type ) );
+            }
             $sources[] = [
                 'id'          => $id,
-                'title'       => sanitize_text_field( (string) ( $source['title'] ?? '' ) ),
+                'title'       => $source_title,
                 'url'         => esc_url_raw( (string) ( $source['url'] ?? '' ) ),
-                'publisher'   => sanitize_text_field( (string) ( $source['publisher'] ?? ( $source['source_type'] ?? '' ) ) ),
+                'publisher'   => $publisher,
                 'date'        => sanitize_text_field( (string) ( $source['date'] ?? '' ) ),
                 'language'    => sanitize_text_field( (string) ( $source['language'] ?? '' ) ),
                 'type'        => sanitize_key( (string) ( $source['type'] ?? ( $source['kind'] ?? 'fetched_page' ) ) ),
-                'source_type' => sanitize_key( (string) ( $source['source_type'] ?? '' ) ),
+                'source_type' => $source_type,
                 'text'        => (string) ( $source['text'] ?? ( $source['content'] ?? ( $source['snippet'] ?? '' ) ) ),
             ];
         }
@@ -243,11 +255,13 @@ class PressHub_AI_Journalist_Research_Profile {
             }
             $seen_ids[ $ref ]       = true;
             $verified_refs[ $base ] = true;
+            $title = sanitize_text_field( (string) ( $verified_source['title'] ?? ( $full['title'] ?? '' ) ) );
+            $publisher = self::verified_publisher( $source_type, $verified_source, $full, $title );
             $verified[]             = [
                 'id'          => $ref,
-                'title'       => sanitize_text_field( (string) ( $verified_source['title'] ?? ( $full['title'] ?? '' ) ) ),
+                'title'       => $title,
                 'url'         => esc_url_raw( $url ),
-                'publisher'   => sanitize_text_field( (string) ( $verified_source['source_type'] ?? ( $full['source_type'] ?? '' ) ) ),
+                'publisher'   => $publisher,
                 'date'        => sanitize_text_field( (string) ( $verified_source['date'] ?? ( $full['date'] ?? '' ) ) ),
                 'language'    => sanitize_key( (string) ( $verified_source['language'] ?? ( $full['language'] ?? '' ) ) ),
                 'type'        => sanitize_key( (string) ( $verified_source['kind'] ?? ( $full['kind'] ?? 'fetched_page' ) ) ),
@@ -333,6 +347,35 @@ class PressHub_AI_Journalist_Research_Profile {
         }
         $source_type = sanitize_key( (string) ( $source['source_type'] ?? '' ) );
         return class_exists( 'PressHub_AI_Research_Evidence' ) && PressHub_AI_Research_Evidence::is_citable_source_type( $source_type );
+    }
+
+    /** Citation publisher/label of a verified source (#463): PressHub, @account (platform), ... */
+    private static function verified_publisher( string $source_type, array $verified_source, array $full, string $title ): string {
+        if ( 'archive' === $source_type ) {
+            return 'PressHub';
+        }
+        if ( 'social_post' === $source_type ) {
+            return '';
+        }
+        $publisher = trim( (string) ( $verified_source['publisher'] ?? ( $full['publisher'] ?? '' ) ) );
+        if ( '' === $publisher ) {
+            $publisher = trim( (string) ( $verified_source['source_type'] ?? ( $full['source_type'] ?? $source_type ) ) );
+        }
+        return sanitize_text_field( $publisher );
+    }
+
+    /**
+     * Whether a verified source is an outside web source. Own articles, social
+     * posts and memory never count toward the required two outside sources.
+     */
+    public static function is_external_web_source( array $source ): bool {
+        $source_type = sanitize_key( (string) ( $source['source_type'] ?? '' ) );
+        if ( '' !== $source_type && 'web_search' !== $source_type ) {
+            return false;
+        }
+        $kind = sanitize_key( (string) ( $source['kind'] ?? '' ) );
+        $type = sanitize_key( (string) ( $source['type'] ?? '' ) );
+        return 'web' === $kind || 'web' === $type || 'web_search' === $source_type;
     }
 
     // ------------------------------------------------------------------
@@ -425,12 +468,12 @@ class PressHub_AI_Journalist_Research_Profile {
         }
         $verified_count = 0;
         foreach ( $sources as $source ) {
-            if ( preg_match( '#^https?://#i', (string) ( $source['url'] ?? '' ) ) ) {
+            if ( preg_match( '#^https?://#i', (string) ( $source['url'] ?? '' ) ) && self::is_external_web_source( $source ) ) {
                 $verified_count++;
             }
         }
         if ( $verified_count < 2 ) {
-            return [ [ 'passed' => false, 'reason' => 'Fewer than two usable external verified sources.' ], '', [] ];
+            return [ [ 'passed' => false, 'reason' => 'Fewer than two usable outside web sources; own articles, social posts and memory do not count.' ], '', [] ];
         }
         $ids = [];
         foreach ( (array) ( $draft['source_ids'] ?? [] ) as $id ) {
@@ -451,8 +494,14 @@ class PressHub_AI_Journalist_Research_Profile {
                 }
             }
         }
-        if ( count( $ids ) < 2 ) {
-            return [ [ 'passed' => false, 'reason' => 'The draft cites fewer than two verified external sources.' ], '', [] ];
+        $cited_web = 0;
+        foreach ( array_keys( $ids ) as $cited_id ) {
+            if ( isset( $sources[ $cited_id ] ) && self::is_external_web_source( $sources[ $cited_id ] ) ) {
+                $cited_web++;
+            }
+        }
+        if ( $cited_web < 2 ) {
+            return [ [ 'passed' => false, 'reason' => 'The draft cites fewer than two outside web sources; own articles, social posts and memory do not count.' ], '', [] ];
         }
         $supported_langs = class_exists( 'PressHub_AI_Web_Search' )
             ? PressHub_AI_Web_Search::supported_languages()

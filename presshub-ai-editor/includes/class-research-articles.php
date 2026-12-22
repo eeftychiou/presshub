@@ -388,6 +388,17 @@ class PressHub_AI_Research_Articles {
             $topic['prompt_version_refs']   = [];
             $topics[] = $topic;
         }
+        // #463: keep the recall queue warm for every chosen topic as soon as
+        // the run starts (the selector already queues; this is idempotent).
+        if ( class_exists( 'PressHub_AI_Memory_Bridge' ) && method_exists( 'PressHub_AI_Memory_Bridge', 'queue_research_topic' ) ) {
+            foreach ( $topics as $chosen ) {
+                PressHub_AI_Memory_Bridge::queue_research_topic(
+                    $date,
+                    (string) ( $chosen['slug'] ?? '' ),
+                    (array) ( $chosen['hindsight_queries'] ?? [] )
+                );
+            }
+        }
         $state = [
             'date'       => $date,
             'status'     => empty( $topics ) ? 'no_topics' : 'running',
@@ -566,7 +577,7 @@ class PressHub_AI_Research_Articles {
     // Drafting one topic: evidence -> team (or single writer) -> post prep.
     // ------------------------------------------------------------------
 
-    private static function build_evidence( string $date, array $topic ) {
+    private static function build_evidence( string $date, array $topic, int $exclude_post_id = 0 ) {
         $override = apply_filters( 'presshub_ai_research_articles_evidence_pack', null, $date, $topic );
         if ( is_array( $override ) ) {
             return $override;
@@ -574,7 +585,10 @@ class PressHub_AI_Research_Articles {
         if ( ! class_exists( 'PressHub_AI_Research_Evidence' ) ) {
             return new WP_Error( 'research_evidence_unavailable', __( 'The research evidence layer is unavailable.', 'presshub-ai-editor' ) );
         }
-        return PressHub_AI_Research_Evidence::build( $topic, [ 'date' => $date ] );
+        return PressHub_AI_Research_Evidence::build( $topic, [
+            'date'            => $date,
+            'exclude_post_id' => $exclude_post_id > 0 ? $exclude_post_id : (int) ( $topic['post_id'] ?? 0 ),
+        ] );
     }
 
     /** Process one topic into its working post. Returns the updated topic record or WP_Error on lock contention. */
@@ -602,12 +616,13 @@ class PressHub_AI_Research_Articles {
 
             $pack = ( isset( $topic['evidence_pack'] ) && is_array( $topic['evidence_pack'] ) && ! empty( $topic['evidence_pack'] ) ) ? $topic['evidence_pack'] : null;
             if ( ! is_array( $pack ) ) {
-                $pack = self::build_evidence( $date, $topic );
+                $pack = self::build_evidence( $date, $topic, $post_id );
                 if ( is_wp_error( $pack ) ) {
                     return self::failed_topic( $topic, $pack->get_error_message(), $post_id );
                 }
             }
             $topic['evidence_pack'] = $pack;
+            $topic['source_stats']  = self::pack_source_stats( $pack );
 
             // #441: snapshot the work request/evidence pack and current draft before drafting.
             $current_draft = null;
@@ -723,6 +738,7 @@ class PressHub_AI_Research_Articles {
                 $topic['prompt_version_refs']  = $prompt_refs;
                 $topic['next_at']              = 0;
                 $topic['evidence_pack']        = $pack;
+                $topic['source_stats']         = self::pack_source_stats( $pack );
                 unset( $topic['team_failure_reason'] );
                 update_post_meta( $post_id, self::META_STATE, self::STATE_DRAFT );
                 update_post_meta( $post_id, '_presshub_research_article_path', 'team' );
@@ -819,6 +835,7 @@ class PressHub_AI_Research_Articles {
             $topic['fallback']              = (bool) $fallback;
             $topic['generation_record_ids'] = $all_records;
             $topic['prompt_version_refs']   = $prompt_refs;
+            $topic['source_stats']          = self::pack_source_stats( $pack );
             $topic['next_at']               = 0;
             return $topic;
         } finally {
@@ -1565,6 +1582,66 @@ class PressHub_AI_Research_Articles {
         }
     }
 
+    /** Per-source-kind stats stored on a topic from its evidence pack. */
+    private static function pack_source_stats( array $pack ): array {
+        if ( class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'pack_source_stats' ) ) {
+            return PressHub_AI_Research_Evidence::pack_source_stats( $pack );
+        }
+        return [];
+    }
+
+    /** Hub list: per source kind how many were kept and dropped, and why. */
+    private static function render_hub_source_stats( array $stats ): string {
+        if ( empty( $stats ) ) {
+            return '';
+        }
+        $html = '<div class="presshub-research-source-stats"><p><strong>' . esc_html__( 'Sources kept and dropped for this topic:', 'presshub-ai-editor' ) . '</strong></p><ul>';
+        foreach ( $stats as $kind => $row ) {
+            if ( ! is_array( $row ) ) {
+                continue;
+            }
+            $label = trim( (string) ( $row['label'] ?? '' ) );
+            if ( '' === $label && class_exists( 'PressHub_AI_Research_Evidence' ) ) {
+                $label = PressHub_AI_Research_Evidence::source_kind_label( (string) $kind );
+            }
+            $kept    = (int) ( $row['kept'] ?? 0 );
+            $dropped = (int) ( $row['dropped'] ?? 0 );
+            $line    = sprintf(
+                /* translators: 1: source kind, 2: kept count, 3: dropped count */
+                __( '%1$s: %2$d kept, %3$d dropped', 'presshub-ai-editor' ),
+                '' !== $label ? $label : (string) $kind,
+                $kept,
+                $dropped
+            );
+            $reasons = [];
+            foreach ( (array) ( $row['reasons'] ?? [] ) as $reason => $count ) {
+                if ( (int) $count <= 0 ) {
+                    continue;
+                }
+                $rlabel = class_exists( 'PressHub_AI_Research_Evidence' ) ? PressHub_AI_Research_Evidence::source_reason_label( (string) $reason ) : (string) $reason;
+                $reasons[] = sprintf( '%s (%s) ×%d', $rlabel, (string) $reason, (int) $count );
+            }
+            $notes = [];
+            foreach ( (array) ( $row['notes'] ?? [] ) as $note => $count ) {
+                if ( (int) $count <= 0 ) {
+                    continue;
+                }
+                $nlabel = class_exists( 'PressHub_AI_Research_Evidence' ) ? PressHub_AI_Research_Evidence::source_reason_label( (string) $note ) : (string) $note;
+                $notes[] = sprintf( '%s (%s) ×%d', $nlabel, (string) $note, (int) $count );
+            }
+            $html .= '<li data-kind="' . esc_attr( (string) $kind ) . '"><strong>' . esc_html( $line ) . '</strong>';
+            if ( $reasons ) {
+                $html .= ' — ' . esc_html( implode( '; ', $reasons ) );
+            }
+            if ( $notes ) {
+                $html .= ' · ' . esc_html( implode( '; ', $notes ) );
+            }
+            $html .= '</li>';
+        }
+        $html .= '</ul></div>';
+        return $html;
+    }
+
     /** Hub card: today's research run, team status, Run now and Retry failed topic. */
     public static function render_hub_card( string $date = '' ): string {
         if ( function_exists( 'current_user_can' ) && ! current_user_can( PressHub_Capabilities::briefing() ) ) {
@@ -1620,6 +1697,10 @@ class PressHub_AI_Research_Articles {
                     if ( '' !== $warning ) {
                         $html .= ' — <span class="presshub-research-warning">' . esc_html( $warning ) . '</span>';
                     }
+                }
+                $topic_stats = is_array( $topic['source_stats'] ?? null ) ? $topic['source_stats'] : (array) ( $topic['evidence_pack']['source_stats'] ?? [] );
+                if ( $topic_stats ) {
+                    $html .= self::render_hub_source_stats( $topic_stats );
                 }
                 if ( $pid > 0 ) {
                     $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit' ) ) . '">' . esc_html__( 'Open draft', 'presshub-ai-editor' ) . '</a>';

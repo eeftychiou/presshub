@@ -795,6 +795,171 @@ list( $piges_both_chk ) = PressHub_AI_Journalist_Research_Profile::build_piges( 
 rev_check( 'writer draft citing a source per given language passes', ! empty( $piges_both_chk['passed'] ) );
 $fetch::set_resolver( null );
 
+// ---------------------------------------------------------------------
+// 8. #463 (#455 slice 4): memory, social and own articles citable.
+// ---------------------------------------------------------------------
+$ev463_options = static function ( array $extra = [] ): array {
+    return array_merge( [
+        'presshub_ai_configured_providers' => rev_providers(),
+        'presshub_ai_research_search_mode' => 'deepseek_search_api',
+        'presshub_ai_research_search_provider' => 'deepseek-main',
+        'presshub_ai_research_max_queries_per_topic' => '1',
+        'presshub_ai_research_max_sources_per_topic' => '2',
+        'presshub_ai_research_deepseek_fetch_top' => '2',
+        'presshub_ai_research_search_languages' => [ 'el' ],
+        'presshub_ai_research_extra_search_languages' => 0,
+        'presshub_ai_research_max_sources_per_website' => 6,
+        'presshub_ai_research_min_source_languages' => 1,
+        'presshub_ai_memory_bridge_enabled' => 0,
+        'presshub_ai_dossier_enabled' => 0,
+    ], $extra );
+};
+$ev463_web = [
+    [ 'title' => 'Web One', 'url' => 'https://93.184.216.44/a', 'snippet' => 'S1', 'score' => 2.5 ],
+    [ 'title' => 'Web Two', 'url' => 'https://93.184.216.44/b', 'snippet' => 'S2', 'score' => 2.2 ],
+];
+$ev463_topic = static function ( array $over = [] ): array {
+    return array_merge( [
+        'slug' => 'budget-463', 'story_key' => 'budget', 'title' => 'Προϋπολογισμός 2027',
+        'angle' => 'Τι αλλάζει για τα νοικοκυριά', 'story_summary' => 'Νέες ρυθμίσεις για τα νοικοκυριά.',
+        'key_names' => [ 'el' => [ 'Προϋπολογισμός' ], 'en' => [ 'UN', 'Cyprus' ], 'tr' => [ 'BM', 'Kıbrıs' ] ],
+        'key_questions' => [ 'Τι αλλάζει;' ],
+        'web_queries' => [ [ 'query' => 'Προϋπολογισμός 2027', 'language' => 'el', 'reason' => '' ] ],
+        'hindsight_queries' => [], 'matched_dossier_keys' => [], 'matched_entities' => [], 'whats_new' => '',
+    ], $over );
+};
+$fetch::set_resolver( static function ( $host ) {
+    return in_array( $host, [ 'example.test', 'www.gr-site.test', 'gr-site.test', 'other.gr.test', 'en-site.test', 'tr-site.test', 'ar-site.test' ], true ) ? [ '93.184.216.34' ] : [];
+} );
+
+// 8a. Own articles found by relevance (el/en/tr key names), not newest-first;
+//     current article excluded; citable as PressHub, <date>.
+rev_reset_tables();
+rev_reset_globals();
+$GLOBALS['OPTIONS_STORE'] = $ev463_options();
+$GLOBALS['CAPTURE_FILTER'] = rev_deepseek_filter( $ev463_web, 2 );
+$GLOBALS['GET_POSTS_RESULT'] = [
+    (object) [ 'ID' => 903, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'UN Cyprus current article', 'post_content' => 'Current article text', 'post_date' => '2026-12-20 09:00:00' ],
+    (object) [ 'ID' => 902, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Cyprus tourism news', 'post_content' => 'Tourism updates', 'post_date' => '2026-12-19 09:00:00' ],
+    (object) [ 'ID' => 901, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'UN Cyprus talks', 'post_content' => 'The UN Cyprus talks continued with a quote: «Η συμφωνία ψηφίστηκε».', 'post_date' => '2024-01-10 09:00:00' ],
+    (object) [ 'ID' => 904, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'BM Kıbrıs görüşmeleri', 'post_content' => 'Türkçe içerik', 'post_date' => '2023-05-01 09:00:00' ],
+];
+$pack463a = $E::build( $ev463_topic(), [ 'date' => '2026-12-20', 'wait_seconds' => 0, 'exclude_post_id' => 903 ] );
+rev_check( 'own articles: relevance build succeeds', is_array( $pack463a ) );
+if ( is_array( $pack463a ) ) {
+    $archive463 = [];
+    foreach ( (array) $pack463a['sources'] as $s ) {
+        if ( 'archive' === ( $s['source_type'] ?? '' ) ) { $archive463[] = $s; }
+    }
+    $archive_ids = array_column( $archive463, 'ref' );
+    rev_check( 'own articles: ranked by relevance across el/en/tr key names, not newest-first', [ 'archive:901', 'archive:904', 'archive:902' ] === $archive_ids );
+    rev_check( 'own articles: article being written is excluded and recorded', ! in_array( 'archive:903', $archive_ids, true ) && 1 === (int) ( $pack463a['source_stats']['archive']['reasons']['current_article'] ?? 0 ) );
+    $ver463 = [];
+    foreach ( (array) $pack463a['verified_sources'] as $v ) { $ver463[ $v['ref'] ?? '' ] = $v; }
+    rev_check( 'own articles: citable as PressHub, <date>', isset( $ver463['archive:901'] ) && 'archive' === ( $ver463['archive:901']['source_type'] ?? '' ) && 'PressHub' === ( $ver463['archive:901']['publisher'] ?? '' ) && '2024-01-10' === ( $ver463['archive:901']['date'] ?? '' ) );
+    $stats463 = (array) ( $pack463a['source_stats'] ?? [] );
+    rev_check( 'per-kind kept and dropped stats are recorded in the pack', 2 === (int) ( $stats463['web']['kept'] ?? 0 ) && 3 === (int) ( $stats463['archive']['kept'] ?? 0 ) && isset( $stats463['archive']['reasons']['current_article'] ) );
+}
+
+// 8b. Public social posts matched in all three languages, with public link;
+//     citable as "@account (platform), <date>"; text cleaned; no-link dropped.
+rev_reset_tables();
+rev_reset_globals();
+$GLOBALS['OPTIONS_STORE'] = $ev463_options( [ 'presshub_ai_social_monitor_posts' => [] ] );
+$GLOBALS['CAPTURE_FILTER'] = rev_deepseek_filter( $ev463_web, 2 );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_social_monitor_posts'] = [
+    's_tr'   => [ 'id' => 's_tr', 'platform' => 'x', 'handle' => 'bakan', 'url' => 'https://93.184.216.51/tr', 'text' => '<p>BM Kıbrıs <b>görüşmeleri</b> başladı</p>', 'created_ts' => strtotime( '2026-12-20 10:00:00 UTC' ) ],
+    's_none' => [ 'id' => 's_none', 'platform' => 'x', 'handle' => 'nouser', 'url' => '', 'text' => 'BM Kıbrıs görüşmeleri', 'created_ts' => strtotime( '2026-12-19 10:00:00 UTC' ) ],
+    's_off'  => [ 'id' => 's_off', 'platform' => 'x', 'handle' => 'other', 'url' => 'https://93.184.216.51/other', 'text' => 'Άσχετη ανάρτηση', 'created_ts' => strtotime( '2026-12-20 11:00:00 UTC' ) ],
+];
+$GLOBALS['GET_POSTS_RESULT'] = [];
+$pack463b = $E::build( $ev463_topic(), [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
+rev_check( 'social: build succeeds with a matching public post', is_array( $pack463b ) );
+if ( is_array( $pack463b ) ) {
+    $social463 = [];
+    foreach ( (array) $pack463b['sources'] as $s ) { if ( 'social_post' === ( $s['source_type'] ?? '' ) ) { $social463[] = $s; } }
+    rev_check( 'social: matched in English/Turkish key names and text is cleaned', 1 === count( $social463 ) && '@bakan (x)' === ( $social463[0]['title'] ?? '' ) && false === strpos( (string) ( $social463[0]['content'] ?? '' ), '<' ) && false !== strpos( (string) ( $social463[0]['content'] ?? '' ), 'görüşmeleri' ) );
+    $sver = [];
+    foreach ( (array) $pack463b['verified_sources'] as $v ) { $sver[ $v['ref'] ?? '' ] = $v; }
+rev_check( 'social: public post is citable with its date', isset( $sver['social:s_tr'] ) && 'social_post' === ( $sver['social:s_tr']['source_type'] ?? '' ) && '' !== (string) ( $sver['social:s_tr']['url'] ?? '' ) && '2026-12-20' === ( $sver['social:s_tr']['date'] ?? '' ) );
+    $stats_social = (array) ( $pack463b['source_stats']['social'] ?? [] );
+    rev_check( 'social: no public link and off-topic posts dropped with reasons', 1 === (int) ( $stats_social['kept'] ?? 0 ) && 2 === (int) ( $stats_social['dropped'] ?? 0 ) && 1 === (int) ( $stats_social['reasons']['no_public_link'] ?? 0 ) && 1 === (int) ( $stats_social['reasons']['not_relevant'] ?? 0 ) );
+}
+
+// 8c. Memory is citable only through a still-published PressHub article in our
+//     own database; the article is cited/quoted, never the memory text or URL.
+rev_reset_tables();
+rev_reset_globals();
+$GLOBALS['OPTIONS_STORE'] = $ev463_options( [
+    'presshub_ai_memory_bridge_enabled' => 1,
+    'presshub_ai_dossier_enabled' => 1,
+    'presshub_ai_memory_recall_research_2026-12-20' => [
+        'research:2026-12-20:budget' => [
+            'at' => 100,
+            'memories' => [
+                [ 'id' => 'm_linked', 'text' => 'Παλαιότερη μνήμη για τον προϋπολογισμό', 'date' => '2026-12-19', 'document_id' => 'research:2026-12-19:budget', 'post_id' => 910 ],
+                [ 'id' => 'm_free', 'text' => 'Ελεύθερη μνήμη χωρίς άρθρο', 'date' => '2026-12-18' ],
+                [ 'id' => 'm_draft', 'text' => 'Μνήμη για πρόχειρο άρθρο', 'date' => '2026-12-17', 'document_id' => 'research:2026-12-17:old', 'post_id' => 911 ],
+            ],
+        ],
+    ],
+] );
+$GLOBALS['POSTS_STORE'] = [
+    910 => [ 'ID' => 910, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Προϋπολογισμός 2027 περσινή ανάλυση', 'post_content' => 'Αναλυτικό κείμενο. «Η συμφωνία ψηφίστηκε» είπε ο υπουργός.', 'post_date' => '2026-12-19 09:00:00', 'post_password' => '' ],
+    911 => [ 'ID' => 911, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Πρόχειρο άρθρο', 'post_content' => 'Πρόχειρο κείμενο.', 'post_date' => '2026-12-17 09:00:00', 'post_password' => '' ],
+];
+$GLOBALS['POST_META_STORE'] = [
+    910 => [ '_presshub_research_article_date' => '2026-12-19', '_presshub_research_article_topic_key' => 'budget', '_presshub_research_article_story_key' => 'budget' ],
+    911 => [ '_presshub_research_article_date' => '2026-12-17', '_presshub_research_article_topic_key' => 'old', '_presshub_research_article_story_key' => 'old' ],
+];
+$GLOBALS['GET_POSTS_RESULT'] = [];
+$GLOBALS['CAPTURE_FILTER'] = rev_deepseek_filter( $ev463_web, 2 );
+$topic463c = $ev463_topic( [ 'slug' => 'budget', 'hindsight_queries' => [ 'Προϋπολογισμός 2027 παλαιότερα' ] ] );
+$pack463c = $E::build( $topic463c, [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
+rev_check( 'memory: build succeeds with cached memories', is_array( $pack463c ) );
+if ( is_array( $pack463c ) ) {
+    $mem_sources = [];
+    $archive_sources = [];
+    foreach ( (array) $pack463c['sources'] as $s ) {
+        if ( 'memory' === ( $s['source_type'] ?? '' ) ) { $mem_sources[] = $s; }
+        if ( 'archive' === ( $s['source_type'] ?? '' ) ) { $archive_sources[ (int) ( $s['ref'] ?? 0 ) ] = $s; }
+    }
+    rev_check( 'memory: untied memory and draft-linked memory stay internal, never citable', 3 === count( $mem_sources ) && array_reduce( $mem_sources, static function ( $ok, $s ) { return $ok && false === ( $s['citable'] ?? true ); }, true ) );
+    $march = null;
+    foreach ( $archive_sources as $s ) { if ( 'archive:910' === ( $s['ref'] ?? '' ) ) { $march = $s; } }
+    rev_check( 'memory: linked published article is cited and quoted, not the memory text', is_array( $march ) && 'PressHub' === ( $march['publisher'] ?? '' ) && false !== strpos( (string) ( $march['content'] ?? '' ), 'Η συμφωνία ψηφίστηκε' ) && false === strpos( (string) ( $march['content'] ?? '' ), 'Παλαιότερη μνήμη' ) );
+    $mver = [];
+    foreach ( (array) $pack463c['verified_sources'] as $v ) { $mver[ $v['ref'] ?? '' ] = $v; }
+    rev_check( 'memory: only the linked article enters verified sources, never memory or the draft', isset( $mver['archive:910'] ) && ! isset( $mver['archive:911'] ) && ! in_array( 'memory', array_column( (array) $pack463c['verified_sources'], 'source_type' ), true ) );
+    $stats_mem = (array) ( $pack463c['source_stats']['memory'] ?? [] );
+    rev_check( 'memory: keep/drop reasons record linked and unlinked memory', 3 === (int) ( $stats_mem['kept'] ?? 0 ) && 1 === (int) ( $stats_mem['notes']['citable_via_article'] ?? 0 ) && 1 === (int) ( $stats_mem['notes']['linked_article_not_published'] ?? 0 ) && 1 === (int) ( $stats_mem['notes']['not_linked'] ?? 0 ) );
+}
+
+// 8d. Writer: at least two outside web sources required; archive/social do not count;
+//     Πηγές labels PressHub articles and public social posts as required.
+$req463 = PressHub_AI_Journalist_Research_Profile::normalize( [
+    'verified_sources' => [
+        [ 'id' => 'web1', 'title' => 'Web 1', 'url' => 'https://news.example/w1', 'source_type' => 'web_search', 'type' => 'web', 'language' => 'el', 'text' => 'Κείμενο 1' ],
+        [ 'id' => 'web2', 'title' => 'Web 2', 'url' => 'https://news.example/w2', 'source_type' => 'web_search', 'type' => 'web', 'language' => 'en', 'text' => 'English 2' ],
+        [ 'id' => 'arch1', 'title' => 'Περσινή ανάλυση', 'url' => 'https://news.example/arch1', 'source_type' => 'archive', 'type' => 'internal', 'language' => '', 'text' => 'Παλαιότερο κείμενο' ],
+        [ 'id' => 'soc1', 'title' => '@account (x)', 'url' => 'https://x.example/post/1', 'source_type' => 'social_post', 'type' => 'internal', 'language' => '', 'text' => 'Post text' ],
+    ],
+] );
+$draft463 = [
+    'headline' => 'Τίτλος', 'summary' => 'Σύνοψη',
+    'body' => '<h2>Α</h2><p><a href="https://news.example/w1">1</a> <a href="https://news.example/w2">2</a></p><h2>Β</h2><p><a href="https://news.example/arch1">3</a> <a href="https://x.example/post/1">4</a></p>',
+    'source_ids' => [ 'web1', 'web2', 'arch1', 'soc1' ],
+];
+list( $piges463_chk, $piges463_html ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft463, $req463 );
+rev_check( 'writer: two outside web sources are required and Πηγές labels PressHub and @account (platform)', ! empty( $piges463_chk['passed'] ) && false !== strpos( $piges463_html, 'PressHub' ) && false !== strpos( $piges463_html, '@account (x)' ) && false === strpos( $piges463_html, 'social_post' ) );
+$draft463_bad = $draft463;
+$draft463_bad['body'] = '<h2>Α</h2><p><a href="https://news.example/w1">1</a></p><h2>Β</h2><p><a href="https://news.example/arch1">3</a> <a href="https://x.example/post/1">4</a></p>';
+$draft463_bad['source_ids'] = [ 'web1', 'arch1', 'soc1' ];
+list( $piges463_bad_chk ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft463_bad, $req463 );
+rev_check( 'writer: own articles and social posts never count toward the two outside web sources', empty( $piges463_bad_chk['passed'] ) && false !== stripos( (string) ( $piges463_bad_chk['reason'] ?? '' ), 'outside web sources' ) );
+
+$fetch::set_resolver( null );
+
 if ( $failures ) {
     echo "FAIL\n";
     foreach ( $failures as $f ) {

@@ -304,6 +304,8 @@ $step = $RA::step( $date );
 ri_check( 'team step completes the topic', ! is_wp_error( $step ) && 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'team' === ( $step['topics'][0]['path'] ?? '' ) );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
 ri_check( 'team run created exactly one post', $post_id > 0 && 1 === count( $GLOBALS['POSTS_STORE'] ) );
+$hub_stats_card = $RA::render_hub_card( $date );
+ri_check( 'Briefing Hub card shows per source kind how many were kept and dropped', false !== strpos( $hub_stats_card, 'Sources kept and dropped for this topic:' ) && false !== strpos( $hub_stats_card, 'Web sources: 2 kept' ) );
 ri_check( 'team post is Pending never published even with publish target option', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && in_array( 'pending', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) && false === in_array( 'publish', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) && false === in_array( 'future', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) );
 ri_check( 'team post has title/body/Πηγές/excerpt', 'Αλλαγές στους δρόμους της πόλης' === get_post( $post_id )->post_title && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) && false !== strpos( (string) get_post( $post_id )->post_content, 'https://news.example/a' ) && '' !== (string) ( get_post( $post_id )->post_excerpt ?? '' ) );
 ri_check( 'team post marker finalised after pending hand-off', 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) );
