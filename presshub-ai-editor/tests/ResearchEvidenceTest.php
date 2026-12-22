@@ -373,7 +373,8 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
         $mem_refs = array_values( array_filter( array_keys( $by_ref ), static function ( $r ) { return 0 === strpos( $r, 'memory:research:2026-12-20:budget:' ); } ) );
         rev_check( 'cached research memory becomes internal sources', 2 === count( $mem_refs ) && 'memory' === $by_ref[ $mem_refs[0] ]['source_type'] && false === $by_ref[ $mem_refs[0] ]['citable'] && false !== strpos( (string) $by_ref[ $mem_refs[0] ]['content'], 'Παλαιότερη μνήμη' ) );
         $ver_refs = array_column( (array) ( $pack['verified_sources'] ?? [] ), 'ref' );
-        rev_check( 'verified_sources lists web and public internal addresses, never memory or corrections', in_array( 'web:1', $ver_refs, true ) && in_array( 'web:2', $ver_refs, true ) && in_array( 'document:doc1', $ver_refs, true ) && in_array( 'archive:901', $ver_refs, true ) && ! in_array( 'correction:c1', $ver_refs, true ) && ! in_array( 'ledger:2026-12-05:budget', $ver_refs, true ) && ! in_array( $mem_refs[0], $ver_refs, true ) );
+        rev_check( 'verified_sources lists web and public internal addresses, never dossier, memory or corrections', in_array( 'web:1', $ver_refs, true ) && in_array( 'web:2', $ver_refs, true ) && in_array( 'document:doc1', $ver_refs, true ) && in_array( 'archive:901', $ver_refs, true ) && ! in_array( 'dossier:proypologismos-2027', $ver_refs, true ) && ! in_array( 'correction:c1', $ver_refs, true ) && ! in_array( 'ledger:2026-12-05:budget', $ver_refs, true ) && ! in_array( $mem_refs[0], $ver_refs, true ) );
+        rev_check( 'dossier story with item URL stays non-citable and has no URL in pack', isset( $by_ref['dossier:proypologismos-2027'] ) && false === $by_ref['dossier:proypologismos-2027']['citable'] && '' === (string) ( $by_ref['dossier:proypologismos-2027']['url'] ?? '' ) );
         $ver_urls = array_column( (array) ( $pack['verified_sources'] ?? [] ), 'url' );
         rev_check( 'every verified source has a validated URL', count( $ver_urls ) >= 2 && count( array_filter( $ver_urls, 'strlen' ) ) === count( $ver_urls ) && in_array( get_permalink( 901 ), $ver_urls, true ) );
         rev_check( 'memory metadata records keys and no missing key when cached', true === ( $pack['memory']['enabled'] ?? null ) && [ 'budget' ] === ( $pack['memory']['keys'] ?? [] ) && [] === ( $pack['memory']['missing'] ?? null ) && 2 === (int) ( $pack['memory']['count'] ?? 0 ) );
@@ -546,6 +547,78 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) ) {
     rev_check( 'the console evidence command requires a query', 1 === count( WP_CLI::$errors ) && false !== strpos( WP_CLI::$errors[0], 'query' ) );
     unset( $GLOBALS['CAPTURE_FILTER'] );
 }
+
+// ---------------------------------------------------------------------
+// 6. #459: Approved citable source_type allowlist across evidence,
+//    team code checks and single-writer path (dossier never in Πηγές).
+// ---------------------------------------------------------------------
+rev_check( 'is_citable_source_type allows only approved public types', $E::is_citable_source_type( 'web_search' ) && $E::is_citable_source_type( 'press_release' ) && $E::is_citable_source_type( 'document' ) && $E::is_citable_source_type( 'social_post' ) && $E::is_citable_source_type( 'trending' ) && $E::is_citable_source_type( 'archive' ) && ! $E::is_citable_source_type( 'dossier_story' ) && ! $E::is_citable_source_type( 'correction' ) && ! $E::is_citable_source_type( 'memory' ) && ! $E::is_citable_source_type( 'ledger' ) && ! $E::is_citable_source_type( '' ) );
+
+$tampered_pack = [
+    'topic' => [ 'topic_key' => 'budget', 'story_key' => 'proypologismos-2027', 'title' => 'Προϋπολογισμός', 'angle' => 'Μέτρα' ],
+    'sources' => [
+        [ 'ref' => 'web:1', 'kind' => 'web', 'source_type' => 'web_search', 'title' => 'Web 1', 'url' => 'https://93.184.216.40/w1', 'date' => '2026-12-20', 'content' => 'Περιεχόμενο πρώτης πηγής για τον προϋπολογισμό.' ],
+        [ 'ref' => 'web:2', 'kind' => 'web', 'source_type' => 'web_search', 'title' => 'Web 2', 'url' => 'https://93.184.216.40/w2', 'date' => '2026-12-20', 'content' => 'Περιεχόμενο δεύτερης πηγής για τον προϋπολογισμό.' ],
+        [ 'ref' => 'dossier:proypologismos-2027', 'kind' => 'internal', 'source_type' => 'dossier_story', 'title' => 'Internal Dossier', 'url' => 'https://93.184.216.40/dossier-leak', 'date' => '2026-12-20', 'content' => 'Εσωτερική σύνοψη φακέλου.' ],
+    ],
+    'verified_sources' => [
+        [ 'ref' => 'web:1', 'kind' => 'web', 'source_type' => 'web_search', 'title' => 'Web 1', 'url' => 'https://93.184.216.40/w1', 'date' => '2026-12-20' ],
+        [ 'ref' => 'web:2', 'kind' => 'web', 'source_type' => 'web_search', 'title' => 'Web 2', 'url' => 'https://93.184.216.40/w2', 'date' => '2026-12-20' ],
+        [ 'ref' => 'dossier:proypologismos-2027', 'kind' => 'internal', 'source_type' => 'dossier_story', 'title' => 'Internal Dossier', 'url' => 'https://93.184.216.40/dossier-leak', 'date' => '2026-12-20' ],
+        [ 'ref' => 'unknown:1', 'kind' => 'internal', 'source_type' => '', 'title' => 'Missing Type', 'url' => 'https://93.184.216.40/missing-type', 'date' => '2026-12-20' ],
+        [ 'ref' => 'unknown:2', 'kind' => 'internal', 'source_type' => 'internal_mystery', 'title' => 'Unknown Type', 'url' => 'https://93.184.216.40/unknown-type', 'date' => '2026-12-20' ],
+    ],
+];
+$work_req = PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( '2026-12-20', [ 'slug' => 'budget', 'story_key' => 'proypologismos-2027', 'title' => 'Προϋπολογισμός' ], $tampered_pack );
+$req_ver_ids = array_column( (array) ( $work_req['verified_sources'] ?? [] ), 'id' );
+$req_int_by_id = [];
+foreach ( (array) ( $work_req['evidence_pack']['sources'] ?? [] ) as $is ) {
+    $req_int_by_id[ $is['id'] ?? '' ] = $is;
+}
+rev_check( 'work_request_from_evidence strips dossier_story and empty/unknown source_type from verified_sources', ! in_array( 'dossierproypologismos-2027', $req_ver_ids, true ) && ! in_array( 'unknown1', $req_ver_ids, true ) && ! in_array( 'unknown2', $req_ver_ids, true ) && isset( $req_int_by_id['dossierproypologismos-2027'] ) && '' === (string) ( $req_int_by_id['dossierproypologismos-2027']['url'] ?? '' ) );
+
+// Even if a normalized request carries a dossier_story or missing/unknown source_type in verified_sources, team/single-writer checks reject it.
+$direct_req = PressHub_AI_Journalist_Research_Profile::normalize( [
+    'verified_sources' => [
+        [ 'id' => 'web1', 'title' => 'Web 1', 'url' => 'https://93.184.216.40/w1', 'source_type' => 'web_search', 'type' => 'web', 'text' => 'Κείμενο 1' ],
+        [ 'id' => 'web2', 'title' => 'Web 2', 'url' => 'https://93.184.216.40/w2', 'source_type' => 'web_search', 'type' => 'web', 'text' => 'Κείμενο 2' ],
+        [ 'id' => 'dossier1', 'title' => 'Dossier', 'url' => 'https://93.184.216.40/dossier-leak', 'source_type' => 'dossier_story', 'type' => 'internal', 'text' => 'Φάκελος' ],
+        [ 'id' => 'notype1', 'title' => 'NoType', 'url' => 'https://93.184.216.40/no-type', 'source_type' => '', 'type' => 'fetched_page', 'text' => 'Άγνωστο' ],
+        [ 'id' => 'unk1', 'title' => 'Unknown', 'url' => 'https://93.184.216.40/unknown', 'source_type' => 'custom_internal', 'type' => 'fetched_page', 'text' => 'Άγνωστο' ],
+    ],
+] );
+$draft_citing_dossier = [
+    'headline'   => 'Τίτλος',
+    'summary'    => 'Σύνοψη',
+    'body'       => '<h2>Α</h2><p>Κείμενο</p><h2>Β</h2><p>Κείμενο</p>',
+    'source_ids' => [ 'web1', 'web2', 'dossier1' ],
+];
+list( $piges_chk, $piges_html ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft_citing_dossier, $direct_req );
+rev_check( 'build_piges rejects citing a dossier_story even if present with a URL', empty( $piges_chk['passed'] ) && '' === $piges_html );
+
+$draft_citing_missing_type = $draft_citing_dossier;
+$draft_citing_missing_type['source_ids'] = [ 'web1', 'web2', 'notype1' ];
+list( $piges_notype_chk ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft_citing_missing_type, $direct_req );
+rev_check( 'build_piges fails closed on missing source_type', empty( $piges_notype_chk['passed'] ) );
+
+$draft_citing_unknown_type = $draft_citing_dossier;
+$draft_citing_unknown_type['source_ids'] = [ 'web1', 'web2', 'unk1' ];
+list( $piges_unk_chk ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft_citing_unknown_type, $direct_req );
+rev_check( 'build_piges fails closed on unknown source_type', empty( $piges_unk_chk['passed'] ) );
+
+$draft_linking_dossier = [
+    'headline'   => 'Τίτλος',
+    'summary'    => 'Σύνοψη',
+    'body'       => '<h2>Α</h2><p>Δείτε <a href="https://93.184.216.40/dossier-leak">εδώ</a>.</p><h2>Β</h2><p>Κείμενο</p>',
+    'source_ids' => [ 'web1', 'web2' ],
+];
+$link_chk = PressHub_AI_Journalist_Research_Profile::check_links( $draft_linking_dossier, $direct_req );
+rev_check( 'check_links rejects linking to a dossier_story URL', empty( $link_chk['passed'] ) );
+
+$draft_linking_missing = $draft_linking_dossier;
+$draft_linking_missing['body'] = '<h2>Α</h2><p>Δείτε <a href="https://93.184.216.40/no-type">εδώ</a>.</p><h2>Β</h2><p>Κείμενο</p>';
+$link_notype_chk = PressHub_AI_Journalist_Research_Profile::check_links( $draft_linking_missing, $direct_req );
+rev_check( 'check_links fails closed on missing source_type', empty( $link_notype_chk['passed'] ) );
 
 if ( $failures ) {
     echo "FAIL\n";
