@@ -412,6 +412,45 @@ class PressHub_AI_Journalist_Pipeline {
                     return self::failure( $state, 'checks_failed', sprintf( /* translators: %s: failed checks */ __( 'Done refused: %1$s. The Editor then stopped the draft: %2$s', 'presshub-ai-editor' ), $refusal_text, (string) ( $refusal['data']['reason'] ?? '' ) ) );
                 }
                 if ( $round >= $limits['max_drafting_rounds'] ) {
+                    $failed_names = [];
+                    foreach ( $checks as $check ) {
+                        if ( empty( $check['passed'] ) ) {
+                            $failed_names[] = (string) ( $check['name'] ?? '' );
+                        }
+                    }
+                    $source_only = ! empty( $failed_names ) && empty( array_diff( $failed_names, [ 'sources', 'links' ] ) );
+                    if ( $source_only && empty( $state['source_repair_done'] ) ) {
+                        $state['source_repair_done'] = true;
+                        $repair_instructions = trim( (string) ( $refusal['data']['instructions'] ?? '' ) );
+                        if ( '' === $repair_instructions ) {
+                            $repair_instructions = $refusal_text;
+                        }
+                        $repair_instructions .= "\n\nSOURCE-ONLY REPAIR: Fix only the cited source_ids and inline links so every link and citation uses only verified_sources. Keep the existing headline, summary, and article body intact.";
+                        $writer = self::invoke_role( 'writer', 'revise', [ 'round' => $round, 'instructions' => $repair_instructions, 'previous_draft' => $state['draft'] ], $state );
+                        if ( empty( $writer['ok'] ) ) {
+                            return self::failure( $state, (string) $writer['code'], (string) $writer['reason'] );
+                        }
+                        $state['draft'] = [
+                            'headline'   => (string) $writer['data']['headline'],
+                            'summary'    => (string) $writer['data']['summary'],
+                            'body'       => (string) $writer['data']['body'],
+                            'source_ids' => array_values( array_map( 'strval', (array) $writer['data']['source_ids'] ) ),
+                        ];
+                        $state['latest']['writer'] = $writer['data'];
+                        $checks = self::run_final_checks( $state['draft'], $req, $blocking );
+                        $state['checks'] = $checks;
+                        $repair_failed = [];
+                        foreach ( $checks as $check ) {
+                            if ( empty( $check['passed'] ) ) {
+                                $repair_failed[] = $check['name'] . ': ' . $check['reason'];
+                            }
+                        }
+                        if ( empty( $repair_failed ) ) {
+                            $state['draft'] = self::finalize_draft( $state['draft'] );
+                            return self::success( $state );
+                        }
+                        $refusal_text = implode( ' ', $repair_failed );
+                    }
                     return self::failure( $state, 'max_drafting_rounds', sprintf( /* translators: %s: failed checks */ __( 'Done refused: %s. Maximum drafting rounds reached, so no further revision is allowed.', 'presshub-ai-editor' ), $refusal_text ) );
                 }
                 $instructions = (string) ( $refusal['data']['instructions'] ?? '' );
