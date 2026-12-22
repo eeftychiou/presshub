@@ -258,6 +258,10 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
         'presshub_ai_research_max_queries_per_topic' => '3',
         'presshub_ai_research_max_sources_per_topic' => '3',
         'presshub_ai_research_deepseek_fetch_top' => '3',
+        'presshub_ai_research_search_languages' => [ 'el' ],
+        'presshub_ai_research_extra_search_languages' => 0,
+        'presshub_ai_research_max_sources_per_website' => 6,
+        'presshub_ai_research_min_source_languages' => 1,
         'presshub_ai_memory_bridge_enabled' => 1,
         'presshub_ai_dossier_enabled' => 1,
         'presshub_ai_memory_recall_research_2026-12-20' => [
@@ -424,6 +428,10 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
         'presshub_ai_research_max_queries_per_topic' => '1',
         'presshub_ai_research_max_sources_per_topic' => '3',
         'presshub_ai_research_deepseek_fetch_top' => '0',
+        'presshub_ai_research_search_languages' => [ 'en' ],
+        'presshub_ai_research_extra_search_languages' => 0,
+        'presshub_ai_research_max_sources_per_website' => 6,
+        'presshub_ai_research_min_source_languages' => 1,
         'presshub_ai_memory_bridge_enabled' => 0,
     ];
     $GLOBALS['CAPTURED_REQUESTS'] = [];
@@ -474,6 +482,10 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
         'presshub_ai_configured_providers' => $no_key,
         'presshub_ai_research_search_mode' => 'deepseek_search_api',
         'presshub_ai_research_search_provider' => 'deepseek-main',
+        'presshub_ai_research_search_languages' => [ 'en' ],
+        'presshub_ai_research_extra_search_languages' => 0,
+        'presshub_ai_research_max_sources_per_website' => 6,
+        'presshub_ai_research_min_source_languages' => 1,
         'presshub_ai_memory_bridge_enabled' => 0,
     ];
     $GLOBALS['CAPTURED_REQUESTS'] = [];
@@ -488,6 +500,10 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
         'presshub_ai_research_max_queries_per_topic' => '1',
         'presshub_ai_research_max_sources_per_topic' => '2',
         'presshub_ai_research_deepseek_fetch_top' => '2',
+        'presshub_ai_research_search_languages' => [ 'en' ],
+        'presshub_ai_research_extra_search_languages' => 0,
+        'presshub_ai_research_max_sources_per_website' => 6,
+        'presshub_ai_research_min_source_languages' => 1,
         'presshub_ai_memory_bridge_enabled' => 1,
         'presshub_ai_dossier_enabled' => 1,
     ];
@@ -515,6 +531,10 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) ) {
         'presshub_ai_research_max_queries_per_topic' => '1',
         'presshub_ai_research_max_sources_per_topic' => '2',
         'presshub_ai_research_deepseek_fetch_top' => '2',
+        'presshub_ai_research_search_languages' => [ 'en' ],
+        'presshub_ai_research_extra_search_languages' => 0,
+        'presshub_ai_research_max_sources_per_website' => 6,
+        'presshub_ai_research_min_source_languages' => 1,
         'presshub_ai_memory_bridge_enabled' => 0,
     ];
     $GLOBALS['CAPTURE_FILTER'] = rev_deepseek_filter( [

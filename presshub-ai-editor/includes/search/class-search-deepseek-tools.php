@@ -382,6 +382,13 @@ class PressHub_AI_Search_DeepSeek_Tools implements PressHub_AI_Web_Search_Provid
             return $source;
         };
 
+        $input_langs = isset( $options['query_languages'] ) && is_array( $options['query_languages'] ) ? array_values( $options['query_languages'] ) : [];
+        $lang_by_query = [];
+        foreach ( $queries as $qi => $q ) {
+            if ( isset( $input_langs[ $qi ] ) && is_scalar( $input_langs[ $qi ] ) && '' !== trim( (string) $input_langs[ $qi ] ) ) {
+                $lang_by_query[ trim( (string) $q ) ] = sanitize_key( trim( (string) $input_langs[ $qi ] ) );
+            }
+        }
         $steps = isset( $message['server_tool_calls'] ) && is_array( $message['server_tool_calls'] ) ? $message['server_tool_calls'] : [];
         foreach ( $steps as $step ) {
             if ( ! is_array( $step ) || ! isset( $step['calls'] ) || ! is_array( $step['calls'] ) ) {
@@ -392,10 +399,14 @@ class PressHub_AI_Search_DeepSeek_Tools implements PressHub_AI_Web_Search_Provid
                     continue;
                 }
                 $action = isset( $call['action'] ) && is_array( $call['action'] ) ? $call['action'] : [];
+                $call_lang = '';
                 if ( 'search' === (string) ( $action['type'] ?? '' ) && isset( $action['queries'] ) && is_array( $action['queries'] ) ) {
                     foreach ( $action['queries'] as $q ) {
                         if ( is_scalar( $q ) && '' !== trim( (string) $q ) ) {
                             $q = trim( (string) $q );
+                            if ( '' === $call_lang && isset( $lang_by_query[ $q ] ) ) {
+                                $call_lang = $lang_by_query[ $q ];
+                            }
                             if ( ! in_array( $q, $queries_run, true ) ) {
                                 $queries_run[] = $q;
                             }
@@ -424,6 +435,9 @@ class PressHub_AI_Search_DeepSeek_Tools implements PressHub_AI_Web_Search_Provid
                                 ] );
                             }
                             continue;
+                        }
+                        if ( '' !== $call_lang ) {
+                            $source['language'] = $call_lang;
                         }
                         $raw_sources[] = $source;
                     }
@@ -478,7 +492,7 @@ class PressHub_AI_Search_DeepSeek_Tools implements PressHub_AI_Web_Search_Provid
         }
 
         $max_sources = max( 2, min( 12, (int) ( $options['max_sources'] ?? $this->config['max_sources'] ?? 6 ) ) );
-        $merged      = PressHub_AI_Web_Search::merge_sources( $raw_sources, $max_sources, false );
+        $merged      = PressHub_AI_Web_Search::merge_sources( $raw_sources, $max_sources, false, empty( $options['defer_selection'] ) );
         $sources     = $merged['sources'];
         foreach ( $merged['dropped'] as $drop ) {
             $note_drop( [ 'title' => (string) ( $drop['title'] ?? '' ), 'url' => (string) ( $drop['url'] ?? '' ) ], (string) ( $drop['reason'] ?? 'max_sources' ) );

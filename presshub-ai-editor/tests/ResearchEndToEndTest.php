@@ -87,7 +87,11 @@ $topic = [
     'story_summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα και αντιδράσεις κατοίκων.',
     'key_names' => [ 'el' => [ 'Λευκωσία', 'δρόμοι' ], 'en' => [ 'Nicosia', 'roads' ], 'tr' => [ 'Lefkoşa', 'yollar' ] ],
     'key_questions' => [ 'Ποιες αλλαγές;', 'Από πότε;', 'Πώς αντιδρούν;' ],
-    'web_queries' => [ 'αλλαγές δρόμοι', 'κυκλοφορία κέντρο' ], 'hindsight_queries' => [ 'παλιά κίνηση' ],
+    'web_queries' => [
+        [ 'query' => 'αλλαγές δρόμοι Λευκωσία', 'language' => 'el', 'reason' => '' ],
+        [ 'query' => 'Nicosia roads traffic changes', 'language' => 'en', 'reason' => '' ],
+        [ 'query' => 'Lefkoşa yollar trafik düzenlemesi', 'language' => 'tr', 'reason' => '' ],
+    ], 'hindsight_queries' => [ 'παλιά κίνηση' ],
     'matched_dossier_keys' => [ 'roads' ], 'matched_entities' => [ 'Δήμος' ], 'whats_new' => '', 'suggested_category' => 'Τοπικά',
 ];
 $pack = [

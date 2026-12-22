@@ -884,7 +884,7 @@ if ( class_exists( 'PressHub_AI_Web_Search' ) && class_exists( 'PressHub_AI_Rese
         $body = json_decode( (string) ( $args['body'] ?? '' ), true );
         if ( 'https://api.deepseek.com/v1/tools/search' === $url ) {
             $q = (string) ( $body['query'] ?? '' );
-            $results = 'ελληνική' === $q
+            $results = false !== strpos( $q, 'ελληνική' )
                 ? [ [ 'title' => 'Ελληνική πηγή', 'url' => 'https://93.184.216.40/el1', 'snippet' => 'Ελληνικό κείμενο', 'score' => 3.0 ] ]
                 : [ [ 'title' => 'English source', 'url' => 'https://93.184.216.40/en1', 'snippet' => 'English text', 'score' => 2.9 ] ];
             return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'results' => $results ] ) ];

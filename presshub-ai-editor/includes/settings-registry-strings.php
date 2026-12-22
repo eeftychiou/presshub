@@ -855,9 +855,17 @@ __( 'Most characters of editor corrections added to each kind of AI call. 0 give
 __( 'Web search provider', 'presshub-ai-editor' );
 __( 'Which web search provider research articles use: Google Gemini Search Grounding, the DeepSeek Search API, or DeepSeek Web Tools. Its provider in AI models must match this choice; DeepSeek Web Tools needs the deepseek-flash model. Default: Gemini Search Grounding.', 'presshub-ai-editor' );
 __( 'Web search queries per topic', 'presshub-ai-editor' );
-__( 'Most search queries PressHub runs for one research topic (1 to 6). Default: 3.', 'presshub-ai-editor' );
+__( 'Most search queries PressHub runs for one research topic (1 to 6). Must be at least the number of selected Web search languages. Default: 3.', 'presshub-ai-editor' );
 __( 'External sources kept per topic', 'presshub-ai-editor' );
 __( 'Most web sources kept for one research topic after merging and ranking (2 to 12); fewer than two usable sources fails the topic. Default: 6.', 'presshub-ai-editor' );
+__( 'Web search languages', 'presshub-ai-editor' );
+__( 'Languages every research topic searches at least once, each in native terms (Greek, English, Turkish). Fixed list; unknown codes are ignored. Default: Greek, English and Turkish.', 'presshub-ai-editor' );
+__( 'Also search other relevant languages', 'presshub-ai-editor' );
+__( 'Allow spare searches in an extra language from the fixed list (Arabic, Hebrew, French, German, Russian, Spanish, Italian, Chinese) when the story concerns that country. The language and the reason are recorded. Default: on.', 'presshub-ai-editor' );
+__( 'Maximum sources per website', 'presshub-ai-editor' );
+__( 'Most web sources kept from one website for a research topic (1 to 6). www. and the bare host count as one website. Default: 2.', 'presshub-ai-editor' );
+__( 'Minimum source languages per topic', 'presshub-ai-editor' );
+__( 'Fewer source languages than this fail the research topic with a visible reason (1 to 3; must not be higher than the number of selected Web search languages). Default: 2.', 'presshub-ai-editor' );
 __( 'Full pages fetched per topic (DeepSeek Search API only)', 'presshub-ai-editor' );
 __( 'How many of the top web sources one topic reads through the DeepSeek Fetch API when the DeepSeek Search API is chosen (0 to 5). Gemini Search Grounding and DeepSeek Web Tools do not use this. Default: 3.', 'presshub-ai-editor' );
 __( 'Web research provider', 'presshub-ai-editor' );

@@ -63,11 +63,266 @@ class PressHub_AI_Web_Search {
     /** Low relevance cutoff for DeepSeek results (1.5+ is DeepSeek's high-quality band). */
     const LOW_SCORE = 1.5;
 
+    /** All supported search language codes (required list plus extra list). */
+    public static function supported_languages(): array {
+        if ( class_exists( 'PressHub_AI_Settings_Storage' ) ) {
+            return array_values( array_unique( array_merge(
+                PressHub_AI_Settings_Storage::research_search_languages(),
+                PressHub_AI_Settings_Storage::research_extra_search_languages()
+            ) ) );
+        }
+        return [ 'el', 'en', 'tr', 'ar', 'he', 'fr', 'de', 'ru', 'es', 'it', 'zh' ];
+    }
+
+    /** Human label of a search language code. */
+    public static function language_label( string $code ): string {
+        $labels = [
+            'el' => __( 'Greek', 'presshub-ai-editor' ),
+            'en' => __( 'English', 'presshub-ai-editor' ),
+            'tr' => __( 'Turkish', 'presshub-ai-editor' ),
+            'ar' => __( 'Arabic', 'presshub-ai-editor' ),
+            'he' => __( 'Hebrew', 'presshub-ai-editor' ),
+            'fr' => __( 'French', 'presshub-ai-editor' ),
+            'de' => __( 'German', 'presshub-ai-editor' ),
+            'ru' => __( 'Russian', 'presshub-ai-editor' ),
+            'es' => __( 'Spanish', 'presshub-ai-editor' ),
+            'it' => __( 'Italian', 'presshub-ai-editor' ),
+            'zh' => __( 'Chinese', 'presshub-ai-editor' ),
+        ];
+        return $labels[ $code ] ?? $code;
+    }
+
+    /**
+     * Tell the language of a source text (for providers that return a mixed
+     * list such as Gemini or DeepSeek Web Tools). Returns 'unknown' when it
+     * cannot tell; it never assumes Greek.
+     */
+    public static function detect_language( string $text ): string {
+        $text = wp_strip_all_tags( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+        $text = trim( $text );
+        if ( '' === $text ) {
+            return 'unknown';
+        }
+        $count = static function ( string $pattern ) use ( $text ): int {
+            return (int) preg_match_all( $pattern, $text );
+        };
+        $total  = $count( '/\p{L}/u' );
+        if ( $total < 1 ) {
+            return 'unknown';
+        }
+        $counts = [
+            'el' => $count( '/\p{Greek}/u' ),
+            'ar' => $count( '/\p{Arabic}/u' ),
+            'he' => $count( '/\p{Hebrew}/u' ),
+            'ru' => $count( '/\p{Cyrillic}/u' ),
+            'zh' => $count( '/\p{Han}/u' ),
+        ];
+        $script_total = array_sum( $counts );
+        $latin        = max( 0, $total - $script_total );
+        $counts['latin'] = $latin;
+        arsort( $counts );
+        $keys   = array_keys( $counts );
+        $top    = (string) $keys[0];
+        $max    = (int) $counts[ $top ];
+        if ( $max / $total < 0.5 ) {
+            return 'unknown';
+        }
+        if ( 'latin' !== $top ) {
+            return $top;
+        }
+        $lower = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
+        $scores = [ 'en' => 0, 'tr' => 0, 'fr' => 0, 'de' => 0, 'es' => 0, 'it' => 0 ];
+        if ( preg_match( '/[ğışİ]/u', $text ) ) { $scores['tr'] += 3; }
+        if ( preg_match( '/ß/u', $text ) ) { $scores['de'] += 3; }
+        if ( preg_match( '/[ñ¿¡]/u', $text ) ) { $scores['es'] += 3; }
+        if ( preg_match( '/œ/u', $text ) ) { $scores['fr'] += 3; }
+        $stopwords = [
+            'en' => [ 'the', 'and', 'of', 'to', 'in', 'for', 'on', 'with', 'is', 'are', 'was', 'were', 'that', 'this', 'from', 'by', 'at', 'as', 'be', 'it', 'its', 'not', 'but', 'or', 'an', 'a', 'new', 'update', 'news', 'government', 'after', 'over', 'into', 'about', 'will', 'have', 'has' ],
+            'tr' => [ 've', 'bir', 'bu', 'için', 'ile', 'da', 'de', 'olan', 'olarak', 'çok', 'daha', 'sonra', 'yeni', 'hükümet', 'gibi', 'kadar', 'var', 'yok', 'açıkladı', 'önlemleri' ],
+            'fr' => [ 'le', 'la', 'les', 'des', 'du', 'de', 'et', 'est', 'dans', 'pour', 'que', 'qui', 'sur', 'une', 'un', 'avec', 'pas', 'au', 'aux', 'ce', 'cette', 'sont', 'nouveau', 'gouvernement' ],
+            'de' => [ 'der', 'die', 'das', 'und', 'ist', 'nicht', 'den', 'dem', 'des', 'mit', 'von', 'auf', 'für', 'aus', 'bei', 'als', 'auch', 'nach', 'ein', 'eine', 'einen', 'neue', 'regierung' ],
+            'es' => [ 'el', 'la', 'los', 'las', 'de', 'del', 'que', 'y', 'en', 'por', 'para', 'con', 'no', 'una', 'un', 'es', 'se', 'lo', 'como', 'más', 'pero', 'nuevo', 'gobierno' ],
+            'it' => [ 'il', 'lo', 'la', 'gli', 'le', 'di', 'del', 'della', 'che', 'e', 'è', 'per', 'con', 'non', 'una', 'un', 'da', 'in', 'sono', 'come', 'anche', 'più', 'nuovo', 'governo' ],
+        ];
+        $words = preg_split( '/[^\p{L}]+/u', $lower, -1, PREG_SPLIT_NO_EMPTY ) ?: [];
+        foreach ( $words as $word ) {
+            $word = (string) $word;
+            foreach ( $stopwords as $lang => $list ) {
+                if ( in_array( $word, $list, true ) ) {
+                    $scores[ $lang ]++;
+                }
+            }
+        }
+        arsort( $scores );
+        $skeys = array_keys( $scores );
+        $best  = (string) $skeys[0];
+        $bscore = (int) $scores[ $best ];
+        $second = isset( $skeys[1] ) ? (int) $scores[ $skeys[1] ] : 0;
+        if ( $bscore > 0 && $bscore > $second ) {
+            return $best;
+        }
+        if ( $bscore > 0 && $bscore === $second ) {
+            return 'unknown';
+        }
+        $long_words = array_filter( $words, static function ( $w ) { return ( function_exists( 'mb_strlen' ) ? mb_strlen( (string) $w, 'UTF-8' ) : strlen( (string) $w ) ) >= 3; } );
+        return count( $words ) >= 2 && count( $long_words ) >= 1 ? 'en' : 'unknown';
+    }
+
+    /**
+     * Normalize query inputs (strings or entries with query/language/reason)
+     * to a uniform list of entries.
+     *
+     * @return array<int,array{query:string,language:string,reason:string}>
+     */
+    public static function normalize_queries( array $queries ): array {
+        $out = [];
+        foreach ( $queries as $item ) {
+            if ( is_array( $item ) ) {
+                $query  = isset( $item['query'] ) && is_scalar( $item['query'] ) ? trim( (string) $item['query'] ) : ( isset( $item['q'] ) && is_scalar( $item['q'] ) ? trim( (string) $item['q'] ) : '' );
+                $lang   = isset( $item['language'] ) && is_scalar( $item['language'] ) ? sanitize_key( trim( (string) $item['language'] ) ) : '';
+                $reason = isset( $item['reason'] ) && is_scalar( $item['reason'] ) ? trim( (string) $item['reason'] ) : '';
+            } elseif ( is_scalar( $item ) ) {
+                $query  = trim( (string) $item );
+                $lang   = '';
+                $reason = '';
+            } else {
+                continue;
+            }
+            if ( '' === $query ) {
+                continue;
+            }
+            if ( '' === $lang ) {
+                $lang = self::detect_language( $query );
+                if ( 'unknown' === $lang ) {
+                    $lang = '';
+                }
+            }
+            $out[] = [ 'query' => $query, 'language' => $lang, 'reason' => $reason ];
+        }
+        return $out;
+    }
+
+    /** Query strings from a mixed list of strings or query entries. @return string[] */
+    public static function query_strings( array $queries ): array {
+        $out = [];
+        foreach ( self::normalize_queries( $queries ) as $entry ) {
+            $out[] = $entry['query'];
+        }
+        return $out;
+    }
+
+    /**
+     * Validate normalized query entries against the search language settings.
+     *
+     * @return true|WP_Error
+     */
+    public static function validate_query_entries( array $entries, int $max_queries = 0 ) {
+        $entries = self::normalize_queries( $entries );
+        if ( empty( $entries ) ) {
+            return new WP_Error( 'no_search_queries', __( 'A research topic needs at least one web search query.', 'presshub-ai-editor' ) );
+        }
+        $selected      = PressHub_AI_Settings_Storage::get_research_search_languages();
+        $extra_enabled = PressHub_AI_Settings_Storage::get_research_extra_search_languages();
+        $extra_list    = PressHub_AI_Settings_Storage::research_extra_search_languages();
+        $supported     = array_values( array_unique( array_merge( $selected, $extra_list ) ) );
+        $found_langs   = [];
+        $seen_queries  = [];
+        foreach ( $entries as $entry ) {
+            $query  = trim( (string) ( $entry['query'] ?? '' ) );
+            $lang   = sanitize_key( (string) ( $entry['language'] ?? '' ) );
+            $reason = trim( (string) ( $entry['reason'] ?? '' ) );
+            if ( '' === $query ) {
+                return new WP_Error( 'no_search_queries', __( 'Every web query needs a non-empty query text.', 'presshub-ai-editor' ) );
+            }
+            if ( '' === $lang || ! in_array( $lang, $supported, true ) ) {
+                return new WP_Error(
+                    'research_invalid_query_language',
+                    sprintf(
+                        /* translators: 1: query, 2: language code */
+                        __( 'web query "%1$s" has a query language "%2$s" that is not a supported search language.', 'presshub-ai-editor' ),
+                        $query,
+                        $lang
+                    )
+                );
+            }
+            if ( in_array( $lang, $extra_list, true ) && ! in_array( $lang, $selected, true ) ) {
+                if ( ! $extra_enabled ) {
+                    return new WP_Error(
+                        'research_extra_language_off',
+                        sprintf(
+                            /* translators: %s: language code */
+                            __( 'web query uses extra search language "%s" but other relevant languages are off.', 'presshub-ai-editor' ),
+                            $lang
+                        )
+                    );
+                }
+                if ( '' === $reason ) {
+                    return new WP_Error(
+                        'research_extra_language_reason',
+                        sprintf(
+                            /* translators: %s: language code */
+                            __( 'web query in "%s" needs a non-empty reason; extra search languages are allowed only with a reason.', 'presshub-ai-editor' ),
+                            $lang
+                        )
+                    );
+                }
+            }
+            if ( isset( $seen_queries[ $query ] ) ) {
+                return new WP_Error(
+                    'research_duplicate_query',
+                    sprintf(
+                        /* translators: %s: query */
+                        __( 'repeats the same web query "%s".', 'presshub-ai-editor' ),
+                        $query
+                    )
+                );
+            }
+            $seen_queries[ $query ] = true;
+            $found_langs[ $lang ]   = true;
+        }
+        $missing = [];
+        foreach ( $selected as $lang ) {
+            if ( empty( $found_langs[ $lang ] ) ) {
+                $missing[] = $lang;
+            }
+        }
+        if ( $missing ) {
+            return new WP_Error(
+                'research_missing_search_language',
+                sprintf(
+                    /* translators: %s: language codes */
+                    __( 'needs at least one web query in each required search language (missing %s).', 'presshub-ai-editor' ),
+                    implode( ', ', $missing )
+                )
+            );
+        }
+        if ( $max_queries > 0 && count( $entries ) > $max_queries ) {
+            return new WP_Error(
+                'research_too_many_queries',
+                sprintf(
+                    /* translators: %d: maximum queries */
+                    __( 'needs at most %d web queries (queries per topic setting).', 'presshub-ai-editor' ),
+                    $max_queries
+                )
+            );
+        }
+        return true;
+    }
+
+    /** Website key: host without leading www., so www. and the bare host count as one. */
+    public static function site_key( string $url ): string {
+        $url   = trim( $url );
+        $parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- fallback when WordPress is not loaded.
+        $host  = is_array( $parts ) && ! empty( $parts['host'] ) ? strtolower( (string) $parts['host'] ) : strtolower( $url );
+        $host  = (string) preg_replace( '/^www\./i', '', $host );
+        return $host;
+    }
+
     /**
      * Run a web search for a topic.
      *
-     * @param string[] $queries Search queries.
-     * @param array    $options Optional overrides: max_queries, max_sources, fetch_top.
+     * @param array $queries Search queries (strings or entries with query/language/reason).
+     * @param array $options Optional overrides: max_queries, max_sources, fetch_top, defer_selection.
      * @return array|WP_Error Normalised result or an error.
      */
     public static function search( array $queries, array $options = [] ) {
@@ -76,16 +331,16 @@ class PressHub_AI_Web_Search {
         $max_sources = isset( $options['max_sources'] ) ? max( 2, min( 12, (int) $options['max_sources'] ) ) : PressHub_AI_Settings_Storage::get_research_max_sources_per_topic();
         $fetch_top   = isset( $options['fetch_top'] ) ? max( 0, min( 5, (int) $options['fetch_top'] ) ) : PressHub_AI_Settings_Storage::get_research_deepseek_fetch_top();
 
+        $entries = self::normalize_queries( $queries );
         $supplied = [];
-        foreach ( $queries as $query ) {
-            if ( is_scalar( $query ) ) {
-                $query = trim( (string) $query );
-                if ( '' !== $query ) {
-                    $supplied[] = $query;
-                }
+        $seen_q   = [];
+        foreach ( $entries as $entry ) {
+            if ( isset( $seen_q[ $entry['query'] ] ) ) {
+                continue;
             }
+            $seen_q[ $entry['query'] ] = true;
+            $supplied[]                = $entry;
         }
-        $supplied = array_values( array_unique( $supplied ) );
         if ( empty( $supplied ) ) {
             return new WP_Error( 'no_search_queries', __( 'No search query was given.', 'presshub-ai-editor' ) );
         }
@@ -100,8 +355,10 @@ class PressHub_AI_Web_Search {
                 'reason'      => 'query_cap',
             ] );
         }
-        $clamped = [];
-        foreach ( $send as $query ) {
+        $clamped_entries = [];
+        $clamped         = [];
+        foreach ( $send as $entry ) {
+            $query = (string) $entry['query'];
             $clean = self::clamp_query( $query );
             if ( $clean !== $query ) {
                 self::log_event( 'info', 'Web search query clipped to 10,000 characters', [
@@ -112,8 +369,12 @@ class PressHub_AI_Web_Search {
                     'reason'         => 'query_length',
                 ] );
             }
-            $clamped[] = $clean;
+            $entry['query']    = $clean;
+            $clamped_entries[] = $entry;
+            $clamped[]         = $clean;
         }
+        $query_languages = array_column( $clamped_entries, 'language' );
+        $query_reasons   = array_column( $clamped_entries, 'reason' );
 
         $config = self::resolve_provider_config( $mode );
         if ( is_wp_error( $config ) ) {
@@ -131,7 +392,14 @@ class PressHub_AI_Web_Search {
             $provider = new PressHub_AI_Search_DeepSeek_API( $config );
         }
 
-        $result = $provider->search( $clamped, [ 'max_sources' => $max_sources, 'fetch_top' => $fetch_top ] );
+        $defer   = ! empty( $options['defer_selection'] );
+        $result  = $provider->search( $clamped, [
+            'max_sources'    => $max_sources,
+            'fetch_top'      => $fetch_top,
+            'query_languages' => $query_languages,
+            'query_reasons'  => $query_reasons,
+            'defer_selection' => $defer,
+        ] );
         if ( is_wp_error( $result ) ) {
             return $result;
         }
@@ -140,7 +408,25 @@ class PressHub_AI_Web_Search {
         }
         $result['provider']    = (string) ( $result['provider'] ?? $mode );
         $result['model']       = (string) ( $result['model'] ?? '' );
-        $result['sources']     = isset( $result['sources'] ) && is_array( $result['sources'] ) ? array_values( $result['sources'] ) : [];
+        $sources               = isset( $result['sources'] ) && is_array( $result['sources'] ) ? array_values( $result['sources'] ) : [];
+        $supported             = self::supported_languages();
+        foreach ( $sources as $si => $source ) {
+            if ( ! is_array( $source ) ) {
+                continue;
+            }
+            $lang = isset( $source['language'] ) && is_scalar( $source['language'] ) ? sanitize_key( (string) $source['language'] ) : '';
+            if ( '' === $lang || ! in_array( $lang, $supported, true ) ) {
+                $detected = self::detect_language(
+                    (string) ( $source['title'] ?? '' ) . ' ' .
+                    (string) ( $source['snippet'] ?? '' ) . ' ' .
+                    (string) ( $source['content'] ?? '' )
+                );
+                $lang = '' !== $detected ? $detected : 'unknown';
+            }
+            $sources[ $si ]['language'] = $lang;
+        }
+        $result['sources']     = $sources;
+        $result['queries']     = $clamped_entries;
         $result['queries_run'] = isset( $result['queries_run'] ) && is_array( $result['queries_run'] ) ? array_values( $result['queries_run'] ) : $clamped;
         $result['usage']       = isset( $result['usage'] ) && is_array( $result['usage'] ) ? $result['usage'] : [];
         $result['dropped']     = isset( $result['dropped'] ) && is_array( $result['dropped'] ) ? array_values( $result['dropped'] ) : [];
@@ -252,44 +538,89 @@ class PressHub_AI_Web_Search {
     public static function validate_settings( array $post_data ): array {
         $mode_opt = 'presshub_ai_research_search_mode';
         $prov_opt = 'presshub_ai_research_search_provider';
-        if ( ! array_key_exists( $mode_opt, $post_data ) || ! is_scalar( $post_data[ $mode_opt ] ) ) {
-            return [];
-        }
-        $old_mode = PressHub_AI_Settings_Storage::get_research_search_mode();
-        $new_mode = PressHub_AI_Settings_Storage::sanitize_research_search_mode( wp_unslash( (string) $post_data[ $mode_opt ] ) );
-        if ( $new_mode === $old_mode ) {
-            return [];
-        }
-        $new_prov = array_key_exists( $prov_opt, $post_data ) && is_scalar( $post_data[ $prov_opt ] )
-            ? trim( (string) wp_unslash( (string) $post_data[ $prov_opt ] ) )
-            : trim( (string) get_option( $prov_opt, '' ) );
-        $record = self::provider_record_for_validation( $new_prov );
-        if ( null === $record ) {
-            return [];
-        }
-        $required = self::MODE_GEMINI === $new_mode ? 'gemini' : 'deepseek';
-        if ( (string) ( $record['type'] ?? '' ) !== $required ) {
-            $message = self::MODE_GEMINI === $new_mode
-                ? __( 'Gemini Search Grounding needs a Gemini provider for Web research. Pick one in Settings → AI models first, or keep DeepSeek Search API.', 'presshub-ai-editor' )
-                : __( 'DeepSeek Search API and DeepSeek Web Tools need a DeepSeek provider for Web research. Pick one in Settings → AI models first, or keep Gemini Search Grounding.', 'presshub-ai-editor' );
-            return [ $mode_opt => $message ];
-        }
-        if ( self::MODE_DEEPSEEK_TOOLS === $new_mode ) {
-            $model = array_key_exists( 'presshub_ai_research_search_model', $post_data ) && is_scalar( $post_data['presshub_ai_research_search_model'] )
-                ? trim( (string) wp_unslash( (string) $post_data['presshub_ai_research_search_model'] ) )
-                : trim( (string) get_option( 'presshub_ai_research_search_model', '' ) );
-            if ( '' === $model ) {
-                $model = trim( (string) ( $record['default_model'] ?? '' ) );
-            }
-            if ( self::DEEPSEEK_WEB_TOOLS_MODEL !== $model ) {
-                return [ $mode_opt => sprintf(
-                    /* translators: 1: required model name, 2: chosen model name or empty */
-                    __( 'DeepSeek Web Tools needs the %1$s model for Web research. Choose %1$s in Settings → AI models first, or keep another web search provider.', 'presshub-ai-editor' ),
-                    self::DEEPSEEK_WEB_TOOLS_MODEL
-                ) ];
+        $errors   = [];
+        if ( array_key_exists( $mode_opt, $post_data ) && is_scalar( $post_data[ $mode_opt ] ) ) {
+            $old_mode = PressHub_AI_Settings_Storage::get_research_search_mode();
+            $new_mode = PressHub_AI_Settings_Storage::sanitize_research_search_mode( wp_unslash( (string) $post_data[ $mode_opt ] ) );
+            if ( $new_mode !== $old_mode ) {
+                $new_prov = array_key_exists( $prov_opt, $post_data ) && is_scalar( $post_data[ $prov_opt ] )
+                    ? trim( (string) wp_unslash( (string) $post_data[ $prov_opt ] ) )
+                    : trim( (string) get_option( $prov_opt, '' ) );
+                $record = self::provider_record_for_validation( $new_prov );
+                if ( null !== $record ) {
+                    $required = self::MODE_GEMINI === $new_mode ? 'gemini' : 'deepseek';
+                    if ( (string) ( $record['type'] ?? '' ) !== $required ) {
+                        $errors[ $mode_opt ] = self::MODE_GEMINI === $new_mode
+                            ? __( 'Gemini Search Grounding needs a Gemini provider for Web research. Pick one in Settings → AI models first, or keep DeepSeek Search API.', 'presshub-ai-editor' )
+                            : __( 'DeepSeek Search API and DeepSeek Web Tools need a DeepSeek provider for Web research. Pick one in Settings → AI models first, or keep Gemini Search Grounding.', 'presshub-ai-editor' );
+                    } elseif ( self::MODE_DEEPSEEK_TOOLS === $new_mode ) {
+                        $model = array_key_exists( 'presshub_ai_research_search_model', $post_data ) && is_scalar( $post_data['presshub_ai_research_search_model'] )
+                            ? trim( (string) wp_unslash( (string) $post_data['presshub_ai_research_search_model'] ) )
+                            : trim( (string) get_option( 'presshub_ai_research_search_model', '' ) );
+                        if ( '' === $model ) {
+                            $model = trim( (string) ( $record['default_model'] ?? '' ) );
+                        }
+                        if ( self::DEEPSEEK_WEB_TOOLS_MODEL !== $model ) {
+                            $errors[ $mode_opt ] = sprintf(
+                                /* translators: 1: required model name, 2: chosen model name or empty */
+                                __( 'DeepSeek Web Tools needs the %1$s model for Web research. Choose %1$s in Settings → AI models first, or keep another web search provider.', 'presshub-ai-editor' ),
+                                self::DEEPSEEK_WEB_TOOLS_MODEL
+                            );
+                        }
+                    }
+                }
             }
         }
-        return [];
+        $languages_opt = 'presshub_ai_research_search_languages';
+        $maxq_opt      = 'presshub_ai_research_max_queries_per_topic';
+        $minlang_opt   = 'presshub_ai_research_min_source_languages';
+        if ( array_key_exists( $languages_opt, $post_data ) || array_key_exists( $maxq_opt, $post_data ) || array_key_exists( $minlang_opt, $post_data ) ) {
+            $selected = array_key_exists( $languages_opt, $post_data )
+                ? PressHub_AI_Settings_Storage::sanitize_research_search_languages( $post_data[ $languages_opt ] )
+                : PressHub_AI_Settings_Storage::get_research_search_languages();
+            $maxq     = array_key_exists( $maxq_opt, $post_data )
+                ? PressHub_AI_Settings_Storage::sanitize_research_max_queries_per_topic( $post_data[ $maxq_opt ] )
+                : PressHub_AI_Settings_Storage::get_research_max_queries_per_topic();
+            $minlang  = array_key_exists( $minlang_opt, $post_data )
+                ? PressHub_AI_Settings_Storage::sanitize_research_min_source_languages( $post_data[ $minlang_opt ] )
+                : PressHub_AI_Settings_Storage::get_research_min_source_languages();
+            $lang_count = count( $selected );
+            if ( $maxq < $lang_count ) {
+                $msg = sprintf(
+                    /* translators: 1: queries per topic, 2: selected search languages */
+                    __( 'The web search queries per topic (%1$d) must be at least the number of selected web search languages (%2$d).', 'presshub-ai-editor' ),
+                    $maxq,
+                    $lang_count
+                );
+                if ( array_key_exists( $maxq_opt, $post_data ) ) {
+                    $errors[ $maxq_opt ] = $msg;
+                }
+                if ( array_key_exists( $languages_opt, $post_data ) ) {
+                    $errors[ $languages_opt ] = $msg;
+                }
+                if ( ! isset( $errors[ $maxq_opt ] ) && ! isset( $errors[ $languages_opt ] ) ) {
+                    $errors[ $maxq_opt ] = $msg;
+                }
+            }
+            if ( $minlang > $lang_count ) {
+                $msg2 = sprintf(
+                    /* translators: 1: minimum source languages, 2: selected search languages */
+                    __( 'The minimum source languages per topic (%1$d) must not be higher than the number of selected web search languages (%2$d).', 'presshub-ai-editor' ),
+                    $minlang,
+                    $lang_count
+                );
+                if ( array_key_exists( $minlang_opt, $post_data ) ) {
+                    $errors[ $minlang_opt ] = $msg2;
+                }
+                if ( array_key_exists( $languages_opt, $post_data ) ) {
+                    $errors[ $languages_opt ] = $msg2;
+                }
+                if ( ! isset( $errors[ $minlang_opt ] ) && ! isset( $errors[ $languages_opt ] ) ) {
+                    $errors[ $minlang_opt ] = $msg2;
+                }
+            }
+        }
+        return $errors;
     }
 
     /**
@@ -379,7 +710,7 @@ class PressHub_AI_Web_Search {
      * @param bool  $drop_low_score True for DeepSeek Search API results.
      * @return array{sources:array,dropped:array}
      */
-    public static function merge_sources( array $sources, int $max_sources, bool $drop_low_score = false ): array {
+    public static function merge_sources( array $sources, int $max_sources, bool $drop_low_score = false, bool $cap = true ): array {
         $max_sources = max( 1, $max_sources );
         $seen        = [];
         $entries     = [];
@@ -407,6 +738,16 @@ class PressHub_AI_Web_Search {
                 }
                 if ( empty( $old['title'] ) && '' !== $source['title'] ) {
                     $old['title'] = $source['title'];
+                }
+                $old_lang = isset( $old['language'] ) ? (string) $old['language'] : '';
+                $new_lang = isset( $source['language'] ) ? (string) $source['language'] : '';
+                if ( ( '' === $old_lang || 'unknown' === $old_lang ) && '' !== $new_lang ) {
+                    $old['language'] = $new_lang;
+                } elseif ( '' !== $new_lang && $new_lang !== $old_lang ) {
+                    $langs = isset( $old['languages'] ) && is_array( $old['languages'] ) ? $old['languages'] : [];
+                    $langs[] = $old_lang;
+                    $langs[] = $new_lang;
+                    $old['languages'] = array_values( array_unique( array_filter( $langs, 'strlen' ) ) );
                 }
                 $entries[ $idx ]['source'] = $old;
                 continue;
@@ -447,7 +788,7 @@ class PressHub_AI_Web_Search {
             }
         }
 
-        if ( count( $entries ) > $max_sources ) {
+        if ( $cap && count( $entries ) > $max_sources ) {
             foreach ( array_slice( $entries, $max_sources ) as $extra ) {
                 $dropped[] = self::dropped_entry( $extra['source'], 'max_sources' );
             }
@@ -470,6 +811,9 @@ class PressHub_AI_Web_Search {
         ];
         if ( isset( $source['score'] ) && is_numeric( $source['score'] ) ) {
             $entry['score'] = (float) $source['score'];
+        }
+        if ( isset( $source['language'] ) && is_scalar( $source['language'] ) && '' !== (string) $source['language'] ) {
+            $entry['language'] = (string) $source['language'];
         }
         return $entry;
     }

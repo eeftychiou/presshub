@@ -1158,12 +1158,28 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_search_mode_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_search_languages"><?php echo esc_html__( 'Web search languages', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_search_languages_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_extra_search_languages"><?php echo esc_html__( 'Also search other relevant languages', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_extra_search_languages_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><label for="presshub_ai_research_max_queries_per_topic"><?php echo esc_html__( 'Web search queries per topic', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_max_queries_per_topic_field(); ?></td>
                             </tr>
                             <tr>
                                 <th scope="row"><label for="presshub_ai_research_max_sources_per_topic"><?php echo esc_html__( 'External sources kept per topic', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_max_sources_per_topic_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_max_sources_per_website"><?php echo esc_html__( 'Maximum sources per website', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_max_sources_per_website_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_min_source_languages"><?php echo esc_html__( 'Minimum source languages per topic', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_min_source_languages_field(); ?></td>
                             </tr>
                             <tr>
                                 <th scope="row"><label for="presshub_ai_research_deepseek_fetch_top"><?php echo esc_html__( 'Full pages fetched per topic (DeepSeek Search API only)', 'presshub-ai-editor' ); ?></label></th>
@@ -5073,13 +5089,68 @@ class PressHub_AI_Settings_Render {
         <?php
     }
 
+    /** #462: Web search languages (fixed list) as checkboxes. */
+    public function render_research_search_languages_field() {
+        $option   = 'presshub_ai_research_search_languages';
+        $selected = PressHub_AI_Settings_Storage::get_research_search_languages();
+        $labels   = [
+            'el' => __( 'Greek', 'presshub-ai-editor' ),
+            'en' => __( 'English', 'presshub-ai-editor' ),
+            'tr' => __( 'Turkish', 'presshub-ai-editor' ),
+        ];
+        ?>
+        <input type="hidden" name="<?php echo esc_attr( $option ); ?>[]" value="" />
+        <?php foreach ( PressHub_AI_Settings_Storage::research_search_languages() as $code ) : ?>
+            <label for="<?php echo esc_attr( $option . '_' . $code ); ?>">
+                <input type="checkbox" name="<?php echo esc_attr( $option ); ?>[]" id="<?php echo esc_attr( $option . '_' . $code ); ?>" value="<?php echo esc_attr( $code ); ?>" <?php checked( in_array( $code, $selected, true ) ); ?> />
+                <?php echo esc_html( $labels[ $code ] ?? $code ); ?>
+            </label>
+        <?php endforeach; ?>
+        <p class="description"><?php echo esc_html__( 'Languages every research topic searches at least once, each in native terms. Default: Greek, English and Turkish.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #462: Allow spare searches in other relevant languages. */
+    public function render_research_extra_search_languages_field() {
+        $option  = 'presshub_ai_research_extra_search_languages';
+        $enabled = PressHub_AI_Settings_Storage::get_research_extra_search_languages();
+        ?>
+        <input type="hidden" name="<?php echo esc_attr( $option ); ?>" value="0" />
+        <label for="<?php echo esc_attr( $option ); ?>">
+            <input type="checkbox" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="1" <?php checked( true, $enabled ); ?> />
+            <?php echo esc_html__( 'Allow spare searches in another relevant language when the story concerns that country; its reason is recorded.', 'presshub-ai-editor' ); ?>
+        </label>
+        <p class="description"><?php echo esc_html__( 'Extra languages: Arabic, Hebrew, French, German, Russian, Spanish, Italian, Chinese. Default: on.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #462: Most sources kept from one website (1-6). */
+    public function render_research_max_sources_per_website_field() {
+        $option = 'presshub_ai_research_max_sources_per_website';
+        $value  = PressHub_AI_Settings_Storage::get_research_max_sources_per_website();
+        ?>
+        <input type="number" min="1" max="6" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Most web sources kept from one website (1 to 6); www. and the bare host count as one website. Default: 2.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #462: Minimum source languages per topic (1-3). */
+    public function render_research_min_source_languages_field() {
+        $option = 'presshub_ai_research_min_source_languages';
+        $value  = PressHub_AI_Settings_Storage::get_research_min_source_languages();
+        ?>
+        <input type="number" min="1" max="3" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Fewer source languages than this fail the topic with a visible reason (1 to 3; not higher than the selected Web search languages). Default: 2.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
     /** #429: Most search queries run for one topic (1-6). */
     public function render_research_max_queries_per_topic_field() {
         $option = 'presshub_ai_research_max_queries_per_topic';
         $value  = PressHub_AI_Settings_Storage::get_research_max_queries_per_topic();
         ?>
         <input type="number" min="1" max="6" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Most search queries PressHub runs for one topic (1 to 6). Default: 3.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Most search queries PressHub runs for one topic (1 to 6); at least the number of selected Web search languages. Default: 3.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

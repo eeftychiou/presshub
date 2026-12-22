@@ -730,6 +730,23 @@ class PressHub_AI_Settings_Storage {
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_deepseek_fetch_top' ],
             'type'              => 'integer',
         ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_languages', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_search_languages' ],
+            'type'              => 'array',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_extra_search_languages', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_extra_search_languages' ],
+            'type'              => 'integer',
+            'default'           => 1,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_max_sources_per_website', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_max_sources_per_website' ],
+            'type'              => 'integer',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_min_source_languages', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_min_source_languages' ],
+            'type'              => 'integer',
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_provider', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
             'type'              => 'string',
@@ -5525,6 +5542,78 @@ class PressHub_AI_Settings_Storage {
     // ------------------------------------------------------------------
     // #429: Web search settings for Daily News Research Articles (slice 1).
     // ------------------------------------------------------------------
+
+    /** Required web search languages (fixed list, canonical order). */
+    public static function research_search_languages(): array {
+        return [ 'el', 'en', 'tr' ];
+    }
+
+    /** Extra relevant search languages allowed for spare queries (fixed list). */
+    public static function research_extra_search_languages(): array {
+        return [ 'ar', 'he', 'fr', 'de', 'ru', 'es', 'it', 'zh' ];
+    }
+
+    /** Default selected web search languages: Greek, English and Turkish. */
+    public static function default_research_search_languages(): array {
+        return [ 'el', 'en', 'tr' ];
+    }
+
+    /** Sanitize the web search languages: a non-empty subset of the fixed list, in fixed order. */
+    public static function sanitize_research_search_languages( $value ): array {
+        $values = is_array( $value ) ? $value : [ $value ];
+        $clean  = [];
+        foreach ( $values as $item ) {
+            if ( ! is_scalar( $item ) ) {
+                continue;
+            }
+            $code = sanitize_key( trim( (string) wp_unslash( (string) $item ) ) );
+            if ( in_array( $code, self::research_search_languages(), true ) ) {
+                $clean[ $code ] = true;
+            }
+        }
+        $out = [];
+        foreach ( self::research_search_languages() as $code ) {
+            if ( isset( $clean[ $code ] ) ) {
+                $out[] = $code;
+            }
+        }
+        return $out ? $out : self::default_research_search_languages();
+    }
+
+    public static function get_research_search_languages(): array {
+        return self::sanitize_research_search_languages( get_option( 'presshub_ai_research_search_languages', self::default_research_search_languages() ) );
+    }
+
+    /** Checkbox sanitizer for spare searches in other relevant languages (1/0). */
+    public static function sanitize_research_extra_search_languages( $value ): int {
+        return self::sanitize_checkbox( $value );
+    }
+
+    public static function get_research_extra_search_languages(): bool {
+        return (bool) get_option( 'presshub_ai_research_extra_search_languages', 1 );
+    }
+
+    /** Maximum sources kept from one website (1-6, default 2). */
+    public static function sanitize_research_max_sources_per_website( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 2;
+        return max( 1, min( 6, $n ) );
+    }
+
+    public static function get_research_max_sources_per_website(): int {
+        return self::sanitize_research_max_sources_per_website( get_option( 'presshub_ai_research_max_sources_per_website', 2 ) );
+    }
+
+    /** Minimum source languages per topic (1-3, default 2). */
+    public static function sanitize_research_min_source_languages( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 2;
+        return max( 1, min( 3, $n ) );
+    }
+
+    public static function get_research_min_source_languages(): int {
+        return self::sanitize_research_min_source_languages( get_option( 'presshub_ai_research_min_source_languages', 2 ) );
+    }
 
     /** Search mode default: Google Gemini Search Grounding. */
     public static function default_research_search_mode(): string {
