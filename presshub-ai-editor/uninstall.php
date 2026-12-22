@@ -62,6 +62,9 @@ $presshub_ai_options = [
     'presshub_ai_rate_limit_per_hour',
     'presshub_ai_rate_limit_window_seconds',
     'presshub_ai_research_retention_days',
+    // #456: logs & diagnostics export limits.
+    'presshub_ai_log_export_max_span_days',
+    'presshub_ai_log_export_max_size_mb',
     // Presets + migration flag.
     'presshub_ai_default_presets',
     'presshub_ai_migrated_models',

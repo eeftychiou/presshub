@@ -173,6 +173,17 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 90,
         ] );
+        // #456: limits for the Export logs & diagnostics download.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_log_export_max_span_days', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_log_export_max_span_days' ],
+            'type'              => 'integer',
+            'default'           => 31,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_log_export_max_size_mb', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_log_export_max_size_mb' ],
+            'type'              => 'integer',
+            'default'           => 25,
+        ] );
         // #296: how many pre-update backups PressHub → Backups keeps.
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_backup_keep', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_backup_keep' ],
@@ -1263,6 +1274,58 @@ class PressHub_AI_Settings_Storage {
      */
     public static function get_audit_log_retention_days(): int {
         return self::sanitize_audit_log_retention_days( get_option( 'presshub_ai_audit_log_retention_days', 90 ) );
+    }
+
+    /**
+     * Sanitize the maximum time span for a logs & diagnostics export (#456).
+     * Clamped to 1-366 days, default 31.
+     *
+     * @param mixed $value Raw value.
+     * @return int
+     */
+    public static function sanitize_log_export_max_span_days( $value ): int {
+        if ( is_string( $value ) ) {
+            $value = wp_unslash( $value );
+        }
+        if ( ! is_numeric( $value ) ) {
+            return 31;
+        }
+        return max( 1, min( 366, (int) $value ) );
+    }
+
+    /**
+     * Maximum export span in days (#456), default 31, clamped 1-366.
+     *
+     * @return int
+     */
+    public static function get_log_export_max_span_days(): int {
+        return self::sanitize_log_export_max_span_days( get_option( 'presshub_ai_log_export_max_span_days', 31 ) );
+    }
+
+    /**
+     * Sanitize the maximum download size for a logs & diagnostics export (#456).
+     * Clamped to 1-200 MB, default 25.
+     *
+     * @param mixed $value Raw value.
+     * @return int
+     */
+    public static function sanitize_log_export_max_size_mb( $value ): int {
+        if ( is_string( $value ) ) {
+            $value = wp_unslash( $value );
+        }
+        if ( ! is_numeric( $value ) ) {
+            return 25;
+        }
+        return max( 1, min( 200, (int) $value ) );
+    }
+
+    /**
+     * Maximum export download size in MB (#456), default 25, clamped 1-200.
+     *
+     * @return int
+     */
+    public static function get_log_export_max_size_mb(): int {
+        return self::sanitize_log_export_max_size_mb( get_option( 'presshub_ai_log_export_max_size_mb', 25 ) );
     }
 
     /**
@@ -3034,7 +3097,8 @@ class PressHub_AI_Settings_Storage {
         }
         self::$sanitizing_secrets[ $option ] = true;
         try {
-            $value    = is_string( $value ) ? str_replace( [ "", "
+            $value    = is_string( $value ) ? str_replace( [ "
+", "
 " ], '', $value ) : '';
             $existing = (string) get_option( $option, '' );
             if ( '' === $value || false !== strpos( $value, '••••' ) ) {

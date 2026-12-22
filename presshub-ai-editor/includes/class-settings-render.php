@@ -1657,6 +1657,7 @@ class PressHub_AI_Settings_Render {
         $this->group_start( 'logging-retention', $groups['logging-retention'] );
         $this->render_logging_section();
         $this->render_retention_table();
+        $this->render_log_export_limits_table();
         ?>
         <table class="form-table" role="presentation">
             <tbody>
@@ -1796,6 +1797,49 @@ class PressHub_AI_Settings_Render {
                 <?php endforeach; ?>
             </tbody>
         </table>
+        <?php
+    }
+
+    /**
+     * Site & system -> Logging & retention: limits for Export logs & diagnostics (#456).
+     */
+    public function render_log_export_limits_table(): void {
+        $rows = [
+            'presshub_ai_log_export_max_span_days' => [ __( 'Log export max time span (days)', 'presshub-ai-editor' ), 'render_log_export_max_span_days_field' ],
+            'presshub_ai_log_export_max_size_mb'   => [ __( 'Log export max download size (MB)', 'presshub-ai-editor' ), 'render_log_export_max_size_mb_field' ],
+        ];
+        ?>
+        <table class="form-table presshub-retention-table" role="presentation" id="presshub-log-export-limits">
+            <caption class="presshub-retention-caption"><?php echo esc_html__( 'Export logs & diagnostics limits', 'presshub-ai-editor' ); ?></caption>
+            <tbody>
+                <?php foreach ( $rows as $option => $row ) : ?>
+                    <tr>
+                        <th scope="row"><label for="<?php echo esc_attr( $option ); ?>"><?php echo esc_html( $row[0] ); ?></label></th>
+                        <td><?php $this->{$row[1]}(); ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+        <?php
+    }
+
+    public function render_log_export_max_span_days_field(): void {
+        $option = 'presshub_ai_log_export_max_span_days';
+        $value  = PressHub_AI_Settings_Storage::get_log_export_max_span_days();
+        ?>
+        <input type="number" min="1" max="366" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( $value ); ?>" class="small-text" />
+        <span class="description"><?php echo esc_html__( 'days', 'presshub-ai-editor' ); ?></span>
+        <?php self::registry_help( $option ); ?>
+        <?php
+    }
+
+    public function render_log_export_max_size_mb_field(): void {
+        $option = 'presshub_ai_log_export_max_size_mb';
+        $value  = PressHub_AI_Settings_Storage::get_log_export_max_size_mb();
+        ?>
+        <input type="number" min="1" max="200" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( $value ); ?>" class="small-text" />
+        <span class="description"><?php echo esc_html__( 'MB', 'presshub-ai-editor' ); ?></span>
+        <?php self::registry_help( $option ); ?>
         <?php
     }
 
@@ -2354,6 +2398,8 @@ class PressHub_AI_Settings_Render {
                         <option value="news_source_updated"><?php echo esc_html__( 'News Source Updated', 'presshub-ai-editor' ); ?></option>
                         <option value="news_source_deleted"><?php echo esc_html__( 'News Source Deleted', 'presshub-ai-editor' ); ?></option>
                         <option value="news_source_toggled"><?php echo esc_html__( 'News Source Toggled', 'presshub-ai-editor' ); ?></option>
+                        <option value="logs_exported"><?php echo esc_html__( 'Logs & Diagnostics Exported', 'presshub-ai-editor' ); ?></option>
+                        <option value="logs_export_refused"><?php echo esc_html__( 'Logs & Diagnostics Export Refused', 'presshub-ai-editor' ); ?></option>
                     </select>
                 </div>
                 <div class="filter-group">
