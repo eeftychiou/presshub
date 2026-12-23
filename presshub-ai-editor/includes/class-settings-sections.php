@@ -92,6 +92,10 @@ class PressHub_Settings_Sections {
         'presshub_ai_press_inbox_password'         => 'connections',
         'presshub_ai_remove_press_inbox_password'  => 'connections',
         'presshub_ai_press_inbox_timeout'          => 'connections',
+        // #474 S2b: Academic search connection (OpenAlex key + contact email) is in Connections; the switch stays in Daily Briefing.
+        'presshub_ai_research_academic_contact_email'            => 'connections',
+        'presshub_ai_research_academic_openalex_api_key'        => 'connections',
+        'presshub_ai_remove_research_academic_openalex_api_key' => 'connections',
         // #451: dedicated approval mailbox login is in Connections; reading switch/folders/limits stay in Daily Briefing.
         'presshub_ai_approval_mailbox_host'             => 'connections',
         'presshub_ai_approval_mailbox_port'             => 'connections',
@@ -235,6 +239,7 @@ class PressHub_Settings_Sections {
                     'ai-providers'      => __( 'AI providers', 'presshub-ai-editor' ),
                     'press-inbox'       => __( 'Press inbox', 'presshub-ai-editor' ),
                     'approval-mailbox'  => __( 'Approval mailbox', 'presshub-ai-editor' ),
+                    'academic-search'   => __( 'Academic search', 'presshub-ai-editor' ),
                     'social-accounts'   => __( 'Social platform accounts', 'presshub-ai-editor' ),
                     'automation-worker' => __( 'Automation worker', 'presshub-ai-editor' ),
                     'plugin-updates'    => __( 'Plugin updates', 'presshub-ai-editor' ),

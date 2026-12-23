@@ -59,6 +59,7 @@ class PressHub_AI_Ajax_Handlers {
         add_action( 'wp_ajax_presshub_ai_test_source', [ $this, 'test_source' ] );
         add_action( 'wp_ajax_presshub_ai_test_press_inbox', [ $this, 'test_press_inbox' ] );
         add_action( 'wp_ajax_presshub_ai_test_approval_mailbox', [ $this, 'test_approval_mailbox' ] );
+        add_action( 'wp_ajax_presshub_ai_test_academic_search', [ $this, 'test_academic_search' ] );
         add_action( 'wp_ajax_presshub_ai_delete_provider', [ $this, 'delete_provider' ] );
         add_action( 'wp_ajax_presshub_ai_test_provider', [ $this, 'test_provider' ] );
         add_action( 'wp_ajax_presshub_ai_fetch_provider_models', [ $this, 'fetch_provider_models' ] );
@@ -2045,6 +2046,13 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $out['field_errors'] = $search_errors;
                 return $out;
             }
+            // #474 S2b: the academic search contact email must be a valid address (Connections save only).
+            $academic_errors = ( 'connections' === $tab && class_exists( 'PressHub_AI_Academic_Search' ) ) ? PressHub_AI_Academic_Search::validate_settings( $post_data ) : [];
+            if ( $academic_errors ) {
+                $out['message']      = __( 'Not saved. Enter a valid contact email for academic search; see the field listed above.', 'presshub-ai-editor' );
+                $out['field_errors'] = $academic_errors;
+                return $out;
+            }
             // #434: research article minimum words must be less than maximum words.
             $topic_errors = class_exists( 'PressHub_AI_Research_Topic_Selector' ) ? PressHub_AI_Research_Topic_Selector::validate_settings( $post_data ) : [];
             if ( $topic_errors ) {
@@ -3058,6 +3066,29 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
             PressHub_AI_Logger::info( 'Approval mailbox connection test: ' . ( $result['success'] ? 'ok' : 'failed' ), [ 'message' => $result['message'] ] );
         }
         if ( $result['success'] ) {
+            wp_send_json_success( $result );
+        }
+        wp_send_json_error( $result );
+    }
+
+    /**
+     * Settings: test the saved Academic search connection (OpenAlex + Crossref).
+     * Read-only: one request per source, no retries, status recorded.
+     */
+    public function test_academic_search(): void {
+        check_ajax_referer( 'presshub_ai_nonce', 'nonce' );
+        $cap = PressHub_Capabilities::manage();
+        if ( ! current_user_can( $cap ) ) {
+            wp_send_json_error( [ 'message' => __( 'Permission denied.', 'presshub-ai-editor' ) ], 403 );
+        }
+        if ( ! class_exists( 'PressHub_AI_Academic_Search' ) ) {
+            wp_send_json_error( [ 'message' => __( 'Academic search is unavailable.', 'presshub-ai-editor' ) ] );
+        }
+        $result = PressHub_AI_Academic_Search::test_connection();
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::info( 'Academic search connection test: ' . ( ! empty( $result['success'] ) ? 'ok' : 'failed' ), [ 'message' => (string) ( $result['message'] ?? '' ) ] );
+        }
+        if ( ! empty( $result['success'] ) ) {
             wp_send_json_success( $result );
         }
         wp_send_json_error( $result );

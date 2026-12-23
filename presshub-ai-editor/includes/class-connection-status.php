@@ -8,7 +8,7 @@
  * a status changes only when someone clicks Test / Recheck.
  *
  * Stored in one transient: [ check id => [ ok, text, checked_at, expires_at? ] ].
- * Check ids: "provider:<id>", "social:<platform>", "press_inbox", "worker".
+ * Check ids: "provider:<id>", "social:<platform>", "press_inbox", "approval_mailbox", "academic_search", "worker".
  *
  * @package presshub-ai-editor
  * @license GPL-2.0-or-later
@@ -76,6 +76,9 @@ class PressHub_Connection_Status {
         'presshub_ai_approval_mailbox_verify_ssl'   => [ 'approval_mailbox' ],
         'presshub_ai_approval_mailbox_username'     => [ 'approval_mailbox' ],
         'presshub_ai_approval_mailbox_password'     => [ 'approval_mailbox' ],
+        'presshub_ai_research_academic_contact_email'            => [ 'academic_search' ],
+        'presshub_ai_research_academic_openalex_api_key'         => [ 'academic_search' ],
+        'presshub_ai_remove_research_academic_openalex_api_key'  => [ 'academic_search' ],
         'presshub_social_meta_page_id'         => [ 'social:facebook' ],
         'presshub_social_meta_access_token'    => [ 'social:facebook', 'social:instagram' ],
         'presshub_social_instagram_account_id' => [ 'social:instagram' ],

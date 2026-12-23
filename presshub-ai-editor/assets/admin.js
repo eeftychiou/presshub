@@ -3341,7 +3341,34 @@ jQuery(document).ready(function($) {
     });
 
     // Press Release Inbox: test the saved IMAP settings.
-    $(document).on('click', '#presshub-ai-test-press-inbox, #presshub-ai-test-approval-mailbox', function(e) {
+    $(document).on('click', '#presshub-ai-test-press-inbox, #presshub-ai-test-approval-mailbox, #presshub-ai-test-academic-search', function(e) {
+        var isAcademicSearch = this && 'presshub-ai-test-academic-search' === this.id;
+        if (isAcademicSearch) {
+            e.preventDefault();
+            var $acbtn = $(this);
+            var $acspinner = $('#presshub-ai-test-academic-search-spinner');
+            var $acresult = $('#presshub-ai-test-academic-search-result');
+            $acbtn.prop('disabled', true);
+            $acspinner.addClass('is-active');
+            $acresult.html('<span style="color: #646970;">Connecting...</span>');
+            $.ajax({
+                url: presshubAI.ajax_url,
+                type: 'POST',
+                dataType: 'json',
+                data: { action: 'presshub_ai_test_academic_search', nonce: presshubAI.nonce }
+            }).done(function(res) {
+                var acok = !!(res && res.success);
+                presshubUpdateConnStatus(res && res.data ? res.data.status : '');
+                var acmsg = (res && res.data && res.data.message) ? res.data.message : (acok ? 'Connected.' : 'Connection test failed.');
+                $acresult.html('<span style="color: ' + (acok ? '#00a32a' : '#d63638') + ';">' + (acok ? '✓ ' : '✗ ') + presshubEsc(acmsg) + '</span>');
+            }).fail(function(xhr, status, error) {
+                $acresult.html('<span style="color: #d63638;">✗ ' + presshubEsc(error || status || 'Connection error') + '</span>');
+            }).always(function() {
+                $acbtn.prop('disabled', false);
+                $acspinner.removeClass('is-active');
+            });
+            return;
+        }
         var isApprovalMailbox = this && 'presshub-ai-test-approval-mailbox' === this.id;
         if (isApprovalMailbox) {
             e.preventDefault();

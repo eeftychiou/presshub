@@ -321,12 +321,8 @@ $GLOBALS['OPTIONS_STORE']['presshub_ai_research_academic_contact_email'] = 'news
 $GLOBALS['TRANSIENT_STORE'] = [];
 $GLOBALS['GET_RESPONSE_FILTER'] = ac_filter( ac_openalex_ok( [] ), ac_crossref_ok( [] ) );
 ac_reset_http();
-$no_nonce = ac_ajax( [ $ajax, 'test_academic_search' ], [ 'nonce' => '' ] );
-$GLOBALS['NONCE_VALID'] = false;
-$_POST['nonce'] = 'bad';
-$no_nonce = ac_ajax( [ $ajax, 'test_academic_search' ], [] );
+$no_nonce = ac_ajax( [ $ajax, 'test_academic_search' ], [ 'nonce' => 'bad' ] );
 ac_check( 'academic test AJAX refuses a bad nonce and makes no HTTP call', 0 === ac_http_calls() );
-$GLOBALS['NONCE_VALID'] = true;
 $ajax_ok = ac_ajax( [ $ajax, 'test_academic_search' ], [] );
 ac_check( 'academic test AJAX returns success with the new pill', is_array( $ajax_ok ) && ! empty( $ajax_ok['success'] ) && false !== strpos( (string) ( $ajax_ok['data']['status'] ?? '' ), 'data-check="academic_search"' ) );
 
@@ -407,7 +403,7 @@ $GLOBALS['GET_RESPONSE_FILTER'] = static function ( $url ) {
     if ( false !== strpos( (string) $url, 'api.openalex.org' ) ) {
         return [ 'response' => [ 'code' => 200 ], 'body' => 'not json at all' ];
     }
-    return ac_crossref_ok( ac_crossref_items() );
+    return ac_crossref_ok( [ ac_crossref_items()[1] ] );
 };
 $bad_json = $A::search( [ [ 'query' => 'climate policy', 'language' => 'en' ] ] );
 $bad_warn = is_array( $bad_json ) ? implode( ' | ', array_column( (array) $bad_json['warnings'], 'message' ) ) : '';

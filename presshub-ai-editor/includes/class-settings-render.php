@@ -307,6 +307,18 @@ class PressHub_AI_Settings_Render {
             $this->group_end();
         }
 
+        if ( isset( $groups['academic-search'] ) ) {
+            $this->group_start( 'academic-search', $groups['academic-search'], __( 'The scholarly search service the Research Orchestrator uses for academic papers. OpenAlex and Crossref share the contact email for their polite pool. Loading Connections makes no request; Test uses the saved settings.', 'presshub-ai-editor' ) );
+            ?>
+            <table class="form-table" role="presentation">
+                <tbody>
+                    <?php $this->render_academic_search_login_rows(); ?>
+                </tbody>
+            </table>
+            <?php
+            $this->group_end();
+        }
+
         if ( $social && isset( $groups['social-accounts'] ) ) {
             $this->group_start( 'social-accounts', $groups['social-accounts'], __( 'Accounts for the platforms that post through their official API.', 'presshub-ai-editor' ) );
             $social->render_settings_sections( 'presshub_social_credentials' );
@@ -1206,6 +1218,10 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_max_cost_per_day_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_academic_search_enabled"><?php echo esc_html__( 'Academic search', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_academic_search_enabled_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><label for="presshub_ai_research_articles_count"><?php echo esc_html__( 'Research articles per day', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_articles_count_field(); ?></td>
                             </tr>
@@ -1604,6 +1620,36 @@ class PressHub_AI_Settings_Render {
                 <span id="presshub-ai-test-approval-mailbox-result" role="status" aria-live="polite"></span>
                 <p class="description"><?php echo esc_html__( 'Uses the saved settings: save first if you changed anything. Nothing is moved or marked during the test.', 'presshub-ai-editor' ); ?></p>
                 <p><a href="<?php echo esc_url( PressHub_Settings_Sections::url( 'daily-briefing', 'presshub_ai_approval_mailbox_enabled' ) ); ?>"><?php echo esc_html__( 'Reading switch, folder and limit are in Daily Briefing → Research articles', 'presshub-ai-editor' ); ?></a></p>
+            </td>
+        </tr>
+        <?php
+    }
+
+    /** #474 S2b: Academic search connection login in Connections. */
+    public function render_academic_search_login_rows() {
+        ?>
+        <tr>
+            <th scope="row"><label for="presshub_ai_research_academic_contact_email"><?php echo esc_html__( 'Contact email', 'presshub-ai-editor' ); ?></label></th>
+            <td>
+                <?php $this->render_research_academic_contact_email_field(); ?>
+                <p class="description"><?php echo esc_html__( 'OpenAlex and Crossref use this email in their polite-pool requests (mailto). Required while academic search is on.', 'presshub-ai-editor' ); ?></p>
+            </td>
+        </tr>
+        <tr>
+            <th scope="row"><label for="presshub_ai_research_academic_openalex_api_key"><?php echo esc_html__( 'OpenAlex API key', 'presshub-ai-editor' ); ?></label></th>
+            <td>
+                <?php $this->render_research_academic_openalex_api_key_field(); ?>
+                <p class="description"><?php echo esc_html__( 'Used for OpenAlex requests. Crossref needs no key and uses the contact email above. The saved key is never shown.', 'presshub-ai-editor' ); ?></p>
+            </td>
+        </tr>
+        <tr>
+            <th scope="row"><?php echo esc_html__( 'Status', 'presshub-ai-editor' ); ?></th>
+            <td>
+                <?php echo PressHub_Connection_Status::render_pill( 'academic_search' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+                <button type="button" class="button" id="presshub-ai-test-academic-search"><?php echo esc_html__( 'Test connection', 'presshub-ai-editor' ); ?></button>
+                <span class="ph-float-none spinner" id="presshub-ai-test-academic-search-spinner"></span>
+                <span id="presshub-ai-test-academic-search-result" role="status" aria-live="polite"></span>
+                <p class="description"><?php echo esc_html__( 'Uses the saved settings: save first if you changed anything. It queries OpenAlex and Crossref once each.', 'presshub-ai-editor' ); ?></p>
             </td>
         </tr>
         <?php
@@ -5229,6 +5275,38 @@ class PressHub_AI_Settings_Render {
         <input type="number" min="0" max="1000" step="0.01" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( number_format( (float) $value, 2, '.', '' ) ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'Estimated cost ceiling per day across research articles in USD (0 to 1000; 0 means no ceiling). Reaching it stops the run and tells the editors. Default: 50.00.', 'presshub-ai-editor' ); ?></p>
         <?php
+    }
+
+    /** #474 S2b: Research Orchestrator academic search switch. */
+    public function render_research_academic_search_enabled_field() {
+        $this->render_switch_field(
+            'presshub_ai_research_academic_search_enabled',
+            __( 'Academic search', 'presshub-ai-editor' ),
+            __( 'Let the Research Orchestrator search OpenAlex and Crossref for scholarly papers as an extra tool. Needs the Academic search connection in Connections while on. Default: on.', 'presshub-ai-editor' )
+        );
+    }
+
+    /** #474 S2b: Academic search contact email in Connections. */
+    public function render_research_academic_contact_email_field() {
+        $option = 'presshub_ai_research_academic_contact_email';
+        $value  = PressHub_AI_Settings_Storage::get_research_academic_contact_email();
+        ?>
+        <input type="email" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( $value ); ?>" class="regular-text" autocomplete="email" placeholder="newsroom@example.com" />
+        <?php
+    }
+
+    /** #474 S2b: OpenAlex API key (masked secret) in Connections. */
+    public function render_research_academic_openalex_api_key_field() {
+        $has_key = '' !== PressHub_AI_Settings_Storage::get_research_academic_openalex_api_key();
+        PressHub_Secret_Field::render( [
+            'name'          => 'presshub_ai_research_academic_openalex_api_key',
+            'masked'        => $has_key ? '••••••••' : '',
+            'remove_name'   => 'presshub_ai_remove_research_academic_openalex_api_key',
+            'remove_label'  => __( 'Remove the saved OpenAlex API key', 'presshub-ai-editor' ),
+            'placeholder'   => __( 'Paste the OpenAlex API key', 'presshub-ai-editor' ),
+            'replace_label' => __( 'Replace key', 'presshub-ai-editor' ),
+            'add_label'     => __( 'Add key', 'presshub-ai-editor' ),
+        ] );
     }
 
     /** #429: Full pages fetched per topic through the DeepSeek Fetch API (0-5). */
