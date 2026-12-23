@@ -222,6 +222,7 @@ class PressHub_AI_Help_Admin {
             'social_trending_summary' => __( 'Trending in Cyprus summary', 'presshub-ai-editor' ),
             'generate_image_prompt' => __( 'Featured image prompt', 'presshub-ai-editor' ),
             'research_topic_selection' => __( 'Research article topic chooser', 'presshub-ai-editor' ),
+            'research_orchestrator' => __( 'Research orchestrator', 'presshub-ai-editor' ),
             'research_article'      => __( 'Research article single writer (fallback)', 'presshub-ai-editor' ),
             'journalist_editor'     => __( 'AI journalist team: Editor', 'presshub-ai-editor' ),
             'journalist_researcher' => __( 'AI journalist team: Researcher', 'presshub-ai-editor' ),
@@ -333,6 +334,14 @@ class PressHub_AI_Help_Admin {
                 /* translators: %s: current web research provider label */
                 __( 'Web research provider: %1$s. Google Gemini Search Grounding returns a grounded answer with cited pages; DeepSeek Search API searches and optionally fetches pages; DeepSeek Web Tools runs on deepseek-flash and lets the model search and read pages inside the model call. Server-side Web Tools searches and fetches are not billed per search or fetch: only model tokens are billed. Every returned or cited link passes the safe link check, and citations outside the returned sources are dropped and recorded.', 'presshub-ai-editor' ),
                 self::search_mode_label( $search_mode )
+            ),
+            sprintf(
+                /* translators: 1: max turns per article, 2: max turns per round, 3: max cost per article, 4: max cost per day */
+                __( 'The Research Orchestrator runs a bounded tool loop on its own frontier model: it plans and calls PressHub tools, receives short tool summaries and opens stored full payloads only when needed. It may use at most %1$d turns per article and %2$d turns per approval round, with estimated cost ceilings of $%3$.2f per article and $%4$.2f per day (0 disables a ceiling). When it is stuck, unsure or reaches a limit it stops and tells the human editors; it never guesses or publishes quietly.', 'presshub-ai-editor' ),
+                PressHub_AI_Settings_Storage::get_research_orchestrator_max_turns_per_article(),
+                PressHub_AI_Settings_Storage::get_research_orchestrator_max_turns_per_round(),
+                PressHub_AI_Settings_Storage::get_research_max_cost_per_article(),
+                PressHub_AI_Settings_Storage::get_research_max_cost_per_day()
             ),
             __( 'After the draft, the same post is prepared as Pending: its featured image flow runs with the research template, automatic SEO refreshes its metadata, internal links are added, Πηγές is rebuilt, and the existing quality gate reviews it. A gate hold or error leaves the post Pending in Held by QA and alerts the editor; nothing publishes on a hold.', 'presshub-ai-editor' ),
             __( 'Who writes it depends on the AI journalist team switch. With the team on, the team drafts the article (or the visible single-writer fallback if the team fails and fallback is on) and, after a passing gate, sends the Approval Editor an approval email. With the team off, the single writer writes it and the target status below decides what happens after a passing gate. In both paths the post editor shows the approval box when the team approval loop applies.', 'presshub-ai-editor' ),

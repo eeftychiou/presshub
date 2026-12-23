@@ -309,7 +309,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     // run records named by the run index (the prefix SQL below catches any
     // leftovers on a real WordPress install).
     $presshub_ai_research_run_index = get_option( 'presshub_ai_research_articles_runs', [] );
-    foreach ( [ 'presshub_ai_research_articles_lock', 'presshub_ai_research_articles_posts', 'presshub_ai_research_articles_runs', 'presshub_ai_research_articles_pipeline_fired', 'presshub_ai_journalist_team_questions_db_version', 'presshub_ai_journalist_team_approval_db_version', 'presshub_ai_journalist_team_approval_slots', 'presshub_ai_journalist_team_approval_posts' ] as $presshub_ai_research_option ) {
+    foreach ( [ 'presshub_ai_research_articles_lock', 'presshub_ai_research_articles_posts', 'presshub_ai_research_articles_runs', 'presshub_ai_research_articles_pipeline_fired', 'presshub_ai_journalist_team_questions_db_version', 'presshub_ai_journalist_team_approval_db_version', 'presshub_ai_journalist_team_approval_slots', 'presshub_ai_journalist_team_approval_posts', 'presshub_ai_research_orchestrator_db_version', 'presshub_ai_research_orchestrator_day_costs', 'presshub_ai_research_orchestrator_notices' ] as $presshub_ai_research_option ) {
         delete_option( $presshub_ai_research_option );
     }
     foreach ( (array) ( is_array( $presshub_ai_research_run_index ) ? $presshub_ai_research_run_index : [] ) as $presshub_ai_research_date ) {
@@ -390,11 +390,19 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         delete_post_meta_by_key( '_presshub_research_article_memory_retained' );
         delete_post_meta_by_key( '_presshub_research_article_warning' );
         delete_post_meta_by_key( '_presshub_research_article_slot' );
+        delete_post_meta_by_key( '_presshub_research_orchestrator_usage' );
+        delete_post_meta_by_key( '_presshub_research_orchestrator_notice' );
         delete_post_meta_by_key( '_presshub_light_story_source' );
         delete_post_meta_by_key( '_presshub_light_story_date' );
         delete_post_meta_by_key( '_presshub_ai_seo_review' );
         delete_post_meta_by_key( '_presshub_policy_source_hash' );
         delete_post_meta_by_key( '_presshub_stakeholders_source_hash' );
+    }
+
+    // #473 S2a: drop the research orchestrator stored tool-result table.
+    if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->prefix ) && method_exists( $wpdb, 'query' ) ) {
+        $presshub_ai_orch_table = $wpdb->prefix . 'presshub_research_orchestrator_results';
+        $wpdb->query( "DROP TABLE IF EXISTS `{$presshub_ai_orch_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- validated plugin table name.
     }
 
     // #428 slice 3 (#441): drop the team history table (prefix presshub_ makes it part of backups).

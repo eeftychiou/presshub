@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.138.0
+ * Version: 2.139.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.138.0' );
+define( 'PRESSHUB_AI_VERSION', '2.139.0' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -277,6 +277,8 @@ require_once PRESSHUB_AI_DIR . 'includes/class-web-search.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-research-evidence.php';
 // #434: Daily News Research Articles slice 2B (topic chooser, repeat ledger, Research writer row).
 require_once PRESSHUB_AI_DIR . 'includes/class-research-topic-selector.php';
+// #473 (S2a): research orchestrator core, tool loop, limits, escalation.
+require_once PRESSHUB_AI_DIR . 'includes/class-research-orchestrator.php';
 // AI journalist team drafting pipeline core, research profile and Preview (#428/#430).
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-team.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-history.php';
@@ -402,6 +404,9 @@ function presshub_ai_activate() {
     }
     PressHub_AI_Journalist_Questions::create_table();
     PressHub_AI_Journalist_Approval::create_table();
+    if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) ) {
+        PressHub_AI_Research_Orchestrator::create_table();
+    }
     if ( function_exists( 'presshub_ai_schedule_briefing_crons' ) ) {
         presshub_ai_schedule_briefing_crons();
     }
@@ -563,6 +568,7 @@ function presshub_ai_init() {
     PressHub_AI_Memory_Digest_Builder::init();
     PressHub_AI_Memory_Rollup_Builder::init();
     PressHub_AI_Research_Topic_Selector::register_hooks();
+    PressHub_AI_Research_Orchestrator::register_hooks();
     PressHub_AI_Web_Search::register_cli();
     PressHub_AI_Research_Evidence::register_cli();
     PressHub_AI_Research_Topic_Selector::register_cli();
@@ -607,6 +613,10 @@ function presshub_ai_init() {
 
     if ( class_exists( 'PressHub_AI_QA_Review_Store' ) ) {
         PressHub_AI_QA_Review_Store::maybe_upgrade();
+    }
+
+    if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) ) {
+        PressHub_AI_Research_Orchestrator::maybe_upgrade();
     }
 
     if ( class_exists( 'PressHub_AI_Generation_Recorder' ) ) {

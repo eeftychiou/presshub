@@ -747,6 +747,48 @@ class PressHub_AI_Settings_Storage {
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_min_source_languages' ],
             'type'              => 'integer',
         ] );
+        // #473 S2a: Research Orchestrator limits and its own frontier model row.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_orchestrator_max_turns_per_article', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_orchestrator_max_turns_per_article' ],
+            'type'              => 'integer',
+            'default'           => 20,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_orchestrator_max_turns_per_round', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_orchestrator_max_turns_per_round' ],
+            'type'              => 'integer',
+            'default'           => 8,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_max_cost_per_article', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_max_cost_per_article' ],
+            'type'              => 'number',
+            'default'           => 5.0,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_max_cost_per_day', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_max_cost_per_day' ],
+            'type'              => 'number',
+            'default'           => 50.0,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_orchestrator_provider', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_orchestrator_model', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_model_string' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_orchestrator_temperature', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_optional_temperature' ],
+            'type'              => 'number',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_orchestrator_max_tokens', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_max_tokens' ],
+            'type'              => 'integer',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_orchestrator_timeout', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_optional_timeout' ],
+            'type'              => 'integer',
+        ] );
+
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_provider', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
             'type'              => 'string',
@@ -5602,6 +5644,50 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_research_max_sources_per_website(): int {
         return self::sanitize_research_max_sources_per_website( get_option( 'presshub_ai_research_max_sources_per_website', 2 ) );
+    }
+
+    /** Research Orchestrator turns per article (1-60, default 20). */
+    public static function sanitize_research_orchestrator_max_turns_per_article( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 20;
+        return max( 1, min( 60, $n ) );
+    }
+
+    public static function get_research_orchestrator_max_turns_per_article(): int {
+        return self::sanitize_research_orchestrator_max_turns_per_article( get_option( 'presshub_ai_research_orchestrator_max_turns_per_article', 20 ) );
+    }
+
+    /** Research Orchestrator turns per approval round (1-30, default 8). */
+    public static function sanitize_research_orchestrator_max_turns_per_round( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 8;
+        return max( 1, min( 30, $n ) );
+    }
+
+    public static function get_research_orchestrator_max_turns_per_round(): int {
+        return self::sanitize_research_orchestrator_max_turns_per_round( get_option( 'presshub_ai_research_orchestrator_max_turns_per_round', 8 ) );
+    }
+
+    /** Estimated cost ceiling per article in USD (0-100, default 5.00; 0 = no ceiling). */
+    public static function sanitize_research_max_cost_per_article( $value ): float {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (float) $value : 5.0;
+        return round( max( 0.0, min( 100.0, $n ) ), 2 );
+    }
+
+    public static function get_research_max_cost_per_article(): float {
+        return self::sanitize_research_max_cost_per_article( get_option( 'presshub_ai_research_max_cost_per_article', '5.00' ) );
+    }
+
+    /** Estimated cost ceiling per day in USD (0-1000, default 50.00; 0 = no ceiling). */
+    public static function sanitize_research_max_cost_per_day( $value ): float {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (float) $value : 50.0;
+        return round( max( 0.0, min( 1000.0, $n ) ), 2 );
+    }
+
+    public static function get_research_max_cost_per_day(): float {
+        return self::sanitize_research_max_cost_per_day( get_option( 'presshub_ai_research_max_cost_per_day', '50.00' ) );
     }
 
     /** Minimum source languages per topic (1-3, default 2). */

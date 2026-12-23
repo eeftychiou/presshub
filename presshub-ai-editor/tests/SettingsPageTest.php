@@ -326,6 +326,16 @@ class SettingsPageTest
             'presshub_ai_research_search_model',
             'presshub_ai_research_search_timeout',
             'presshub_ai_research_memory_wait_min',
+            // #473 — S2a research orchestrator limits and its own frontier model row.
+            'presshub_ai_research_orchestrator_max_turns_per_article',
+            'presshub_ai_research_orchestrator_max_turns_per_round',
+            'presshub_ai_research_max_cost_per_article',
+            'presshub_ai_research_max_cost_per_day',
+            'presshub_ai_research_orchestrator_provider',
+            'presshub_ai_research_orchestrator_model',
+            'presshub_ai_research_orchestrator_temperature',
+            'presshub_ai_research_orchestrator_max_tokens',
+            'presshub_ai_research_orchestrator_timeout',
             // #434 — Daily News Research Articles slice 2B: topic chooser settings, prompt and Research writer model row.
             'presshub_ai_research_articles_count',
             'presshub_ai_research_articles_dedup_days',

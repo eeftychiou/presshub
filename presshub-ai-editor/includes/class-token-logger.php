@@ -229,6 +229,7 @@ class PressHub_AI_Token_Logger {
             'daily_dossier'           => function_exists( '__' ) ? __( 'Daily dossier', 'presshub-ai-editor' ) : 'Daily dossier',
             'research_web_search'     => function_exists( '__' ) ? __( 'Research web search', 'presshub-ai-editor' ) : 'Research web search',
             'research_topic_selection' => function_exists( '__' ) ? __( 'Research topic selection', 'presshub-ai-editor' ) : 'Research topic selection',
+            'research_orchestrator' => function_exists( '__' ) ? __( 'Research orchestrator', 'presshub-ai-editor' ) : 'Research orchestrator',
             'research_article'        => function_exists( '__' ) ? __( 'Research article', 'presshub-ai-editor' ) : 'Research article',
             'podcast_script'          => function_exists( '__' ) ? __( 'Podcast script', 'presshub-ai-editor' ) : 'Podcast script',
             'podcast_audio'           => function_exists( '__' ) ? __( 'Podcast audio synthesis', 'presshub-ai-editor' ) : 'Podcast audio synthesis',

@@ -95,6 +95,19 @@ class PressHub_Setup_Check {
             }
         }
 
+        // #473: research articles on, but the Research Orchestrator has no valid own frontier model.
+        if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) && class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_enabled() ) {
+            $orch_problem = PressHub_AI_Research_Orchestrator::setup_problem();
+            if ( '' !== $orch_problem ) {
+                $problems[ $orch_problem ] = [
+                    'text'  => $orch_problem,
+                    'url'   => PressHub_Settings_Sections::url( 'ai-models', 'model-research-orchestrator' ),
+                    'link'  => __( 'Choose the Research Orchestrator frontier model', 'presshub-ai-editor' ),
+                    'level' => 'error',
+                ];
+            }
+        }
+
         // Press inbox: switched on but the login is incomplete.
         $inbox_on = class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_press_inbox_enabled();
         if ( $inbox_on && ( '' === PressHub_AI_Settings_Storage::get_press_inbox_host() || '' === PressHub_AI_Settings_Storage::get_press_inbox_username() || '' === PressHub_AI_Settings_Storage::get_press_inbox_password() ) ) {

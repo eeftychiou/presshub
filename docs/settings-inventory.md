@@ -11,14 +11,14 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
 | Connections (`connections`) | 31 | 3 | 9 |
-| AI models (`ai-models`) | 66 | 0 | 0 |
+| AI models (`ai-models`) | 71 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 30 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 135 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 139 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 17 | 0 | 0 |
-| **Total** | **423** | | |
+| **Total** | **432** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 43 option(s); both lists are at the end.
 
@@ -58,7 +58,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_remove_approval_mailbox_password` | Remove approval mailbox password | string |  | ai / briefing | not shown on screen, removes `presshub_ai_approval_mailbox_password` |
 | `presshub_ai_approval_mailbox_timeout` | Approval mailbox connection timeout | integer | seconds | ai / briefing |  |
 
-## AI models (`ai-models`, 66)
+## AI models (`ai-models`, 71)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -120,6 +120,11 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_journalist_legal_reviewer_model` | Journalist Legal Reviewer model | string |  | ai / briefing |  |
 | `presshub_ai_journalist_seo_editor_provider` | Journalist SEO Editor provider | string |  | ai / briefing |  |
 | `presshub_ai_journalist_seo_editor_model` | Journalist SEO Editor model | string |  | ai / briefing |  |
+| `presshub_ai_research_orchestrator_provider` | Research orchestrator provider | string |  | ai / briefing |  |
+| `presshub_ai_research_orchestrator_model` | Research orchestrator model | string |  | ai / briefing |  |
+| `presshub_ai_research_orchestrator_temperature` | Research orchestrator temperature | number | ratio | ai / briefing |  |
+| `presshub_ai_research_orchestrator_max_tokens` | Research orchestrator maximum output tokens | integer | tokens | ai / briefing |  |
+| `presshub_ai_research_orchestrator_timeout` | Research orchestrator timeout (s) | integer | s | ai / briefing |  |
 | `presshub_ai_research_search_provider` | Web research provider | string |  | ai / briefing |  |
 | `presshub_ai_research_search_model` | Web research model | string |  | ai / briefing |  |
 | `presshub_ai_research_search_timeout` | Web research timeout (s) | integer | s | ai / briefing |  |
@@ -164,7 +169,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 135)
+## Daily Briefing (`daily-briefing`, 139)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -290,6 +295,10 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_journalist_team_prompt_seo_editor` | SEO Editor instructions | string |  | ai / briefing |  |
 | `presshub_ai_research_search_mode` | Web search provider | string |  | ai / briefing |  |
 | `presshub_ai_research_max_queries_per_topic` | Web search queries per topic | integer | queries | ai / briefing |  |
+| `presshub_ai_research_orchestrator_max_turns_per_article` | Orchestrator turns per article | integer | turns | ai / briefing |  |
+| `presshub_ai_research_orchestrator_max_turns_per_round` | Orchestrator turns per approval round | integer | turns | ai / briefing |  |
+| `presshub_ai_research_max_cost_per_article` | Orchestrator estimated cost limit per article (USD) | number | USD | ai / briefing |  |
+| `presshub_ai_research_max_cost_per_day` | Orchestrator estimated cost limit per day (USD) | number | USD | ai / briefing |  |
 | `presshub_ai_research_max_sources_per_topic` | External sources kept per topic | integer | sources | ai / briefing |  |
 | `presshub_ai_research_search_languages` | Web search languages | array |  | ai / briefing |  |
 | `presshub_ai_research_extra_search_languages` | Also search other relevant languages | integer |  | ai / briefing | checkbox |
@@ -546,6 +555,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_pool_min_scraped_words` | code only |
 | `presshub_ai_pool_promo_patterns` | code only |
 | `presshub_ai_research_articles_evidence_pack` | code only |
+| `presshub_ai_research_orchestrator_tools` | code only |
 | `presshub_ai_research_system_prompt` | code only |
 | `presshub_ai_scorecard_system_prompt` | code only |
 | `presshub_ai_scorecard_user_prompt` | code only |

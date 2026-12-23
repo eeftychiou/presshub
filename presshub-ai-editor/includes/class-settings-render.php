@@ -1190,6 +1190,22 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_memory_wait_min_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_orchestrator_max_turns_per_article"><?php echo esc_html__( 'Orchestrator turns per article', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_orchestrator_max_turns_per_article_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_orchestrator_max_turns_per_round"><?php echo esc_html__( 'Orchestrator turns per approval round', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_orchestrator_max_turns_per_round_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_max_cost_per_article"><?php echo esc_html__( 'Orchestrator cost limit per article (USD)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_max_cost_per_article_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_max_cost_per_day"><?php echo esc_html__( 'Orchestrator cost limit per day (USD)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_max_cost_per_day_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><label for="presshub_ai_research_articles_count"><?php echo esc_html__( 'Research articles per day', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_articles_count_field(); ?></td>
                             </tr>
@@ -3725,6 +3741,7 @@ class PressHub_AI_Settings_Render {
             'journalist_seo_editor'       => __( 'Journalist SEO editor', 'presshub-ai-editor' ),
             'research_article'            => __( 'Research article', 'presshub-ai-editor' ),
             'research_topic_selection'    => __( 'Research topic selection', 'presshub-ai-editor' ),
+            'research_orchestrator'       => __( 'Research orchestrator', 'presshub-ai-editor' ),
         ];
         ?>
         <?php if ( ! $memory_on ) : ?>
@@ -5171,6 +5188,46 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="0" max="30" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'How long PressHub waits for cached long-term memory recall before using cached memories and local material (0 to 30 minutes). 0 uses whatever is cached now. Default: 10.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #473: Research Orchestrator turns per article (1-60). */
+    public function render_research_orchestrator_max_turns_per_article_field() {
+        $option = 'presshub_ai_research_orchestrator_max_turns_per_article';
+        $value  = PressHub_AI_Settings_Storage::get_research_orchestrator_max_turns_per_article();
+        ?>
+        <input type="number" min="1" max="60" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Maximum orchestrator turns for one article across its whole life, including opening stored tool results (1 to 60). Reaching it stops the run and tells the editors. Default: 20.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #473: Research Orchestrator turns per approval round (1-30). */
+    public function render_research_orchestrator_max_turns_per_round_field() {
+        $option = 'presshub_ai_research_orchestrator_max_turns_per_round';
+        $value  = PressHub_AI_Settings_Storage::get_research_orchestrator_max_turns_per_round();
+        ?>
+        <input type="number" min="1" max="30" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Maximum orchestrator turns for one approval round, kept apart from the per-article limit (1 to 30). Reaching it stops the run and tells the editors. Default: 8.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #473: Estimated cost limit per article in USD (0-100, 0 = no ceiling). */
+    public function render_research_max_cost_per_article_field() {
+        $option = 'presshub_ai_research_max_cost_per_article';
+        $value  = PressHub_AI_Settings_Storage::get_research_max_cost_per_article();
+        ?>
+        <input type="number" min="0" max="100" step="0.01" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( number_format( (float) $value, 2, '.', '' ) ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Estimated cost ceiling for one article in USD (0 to 100; 0 means no ceiling), measured with the PressHub cost estimator. Reaching it stops the run and tells the editors. Default: 5.00.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #473: Estimated cost limit per day in USD (0-1000, 0 = no ceiling). */
+    public function render_research_max_cost_per_day_field() {
+        $option = 'presshub_ai_research_max_cost_per_day';
+        $value  = PressHub_AI_Settings_Storage::get_research_max_cost_per_day();
+        ?>
+        <input type="number" min="0" max="1000" step="0.01" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( number_format( (float) $value, 2, '.', '' ) ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Estimated cost ceiling per day across research articles in USD (0 to 1000; 0 means no ceiling). Reaching it stops the run and tells the editors. Default: 50.00.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
