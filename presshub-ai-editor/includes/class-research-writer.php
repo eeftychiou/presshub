@@ -262,7 +262,7 @@ class PressHub_AI_Research_Writer {
             if ( ! is_array( $source ) || '' !== (string) ( $source['url'] ?? '' ) ) {
                 continue;
             }
-            $lines[] = sprintf( '[%s] %s | internal | %s', (string) ( $source['id'] ?? '' ), (string) ( $source['title'] ?? '' ), (string) ( $source['kind'] ?? 'internal' ) );
+            $lines[] = sprintf( 'BACKGROUND (internal, not citable — never include in source_ids): %s | %s', (string) ( $source['title'] ?? '' ), (string) ( $source['kind'] ?? 'internal' ) );
             $lines[] = 'TEXT: ' . (string) ( $source['content'] ?? '' );
             $lines[] = '';
         }

@@ -570,6 +570,35 @@ jt_check( 'source-only objection at max_drafting_rounds is fixed by source-only 
 $queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_article, $done, $decision_revise ] );
 $out_non_source = $P::run( $req );
 jt_check( 'non-source objection at max_drafting_rounds still fails without repair', 'failed' === ( $out_non_source['status'] ?? '' ) && 'max_drafting_rounds' === ( $out_non_source['code'] ?? '' ) );
+// #472 G1: internal ids are never shown in [id] form in prompts, and drop_unverified_source_ids drops + records cuts.
+$req_g1 = $req;
+$req_g1['evidence_pack']['sources'] = [
+    [ 'id' => 'dossiersyntaxi-metarrythmisi-kypros', 'title' => 'Dossier story', 'kind' => 'internal', 'url' => '', 'content' => 'Εσωτερική σύνοψη.' ],
+];
+$req_g1['evidence_pack']['notes'] = 'Internal note';
+PressHub_AI_Knowledge_Cuts::start_call( 'research_article' );
+$kept_ids = $R::drop_unverified_source_ids( [ $req['verified_sources'][0]['id'], 'dossiersyntaxi-metarrythmisi-kypros' ], $req_g1, 'research_article' );
+$g1_cuts  = PressHub_AI_Knowledge_Cuts::last_material();
+jt_check( 'G1 drop_unverified_source_ids drops dossier id and records cut', [ $req['verified_sources'][0]['id'] ] === $kept_ids && ! empty( $g1_cuts ) && false !== strpos( (string) ( $g1_cuts[0]['item'] ?? '' ), 'dossiersyntaxi-metarrythmisi-kypros' ) );
+// #472 G1: prompt never exposes [dossiersyntaxi-...] header.
+$queue_answers( $answers );
+$GLOBALS['JT_REQUESTS'] = [];
+$P::run( $req_g1 );
+$writer_prompt_body = '';
+foreach ( $GLOBALS['JT_REQUESTS'] as $jr ) {
+    $body_json = json_encode( $jr['args']['body'] ?? '' );
+    if ( false !== strpos( (string) $body_json, 'Εσωτερική σύνοψη.' ) ) {
+        $writer_prompt_body .= (string) $body_json;
+    }
+}
+jt_check( 'G1 internal id not exposed as [id] in role prompt', '' !== $writer_prompt_body && false === strpos( $writer_prompt_body, '[dossiersyntaxi-metarrythmisi-kypros]' ) );
+// #472 G2: Editor instructions inventing unverified figure "€150–€250" are blocked by code check and retried.
+$bad_editor_plan = wp_json_encode( [ 'decision' => 'write', 'plan' => 'Πλάνο.', 'angle' => 'Γωνία', 'sections' => [ 'Α', 'Β' ], 'roles' => [ 'researcher', 'investigator', 'writer' ], 'ready_when' => 'Δύο πηγές.', 'instructions' => 'Πρόσθεσε αυξήσεις €150–€250 στις συντάξεις.' ], JSON_UNESCAPED_UNICODE );
+$chk_g2 = $R::check_editor_instructions( json_decode( $bad_editor_plan, true ), $req, [] );
+jt_check( 'G2 check_editor_instructions blocks invented €150–€250 figure', empty( $chk_g2['passed'] ) && false !== strpos( (string) ( $chk_g2['reason'] ?? '' ), '150' ) );
+$queue_answers( array_merge( [ $bad_editor_plan ], $answers ) );
+$out_g2 = $P::run( $req );
+jt_check( 'G2 pipeline rejects invented-figure Editor plan and retries', 'done' === ( $out_g2['status'] ?? '' ) );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 1;
 foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $slug ) {
     unset( $GLOBALS['OPTIONS_STORE'][ 'presshub_ai_journalist_team_' . $slug . '_enabled' ] );

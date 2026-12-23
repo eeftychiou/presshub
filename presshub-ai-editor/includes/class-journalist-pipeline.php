@@ -821,6 +821,31 @@ class PressHub_AI_Journalist_Pipeline {
             }
 
             $parsed = self::parse_answer( (string) $result, $role, $stage );
+            if ( ! is_wp_error( $parsed ) && 'editor' === $role && class_exists( 'PressHub_AI_Journalist_Research_Profile' ) && method_exists( 'PressHub_AI_Journalist_Research_Profile', 'check_editor_instructions' ) ) {
+                $inst_check = PressHub_AI_Journalist_Research_Profile::check_editor_instructions( $parsed, (array) ( $state['req'] ?? [] ), $state );
+                if ( empty( $inst_check['passed'] ) ) {
+                    $reason = (string) ( $inst_check['reason'] ?? 'Editor instructions added unverified facts.' );
+                    if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                        PressHub_AI_Knowledge_Cuts::note_material( $action, 'editor instructions unverified fact', 'blocked', 0, 1 );
+                    }
+                    if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                        PressHub_AI_Logger::warning( 'Editor instructions blocked for introducing unverified facts.', [
+                            'action'   => $action,
+                            'stage'    => $stage,
+                            'work_key' => (string) ( $state['work_key'] ?? '' ),
+                            'reason'   => $reason,
+                        ] );
+                    }
+                    if ( $record_id > 0 ) {
+                        PressHub_AI_Generation_Recorder::update_record( $record_id, [ 'status' => 'error', 'error_message' => $reason ] );
+                    }
+                    if ( $attempt < 2 ) {
+                        $user_prompt .= "\n\nYour previous instructions were rejected: " . $reason . ' Point only to verified source IDs and editorial goals; never invent numbers, figures, or quotes.';
+                        continue;
+                    }
+                    return self::role_fail( 'editor_unverified_facts', $reason );
+                }
+            }
             if ( is_wp_error( $parsed ) ) {
                 if ( $record_id > 0 ) {
                     PressHub_AI_Generation_Recorder::update_record( $record_id, [ 'status' => 'error', 'error_message' => $parsed->get_error_message() ] );
@@ -946,8 +971,7 @@ class PressHub_AI_Journalist_Pipeline {
                 continue;
             }
             $lines[] = sprintf(
-                '[%s] %s | internal | %s',
-                (string) ( $pack_source['id'] ?? '' ),
+                'BACKGROUND (internal, not citable — never include in source_ids): %s | %s',
                 (string) ( $pack_source['title'] ?? '' ),
                 (string) ( $pack_source['kind'] ?? 'internal' )
             );

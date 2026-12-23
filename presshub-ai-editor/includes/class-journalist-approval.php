@@ -908,6 +908,18 @@ class PressHub_AI_Journalist_Approval {
             return new WP_Error( 'approval_token_invalid', __( 'The approval link is invalid or has been replaced by a newer email.', 'presshub-ai-editor' ) );
         }
         if ( (int) $token['used_at'] > 0 ) {
+            $state_now = self::get_state( $post_id );
+            if ( 'comments_open' === (string) ( $state_now['approval_state'] ?? '' ) && (int) $token['round'] === (int) ( $state_now['round'] ?? 0 ) ) {
+                return new WP_Error(
+                    'approval_round_running',
+                    sprintf(
+                        /* translators: %d: approval round number */
+                        __( 'Comments received, round %d is running.', 'presshub-ai-editor' ),
+                        (int) $state_now['round']
+                    ),
+                    [ 'round' => (int) $state_now['round'] ]
+                );
+            }
             return new WP_Error( 'approval_token_used', __( 'This approval link was already used or replaced. Use the latest approval email or resend a fresh link.', 'presshub-ai-editor' ) );
         }
         if ( (int) $token['expires_at'] <= self::now() ) {
