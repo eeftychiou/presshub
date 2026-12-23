@@ -79,6 +79,10 @@ class PressHub_AI_Research_Cleanup {
                 $deleted++;
             }
         }
+        // #476 S3: prune stored orchestrator tool results with their own retention setting.
+        if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'prune_old_results' ) ) {
+            PressHub_AI_Research_Orchestrator::prune_old_results();
+        }
         return $deleted;
     }
 }

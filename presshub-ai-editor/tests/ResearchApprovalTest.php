@@ -123,7 +123,7 @@ foreach ( $keys as $key => $expect ) {
     $e = $all[ $key ] ?? null;
     rap_check( "setting {$key} registered/rendered/default", is_array( $e ) && 'active' === ( $e['status'] ?? '' ) && ! empty( $e['rendered'] ) && $expect['default'] === ( $e['default'] ?? null ) );
 }
-rap_check( 'retired single-approver/comment-rounds/status options are marked unused', 'unused' === ( $all['presshub_ai_journalist_team_approval_editor']['status'] ?? '' ) && 'unused' === ( $all['presshub_ai_journalist_team_max_comment_rounds']['status'] ?? '' ) && 'unused' === ( $all['presshub_ai_research_articles_status']['status'] ?? '' ) );
+rap_check( 'retired single-approver/comment-rounds/status options are removed from the registry after cleanup 6', null === ( $all['presshub_ai_journalist_team_approval_editor'] ?? null ) && null === ( $all['presshub_ai_journalist_team_max_comment_rounds'] ?? null ) && null === ( $all['presshub_ai_research_articles_status'] ?? null ) );
 rap_check( 'approval wait clamps 1..168', 1 === $S::sanitize_journalist_approval_wait_hours( 0 ) && 168 === $S::sanitize_journalist_approval_wait_hours( 999 ) && 24 === $S::sanitize_journalist_approval_wait_hours( 'x' ) );
 rap_check( 'round max searches clamps 0..6', 0 === $S::sanitize_research_round_max_searches( -1 ) && 6 === $S::sanitize_research_round_max_searches( 99 ) && 2 === $S::sanitize_research_round_max_searches( 'x' ) );
 rap_check( 'round max loops clamps 1..5', 1 === $S::sanitize_research_round_max_loops( 0 ) && 5 === $S::sanitize_research_round_max_loops( 99 ) && 2 === $S::sanitize_research_round_max_loops( 'x' ) );
@@ -505,6 +505,8 @@ $c1 = $A::submit_comments( $post_id, $tok1, 'Διόρθωσε την πρώτη 
 $st = $A::get_state( $post_id );
 $versions = $H::versions( $post_id );
 rap_check( 'Comments runs the orchestrator revision, creates a new version, runs QA and emails a fresh round', ! is_wp_error( $c1 ) && 1 === (int) $st['comment_round'] && 'awaiting_approval' === ( $st['approval_state'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && count( $versions ) >= 2 && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && count( array_filter( $H::history( $post_id ), static function ( $r ) { return 'approval_answer' === ( $r['kind'] ?? '' ) && 'comments' === ( $r['data']['action'] ?? '' ); } ) ) >= 1 );
+$report_rows = array_values( array_filter( $H::history( $post_id ), static function ( $r ) { return 'comment_report' === ( $r['kind'] ?? '' ); } ) );
+rap_check( 'successful Comments round includes the per-comment report in the approval email and History', false !== strpos( (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' ), 'Διόρθωσε την πρώτη παράγραφο.' ) && false !== strpos( (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' ), 'done' ) && ! empty( $report_rows ) && 'Διόρθωσε την πρώτη παράγραφο.' === (string) ( $report_rows[0]['data']['comment_report'][0]['text'] ?? '' ) && 'awaiting_approval' === ( $report_rows[0]['data']['outcome'] ?? '' ) );
 $tok2 = $raw_token_from_emails();
 $comment_tokens = $A::get_tokens( $post_id );
 rap_check( 'Comments token old round consumed and new round token issued', $tok2 !== $tok1 && 2 === count( $comment_tokens ) && 0 < (int) $comment_tokens[0]['used_at'] && 0 === (int) $comment_tokens[1]['used_at'] );
@@ -522,6 +524,9 @@ $queue_openai( [] );
 $GLOBALS['SENT_EMAILS'] = [];
 $c3 = $A::submit_comments( $post_id, $tok3, 'Τρίτος γύρος πάνω από το όριο.', 9 );
 rap_check( 'after max comment rounds no automatic revision runs and the post stays Pending', is_array( $c3 ) && 'comments_limit' === ( $c3['outcome'] ?? '' ) && count( $GLOBALS['RAP_REQUESTS'] ) === $calls_before && count( $H::versions( $post_id ) ) === $versions_before && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && ! empty( $GLOBALS['SENT_EMAILS'] ) );
+$limit_reports = array_values( array_filter( $H::history( $post_id ), static function ( $r ) { return 'comment_report' === ( $r['kind'] ?? '' ) && 'comments_limit' === ( $r['data']['outcome'] ?? '' ); } ) );
+$limit_mail = array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) $m['message'], 'Τρίτος γύρος πάνω από το όριο.' ); } );
+rap_check( 'loop-limit outcome emails the per-comment report and stores it in History', ! empty( $limit_reports ) && ! empty( $limit_mail ) && false !== strpos( (string) array_values( $limit_mail )[0]['message'], 'not_done' ) );
 // Comment revision failure: no fallback writer, post stays Pending, approver/admin told.
 $reset_world( [ 'presshub_ai_research_round_max_loops' => 2 ] );
 $post_id = $make_ready_post();
@@ -532,6 +537,9 @@ $GLOBALS['SENT_EMAILS'] = [];
 $cf = $A::submit_comments( $post_id, $tok, 'Σχόλια που αποτυγχάνουν.', 9 );
 $hist = $H::history( $post_id );
 rap_check( 'comment revision failure does not run a fallback and tells the editor', is_wp_error( $cf ) && 0 === count( array_filter( $hist, static function ( $r ) { return 'system_fallback' === ( $r['kind'] ?? '' ); } ) ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && ! empty( $GLOBALS['SENT_EMAILS'] ) );
+$fail_reports = array_values( array_filter( $hist, static function ( $r ) { return 'comment_report' === ( $r['kind'] ?? '' ) && 'failed' === ( $r['data']['outcome'] ?? '' ); } ) );
+$fail_mail = array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) $m['message'], 'Σχόλια που αποτυγχάνουν.' ); } );
+rap_check( 'failed comment revision emails the per-comment report once and stores it in History', ! empty( $fail_reports ) && ! empty( $fail_mail ) && false !== strpos( (string) array_values( $fail_mail )[0]['message'], 'not_done' ) );
 // Comment revision QA hold: held_qa, no new approval email.
 $reset_world( [ 'presshub_ai_research_round_max_loops' => 2 ] );
 $post_id = $make_ready_post();
@@ -543,6 +551,9 @@ $ch = $A::submit_comments( $post_id, $tok, 'Σχόλια που θα κρατη�
 $st = $A::get_state( $post_id );
 $approval_mails = array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) $m['message'], 'presshub_approval=' ); } );
 rap_check( 'Comments revision held by QA stays Pending in Held by QA and sends no new approval email', ! is_wp_error( $ch ) && 'held_qa' === ( $st['approval_state'] ?? '' ) && 'held' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && empty( $approval_mails ) );
+$held_reports = array_values( array_filter( $H::history( $post_id ), static function ( $r ) { return 'comment_report' === ( $r['kind'] ?? '' ) && 'held' === ( $r['data']['outcome'] ?? '' ); } ) );
+$held_mail = array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) $m['message'], 'Σχόλια που θα κρατηθούν.' ); } );
+rap_check( 'QA-held comment revision emails the per-comment report to approvers without approval tokens', ! empty( $held_reports ) && ! empty( $held_mail ) && false !== strpos( (string) array_values( $held_mail )[0]['message'], 'Σχόλια που θα κρατηθούν.' ) && false !== strpos( (string) array_values( $held_mail )[0]['message'], 'done' ) && false === strpos( (string) array_values( $held_mail )[0]['message'], 'presshub_approval=' ) );
 
 // ---------------------------------------------------------------------
 // 8. Corrected version: pass publishes; bad checks or QA hold stay Pending Held.
@@ -740,9 +751,10 @@ rap_check( 'uninstall removes approval tokens table/options/marker and keeps unr
 // ---------------------------------------------------------------------
 // #475 (S2c): Multi-approver pool, unanimous same-version approval, conflicts, migration.
 // ---------------------------------------------------------------------
-$GLOBALS['OPTIONS_STORE'] = [ 'presshub_ai_journalist_team_approval_editor' => 9 ];
+$GLOBALS['OPTIONS_STORE'] = [ PressHub_Settings_Cleanup::VERSION_OPTION => 5, 'presshub_ai_journalist_team_approval_editor' => 9 ];
+PressHub_Settings_Cleanup::run();
 $migrated = $S::get_research_approvers();
-rap_check( 'legacy single Approval Editor migrates once to presshub_ai_research_approvers', [ 9 ] === $migrated && 1 === (int) get_option( 'presshub_ai_research_approvers_migrated', 0 ) );
+rap_check( 'legacy single Approval Editor migrates once to presshub_ai_research_approvers through cleanup 6', [ 9 ] === $migrated && 1 === (int) get_option( 'presshub_ai_research_approvers_migrated', 0 ) && ! array_key_exists( 'presshub_ai_journalist_team_approval_editor', $GLOBALS['OPTIONS_STORE'] ) );
 
 $combined = $A::combine_comments( [
     [ 'comment_id' => 'c1', 'approver_id' => 9, 'text' => 'Remove the Cyprus tax figure from paragraph 2.' ],

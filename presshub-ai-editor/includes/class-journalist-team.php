@@ -183,9 +183,12 @@ class PressHub_AI_Journalist_Team {
      * @return array{max_drafting_rounds:int,max_calls:int,max_active_minutes:int}
      */
     public static function limits( array $overrides = [] ): array {
-        $rounds = $overrides['max_drafting_rounds'] ?? PressHub_AI_Settings_Storage::get_journalist_max_drafting_rounds();
-        $calls  = $overrides['max_calls'] ?? PressHub_AI_Settings_Storage::get_journalist_max_calls();
-        $mins   = $overrides['max_active_minutes'] ?? PressHub_AI_Settings_Storage::get_journalist_max_active_minutes();
+        // #476 S3: the retired team drafting-budget settings are gone; worker
+        // role invocations use these safe internal defaults unless a caller
+        // passes explicit overrides (the orchestrator has its own turn/cost limits).
+        $rounds = $overrides['max_drafting_rounds'] ?? 2;
+        $calls  = $overrides['max_calls'] ?? 30;
+        $mins   = $overrides['max_active_minutes'] ?? 45;
         $max_questions = $overrides['max_human_questions'] ?? PressHub_AI_Settings_Storage::get_journalist_max_human_questions();
         $wait_min      = $overrides['human_answer_wait_min'] ?? PressHub_AI_Settings_Storage::get_journalist_human_answer_wait_min();
         return [

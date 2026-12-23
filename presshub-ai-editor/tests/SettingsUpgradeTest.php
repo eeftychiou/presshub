@@ -83,7 +83,19 @@ class SettingsUpgradeTest {
             // presshub_ai_gemini_api_key was read but never registered; the
             // YouTube switch came after 2.36.x (#309 E1 removes it too); the
             // trending quiet hours and share-after hour arrived in 2.76.0 (#337).
-            if ( ! in_array( $key, $old, true ) && ! in_array( $key, [ 'presshub_ai_gemini_api_key', 'presshub_social_enabled_youtube', 'presshub_ai_social_trending_share_after_hour', 'presshub_ai_social_trending_quiet_from_hour', 'presshub_ai_social_trending_quiet_until_hour' ], true ) ) {
+            // #475/#476: the 13 retired AI-journalist-team/single-writer research options arrived after 2.36.x.
+            $newer_options = [
+                'presshub_ai_gemini_api_key', 'presshub_social_enabled_youtube',
+                'presshub_ai_social_trending_share_after_hour', 'presshub_ai_social_trending_quiet_from_hour', 'presshub_ai_social_trending_quiet_until_hour',
+                'presshub_ai_journalist_team_enabled', 'presshub_ai_journalist_team_fallback_enabled',
+                'presshub_ai_journalist_team_max_drafting_rounds', 'presshub_ai_journalist_team_max_calls',
+                'presshub_ai_journalist_team_max_active_minutes', 'presshub_ai_journalist_team_fact_checker_enabled',
+                'presshub_ai_journalist_team_copy_editor_enabled', 'presshub_ai_journalist_team_legal_reviewer_enabled',
+                'presshub_ai_journalist_team_seo_editor_enabled', 'presshub_ai_journalist_team_approval_editor',
+                'presshub_ai_journalist_team_max_comment_rounds', 'presshub_ai_research_articles_status',
+                'presshub_ai_research_writer_prompt',
+            ];
+            if ( ! in_array( $key, $old, true ) && ! in_array( $key, $newer_options, true ) ) {
                 $failures[] = "{$key} is in the clean-up list but was not a 2.36.x option.";
             }
         }

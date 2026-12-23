@@ -158,10 +158,9 @@ class SettingsTransferTest {
         if ( false !== strpos( $html, $secret_values['presshub_social_twitter_bearer_token'] ) ) {
             $failures[] = 'Settings must mask a saved token.';
         }
-        // #475 (S2c): 13 retired team/single-writer options are scheduled for removal.
-        $removal = substr( $adv, (int) strpos( $adv, 'id="presshub-scheduled-for-removal"' ), 1200 );
-        if ( false === strpos( $removal, 'presshub_ai_journalist_team_enabled' ) ) {
-            $failures[] = 'Scheduled for removal should list the #475 retired options.';
+        // #476 (S3): cleanup 6 removed the retired team/single-writer options, so nothing is scheduled.
+        if ( ! empty( PressHub_Settings_Registry::unused() ) ) {
+            $failures[] = 'Scheduled for removal should be empty after cleanup 6.';
         }
         if ( false === strpos( $adv, 'action=' . PressHub_Settings_Transfer::EXPORT_ACTION ) || false === strpos( $html, 'id="presshub-settings-import-form"' ) ) {
             $failures[] = 'Diagnostics should offer Export and Import.';

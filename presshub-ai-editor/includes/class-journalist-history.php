@@ -45,6 +45,7 @@ class PressHub_AI_Journalist_History {
         'human_contribution',
         'approval_email',
         'approval_answer',
+        'comment_report',
         'corrected_version',
         'qa_result',
         'system_fallback',
@@ -1160,6 +1161,44 @@ class PressHub_AI_Journalist_History {
                 $findings = (array) ( $row['data']['findings'] ?? [] );
                 if ( $findings ) {
                     $html .= ' · <span class="presshub-team-history-findings">' . esc_html( sprintf( /* translators: %d: findings */ __( '%d findings', 'presshub-ai-editor' ), count( $findings ) ) ) . '</span>';
+                }
+                if ( 'comment_report' === $kind ) {
+                    $cr      = (array) ( $row['data']['comment_report'] ?? [] );
+                    $outcome = (string) ( $row['data']['outcome'] ?? '' );
+                    $note    = (string) ( $row['data']['note'] ?? '' );
+                    if ( '' !== $outcome || '' !== $note ) {
+                        $html .= ' · <span class="presshub-team-history-report-outcome">' . esc_html( trim( $outcome . ( '' !== $note ? ' — ' . $note : '' ), ' —' ) ) . '</span>';
+                    }
+                    if ( $cr ) {
+                        $html .= '<ul class="presshub-team-history-report">';
+                        foreach ( $cr as $rep ) {
+                            if ( ! is_array( $rep ) ) {
+                                continue;
+                            }
+                            $names = [];
+                            foreach ( (array) ( $rep['approvers'] ?? [] ) as $uid ) {
+                                $uid = (int) $uid;
+                                $u   = $uid > 0 && function_exists( 'get_userdata' ) ? get_userdata( $uid ) : null;
+                                $names[] = $u && ! empty( $u->display_name ) ? (string) $u->display_name : ( $uid > 0 ? '#' . $uid : '—' );
+                            }
+                            $parts = [ (string) ( $rep['comment_id'] ?? '' ) . ': ' . (string) ( $rep['text'] ?? '' ) ];
+                            $parts[] = __( 'status', 'presshub-ai-editor' ) . ': ' . (string) ( $rep['status'] ?? '' );
+                            if ( '' !== (string) ( $rep['reason'] ?? '' ) ) {
+                                $parts[] = __( 'reason', 'presshub-ai-editor' ) . ': ' . (string) $rep['reason'];
+                            }
+                            if ( ! empty( $rep['approvers'] ) ) {
+                                $parts[] = __( 'approvers', 'presshub-ai-editor' ) . ': ' . implode( ', ', $names );
+                            }
+                            if ( ! empty( $rep['searches_tried'] ) ) {
+                                $parts[] = __( 'searches tried', 'presshub-ai-editor' ) . ': ' . implode( ', ', array_map( 'strval', (array) $rep['searches_tried'] ) );
+                            }
+                            if ( ! empty( $rep['sources_used'] ) ) {
+                                $parts[] = __( 'sources used', 'presshub-ai-editor' ) . ': ' . implode( ', ', array_map( 'strval', (array) $rep['sources_used'] ) );
+                            }
+                            $html .= '<li>' . esc_html( implode( ' · ', $parts ) ) . '</li>';
+                        }
+                        $html .= '</ul>';
+                    }
                 }
                 if ( $version_no > 0 && in_array( $kind, self::VERSION_KINDS, true ) ) {
                     $html .= '<details class="presshub-team-history-text"><summary>' . esc_html( (string) $row['title'] ) . '</summary>';
