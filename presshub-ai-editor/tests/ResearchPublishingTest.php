@@ -371,7 +371,7 @@ rp_check( 'D17 image failure keeps the article Pending with a recorded warning',
 $reset_world( [] );
 $GLOBALS['OPTIONS_STORE']['presshub_social_story_repeat_hours'] = 36;
 $seed_state( $date );
-$queue_openai( [ $article_json( 'Άρθρο για κοινωνικά' ) ] );
+$queue_openai( [ $orch_ready, $article_json( 'Άρθρο για κοινωνικά' ) ] );
 $RA::step( $date );
 $st_soc = $RA::get_run_state( $date );
 $pid_soc = (int) ( $st_soc['topics'][0]['post_id'] ?? 0 );

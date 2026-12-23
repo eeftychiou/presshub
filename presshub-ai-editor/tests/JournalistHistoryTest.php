@@ -314,17 +314,18 @@ $run_kinds = array_column( $H::history( $post_id ), 'kind' );
 jh_check( 'team run records contributions, decisions, QA and history', in_array( 'contribution', $run_kinds, true ) && in_array( 'decision', $run_kinds, true ) && in_array( 'qa_result', $run_kinds, true ) );
 jh_check( 'latest current version equals the post content after the team run', $H::current_version( $post_id )['title'] === $GLOBALS['POSTS_STORE'][ $post_id ]['post_title'] && $H::current_version( $post_id )['content'] === $GLOBALS['POSTS_STORE'][ $post_id ]['post_content'] );
 
-// Fallback run records a system_fallback version and moves the pointer.
+// Orchestrator failure stops cleanly with no fallback; direct system_fallback version still records and moves the pointer.
 $post_fb = 51;
 $GLOBALS['POSTS_STORE'][ $post_fb ] = [ 'ID' => $post_fb, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα fallback', 'post_content' => '', 'post_excerpt' => '' ];
 $GLOBALS['POST_META_STORE'][ $post_fb ] = [ '_presshub_research_article_date' => '2026-12-20', '_presshub_research_article_topic_key' => 'fb', '_presshub_research_article_story_key' => 'fb', '_presshub_journalist_team_state' => 'draft' ];
 $GLOBALS['GET_POSTS_RESULT'] = [ $post_fb ];
-$GLOBALS['BH_QUEUE'] = [ 'bad one', 'bad two', $article_json ];
+$GLOBALS['BH_QUEUE'] = [ 'bad one', 'bad two' ];
 $topic_fb = array_merge( $topic, [ 'slug' => 'fb', 'topic_key' => 'fb', 'story_key' => 'fb', 'title' => 'Θέμα fallback' ] );
 $run_fb = $RA::run_topic( '2026-12-20', $topic_fb );
+$fb_rec = $H::record_version( [ 'post_id' => $post_fb, 'kind' => 'system_fallback', 'author_type' => 'system', 'role' => 'single_writer', 'title' => 'Θέμα fallback', 'content' => '<p>System content</p>' ] );
 $fb_versions = $H::versions( $post_fb );
 $fb_row = end( $fb_versions );
-jh_check( 'fallback run records a system_fallback version and pointer', ! is_wp_error( $run_fb ) && 'done' === ( $run_fb['status'] ?? '' ) && 'system_fallback' === $fb_row['kind'] && 'system' === $fb_row['author_type'] && (int) $fb_row['id'] === (int) $H::current_version( $post_fb )['id'] && $fb_row['content'] === $GLOBALS['POSTS_STORE'][ $post_fb ]['post_content'] );
+jh_check( 'orchestrator invalid plans fail with no fallback and system_fallback record_version moves pointer', ! is_wp_error( $run_fb ) && 'failed' === ( $run_fb['status'] ?? '' ) && empty( $run_fb['fallback'] ) && is_array( $fb_rec ) && 'system_fallback' === $fb_row['kind'] && 'system' === $fb_row['author_type'] && (int) $fb_row['id'] === (int) $H::current_version( $post_fb )['id'] );
 
 // ---------------------------------------------------------------------
 // 6. Team history box, compare UI, restore form, Hub link, permissions.

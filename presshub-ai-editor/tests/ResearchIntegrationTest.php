@@ -81,12 +81,9 @@ PressHub_AI_QA_Review_Store::create_table();
 // ---------------------------------------------------------------------
 $master = PressHub_Settings_Registry::all()['presshub_ai_journalist_team_enabled'] ?? null;
 $fallback = PressHub_Settings_Registry::all()['presshub_ai_journalist_team_fallback_enabled'] ?? null;
-ri_check( 'team master switch registered checkbox default off', is_array( $master ) && ! empty( $master['checkbox'] ) && 0 === $master['default'] && ! empty( $master['rendered'] ) );
-ri_check( 'team fallback switch registered checkbox default on depends on master', is_array( $fallback ) && ! empty( $fallback['checkbox'] ) && 1 === $fallback['default'] && 'presshub_ai_journalist_team_enabled' === ( $fallback['depends_on'] ?? '' ) );
-ri_check( 'settings getters default off/on', false === $S::get_journalist_team_enabled() && true === $S::get_journalist_team_fallback_enabled() );
+ri_check( 'retired team master and fallback switches are marked unused', is_array( $master ) && 'unused' === ( $master['status'] ?? '' ) && empty( $master['rendered'] ) && empty( $master['checkbox'] ) && is_array( $fallback ) && 'unused' === ( $fallback['status'] ?? '' ) && empty( $fallback['rendered'] ) && empty( $fallback['checkbox'] ) );
 $html = presshub_test_render_section( 'daily-briefing' );
-ri_check( 'both switches rendered in Research articles', false !== strpos( $html, 'name="presshub_ai_journalist_team_enabled"' ) && false !== strpos( $html, 'name="presshub_ai_journalist_team_fallback_enabled"' ) );
-ri_check( 'team master switch sits in Daily Briefing', 'daily-briefing' === PressHub_Settings_Sections::section_of( 'presshub_ai_journalist_team_enabled' ) );
+ri_check( 'retired team switches are not rendered in Research articles', false === strpos( $html, 'name="presshub_ai_journalist_team_enabled"' ) && false === strpos( $html, 'name="presshub_ai_journalist_team_fallback_enabled"' ) );
 
 $writer_asset_file = dirname( __DIR__ ) . '/assets/prompts/research/article_writer.txt';
 ri_check( 'single-writer prompt asset exists', is_readable( $writer_asset_file ) && strlen( trim( (string) file_get_contents( $writer_asset_file ) ) ) > 300 );

@@ -690,6 +690,26 @@ class PressHub_AI_Research_Articles {
                 'usage'          => (array) ( $out['usage'] ?? [] ),
             ] );
             self::save_draft( $post_id, $date, $topic, $draft, $pack, $all_records, $prompt_refs, $path, false, '', $out );
+            if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+                PressHub_AI_Journalist_History::record_decision( [
+                    'post_id'     => $post_id,
+                    'round'       => 1,
+                    'role'        => 'orchestrator',
+                    'author_type' => 'ai_role',
+                    'title'       => __( 'Orchestrator decision', 'presshub-ai-editor' ),
+                    'content'     => (string) ( $out['reason'] ?? '' ),
+                    'data'        => [ 'status' => (string) ( $out['status'] ?? 'ready' ), 'events' => (array) ( $out['events'] ?? [] ) ],
+                ] );
+                PressHub_AI_Journalist_History::record_contribution( [
+                    'post_id'     => $post_id,
+                    'round'       => 1,
+                    'role'        => 'writer',
+                    'author_type' => 'ai_role',
+                    'title'       => __( 'Writer draft', 'presshub-ai-editor' ),
+                    'content'     => (string) ( $draft['headline'] ?? '' ),
+                    'data'        => [ 'source_ids' => (array) ( $draft['source_ids'] ?? [] ) ],
+                ] );
+            }
 
             // 3. Same-post final steps: Pending, image, auto-SEO, internal links, QA gate.
             if ( ! empty( $topic['open_questions'] ) ) {
@@ -924,10 +944,10 @@ class PressHub_AI_Research_Articles {
                 $kind        = 'system_fallback';
                 $author_type = 'system';
                 $role        = 'single_writer';
-            } elseif ( 'team' === $path ) {
+            } elseif ( 'team' === $path || 'orchestrator' === $path ) {
                 $kind        = 'version';
                 $author_type = 'ai_role';
-                $role        = 'writer';
+                $role        = 'orchestrator' === $path ? 'orchestrator' : 'writer';
             } else {
                 $kind        = 'version';
                 $author_type = 'system';

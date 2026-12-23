@@ -676,6 +676,43 @@ $g4_res = $A::submit_comments( $post_id, $g4_raw, 'Second submit', 9 );
 rap_check( 'G4 duplicate submit while round runs shows round running instead of approval_token_used', is_wp_error( $g4_res ) && 'approval_round_running' === $g4_res->get_error_code() && false !== stripos( $g4_res->get_error_message(), 'Comments received, round 1 is running' ) && 0 === count( $GLOBALS['RAP_REQUESTS'] ) );
 
 // ---------------------------------------------------------------------
+// 10b. Resend with 2 approvers & shared search/loop budgets per round.
+// ---------------------------------------------------------------------
+$reset_world( [ 'presshub_ai_research_approvers' => [ 9, 10 ], 'presshub_ai_research_round_max_loops' => 2, 'presshub_ai_research_round_max_searches' => 2 ] );
+$GLOBALS['MOCK_USERS'][10] = (object) [
+    'ID' => 10, 'user_email' => 'other@example.test', 'display_name' => 'Other Editor',
+    'roles' => [ 'editor' ],
+    'allcaps' => [ 'read' => true, 'edit_posts' => true, 'edit_others_posts' => true, PressHub_Capabilities::briefing() => true ],
+];
+$p_res = $make_post();
+$A::start_approval( $p_res );
+$GLOBALS['SENT_EMAILS'] = [];
+$resent = $A::resend_approval( $p_res, 9 );
+$resent_tos = array_column( $GLOBALS['SENT_EMAILS'], 'to' );
+rap_check( 'resend_approval with 2 approvers issues 2 tokens and emails both', ! is_wp_error( $resent ) && 2 === count( $GLOBALS['SENT_EMAILS'] ) && in_array( 'approver@example.test', $resent_tos, true ) && in_array( 'other@example.test', $resent_tos, true ) && 2 === count( (array) ( $resent['tokens'] ?? [] ) ) );
+
+// Two-loop approval round shares round_searches across loops and resets loops on a new approval round.
+$reset_world( [ 'presshub_ai_research_approvers' => [ 9 ], 'presshub_ai_research_round_max_loops' => 2, 'presshub_ai_research_round_max_searches' => 2 ] );
+$p_loop = $make_post();
+$A::start_approval( $p_loop );
+$tok_l1 = $raw_token_from_emails( 'approver@example.test' );
+$GLOBALS['SENT_EMAILS'] = [];
+$orch_search_l1 = wp_json_encode( [ 'decision' => 'continue', 'reason' => 'search', 'assignment' => [ 'tool' => 'web_search', 'args' => [ 'queries' => [ 'έργα κέντρο' ] ] ] ], JSON_UNESCAPED_UNICODE );
+$orch_search_l2 = wp_json_encode( [ 'decision' => 'continue', 'reason' => 'search 2', 'assignment' => [ 'tool' => 'web_search', 'args' => [ 'queries' => [ 'κίνηση δρόμοι' ] ] ] ], JSON_UNESCAPED_UNICODE );
+$search_ok      = wp_json_encode( [ 'sources' => [ [ 'title' => 'Νέα πηγή', 'url' => 'https://news.example/c', 'date' => '2026-12-20', 'snippet' => 'Νέα στοιχεία.' ] ] ], JSON_UNESCAPED_UNICODE );
+$queue_openai( [ $orch_search_l1, $search_ok, $orch_ready, $article_json( 'Loop 1 draft' ), $good_qa ] );
+$res_l1 = $A::submit_comments( $p_loop, $tok_l1, 'Πρόσθεσε στοιχεία.', 9 );
+$usage_l1 = PressHub_AI_Research_Orchestrator::usage( $p_loop, $date, 1 );
+$tok_l2 = $raw_token_from_emails( 'approver@example.test' );
+$GLOBALS['SENT_EMAILS'] = [];
+$queue_openai( [ $orch_search_l2, $search_ok, $orch_ready, $article_json( 'Loop 2 draft' ), $good_qa ] );
+$res_l2 = $A::submit_comments( $p_loop, $tok_l2, 'Πρόσθεσε κι άλλα.', 9 );
+$usage_l2 = PressHub_AI_Research_Orchestrator::usage( $p_loop, $date, 1 );
+// Starting a fresh approval round resets comment_round to 0.
+$fresh_round = $A::start_approval( $p_loop );
+rap_check( 'two loops share round_searches across the approval round and fresh start_approval resets comment_round', ! is_wp_error( $res_l1 ) && ! is_wp_error( $res_l2 ) && 1 === (int) ( $usage_l1['round_searches'] ?? 0 ) && 2 === (int) ( $usage_l2['round_searches'] ?? 0 ) && ! is_wp_error( $fresh_round ) && 0 === (int) ( $fresh_round['comment_round'] ?? -1 ) );
+
+// ---------------------------------------------------------------------
 // 11. Uninstall drops the approval token table and options/markers.
 // ---------------------------------------------------------------------
 $child = sys_get_temp_dir() . '/presshub-rap-uninstall-' . uniqid() . '.php';

@@ -829,7 +829,7 @@ class PressHub_AI_Journalist_Approval {
     // Starting, resending and timing out approval.
     // ------------------------------------------------------------------
 
-    public static function start_approval( int $post_id ) {
+    public static function start_approval( int $post_id, bool $from_comments_revision = false ) {
         $post = get_post( $post_id );
         if ( ! $post ) {
             return new WP_Error( 'approval_post_missing', __( 'The research article could not be found.', 'presshub-ai-editor' ) );
@@ -873,7 +873,22 @@ class PressHub_AI_Journalist_Approval {
             return new WP_Error( 'approval_editor_invalid', __( 'No valid Research approver is chosen. Choose WordPress users with the Daily Briefing permission in Settings → Daily Briefing → Research articles.', 'presshub-ai-editor' ) );
         }
         self::invalidate_tokens( $post_id, 'superseded' );
-        $round        = max( 1, (int) $state['round'] + 1 );
+        $round = max( 1, (int) $state['round'] + 1 );
+        if ( ! $from_comments_revision ) {
+            $state['comment_round']  = 0;
+            $state['approval_cycle'] = max( 1, (int) ( $state['approval_cycle'] ?? 0 ) + 1 );
+        } elseif ( empty( $state['approval_cycle'] ) ) {
+            $state['approval_cycle'] = 1;
+        }
+        $state = self::issue_round_tokens_and_send( $post_id, $round, $info, $eligible_users, $state, 'approval_email' );
+        self::audit( ! empty( $state['email_sent'] ) ? 'journalist_approval_email_sent' : 'journalist_approval_email_failed', $post_id, [
+            'round' => $round, 'approver_ids' => $state['approver_ids'], 'version_hash' => (string) $info['version_hash'],
+        ] );
+        return $state;
+    }
+
+    /** Issue per-approver tokens, save state, and send one approval email per eligible approver. */
+    private static function issue_round_tokens_and_send( int $post_id, int $round, array $info, array $eligible_users, array $state, string $action_label ): array {
         $hours        = PressHub_AI_Settings_Storage::get_journalist_approval_wait_hours();
         $deadline     = self::now() + $hours * 3600;
         $approver_ids = array_keys( $eligible_users );
@@ -881,7 +896,7 @@ class PressHub_AI_Journalist_Approval {
         $recipients   = [];
         $first_token  = null;
         foreach ( $eligible_users as $uid => $approver ) {
-            $tok = self::create_token( $post_id, $round, (int) $info['version_id'], (string) $info['version_hash'], $uid, $deadline );
+            $tok = self::create_token( $post_id, $round, (int) $info['version_id'], (string) $info['version_hash'], (int) $uid, $deadline );
             if ( null === $first_token ) {
                 $first_token = $tok;
             }
@@ -895,41 +910,42 @@ class PressHub_AI_Journalist_Approval {
             $recipients[] = (string) $approver->user_email;
         }
         $state = array_merge( $state, [
-            'round'          => $round,
-            'approval_state' => 'awaiting_approval',
-            'deadline'       => $deadline,
-            'approver_id'    => (int) $approver_ids[0],
-            'approver_ids'   => $approver_ids,
-            'approvals'      => [],
-            'round_comments' => [],
-            'tokens'         => array_map( static function ( $t ) {
+            'round'            => $round,
+            'approval_state'   => 'awaiting_approval',
+            'deadline'         => $deadline,
+            'approver_id'      => (int) $approver_ids[0],
+            'approver_ids'     => $approver_ids,
+            'approvals'        => [],
+            'round_comments'   => [],
+            'tokens'           => array_map( static function ( $t ) {
                 return [
                     'token_hash'      => $t['token_hash'],
                     'reply_code_hash' => $t['reply_code_hash'],
                     'message_id'      => $t['message_id'],
                 ];
             }, $tokens_map ),
-            'recipient'      => implode( ', ', $recipients ),
-            'email_sent'     => false,
-            'email_error'    => '',
-            'token_hash'     => (string) ( $first_token['hash'] ?? '' ),
-            'version_id'     => (int) $info['version_id'],
-            'version_hash'   => (string) $info['version_hash'],
-            'error'          => '',
-            'blocked_reason' => '',
+            'recipient'        => implode( ', ', $recipients ),
+            'email_sent'       => false,
+            'email_error'      => '',
+            'token_hash'       => (string) ( $first_token['hash'] ?? '' ),
+            'version_id'       => (int) $info['version_id'],
+            'version_hash'     => (string) $info['version_hash'],
+            'error'            => '',
+            'blocked_reason'   => '',
             'timeout_notified' => false,
-            'last_email_at'  => self::now(),
-            'reply_code_hash' => (string) ( $first_token['reply_code_hash'] ?? '' ),
-            'message_id'     => (string) ( $first_token['message_id'] ?? '' ),
+            'last_email_at'    => self::now(),
+            'reply_code_hash'  => (string) ( $first_token['reply_code_hash'] ?? '' ),
+            'message_id'       => (string) ( $first_token['message_id'] ?? '' ),
         ] );
         self::save_state( $post_id, $state );
         self::set_marker( $post_id, 'awaiting_approval' );
         $package  = self::approval_package( $post_id, $state );
         $any_sent = false;
         $last_err = '';
+        $is_resend = ( 'resend' === $action_label );
         foreach ( $eligible_users as $uid => $approver ) {
             $tok  = $tokens_map[ $uid ];
-            $sent = self::send_approval_email( $post_id, $tok['raw'], $state, $tok['raw_reply_code'], $tok['message_id'], $uid, $package );
+            $sent = self::send_approval_email( $post_id, $tok['raw'], $state, $tok['raw_reply_code'], $tok['message_id'], (int) $uid, $package );
             if ( $sent ) {
                 $any_sent = true;
             } else {
@@ -940,14 +956,16 @@ class PressHub_AI_Journalist_Approval {
                 PressHub_AI_Journalist_History::record_approval( $post_id, 'approval_email', [
                     'round'           => $round,
                     'approval_state'  => 'awaiting_approval',
-                    'approval_editor' => $uid,
+                    'approval_editor' => (int) $uid,
                     'wait_deadline'   => gmdate( 'c', $deadline ),
                     'recipient'       => (string) $approver->user_email,
                     'token_hash'      => $tok['token_hash'],
-                    'title'           => __( 'Approval email', 'presshub-ai-editor' ),
-                    'content'         => $sent ? __( 'Approval email sent.', 'presshub-ai-editor' ) : __( 'Approval email could not be sent.', 'presshub-ai-editor' ),
+                    'title'           => $is_resend ? __( 'Approval email resent', 'presshub-ai-editor' ) : __( 'Approval email', 'presshub-ai-editor' ),
+                    'content'         => $sent
+                        ? ( $is_resend ? __( 'Approval email resent.', 'presshub-ai-editor' ) : __( 'Approval email sent.', 'presshub-ai-editor' ) )
+                        : __( 'Approval email could not be sent.', 'presshub-ai-editor' ),
                     'data'            => [
-                        'action'          => 'approval_email',
+                        'action'          => $action_label,
                         'round'           => $round,
                         'version_id'      => (int) $info['version_id'],
                         'version_hash'    => (string) $info['version_hash'],
@@ -961,16 +979,13 @@ class PressHub_AI_Journalist_Approval {
                 ] );
             }
         }
-        $state               = self::get_state( $post_id );
-        $state['email_sent'] = $any_sent;
+        $state                = self::get_state( $post_id );
+        $state['email_sent']  = $any_sent;
         $state['email_error'] = $any_sent ? '' : $last_err;
         self::save_state( $post_id, $state );
         if ( function_exists( 'wp_schedule_single_event' ) ) {
             wp_schedule_single_event( $deadline, self::TIMEOUT_HOOK, [ $post_id, $round ] );
         }
-        self::audit( $any_sent ? 'journalist_approval_email_sent' : 'journalist_approval_email_failed', $post_id, [
-            'round' => $round, 'approver_ids' => $approver_ids, 'version_hash' => (string) $info['version_hash'],
-        ] );
         return $state;
     }
 
@@ -993,7 +1008,14 @@ class PressHub_AI_Journalist_Approval {
         if ( ! $info['version'] || ! $info['match'] || ! self::latest_qa_passes( $post_id, $info['version_hash'] ) ) {
             return new WP_Error( 'approval_gate_not_passing', __( 'A fresh approval email needs a matching passing QA gate on the current version.', 'presshub-ai-editor' ) );
         }
-        if ( empty( $active ) ) {
+        $eligible_users = [];
+        foreach ( $active as $uid ) {
+            $u = self::eligible_user( (int) $uid );
+            if ( $u ) {
+                $eligible_users[ (int) $uid ] = $u;
+            }
+        }
+        if ( empty( $eligible_users ) ) {
             self::invalidate_tokens( $post_id, 'invalid_approver' );
             $state = self::get_state( $post_id );
             $state['approval_state'] = 'awaiting_approval';
@@ -1007,35 +1029,10 @@ class PressHub_AI_Journalist_Approval {
             return new WP_Error( 'approval_editor_invalid', __( 'No valid Research approver is chosen; no approval email was sent.', 'presshub-ai-editor' ) );
         }
         self::invalidate_tokens( $post_id, 'resend' );
-        $state    = self::get_state( $post_id );
-        $round    = max( 1, (int) $state['round'] + 1 );
-        $deadline = self::now() + PressHub_AI_Settings_Storage::get_journalist_approval_wait_hours() * 3600;
-        $token    = self::create_token( $post_id, $round, (int) $info['version_id'], (string) $info['version_hash'], $approver_id, $deadline );
-        $state = array_merge( $state, [
-            'round' => $round, 'approval_state' => 'awaiting_approval', 'deadline' => $deadline,
-            'approver_id' => $approver_id, 'recipient' => (string) $approver->user_email,
-            'email_sent' => false, 'email_error' => '', 'token_hash' => $token['hash'],
-            'version_id' => (int) $info['version_id'], 'version_hash' => (string) $info['version_hash'],
-            'error' => '', 'blocked_reason' => '', 'timeout_notified' => false, 'last_email_at' => self::now(),
-            'reply_code_hash' => (string) ( $token['reply_code_hash'] ?? '' ), 'message_id' => (string) ( $token['message_id'] ?? '' ),
-        ] );
-        self::save_state( $post_id, $state );
-        self::set_marker( $post_id, 'awaiting_approval' );
-        $sent = self::send_approval_email( $post_id, $token['raw'], $state, (string) ( $token['raw_reply_code'] ?? '' ), (string) ( $token['message_id'] ?? '' ) );
         $state = self::get_state( $post_id );
-        if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
-            PressHub_AI_Journalist_History::record_approval( $post_id, 'approval_email', [
-                'round' => $round, 'approval_state' => 'awaiting_approval', 'approval_editor' => $approver_id,
-                'wait_deadline' => gmdate( 'c', $deadline ), 'recipient' => (string) $approver->user_email,
-                'token_hash' => $token['hash'], 'title' => __( 'Approval email resent', 'presshub-ai-editor' ),
-                'content' => $sent ? __( 'Approval email resent.', 'presshub-ai-editor' ) : __( 'Approval email could not be sent.', 'presshub-ai-editor' ),
-                'data' => [ 'action' => 'resend', 'round' => $round, 'version_id' => (int) $info['version_id'], 'version_hash' => (string) $info['version_hash'], 'email_sent' => (bool) $sent, 'email_error' => (string) $state['email_error'], 'deadline' => $deadline, 'reply_code_hash' => (string) ( $token['reply_code_hash'] ?? '' ), 'message_id' => (string) ( $token['message_id'] ?? '' ) ],
-            ] );
-        }
-        if ( function_exists( 'wp_schedule_single_event' ) ) {
-            wp_schedule_single_event( $deadline, self::TIMEOUT_HOOK, [ $post_id, $round ] );
-        }
-        self::audit( 'journalist_approval_resent', $post_id, [ 'round' => $round, 'user_id' => $user_id, 'email_sent' => (bool) $sent ] );
+        $round = max( 1, (int) $state['round'] + 1 );
+        $state = self::issue_round_tokens_and_send( $post_id, $round, $info, $eligible_users, $state, 'resend' );
+        self::audit( 'journalist_approval_resent', $post_id, [ 'round' => $round, 'user_id' => $user_id, 'approver_ids' => $state['approver_ids'], 'email_sent' => (bool) ( $state['email_sent'] ?? false ) ] );
         return $state;
     }
 
@@ -1595,10 +1592,13 @@ class PressHub_AI_Journalist_Approval {
         if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
             $date = gmdate( 'Y-m-d', self::now() );
         }
+        $cur_state      = self::get_state( $post_id );
+        $approval_cycle = max( 1, (int) ( $cur_state['approval_cycle'] ?? $cur_state['round'] ?? 1 ) );
         $out = PressHub_AI_Research_Orchestrator::run_approval_round( [
             'post_id'         => $post_id,
             'date'            => $date,
-            'round'           => max( 1, (int) $comment_round ),
+            'round'           => $approval_cycle,
+            'loop'            => max( 1, (int) $comment_round ),
             'request'         => $request,
             'draft'           => $draft_in,
             'pooled_comments' => $pooled_comments,
@@ -1663,7 +1663,7 @@ class PressHub_AI_Journalist_Approval {
                 return [ 'outcome' => 'held', 'gate' => $gate, 'comment_report' => $comment_report ];
             }
         }
-        $started = self::start_approval( $post_id );
+        $started = self::start_approval( $post_id, true );
         if ( is_wp_error( $started ) ) {
             $state = self::get_state( $post_id );
             $state['error'] = $started->get_error_message();

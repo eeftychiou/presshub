@@ -37,7 +37,7 @@ class SettingsHelpTextLintTest {
                 $failures[] = "{$key} has no help text.";
             }
             $numeric = in_array( $e['type'] ?? '', [ 'integer', 'number' ], true ) && empty( $e['checkbox'] );
-            if ( $numeric && '' === trim( (string) ( $e['unit'] ?? '' ) ) ) {
+            if ( $numeric && 'unused' !== ( $e['status'] ?? 'active' ) && '' === trim( (string) ( $e['unit'] ?? '' ) ) ) {
                 $failures[] = "{$key} is numeric but declares no unit.";
             }
             $label = function_exists( 'mb_strtolower' ) ? mb_strtolower( trim( (string) $e['label'] ) ) : strtolower( trim( (string) $e['label'] ) );

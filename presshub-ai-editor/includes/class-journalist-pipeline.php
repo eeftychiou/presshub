@@ -1458,7 +1458,7 @@ class PressHub_AI_Journalist_Pipeline {
     }
 
     /** Add the code-built Πηγές block and filtered body to the accepted draft. */
-    private static function finalize_draft( array $draft ): array {
+    public static function finalize_draft( array $draft ): array {
         $body = '' !== self::$last_filtered_body ? self::$last_filtered_body : PressHub_AI_Journalist_Research_Profile::filter_body( (string) ( $draft['body'] ?? '' ) )[0];
         return [
             'headline'   => (string) ( $draft['headline'] ?? '' ),

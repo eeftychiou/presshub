@@ -300,6 +300,7 @@ $q_asked = $Q::ask( [
     'draft_version'    => 1,
 ] );
 $q_id = (int) ( $q_asked['id'] ?? 0 );
+$seed_state( $date, [ 'post_id' => $post_id, 'status' => 'waiting_question', 'path' => 'orchestrator', 'question_id' => $q_id ] );
 rq_check( 'question row saved with reason, blocking, choices and sources', is_array( $q_asked ) && $q_id > 0 && 'pending' === $q_asked['status'] && 1 === (int) $q_asked['blocking'] && false !== strpos( (string) $q_asked['question'], 'Ποιο είναι το νέο στοιχείο' ) && false !== strpos( (string) $q_asked['source_links'], 'https://news.example/a' ) );
 
 $box    = $Q::render_post_box( get_post( $post_id ) );
@@ -315,7 +316,7 @@ $ans = $Q::respond( $q_id, 'Ισχύει από τη Δευτέρα.', false, ''
 $q_after = $Q::get_question( $q_id );
 rq_check( 'respond stores human answer and marks question answered', ! is_wp_error( $ans ) && 'answered' === ( $q_after['status'] ?? '' ) && false !== strpos( (string) ( $q_after['answer'] ?? '' ), 'Δευτέρα' ) );
 
-$q_d = $Q::ask( [ 'post_id' => $post_id + 1, 'work_key' => $date . ':water', 'date' => $date, 'topic_key' => 'water', 'question' => 'Ερώτηση άρνησης;', 'reason' => 'Λόγος', 'blocking' => false ] );
+$q_d = $Q::ask( [ 'post_id' => $post_id + 1, 'work_key' => '2026-12-21:water', 'date' => '2026-12-21', 'topic_key' => 'water', 'question' => 'Ερώτηση άρνησης;', 'reason' => 'Λόγος', 'blocking' => false ] );
 $qd_id = (int) ( $q_d['id'] ?? 0 );
 $decl = $Q::respond( $qd_id, '', true, 'Συνέχισε χωρίς απάντηση.', 1 );
 $q_decl = $Q::get_question( $qd_id );

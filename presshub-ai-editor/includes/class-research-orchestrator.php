@@ -997,23 +997,53 @@ class PressHub_AI_Research_Orchestrator {
                         'draft'        => $latest_draft,
                         'instructions' => $w_instr,
                     ] );
-                    if ( ! is_wp_error( $w_res ) && is_array( $w_res['parsed'] ?? null ) ) {
-                        $w_draft = $w_res['parsed'];
-                        if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
-                            $w_draft = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( $w_draft, $context['request'], 'writer' );
-                            $chk     = PressHub_AI_Journalist_Research_Profile::run_final_checks( $w_draft, $context['request'] );
-                            if ( is_array( $chk['draft'] ?? null ) ) {
-                                $w_draft = $chk['draft'];
-                            }
-                        }
-                        $latest_draft = $w_draft;
-                        if ( ! empty( $w_res['generation_record_id'] ) ) {
-                            $records[] = (int) $w_res['generation_record_id'];
-                        }
-                        if ( ! empty( $w_res['prompt_version_ref'] ) ) {
-                            $prompt_refs[] = $w_res['prompt_version_ref'];
-                        }
+                    if ( is_wp_error( $w_res ) ) {
+                        return self::escalate( $context, $usage, $limits, $w_res->get_error_code(), $w_res->get_error_message(), [], $summaries, $events, $records );
                     }
+                    if ( ! empty( $w_res['generation_record_id'] ) ) {
+                        $records[] = (int) $w_res['generation_record_id'];
+                    }
+                    if ( ! empty( $w_res['prompt_version_ref'] ) ) {
+                        $prompt_refs[] = $w_res['prompt_version_ref'];
+                    }
+                    if ( empty( $w_res['ok'] ) || ! is_array( $w_res['parsed'] ?? null ) ) {
+                        return self::escalate(
+                            $context,
+                            $usage,
+                            $limits,
+                            (string) ( $w_res['code'] ?? 'writer_failed' ),
+                            (string) ( $w_res['reason'] ?? __( 'The writer role could not produce a valid draft.', 'presshub-ai-editor' ) ),
+                            [],
+                            $summaries,
+                            $events,
+                            $records
+                        );
+                    }
+                    $w_draft = $w_res['parsed'];
+                    if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
+                        $w_draft = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( $w_draft, $context['request'], 'writer' );
+                    }
+                    $checks = PressHub_AI_Journalist_Pipeline::run_final_checks( $w_draft, $context['request'] );
+                    $failed = array_values( array_filter( $checks, static function ( $c ) {
+                        return empty( $c['passed'] );
+                    } ) );
+                    if ( ! empty( $failed ) ) {
+                        $reasons = implode( '; ', array_filter( array_map( static function ( $c ) {
+                            return trim( (string) ( $c['name'] ?? '' ) . ': ' . (string) ( $c['reason'] ?? '' ) );
+                        }, $failed ) ) );
+                        return self::escalate(
+                            $context,
+                            $usage,
+                            $limits,
+                            'code_checks_failed',
+                            $reasons ?: __( 'The draft failed code checks.', 'presshub-ai-editor' ),
+                            [ 'checks' => $checks ],
+                            $summaries,
+                            $events,
+                            $records
+                        );
+                    }
+                    $latest_draft = PressHub_AI_Journalist_Pipeline::finalize_draft( $w_draft );
                 }
                 self::log_and_audit( 'info', 'Research Orchestrator stopped: ' . $decision, [
                     'action'  => self::ACTION,
@@ -1499,9 +1529,10 @@ class PressHub_AI_Research_Orchestrator {
     public static function run_approval_round( array $context, array $options = [] ) {
         $post_id = max( 0, (int) ( $context['post_id'] ?? 0 ) );
         $round   = max( 1, (int) ( $context['round'] ?? 1 ) );
+        $loop    = max( 1, (int) ( $context['loop'] ?? $round ) );
         $limits  = self::limits();
         $max_loops = max( 1, (int) ( $limits['round_max_loops'] ?? 2 ) );
-        if ( $round > $max_loops ) {
+        if ( $loop > $max_loops ) {
             return new WP_Error( 'approval_round_limit', sprintf( __( 'Approval-round revision loop limit (%d) reached.', 'presshub-ai-editor' ), $max_loops ) );
         }
         $pooled = (array) ( $context['pooled_comments'] ?? [] );
