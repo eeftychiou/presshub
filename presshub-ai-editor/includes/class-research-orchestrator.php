@@ -992,7 +992,7 @@ class PressHub_AI_Research_Orchestrator {
                         }
                         $w_instr = implode( "\n", $lines );
                     }
-                    $w_res = PressHub_AI_Journalist_Pipeline::invoke_role( 'writer', $context['request'], [
+                    $w_res = PressHub_AI_Journalist_Pipeline::run_single_role( 'writer', $context['request'], [
                         'round'        => $round,
                         'draft'        => $latest_draft,
                         'instructions' => $w_instr,
