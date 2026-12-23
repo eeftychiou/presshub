@@ -503,6 +503,7 @@ class PressHub_AI_Help_Admin {
                 __( 'Unanimous same-version approval publishes immediately when approval spacing is 0; when spacing is above 0 (now %d minutes) it reserves the next free future slot, never backdated and never colliding.', 'presshub-ai-editor' ),
                 $stagger
             ),
+            __( 'Approval mailbox replies: configured Research approvers can also reply to the approval email from a separate dedicated approval mailbox login (Connections → Approval mailbox, off by default; never the Press inbox or the QA alert email setting). The email carries a single-use reply code, Reply-To and Message-ID; a reply acts only when the sender and Reply-To exactly equal an active approver email, the reply code matches a current unused unexpired round, thread headers match, SPF/DKIM/DMARC do not fail, the body is plain text with no attachments or forwards, and exactly one marker is present: APPROVE, COMMENTS: or CORRECTED VERSION:. Rejected replies are logged, change nothing and send a short notice to use the secure link; secure links remain authoritative and fallback, and a mailbox read failure only logs a warning.', 'presshub-ai-editor' ),
         ] );
         return self::section( 'approval', $html );
     }

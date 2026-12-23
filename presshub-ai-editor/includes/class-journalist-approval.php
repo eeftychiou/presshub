@@ -793,12 +793,14 @@ class PressHub_AI_Journalist_Approval {
         return (bool) $sent;
     }
 
-    /** Alert the Approval Editor and the site admin/QA email (no approval link/token). */
+    /** Alert all active Research approvers and the site admin/QA email (no approval link/token). */
     private static function notify_editors( int $post_id, string $subject, string $text ): void {
         $recipients = [];
-        $approver = self::eligible_user( self::current_approver() );
-        if ( $approver ) {
-            $recipients[] = (string) $approver->user_email;
+        foreach ( self::active_approvers() as $aid ) {
+            $approver = self::eligible_user( $aid );
+            if ( $approver ) {
+                $recipients[] = (string) $approver->user_email;
+            }
         }
         $secondary = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_qa_editor_email() : '';
         if ( '' === $secondary ) {
@@ -978,13 +980,10 @@ class PressHub_AI_Journalist_Approval {
             return new WP_Error( 'approval_post_missing', __( 'The research article could not be found.', 'presshub-ai-editor' ) );
         }
         $user_id = $user_id > 0 ? $user_id : (int) get_current_user_id();
-        $approver_id = self::current_approver();
-        if ( $user_id !== $approver_id && ! self::is_site_admin( $user_id ) ) {
+        $active  = self::active_approvers();
+        if ( ! in_array( $user_id, $active, true ) && ! self::is_site_admin( $user_id ) ) {
             self::audit( 'journalist_approval_refused', $post_id, [ 'action' => 'resend', 'user_id' => $user_id, 'reason' => 'wrong_user' ] );
-            return new WP_Error( 'approval_wrong_user', __( 'Only the chosen Approval Editor or a site administrator can resend the approval email.', 'presshub-ai-editor' ) );
-        }
-        if ( ! PressHub_AI_Settings_Storage::get_journalist_team_enabled() ) {
-            return new WP_Error( 'approval_team_off', __( 'The AI journalist team is off; the approval loop is closed.', 'presshub-ai-editor' ) );
+            return new WP_Error( 'approval_wrong_user', __( 'Only a configured Research approver or a site administrator can resend the approval email.', 'presshub-ai-editor' ) );
         }
         $marker = (string) get_post_meta( $post_id, self::META_STATE, true );
         if ( 'awaiting_approval' !== $marker ) {
@@ -994,19 +993,18 @@ class PressHub_AI_Journalist_Approval {
         if ( ! $info['version'] || ! $info['match'] || ! self::latest_qa_passes( $post_id, $info['version_hash'] ) ) {
             return new WP_Error( 'approval_gate_not_passing', __( 'A fresh approval email needs a matching passing QA gate on the current version.', 'presshub-ai-editor' ) );
         }
-        $approver = self::eligible_user( $approver_id );
-        if ( ! $approver ) {
+        if ( empty( $active ) ) {
             self::invalidate_tokens( $post_id, 'invalid_approver' );
             $state = self::get_state( $post_id );
             $state['approval_state'] = 'awaiting_approval';
             $state['blocked_reason'] = 'invalid_approver';
-            $state['error']          = __( 'The Approval Editor is missing or unusable; no approval email was sent and nothing can publish.', 'presshub-ai-editor' );
+            $state['error']          = __( 'No valid Research approver is chosen; no approval email was sent and nothing can publish.', 'presshub-ai-editor' );
             $state['email_sent']     = false;
             $state['email_error']    = 'invalid_approver';
             self::save_state( $post_id, $state );
             self::audit( 'journalist_approval_blocked', $post_id, [ 'reason' => 'invalid_approver', 'action' => 'resend' ] );
-            self::log( 'warning', 'Approval resend stopped: Approval Editor missing or unusable, no fallback address.', [ 'post_id' => $post_id ] );
-            return new WP_Error( 'approval_editor_invalid', __( 'The Approval Editor is missing or unusable; no approval email was sent.', 'presshub-ai-editor' ) );
+            self::log( 'warning', 'Approval resend stopped: Research approvers missing or unusable, no fallback address.', [ 'post_id' => $post_id ] );
+            return new WP_Error( 'approval_editor_invalid', __( 'No valid Research approver is chosen; no approval email was sent.', 'presshub-ai-editor' ) );
         }
         self::invalidate_tokens( $post_id, 'resend' );
         $state    = self::get_state( $post_id );
@@ -1141,7 +1139,7 @@ class PressHub_AI_Journalist_Approval {
             return new WP_Error( 'approval_token_expired', __( 'This approval link has expired. Resend a fresh approval email.', 'presshub-ai-editor' ) );
         }
         $state = self::get_state( $post_id );
-        if ( 'awaiting_approval' !== (string) $state['approval_state'] ) {
+        if ( ! in_array( (string) $state['approval_state'], [ 'awaiting_approval', 'comments_open' ], true ) ) {
             return new WP_Error( 'approval_state_not_open', __( 'This article is not waiting for approval.', 'presshub-ai-editor' ) );
         }
         if ( (int) $token['round'] !== (int) $state['round'] ) {
@@ -1194,9 +1192,6 @@ class PressHub_AI_Journalist_Approval {
         $raw_code = trim( $raw_code );
         if ( '' === $raw_code ) {
             return new WP_Error( 'approval_reply_code_missing', __( 'The reply has no approval reply code.', 'presshub-ai-editor' ) );
-        }
-        if ( ! PressHub_AI_Settings_Storage::get_journalist_team_enabled() ) {
-            return new WP_Error( 'approval_team_off', __( 'The AI journalist team is off; approval replies are closed.', 'presshub-ai-editor' ) );
         }
         $token = self::find_token_by_reply_code( $raw_code );
         if ( null === $token ) {
@@ -1516,6 +1511,25 @@ class PressHub_AI_Journalist_Approval {
             self::notify_editors( $post_id, __( 'Research article approvers disagreed', 'presshub-ai-editor' ), $state['error'] );
             return [ 'outcome' => 'conflict', 'conflicts' => $combined['conflicts'], 'state' => $state ];
         }
+        $active_ids   = self::active_approvers();
+        $responded    = array_keys( (array) ( $state['approvals'] ?? [] ) );
+        foreach ( $round_comments as $rc ) {
+            $rid = (int) ( $rc['approver_id'] ?? 0 );
+            if ( $rid > 0 ) {
+                $responded[] = $rid;
+            }
+        }
+        $responded = array_values( array_unique( array_map( 'intval', $responded ) ) );
+        $pending   = array_values( array_diff( $active_ids, $responded ) );
+        if ( count( $active_ids ) > 1 && ! empty( $pending ) ) {
+            $state['approval_state'] = 'comments_open';
+            $state['conflicts']      = [];
+            $state['error']          = '';
+            self::save_state( $post_id, $state );
+            self::set_marker( $post_id, 'comments_open' );
+            self::audit( 'journalist_approval_comments', $post_id, [ 'round' => (int) $state['round'], 'user_id' => $user_id, 'comment_id' => $comment_id, 'pending_approvers' => $pending, 'via' => $via ] );
+            return [ 'outcome' => 'comments_collected', 'comment_id' => $comment_id, 'pending_approvers' => $pending, 'state' => $state ];
+        }
         $state['comment_round']  = $next_round;
         $state['approval_state'] = 'comments_open';
         $state['conflicts']      = [];
@@ -1725,7 +1739,28 @@ class PressHub_AI_Journalist_Approval {
             self::corrected_held_notify( $post_id, $reason );
             return [ 'outcome' => 'held', 'status' => 'failed', 'gate' => $gate ];
         }
-        $state = self::get_state( $post_id );
+        $state      = self::get_state( $post_id );
+        $info       = self::current_version_info( $post_id );
+        $new_hash   = (string) ( $info['version_hash'] ?? md5( $content ) );
+        $active_ids = self::active_approvers();
+        $approvals  = [
+            $user_id => [
+                'user_id'      => $user_id,
+                'version_hash' => $new_hash,
+                'at'           => self::now(),
+                'via'          => $via,
+            ],
+        ];
+        if ( count( $active_ids ) > 1 ) {
+            $started = self::start_approval( $post_id );
+            if ( is_wp_error( $started ) ) {
+                return $started;
+            }
+            $started['approvals'] = $approvals;
+            self::save_state( $post_id, $started );
+            $pending = array_values( array_diff( $active_ids, [ $user_id ] ) );
+            return [ 'outcome' => 'awaiting_other_approvers', 'status' => 'awaiting_approval', 'approved_by' => [ $user_id ], 'pending_approvers' => $pending, 'state' => $started ];
+        }
         $result = self::publish_approved( $post_id, 'corrected', $user_id, $state, $via, $context );
         return array_merge( [ 'outcome' => 'published', 'status' => 'done' ], $result );
     }
@@ -1868,7 +1903,7 @@ class PressHub_AI_Journalist_Approval {
     public static function handle_recheck( $post_id ): void {
         $post_id = (int) $post_id;
         $post = get_post( $post_id );
-        if ( ! $post || ! PressHub_AI_Settings_Storage::get_journalist_team_enabled() ) {
+        if ( ! $post ) {
             return;
         }
         $marker = (string) get_post_meta( $post_id, self::META_STATE, true );
@@ -2051,8 +2086,8 @@ class PressHub_AI_Journalist_Approval {
             $token = sanitize_text_field( wp_unslash( (string) $_GET[ self::TOKEN_QUERY ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only GET token display, never changes state.
         }
         $current_user = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
-        $approver_id  = (int) self::current_approver();
-        $is_approver  = $current_user > 0 && $current_user === $approver_id;
+        $active_ids   = self::active_approvers();
+        $is_approver  = $current_user > 0 && in_array( $current_user, $active_ids, true );
         $is_admin     = self::is_site_admin( $current_user );
         $validation   = '' !== $token ? self::validate_token( $token, $post_id, $current_user ) : new WP_Error( 'approval_token_missing', __( 'Open the latest link from the approval email to act.', 'presshub-ai-editor' ) );
         $token_ok     = ! is_wp_error( $validation ) && $is_approver;
@@ -2158,9 +2193,9 @@ class PressHub_AI_Journalist_Approval {
             return '';
         }
         $html = '';
-        if ( PressHub_AI_Settings_Storage::get_journalist_team_enabled() && ! self::is_valid_approver( self::current_approver() ) ) {
-            $settings = admin_url( 'admin.php?page=presshub-ai&section=daily-briefing#presshub_ai_journalist_team_approval_editor' );
-            $html .= '<div class="presshub-approval-warning"><p><strong>' . esc_html__( 'Approval blocked:', 'presshub-ai-editor' ) . '</strong> ' . esc_html__( 'the AI journalist team is on but no valid Approval Editor is chosen. No approval email can be sent and nothing can publish.', 'presshub-ai-editor' ) . ' <a href="' . esc_url( $settings ) . '">' . esc_html__( 'Choose an Approval Editor', 'presshub-ai-editor' ) . '</a></p></div>';
+        if ( empty( self::active_approvers() ) ) {
+            $settings = admin_url( 'admin.php?page=presshub-ai&section=daily-briefing#presshub_ai_research_approvers' );
+            $html .= '<div class="presshub-approval-warning"><p><strong>' . esc_html__( 'Approval blocked:', 'presshub-ai-editor' ) . '</strong> ' . esc_html__( 'no valid Research approver is chosen. No approval email can be sent and nothing can publish.', 'presshub-ai-editor' ) . ' <a href="' . esc_url( $settings ) . '">' . esc_html__( 'Choose Research approvers', 'presshub-ai-editor' ) . '</a></p></div>';
         }
         $index = get_option( self::INDEX_OPTION, [] );
         $posts = is_array( $index ) ? array_map( 'intval', $index ) : [];

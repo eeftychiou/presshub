@@ -1404,6 +1404,7 @@ class PressHub_AI_Settings_Render {
         ?>
         <fieldset id="<?php echo esc_attr( $option ); ?>">
             <input type="hidden" name="<?php echo esc_attr( $option ); ?>_present" value="1" />
+            <input type="hidden" name="<?php echo esc_attr( $option ); ?>[]" value="" />
             <?php if ( empty( $editors ) ) : ?>
                 <p class="description"><?php echo esc_html__( 'No WordPress users with Daily Briefing permission and an email address were found.', 'presshub-ai-editor' ); ?></p>
             <?php else : ?>

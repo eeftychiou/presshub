@@ -374,17 +374,20 @@ class PressHub_AI_Journalist_Questions {
     // Email alert.
     // ------------------------------------------------------------------
 
-    /** Recipient: valid Approval Editor user, else Editor Notification Email, else site admin email. */
+    /** Recipient: first valid Research approver, else Editor Notification Email, else site admin email. */
     public static function alert_recipient(): string {
-        $approver = (int) get_option( 'presshub_ai_journalist_team_approval_editor', 0 );
-        if ( $approver > 0 && function_exists( 'get_userdata' ) ) {
-            $user = get_userdata( $approver );
-            if ( $user && ! empty( $user->user_email ) ) {
-                $email = sanitize_email( (string) $user->user_email );
-                $valid = function_exists( 'is_email' ) ? (bool) is_email( $email ) : ( false !== strpos( $email, '@' ) );
-                $can   = function_exists( 'user_can' ) ? user_can( $approver, PressHub_Capabilities::briefing() ) : true;
-                if ( $valid && $can ) {
-                    return $email;
+        $approvers = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_approvers() : [];
+        foreach ( $approvers as $approver ) {
+            $approver = (int) $approver;
+            if ( $approver > 0 && function_exists( 'get_userdata' ) ) {
+                $user = get_userdata( $approver );
+                if ( $user && ! empty( $user->user_email ) ) {
+                    $email = sanitize_email( (string) $user->user_email );
+                    $valid = function_exists( 'is_email' ) ? (bool) is_email( $email ) : ( false !== strpos( $email, '@' ) );
+                    $can   = function_exists( 'user_can' ) ? user_can( $approver, PressHub_Capabilities::briefing() ) : true;
+                    if ( $valid && $can ) {
+                        return $email;
+                    }
                 }
             }
         }
@@ -559,7 +562,7 @@ class PressHub_AI_Journalist_Questions {
         }
         $now      = self::now();
         $expired  = (int) $row['expires_at'] > 0 && (int) $row['expires_at'] <= $now;
-        $team_on  = PressHub_AI_Settings_Storage::get_journalist_team_enabled();
+        $team_on  = true;
         $run      = class_exists( 'PressHub_AI_Research_Articles' ) ? PressHub_AI_Research_Articles::get_run_state( (string) $row['date'] ) : null;
         $topic    = null;
         $topic_i  = -1;

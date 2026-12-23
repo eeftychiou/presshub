@@ -232,6 +232,8 @@ $GLOBALS['OPTIONS_STORE'] = [
     'presshub_ai_configured_providers' => $providers,
     'presshub_ai_research_writer_provider' => 'openai-main',
     'presshub_ai_research_writer_model' => 'gpt-4o',
+    'presshub_ai_research_orchestrator_provider' => 'openai-main',
+    'presshub_ai_research_orchestrator_model' => 'gpt-4o',
     'presshub_ai_research_search_provider' => 'openai-main',
     'presshub_ai_research_search_model' => 'gpt-4o',
     'presshub_ai_journalist_team_enabled' => 1,
@@ -276,18 +278,10 @@ foreach ( [ 'Νέες κυκλοφοριακές ρυθμίσεις', 'Αντι�
 }
 $body_html .= '<p>Ο εκπρόσωπος δήλωσε: «Η αλλαγή ισχύει από τη Δευτέρα στην κεντρική λεωφόρο.» και παρέπεμψε στις ανακοινώσεις.</p>';
 $article_json = wp_json_encode( [ 'headline' => 'Τελικός τίτλος ομάδας', 'summary' => 'Σύνοψη ομάδας.', 'body' => $body_html, 'source_ids' => [ 'web1', 'web2' ] ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-$team_answers = static function () use ( $article_json, $body_html ): array {
+$team_answers = static function () use ( $article_json ): array {
     return [
-        wp_json_encode( [ 'decision' => 'write', 'plan' => 'Πλάνο.', 'angle' => 'Γωνία', 'sections' => [ 'Α', 'Β' ], 'roles' => [ 'researcher', 'investigator', 'writer' ], 'ready_when' => 'Έτοιμο.' ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'notes' => 'Δύο πηγές.', 'gaps' => [], 'searches' => [], 'sources' => [] ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'summary' => 'Επιβεβαιώνεται.', 'findings' => [] ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'decision' => 'write', 'reason' => 'Αρκετά στοιχεία.', 'instructions' => 'Γράψε.' ], JSON_UNESCAPED_UNICODE ),
+        wp_json_encode( [ 'decision' => 'ready', 'reason' => 'Έτοιμο.', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE ),
         $article_json,
-        wp_json_encode( [ 'headline' => 'Τελικός τίτλος ομάδας', 'summary' => 'Σύνοψη ομάδας.', 'body' => $body_html, 'changes' => [], 'unclear' => [] ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ),
-        wp_json_encode( [ 'summary' => 'Περνούν.', 'ledger' => [] ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'risk' => 'low', 'summary' => 'Καθαρό.', 'recommend_human_review' => false, 'findings' => [] ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'title' => 'Τελικός τίτλος ομάδας', 'summary' => 'Σύνοψη.', 'key_phrase' => 'κυκλοφορία', 'tags' => [ 'Λευκωσία' ], 'slug' => 'telikos', 'internal_links' => [], 'notes' => 'ok' ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'decision' => 'done', 'reason' => 'Έτοιμο.', 'instructions' => '', 'question' => '' ], JSON_UNESCAPED_UNICODE ),
     ];
 };
 $GLOBALS['BH_REQUESTS'] = [];

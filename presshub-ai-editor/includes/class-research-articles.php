@@ -618,9 +618,11 @@ class PressHub_AI_Research_Articles {
             $topic['source_stats']  = self::pack_source_stats( $pack );
 
             // #441: snapshot the work request/evidence pack before orchestrating.
-            $base_req = PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $date, $topic, $pack, $post_id, 'orchestrator' );
+            $base_req      = PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $date, $topic, $pack, $post_id, 'orchestrator' );
+            $current_draft = null;
             if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
                 PressHub_AI_Journalist_History::record_work_request( $post_id, $base_req, $pack );
+                $current_draft = PressHub_AI_Journalist_History::draft_for_request( $post_id );
             }
 
             $all_records   = self::post_records( $post_id );
@@ -641,6 +643,7 @@ class PressHub_AI_Research_Articles {
                 'topic'         => $topic,
                 'evidence_pack' => $pack,
                 'request'       => $base_req,
+                'draft'         => is_array( $current_draft ) ? $current_draft : null,
                 'goal'          => sprintf( 'Research and draft one verified article for topic "%s"', (string) ( $topic['title'] ?? $slug ) ),
             ] );
             if ( is_wp_error( $out ) ) {

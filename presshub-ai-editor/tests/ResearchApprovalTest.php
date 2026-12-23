@@ -133,26 +133,26 @@ $bad2 = $A::validate_settings( [ 'presshub_ai_research_approvers' => [ 999 ] ] )
 rap_check( 'missing research approver user refused with field error', isset( $bad2['presshub_ai_research_approvers'] ) );
 rap_check( 'eligible research approver choice accepted', [] === $A::validate_settings( [ 'presshub_ai_research_approvers' => [ 9 ] ] ) );
 
-// Setup check: missing approver fails loudly while the team is on.
+// Setup check: missing approver fails loudly while research articles are on.
 $GLOBALS['OPTIONS_STORE'] = [
     'presshub_ai_configured_providers' => $providers,
-    'presshub_ai_journalist_team_enabled' => 1,
-    'presshub_ai_journalist_team_approval_editor' => 0,
+    'presshub_ai_research_articles_enabled' => 1,
+    'presshub_ai_research_approvers' => [],
     'admin_email' => 'site-admin@example.test',
     'presshub_ai_qa_editor_email' => 'qa-editor@example.test',
 ];
 $ptexts = implode( ' | ', array_column( PressHub_Setup_Check::problems(), 'text' ) );
-rap_check( 'Setup Check reports missing Approval Editor when team is on', false !== stripos( $ptexts, 'Approval Editor' ) );
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_approval_editor'] = 9;
+rap_check( 'Setup Check reports missing Research approvers when research articles on', false !== stripos( $ptexts, 'approver' ) );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
 $ptexts = implode( ' | ', array_column( PressHub_Setup_Check::problems(), 'text' ) );
-rap_check( 'Setup Check accepts a valid Approval Editor', false === stripos( $ptexts, 'Approval Editor' ) );
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_approval_editor'] = 12;
+rap_check( 'Setup Check accepts valid Research approvers', false === stripos( $ptexts, 'Research approver' ) );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 12 ];
 $ptexts = implode( ' | ', array_column( PressHub_Setup_Check::problems(), 'text' ) );
-rap_check( 'Setup Check reports an unusable Approval Editor', false !== stripos( $ptexts, 'Approval Editor' ) );
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_enabled'] = 0;
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_approval_editor'] = 0;
+rap_check( 'Setup Check reports unusable Research approvers', false !== stripos( $ptexts, 'approver' ) );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_enabled'] = 0;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [];
 $ptexts = implode( ' | ', array_column( PressHub_Setup_Check::problems(), 'text' ) );
-rap_check( 'Setup Check ignores Approval Editor while the team is off', false === stripos( $ptexts, 'Approval Editor' ) );
+rap_check( 'Setup Check ignores Research approvers while research articles are off', false === stripos( $ptexts, 'approver' ) );
 
 // ---------------------------------------------------------------------
 // Helpers and fixtures.
@@ -230,23 +230,14 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A ):
         'presshub_ai_configured_providers' => $providers,
         'presshub_ai_research_writer_provider' => 'openai-main',
         'presshub_ai_research_writer_model' => 'gpt-4o',
+        'presshub_ai_research_orchestrator_provider' => 'openai-main',
+        'presshub_ai_research_orchestrator_model' => 'gpt-4o',
         'presshub_ai_research_search_provider' => 'openai-main',
         'presshub_ai_research_search_model' => 'gpt-4o',
-        'presshub_ai_journalist_team_enabled' => 1,
-        'presshub_ai_journalist_team_fallback_enabled' => 1,
-        'presshub_ai_journalist_team_fact_checker_enabled' => 0,
-        'presshub_ai_journalist_team_copy_editor_enabled' => 0,
-        'presshub_ai_journalist_team_legal_reviewer_enabled' => 0,
-        'presshub_ai_journalist_team_seo_editor_enabled' => 0,
-        'presshub_ai_journalist_team_max_drafting_rounds' => 2,
-        'presshub_ai_journalist_team_max_calls' => 30,
-        'presshub_ai_journalist_team_max_active_minutes' => 45,
-        'presshub_ai_journalist_team_max_human_questions' => 1,
-        'presshub_ai_journalist_team_human_answer_wait_min' => 30,
-        'presshub_ai_journalist_team_approval_editor' => 9,
+        'presshub_ai_research_approvers' => [ 9 ],
         'presshub_ai_journalist_team_approval_wait_hours' => 24,
-        'presshub_ai_journalist_team_max_comment_rounds' => 2,
-        'presshub_ai_research_articles_status' => 'pending',
+        'presshub_ai_research_round_max_loops' => 2,
+        'presshub_ai_research_round_max_searches' => 2,
         'presshub_ai_research_articles_stagger_min' => 0,
         'presshub_ai_research_articles_min_words' => 450,
         'presshub_ai_research_articles_max_words' => 900,
@@ -359,7 +350,7 @@ rap_check( 'approval timeout event scheduled once', count( array_filter( $GLOBAL
 
 // Missing/unusable approver: loud failure, no email, no token, post stays Pending.
 foreach ( [ 0 => 'none', 12 => 'unpermitted', 999 => 'deleted' ] as $uid => $label ) {
-    $reset_world( [ 'presshub_ai_journalist_team_approval_editor' => $uid ] );
+    $reset_world( [ 'presshub_ai_research_approvers' => $uid > 0 ? [ $uid ] : [] ] );
     $pid = $make_ready_post();
     $res = $A::start_approval( $pid );
     rap_check( "invalid approver ({$label}) fails loudly with no email/token/publish", is_wp_error( $res ) && empty( $GLOBALS['SENT_EMAILS'] ) && 0 === count( $A::get_tokens( $pid ) ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $pid, '_presshub_journalist_team_state', true ) && 0 < $audit_count() );
@@ -496,37 +487,37 @@ rap_check( 'approval email send failure leaves Pending/Hub warning and offers Re
 // ---------------------------------------------------------------------
 // 7. Comments loop: revision, new version, gate, new email until max rounds.
 // ---------------------------------------------------------------------
-$reset_world( [ 'presshub_ai_journalist_team_max_comment_rounds' => 2 ] );
+$reset_world( [ 'presshub_ai_research_round_max_loops' => 2 ] );
 $post_id = $make_ready_post();
 $A::start_approval( $post_id );
 $tok1 = $raw_token_from_emails();
-$comments_ans = wp_json_encode( [ 'decision' => 'revise', 'reason' => 'Σχόλια έκδοσης.', 'instructions' => 'Διόρθωσε την παράγραφο.' ], JSON_UNESCAPED_UNICODE );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'revise with writer', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
 $article_v2 = $article_json( 'Διορθωμένος τίτλος v2' );
-$queue_openai( [ $comments_ans, $article_v2, $review_done, $good_qa ] );
+$queue_openai( [ $orch_ready, $article_v2, $good_qa ] );
 $GLOBALS['SENT_EMAILS'] = [];
 $c1 = $A::submit_comments( $post_id, $tok1, 'Διόρθωσε την πρώτη παράγραφο.', 9 );
 $st = $A::get_state( $post_id );
 $versions = $H::versions( $post_id );
-rap_check( 'Comments runs the team revision, creates a new version, runs QA and emails a fresh round', ! is_wp_error( $c1 ) && 1 === (int) $st['comment_round'] && 'awaiting_approval' === ( $st['approval_state'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && count( $versions ) >= 2 && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && count( array_filter( $H::history( $post_id ), static function ( $r ) { return 'approval_answer' === ( $r['kind'] ?? '' ) && 'comments' === ( $r['data']['action'] ?? '' ); } ) ) >= 1 );
+rap_check( 'Comments runs the orchestrator revision, creates a new version, runs QA and emails a fresh round', ! is_wp_error( $c1 ) && 1 === (int) $st['comment_round'] && 'awaiting_approval' === ( $st['approval_state'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && count( $versions ) >= 2 && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && count( array_filter( $H::history( $post_id ), static function ( $r ) { return 'approval_answer' === ( $r['kind'] ?? '' ) && 'comments' === ( $r['data']['action'] ?? '' ); } ) ) >= 1 );
 $tok2 = $raw_token_from_emails();
 $comment_tokens = $A::get_tokens( $post_id );
 rap_check( 'Comments token old round consumed and new round token issued', $tok2 !== $tok1 && 2 === count( $comment_tokens ) && 0 < (int) $comment_tokens[0]['used_at'] && 0 === (int) $comment_tokens[1]['used_at'] );
 // Second comment round.
-$queue_openai( [ $comments_ans, $article_json( 'Διορθωμένος τίτλος v3' ), $review_done, $good_qa ] );
+$queue_openai( [ $orch_ready, $article_json( 'Διορθωμένος τίτλος v3' ), $good_qa ] );
 $GLOBALS['SENT_EMAILS'] = [];
 $c2 = $A::submit_comments( $post_id, $tok2, 'Δεύτερος γύρος σχολίων.', 9 );
 $st = $A::get_state( $post_id );
 rap_check( 'second Comments round works and sends another fresh email', ! is_wp_error( $c2 ) && 2 === (int) $st['comment_round'] && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'awaiting_approval' === ( $st['approval_state'] ?? '' ) );
 $tok3 = $raw_token_from_emails();
-// Third comment round hits the max; no team AI calls and no new version.
+// Third comment round hits the max; no AI calls and no new version.
 $versions_before = count( $H::versions( $post_id ) );
 $calls_before = count( $GLOBALS['RAP_REQUESTS'] );
 $queue_openai( [] );
 $GLOBALS['SENT_EMAILS'] = [];
 $c3 = $A::submit_comments( $post_id, $tok3, 'Τρίτος γύρος πάνω από το όριο.', 9 );
-rap_check( 'after max comment rounds no automatic team revision runs and the post stays Pending', is_array( $c3 ) && 'comments_limit' === ( $c3['outcome'] ?? '' ) && count( $GLOBALS['RAP_REQUESTS'] ) === $calls_before && count( $H::versions( $post_id ) ) === $versions_before && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && ! empty( $GLOBALS['SENT_EMAILS'] ) );
-// Comment revision team failure: no fallback writer, post stays Pending, approver/admin told.
-$reset_world( [ 'presshub_ai_journalist_team_max_comment_rounds' => 2 ] );
+rap_check( 'after max comment rounds no automatic revision runs and the post stays Pending', is_array( $c3 ) && 'comments_limit' === ( $c3['outcome'] ?? '' ) && count( $GLOBALS['RAP_REQUESTS'] ) === $calls_before && count( $H::versions( $post_id ) ) === $versions_before && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && ! empty( $GLOBALS['SENT_EMAILS'] ) );
+// Comment revision failure: no fallback writer, post stays Pending, approver/admin told.
+$reset_world( [ 'presshub_ai_research_round_max_loops' => 2 ] );
 $post_id = $make_ready_post();
 $A::start_approval( $post_id );
 $tok = $raw_token_from_emails();
@@ -534,13 +525,13 @@ $queue_openai( [ 'bad one', 'bad two' ] );
 $GLOBALS['SENT_EMAILS'] = [];
 $cf = $A::submit_comments( $post_id, $tok, 'Σχόλια που αποτυγχάνουν.', 9 );
 $hist = $H::history( $post_id );
-rap_check( 'comment revision failure does not run a second fallback and tells the editor', is_wp_error( $cf ) && 0 === count( array_filter( $hist, static function ( $r ) { return 'system_fallback' === ( $r['kind'] ?? '' ); } ) ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && ! empty( $GLOBALS['SENT_EMAILS'] ) );
+rap_check( 'comment revision failure does not run a fallback and tells the editor', is_wp_error( $cf ) && 0 === count( array_filter( $hist, static function ( $r ) { return 'system_fallback' === ( $r['kind'] ?? '' ); } ) ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && ! empty( $GLOBALS['SENT_EMAILS'] ) );
 // Comment revision QA hold: held_qa, no new approval email.
-$reset_world( [ 'presshub_ai_journalist_team_max_comment_rounds' => 2 ] );
+$reset_world( [ 'presshub_ai_research_round_max_loops' => 2 ] );
 $post_id = $make_ready_post();
 $A::start_approval( $post_id );
 $tok = $raw_token_from_emails();
-$queue_openai( [ $comments_ans, $article_json( 'Έκδοση που θα κρατηθεί' ), $review_done, $low_qa ] );
+$queue_openai( [ $orch_ready, $article_json( 'Έκδοση που θα κρατηθεί' ), $low_qa ] );
 $GLOBALS['SENT_EMAILS'] = [];
 $ch = $A::submit_comments( $post_id, $tok, 'Σχόλια που θα κρατηθούν.', 9 );
 $st = $A::get_state( $post_id );
@@ -613,44 +604,58 @@ $post_id = $make_ready_post();
 $A::start_approval( $post_id );
 $tok_old = $raw_token_from_emails();
 $GLOBALS['SENT_EMAILS'] = [];
-update_option( 'presshub_ai_journalist_team_approval_editor', 10 );
+update_option( 'presshub_ai_research_approvers', [ 10 ] );
 $tok_new = $raw_token_from_emails();
 $st = $A::get_state( $post_id );
 $old_try = $A::approve( $post_id, $tok_old, 9 );
 $new_try = $A::approve( $post_id, $tok_new, 10 );
-rap_check( 'reassigning the Approval Editor invalidates old tokens and sends a fresh link to the new editor', '' !== $tok_new && $tok_new !== $tok_old && 10 === (int) $st['approver_id'] && (int) $st['round'] === 2 && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'other@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && is_wp_error( $old_try ) && ! is_wp_error( $new_try ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
-// Switch off while awaiting approval: finalised, tokens dead, Pending, notified, never published.
-$reset_world();
+rap_check( 'reassigning Research approvers invalidates old tokens and sends a fresh link to the new editor', '' !== $tok_new && $tok_new !== $tok_old && 10 === (int) $st['approver_id'] && (int) $st['round'] === 2 && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'other@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && is_wp_error( $old_try ) && ! is_wp_error( $new_try ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
+
+// Multi-approver: unanimous same-version approval & 2nd approver comments pooling.
+$reset_world( [ 'presshub_ai_research_approvers' => [ 9, 10 ] ] );
 $post_id = $make_ready_post();
 $A::start_approval( $post_id );
-$tok_off = $raw_token_from_emails();
+$m_toks = [];
+foreach ( $GLOBALS['SENT_EMAILS'] as $mail ) {
+    if ( preg_match( '/presshub_approval=([A-Za-z0-9_\-%]+)/', (string) $mail['message'], $mm ) ) {
+        $m_toks[ $mail['to'] ] = rawurldecode( $mm[1] );
+    }
+}
+$p_one = $A::approve( $post_id, $m_toks['approver@example.test'] ?? '', 9 );
+rap_check( 'multi-approver: first approval alone stays Pending awaiting_other_approvers', is_array( $p_one ) && 'awaiting_other_approvers' === ( $p_one['outcome'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
+$p_two = $A::approve( $post_id, $m_toks['other@example.test'] ?? '', 10 );
+rap_check( 'multi-approver: unanimous same-version approval publishes', ! is_wp_error( $p_two ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
+
+// Multi-approver: 2nd approver can submit comments during comments_open, pooled together.
+$reset_world( [ 'presshub_ai_research_approvers' => [ 9, 10 ] ] );
+$post_id = $make_ready_post();
+$A::start_approval( $post_id );
+$m_toks2 = [];
+foreach ( $GLOBALS['SENT_EMAILS'] as $mail ) {
+    if ( preg_match( '/presshub_approval=([A-Za-z0-9_\-%]+)/', (string) $mail['message'], $mm ) ) {
+        $m_toks2[ $mail['to'] ] = rawurldecode( $mm[1] );
+    }
+}
+$c_a = $A::submit_comments( $post_id, $m_toks2['approver@example.test'] ?? '', 'Tighten intro.', 9 );
+rap_check( 'multi-approver: first comments collected while waiting for second approver', is_array( $c_a ) && 'comments_collected' === ( $c_a['outcome'] ?? '' ) && 'comments_open' === ( $A::get_state( $post_id )['approval_state'] ?? '' ) );
+$queue_openai( [ $orch_ready, $article_json( 'Pooled revision v2' ), $good_qa ] );
 $GLOBALS['SENT_EMAILS'] = [];
-update_option( 'presshub_ai_journalist_team_enabled', 0 );
-$st = $A::get_state( $post_id );
-$off_try = $A::approve( $post_id, $tok_off, 9 );
-rap_check( 'switch off while awaiting approval closes to team automation, kills tokens, notifies and does not publish', 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 0 < (int) $A::get_tokens( $post_id )[0]['used_at'] && is_wp_error( $off_try ) && ! empty( $GLOBALS['SENT_EMAILS'] ) );
+$c_b = $A::submit_comments( $post_id, $m_toks2['other@example.test'] ?? '', 'Add conclusion.', 10 );
+rap_check( 'multi-approver: second approver comments pooled and trigger orchestrator revision', ! is_wp_error( $c_b ) && 'awaiting_approval' === ( $c_b['outcome'] ?? '' ) && 2 === count( $GLOBALS['SENT_EMAILS'] ) );
 
 // ---------------------------------------------------------------------
-// 10. Team-off baseline target status applies only when the team is off.
+// 10. D1: Retired team_enabled = 0 and research_articles_status = publish
+//     still use orchestrator + Pending approval (never auto-publish).
 // ---------------------------------------------------------------------
 $reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_research_articles_status' => 'publish' ] );
 $GLOBALS['RAP_PACK'] = $pack;
-$topic_state = array_merge( $topic, [ 'status' => 'pending', 'post_id' => 0, 'error' => '', 'attempts' => 0, 'next_at' => 0, 'path' => '', 'fallback' => false, 'generation_record_ids' => [] ] );
+$topic_state = array_merge( $topic, [ 'status' => 'pending', 'post_id' => 0, 'error' => '', 'attempts' => 0, 'next_at' => 0, 'path' => 'orchestrator', 'fallback' => false, 'generation_record_ids' => [] ] );
 $RA::save_run_state( $date, [ 'date' => $date, 'status' => 'running', 'step' => 'draft', 'topics' => [ $topic_state ], 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
-$queue_openai( [ $article_json( 'Άρθρο single writer προς δημοσίευση' ), $good_qa ] );
-$RA::step( $date );
-$post_id = (int) ( $RA::get_run_state( $date )['topics'][0]['post_id'] ?? 0 );
-rap_check( 'team off baseline applies the #411 target status (publish) with no approval email or token', 'publish' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && empty( $GLOBALS['SENT_EMAILS'] ) && 0 === count( $A::get_tokens( $post_id ) ) );
-// Team on with publish target still waits for approval and stays Pending.
-$reset_world( [ 'presshub_ai_research_articles_status' => 'publish' ] );
-$GLOBALS['RAP_PACK'] = $pack;
-$topic_state = array_merge( $topic, [ 'status' => 'pending', 'post_id' => 0, 'error' => '', 'attempts' => 0, 'next_at' => 0, 'path' => 'team', 'fallback' => false, 'generation_record_ids' => [] ] );
-$RA::save_run_state( $date, [ 'date' => $date, 'status' => 'running', 'step' => 'draft', 'topics' => [ $topic_state ], 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
-$queue_openai( [ $plan_ans, $research_ans, $invest_ans, $write_ans, $article_json(), $review_done, $good_qa ] );
+$queue_openai( [ $orch_ready, $article_json(), $good_qa ] );
 $RA::step( $date );
 $run_state = $RA::get_run_state( $date );
 $post_id = (int) ( $run_state['topics'][0]['post_id'] ?? 0 );
-rap_check( 'team on enters the approval loop on the same Pending post even with a publish target', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'awaiting_approval' === ( $A::get_state( $post_id )['approval_state'] ?? '' ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && 1 === count( $A::get_tokens( $post_id ) ) && 1 === $GLOBALS['RAP_PACK_CALLS'] );
+rap_check( 'retired team-off/publish options still enter orchestrator + approval loop on Pending post', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'awaiting_approval' === ( $A::get_state( $post_id )['approval_state'] ?? '' ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && 1 === count( $A::get_tokens( $post_id ) ) && 1 === $GLOBALS['RAP_PACK_CALLS'] );
 
 // #472 G4: second submit while comments round is running returns approval_round_running without starting a second round.
 global $wpdb;

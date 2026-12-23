@@ -143,27 +143,18 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A, $
         'presshub_ai_configured_providers' => $providers,
         'presshub_ai_research_writer_provider' => 'openai-main',
         'presshub_ai_research_writer_model' => 'gpt-4o',
+        'presshub_ai_research_orchestrator_provider' => 'openai-main',
+        'presshub_ai_research_orchestrator_model' => 'gpt-4o',
         'presshub_ai_research_search_provider' => 'openai-main',
         'presshub_ai_research_search_model' => 'gpt-4o',
         'presshub_ai_dossier_enabled' => 1,
         'presshub_ai_memory_enabled' => 1,
         'presshub_ai_memory_bridge_enabled' => 1,
-        'presshub_ai_journalist_team_enabled' => 1,
-        'presshub_ai_journalist_team_fallback_enabled' => 1,
-        'presshub_ai_journalist_team_fact_checker_enabled' => 0,
-        'presshub_ai_journalist_team_copy_editor_enabled' => 0,
-        'presshub_ai_journalist_team_legal_reviewer_enabled' => 0,
-        'presshub_ai_journalist_team_seo_editor_enabled' => 0,
-        'presshub_ai_journalist_team_max_drafting_rounds' => 2,
-        'presshub_ai_journalist_team_max_calls' => 30,
-        'presshub_ai_journalist_team_max_active_minutes' => 45,
-        'presshub_ai_journalist_team_max_human_questions' => 1,
-        'presshub_ai_journalist_team_human_answer_wait_min' => 30,
-        'presshub_ai_journalist_team_approval_editor' => 9,
+        'presshub_ai_research_approvers' => [ 9 ],
         'presshub_ai_journalist_team_approval_wait_hours' => 24,
-        'presshub_ai_journalist_team_max_comment_rounds' => 2,
+        'presshub_ai_research_round_max_loops' => 2,
+        'presshub_ai_research_round_max_searches' => 2,
         'presshub_ai_research_articles_enabled' => 1,
-        'presshub_ai_research_articles_status' => 'pending',
         'presshub_ai_research_articles_stagger_min' => 90,
         'presshub_ai_research_articles_count' => 1,
         'presshub_ai_research_articles_dedup_days' => 14,
@@ -225,17 +216,18 @@ $raw_token_from_emails = static function (): string {
 };
 
 // ---------------------------------------------------------------------
-// 1. Team path: chosen -> team -> prepared -> approved -> published at slot -> memory.
+// 1. Orchestrator path: chosen -> orchestrator -> prepared -> approved -> published at slot -> memory.
 // ---------------------------------------------------------------------
 $reset_world();
 $t0 = 1800000000;
 $A::set_now( $t0 );
-$queue_openai( [ $topic_ans, $plan_ans, $research_ans, $invest_ans, $write_ans, $article_json, $review_done, $good_qa ] );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'draft with writer', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
+$queue_openai( [ $topic_ans, $orch_ready, $article_json, $good_qa ] );
 $result = $RA::run_now( $date );
 $state = $RA::get_run_state( $date );
 $post_id = (int) ( $state['topics'][0]['post_id'] ?? 0 );
 $social_tag = get_post_meta( $post_id, '_presshub_social_story', true );
-e2e_check( 'team path: topic chosen, drafted by the team, prepared and waiting for approval on one working post', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 1 === (int) ( $state['topics'][0]['attempts'] ?? 0 ) && 'done' === ( $state['topics'][0]['status'] ?? '' ) && 'team' === ( $state['topics'][0]['path'] ?? '' ) && $post_id > 0 && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'awaiting_approval' === ( $A::get_state( $post_id )['approval_state'] ?? '' ) && 1 === count( $A::get_tokens( $post_id ) ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) && 8 === count( $GLOBALS['E2E_REQUESTS'] ) && 1 === $GLOBALS['E2E_PACK_CALLS'] && is_array( $social_tag ) && 'research-roads' === ( $social_tag['story_key'] ?? '' ) );
+e2e_check( 'orchestrator path: topic chosen, drafted by orchestrator, prepared and waiting for approval on one working post', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 1 === (int) ( $state['topics'][0]['attempts'] ?? 0 ) && 'done' === ( $state['topics'][0]['status'] ?? '' ) && 'orchestrator' === ( $state['topics'][0]['path'] ?? '' ) && $post_id > 0 && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'awaiting_approval' === ( $A::get_state( $post_id )['approval_state'] ?? '' ) && 1 === count( $A::get_tokens( $post_id ) ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) && 4 === count( $GLOBALS['E2E_REQUESTS'] ) && 1 === $GLOBALS['E2E_PACK_CALLS'] && is_array( $social_tag ) && 'research-roads' === ( $social_tag['story_key'] ?? '' ) );
 $raw = $raw_token_from_emails();
 $GLOBALS['SENT_EMAILS'] = [];
 $approve = $A::approve( $post_id, $raw, 9 );
@@ -262,36 +254,29 @@ e2e_check( 'team path: at its slot the post is published, both markers update, a
 $B::set_now( strtotime( '2026-12-20 16:00:00 UTC' ) );
 
 // ---------------------------------------------------------------------
-// 2. Fallback path: team fails visibly -> single writer -> prepared -> approved -> published.
+// 2. D1: Orchestrator failure fails loudly with zero fallback to old flows.
 // ---------------------------------------------------------------------
 $reset_world();
 $A::set_now( $t0 );
-$GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_stagger_min'] = 0;
-$queue_openai( [ $topic_ans, 'bad one', 'bad two', $article_json, $good_qa ] );
+$queue_openai( [ $topic_ans, 'bad one', 'bad two' ] );
 $result = $RA::run_now( $date );
 $state = $RA::get_run_state( $date );
 $fb_post = (int) ( $state['topics'][0]['post_id'] ?? 0 );
-$history = $H::history( $fb_post );
-$has_fallback = count( array_filter( $history, static function ( $r ) { return 'system_fallback' === ( $r['kind'] ?? '' ); } ) ) >= 1;
-e2e_check( 'fallback path: a failed team falls back visibly on the same post and enters the approval loop', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 'done' === ( $state['topics'][0]['status'] ?? '' ) && 'fallback' === ( $state['topics'][0]['path'] ?? '' ) && 1 === (int) get_post_meta( $fb_post, '_presshub_research_article_fallback', true ) && $has_fallback && 'pending' === ( $GLOBALS['POSTS_STORE'][ $fb_post ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $fb_post, '_presshub_journalist_team_state', true ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 1 === count( $A::get_tokens( $fb_post ) ) );
-$raw = $raw_token_from_emails();
-$fb_approve = $A::approve( $fb_post, $raw, 9 );
-e2e_check( 'fallback path: approving the fallback article publishes it at spacing 0, one post only', ! is_wp_error( $fb_approve ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $fb_post ]['post_status'] ?? '' ) && 'published' === get_post_meta( $fb_post, '_presshub_journalist_team_state', true ) && 1 === count( $GLOBALS['POSTS_STORE'] ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) );
+e2e_check( 'orchestrator failure stops loudly with no fallback to single-writer or team', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 'failed' === ( $state['topics'][0]['status'] ?? '' ) && empty( $state['topics'][0]['fallback'] ) && '' === (string) get_post_meta( $fb_post, '_presshub_research_article_fallback', true ) && empty( $GLOBALS['SENT_EMAILS'] ) && 0 === count( $A::get_tokens( $fb_post ) ) );
 
 // ---------------------------------------------------------------------
-// 3. Switch off: #411 behaves exactly as before.
+// 3. Retired team/status options no longer bypass orchestrator or auto-publish.
 // ---------------------------------------------------------------------
 $reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_research_articles_enabled' => 0, 'presshub_ai_research_articles_status' => 'publish', 'presshub_ai_research_articles_stagger_min' => 0 ] );
-$queue_openai( [ $topic_ans, $article_json, $good_qa ] );
+$queue_openai( [ $topic_ans, $orch_ready, $article_json, $good_qa ] );
 $result = $RA::run_now( $date );
 $state = $RA::get_run_state( $date );
 $off_post = (int) ( $state['topics'][0]['post_id'] ?? 0 );
-$off_history = $H::history( $off_post );
-$team_rows = count( array_filter( $off_history, static function ( $r ) { return in_array( (string) ( $r['role'] ?? '' ), [ 'journalist_editor', 'journalist_researcher', 'journalist_investigator', 'journalist_writer' ], true ) && 'single' !== (string) ( $r['role'] ?? '' ); } ) );
-e2e_check( 'switch off: chosen once, single writer once, Πηγές/QA gate, target Publish publishes immediately with no approval loop', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 'done' === ( $state['topics'][0]['status'] ?? '' ) && 'single' === ( $state['topics'][0]['path'] ?? '' ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $off_post ]['post_status'] ?? '' ) && 'published' === get_post_meta( $off_post, '_presshub_journalist_team_state', true ) && false !== strpos( (string) get_post( $off_post )->post_content, '<h2>Πηγές</h2>' ) && empty( $GLOBALS['SENT_EMAILS'] ) && 0 === count( $A::get_tokens( $off_post ) ) && 3 === count( $GLOBALS['E2E_REQUESTS'] ) && 0 === $team_rows );
-// The published team-off article still reaches long-term memory through the same path.
+e2e_check( 'retired team/status options still use orchestrator + Pending approval', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 'done' === ( $state['topics'][0]['status'] ?? '' ) && 'orchestrator' === ( $state['topics'][0]['path'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $off_post ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $off_post, '_presshub_journalist_team_state', true ) && false !== strpos( (string) get_post( $off_post )->post_content, '<h2>Πηγές</h2>' ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) );
+$raw_off = $raw_token_from_emails();
+$A::approve( $off_post, $raw_off, 9 );
 $off_doc = $B::research_document( $off_post );
-e2e_check( 'switch off: published #411 article is retained like any other published research article', is_array( $off_doc ) && 'research' === ( $off_doc['metadata']['source'] ?? '' ) && false !== strpos( $off_doc['content'], 'https://news.example/a' ) );
+e2e_check( 'approved article publishes and is retained in long-term memory', 'publish' === ( $GLOBALS['POSTS_STORE'][ $off_post ]['post_status'] ?? '' ) && is_array( $off_doc ) && 'research' === ( $off_doc['metadata']['source'] ?? '' ) && false !== strpos( $off_doc['content'], 'https://news.example/a' ) );
 
 if ( $failures > 0 ) {
     echo "ResearchEndToEndTest: FAIL ({$failures} of {$checks} checks failed)\n";

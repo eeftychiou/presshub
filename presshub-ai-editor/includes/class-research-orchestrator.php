@@ -241,6 +241,7 @@ class PressHub_AI_Research_Orchestrator {
             'article_turns'    => 0,
             'round'            => max( 1, $round ),
             'round_turns'      => 0,
+            'round_searches'   => 0,
             'cost_article_usd' => 0.0,
             'cost_day_date'    => $date,
             'cost_day_usd'     => 0.0,
@@ -251,12 +252,14 @@ class PressHub_AI_Research_Orchestrator {
                 $usage['article_turns']    = max( 0, (int) ( $meta['article_turns'] ?? 0 ) );
                 $usage['round']            = max( 1, (int) ( $meta['round'] ?? $round ) );
                 $usage['round_turns']      = max( 0, (int) ( $meta['round_turns'] ?? 0 ) );
+                $usage['round_searches']   = max( 0, (int) ( $meta['round_searches'] ?? 0 ) );
                 $usage['cost_article_usd'] = max( 0.0, (float) ( $meta['cost_article_usd'] ?? 0.0 ) );
             }
         }
         if ( $usage['round'] !== max( 1, $round ) ) {
-            $usage['round']       = max( 1, $round );
-            $usage['round_turns'] = 0;
+            $usage['round']          = max( 1, $round );
+            $usage['round_turns']    = 0;
+            $usage['round_searches'] = 0;
         }
         $days = get_option( self::DAY_COST_OPTION, [] );
         if ( is_array( $days ) && isset( $days[ $date ] ) ) {
@@ -271,6 +274,7 @@ class PressHub_AI_Research_Orchestrator {
                 'article_turns'    => max( 0, (int) $usage['article_turns'] ),
                 'round'            => max( 1, (int) $usage['round'] ),
                 'round_turns'      => max( 0, (int) $usage['round_turns'] ),
+                'round_searches'   => max( 0, (int) ( $usage['round_searches'] ?? 0 ) ),
                 'cost_article_usd' => round( max( 0.0, (float) $usage['cost_article_usd'] ), 6 ),
             ] );
         }
@@ -914,8 +918,11 @@ class PressHub_AI_Research_Orchestrator {
             return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
         }
 
-        $repair_used = false;
-        $seq         = 0;
+        $repair_used  = false;
+        $seq          = 0;
+        $latest_draft = is_array( $context['draft'] ?? null ) ? $context['draft'] : null;
+        $draft_dirty  = false;
+        $prompt_refs  = [];
         while ( true ) {
             $pre = self::limit_stop( $usage, $limits );
             if ( null !== $pre ) {
@@ -974,6 +981,40 @@ class PressHub_AI_Research_Orchestrator {
             ];
 
             if ( 'ready' === $decision || 'report' === $decision ) {
+                if ( 'ready' === $decision && ( null === $latest_draft || ( ! empty( $context['is_approval_round'] ) && ! $draft_dirty ) ) && ! empty( $context['request'] ) && is_array( $context['request'] ) && class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
+                    $w_instr = '';
+                    if ( ! empty( $context['sorted_comments'] ) && is_array( $context['sorted_comments'] ) ) {
+                        $lines = [];
+                        foreach ( $context['sorted_comments'] as $sc ) {
+                            if ( 'cannot_do' !== (string) ( $sc['kind'] ?? '' ) ) {
+                                $lines[] = '- ' . (string) ( $sc['text'] ?? '' );
+                            }
+                        }
+                        $w_instr = implode( "\n", $lines );
+                    }
+                    $w_res = PressHub_AI_Journalist_Pipeline::invoke_role( 'writer', $context['request'], [
+                        'round'        => $round,
+                        'draft'        => $latest_draft,
+                        'instructions' => $w_instr,
+                    ] );
+                    if ( ! is_wp_error( $w_res ) && is_array( $w_res['parsed'] ?? null ) ) {
+                        $w_draft = $w_res['parsed'];
+                        if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
+                            $w_draft = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( $w_draft, $context['request'], 'writer' );
+                            $chk     = PressHub_AI_Journalist_Research_Profile::run_final_checks( $w_draft, $context['request'] );
+                            if ( is_array( $chk['draft'] ?? null ) ) {
+                                $w_draft = $chk['draft'];
+                            }
+                        }
+                        $latest_draft = $w_draft;
+                        if ( ! empty( $w_res['generation_record_id'] ) ) {
+                            $records[] = (int) $w_res['generation_record_id'];
+                        }
+                        if ( ! empty( $w_res['prompt_version_ref'] ) ) {
+                            $prompt_refs[] = $w_res['prompt_version_ref'];
+                        }
+                    }
+                }
                 self::log_and_audit( 'info', 'Research Orchestrator stopped: ' . $decision, [
                     'action'  => self::ACTION,
                     'post_id' => $post_id,
@@ -987,6 +1028,7 @@ class PressHub_AI_Research_Orchestrator {
                     'status'        => $decision === 'ready' ? 'ready' : 'report',
                     'reason_code'   => $decision,
                     'reason'        => (string) ( $plan['reason'] ?? '' ),
+                    'draft'         => $latest_draft,
                     'issues'        => array_values( array_map( 'strval', (array) ( $plan['issues'] ?? [] ) ) ),
                     'open_doubts'   => array_values( array_map( 'strval', (array) ( $plan['open_doubts'] ?? [] ) ) ),
                     'context'       => $context,
@@ -996,6 +1038,7 @@ class PressHub_AI_Research_Orchestrator {
                     'opened'        => array_keys( $opened ),
                     'events'        => $events,
                     'generation_record_ids' => $records,
+                    'prompt_version_refs'   => $prompt_refs,
                 ];
             }
             if ( 'ask_editors' === $decision ) {
@@ -1032,10 +1075,26 @@ class PressHub_AI_Research_Orchestrator {
                     ];
                 } else {
                     $usage['round_searches'] = $searches_used + 1;
-                    $execution               = self::execute_tool( $tool, $args, $context, $result_id );
+                    self::save_usage( $post_id, $date, $usage );
+                    $execution = self::execute_tool( $tool, $args, $context, $result_id );
                 }
             } else {
                 $execution = self::execute_tool( $tool, $args, $context, $result_id );
+            }
+            if ( ! empty( $execution['ok'] ) && is_array( $execution['payload'] ?? null ) ) {
+                if ( 'worker_role' === $tool && is_array( $execution['payload']['parsed'] ?? null ) && isset( $execution['payload']['parsed']['body'] ) ) {
+                    $latest_draft = $execution['payload']['parsed'];
+                    $draft_dirty  = true;
+                    if ( ! empty( $execution['payload']['generation_record_id'] ) ) {
+                        $records[] = (int) $execution['payload']['generation_record_id'];
+                    }
+                    if ( ! empty( $execution['payload']['prompt_version_ref'] ) ) {
+                        $prompt_refs[] = $execution['payload']['prompt_version_ref'];
+                    }
+                } elseif ( 'code_checks' === $tool && is_array( $execution['payload']['draft'] ?? null ) ) {
+                    $latest_draft = $execution['payload']['draft'];
+                    $draft_dirty  = true;
+                }
             }
 
             $is_open = ( 'open_tool_result' === $tool );
@@ -1133,27 +1192,54 @@ class PressHub_AI_Research_Orchestrator {
     }
 
     private static function build_view( array $context, array $usage, array $limits, array $summaries, array $opened ): array {
-        return [
-            'goal'          => (string) ( $context['goal'] ?? '' ),
-            'post_id'       => (int) ( $context['post_id'] ?? 0 ),
-            'date'          => (string) ( $context['date'] ?? '' ),
-            'round'         => (int) ( $context['round'] ?? 1 ),
-            'topic_key'     => (string) ( $context['topic_key'] ?? '' ),
-            'state'         => is_array( $context['state'] ?? null ) ? $context['state'] : [],
-            'summaries'     => $summaries,
+        $view = [
+            'goal'            => (string) ( $context['goal'] ?? '' ),
+            'post_id'         => (int) ( $context['post_id'] ?? 0 ),
+            'date'            => (string) ( $context['date'] ?? '' ),
+            'round'           => (int) ( $context['round'] ?? 1 ),
+            'topic_key'       => (string) ( $context['topic_key'] ?? '' ),
+            'state'           => is_array( $context['state'] ?? null ) ? $context['state'] : [],
+            'summaries'       => $summaries,
             'opened_payloads' => $opened,
-            'tools'         => self::tool_catalog(),
-            'limits'        => [
+            'tools'           => self::tool_catalog(),
+            'limits'          => [
                 'turns_article_used'   => $usage['article_turns'],
                 'turns_article_limit'  => $limits['max_turns_per_article'],
                 'turns_round_used'     => $usage['round_turns'],
                 'turns_round_limit'    => $limits['max_turns_per_round'],
+                'round_searches_used'  => (int) ( $usage['round_searches'] ?? 0 ),
+                'round_max_searches'   => (int) ( $limits['round_max_searches'] ?? 2 ),
                 'cost_article_usd'     => round( (float) $usage['cost_article_usd'], 4 ),
                 'cost_article_limit'   => $limits['max_cost_per_article'],
                 'cost_day_usd'         => round( (float) $usage['cost_day_usd'], 4 ),
                 'cost_day_limit'       => $limits['max_cost_per_day'],
             ],
         ];
+        if ( ! empty( $context['topic'] ) && is_array( $context['topic'] ) ) {
+            $view['topic'] = [
+                'title' => (string) ( $context['topic']['title'] ?? '' ),
+                'angle' => (string) ( $context['topic']['angle'] ?? '' ),
+            ];
+        }
+        if ( ! empty( $context['evidence_pack']['verified_sources'] ) && is_array( $context['evidence_pack']['verified_sources'] ) ) {
+            $view['evidence_sources'] = array_map( static function ( $s ) {
+                return [
+                    'id'    => (string) ( $s['id'] ?? $s['ref'] ?? '' ),
+                    'title' => (string) ( $s['title'] ?? '' ),
+                    'kind'  => (string) ( $s['source_type'] ?? $s['kind'] ?? '' ),
+                ];
+            }, array_slice( $context['evidence_pack']['verified_sources'], 0, 20 ) );
+        }
+        if ( ! empty( $context['draft'] ) && is_array( $context['draft'] ) ) {
+            $view['draft'] = [
+                'headline' => (string) ( $context['draft']['headline'] ?? '' ),
+                'summary'  => (string) ( $context['draft']['summary'] ?? '' ),
+            ];
+        }
+        if ( ! empty( $context['sorted_comments'] ) && is_array( $context['sorted_comments'] ) ) {
+            $view['sorted_comments'] = $context['sorted_comments'];
+        }
+        return $view;
     }
 
     private static function decide( array $view, array $context, array $options ) {

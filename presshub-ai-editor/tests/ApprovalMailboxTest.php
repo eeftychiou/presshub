@@ -178,6 +178,8 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A ):
         'presshub_ai_configured_providers' => $providers,
         'presshub_ai_research_writer_provider' => 'openai-main',
         'presshub_ai_research_writer_model' => 'gpt-4o',
+        'presshub_ai_research_orchestrator_provider' => 'openai-main',
+        'presshub_ai_research_orchestrator_model' => 'gpt-4o',
         'presshub_ai_research_search_provider' => 'openai-main',
         'presshub_ai_research_search_model' => 'gpt-4o',
         'presshub_ai_dossier_enabled' => 1,
@@ -427,14 +429,15 @@ $pc = $make_post();
 $start( $pc );
 $infc = $extract_code();
 $GLOBALS['SENT_EMAILS'] = [];
-$queue_openai( [ $comments_ans, $article_json, $review_done, $good_qa ] );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'revise with writer', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
+$queue_openai( [ $orch_ready, $article_json, $good_qa ] );
 $client_c = new AM_Fake_Imap_Client();
 $client_c->add( $reply_raw( [ 'subject' => 'Re: ' . $infc['subject'], 'text' => "COMMENTS:\r\nΔιόρθωσε την πρώτη παράγραφο.", 'in_reply_to' => $infc['message_id'] ] ) );
 $mc = new $M( $client_c, $mailbox_cfg );
 $rc = $mc->poll();
 $stc = $A::get_state( $pc );
 $newmailc = $extract_code();
-am_check( 'COMMENTS reply runs the team revision and sends a fresh round; token consumed once', 1 === (int) ( $rc['accepted'] ?? 0 ) && 1 === (int) ( $stc['comment_round'] ?? 0 ) && 'awaiting_approval' === ( $stc['approval_state'] ?? '' ) && 4 === count( $GLOBALS['AM_REQUESTS'] ) && '' !== $newmailc['code'] && $newmailc['code'] !== $infc['code'] && 1 === count( $GLOBALS['SENT_EMAILS'] ) );
+am_check( 'COMMENTS reply runs the orchestrator revision and sends a fresh round; token consumed once', 1 === (int) ( $rc['accepted'] ?? 0 ) && 1 === (int) ( $stc['comment_round'] ?? 0 ) && 'awaiting_approval' === ( $stc['approval_state'] ?? '' ) && 3 === count( $GLOBALS['AM_REQUESTS'] ) && '' !== $newmailc['code'] && $newmailc['code'] !== $infc['code'] && 1 === count( $GLOBALS['SENT_EMAILS'] ) );
 $enable_mailbox();
 $pcor = $make_post();
 $start( $pcor );

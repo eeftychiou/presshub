@@ -156,10 +156,14 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $A ): voi
         'presshub_ai_configured_providers' => $providers,
         'presshub_ai_research_writer_provider' => 'openai-main',
         'presshub_ai_research_writer_model' => 'gpt-4o',
+        'presshub_ai_research_orchestrator_provider' => 'openai-main',
+        'presshub_ai_research_orchestrator_model' => 'gpt-4o',
         'presshub_ai_research_search_provider' => 'openai-main',
         'presshub_ai_research_search_model' => 'gpt-4o',
-        'presshub_ai_journalist_team_enabled' => 0,
-        'presshub_ai_journalist_team_fallback_enabled' => 1,
+        'presshub_ai_research_approvers' => [ 9 ],
+        'presshub_ai_journalist_team_approval_wait_hours' => 24,
+        'presshub_ai_research_round_max_loops' => 2,
+        'presshub_ai_research_round_max_searches' => 2,
         'presshub_ai_seo_auto_enabled' => 0,
         'presshub_ai_image_feature_enabled' => 0,
         'presshub_ai_qa_enabled' => 0,
@@ -327,52 +331,38 @@ $cat_id0 = $RA::ensure_working_post( $date, $topic );
 rp_check( 'category 0 leaves the post on the site default (no post_category)', is_int( $cat_id0 ) && empty( $GLOBALS['POSTS_STORE'][ $cat_id0 ]['post_category'] ) );
 
 // ---------------------------------------------------------------------
-// 5. Team-off Publish target with spacing schedules future slots;
-//     team-off Publish with spacing 0 still publishes; D17 image failure
-//     keeps Pending with a warning.
+// 5. #475 (D1): Orchestrator articles always stay Pending until unanimous
+//    approval; shared publish slot helper skips taken slots; D17 image
+//    failure keeps Pending with a recorded warning.
 // ---------------------------------------------------------------------
-$reset_world( [ 'presshub_ai_research_articles_status' => 'publish', 'presshub_ai_research_articles_stagger_min' => 90 ] );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'ready', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
+$reset_world( [ 'presshub_ai_research_articles_stagger_min' => 90 ] );
 $seed_state( $date );
-$queue_openai( [ $article_json( 'Άρθρο με προγραμματισμό' ) ] );
+$queue_openai( [ $orch_ready, $article_json( 'Άρθρο με αναμονή έγκρισης' ) ] );
 $RA::step( $date );
 $st = $RA::get_run_state( $date );
 $pid_sched = (int) ( $st['topics'][0]['post_id'] ?? 0 );
 $sched_row = $GLOBALS['POSTS_STORE'][ $pid_sched ] ?? [];
-$sched_gmt = (string) ( $sched_row['post_date_gmt'] ?? '' );
-$sched_ts  = '' !== $sched_gmt ? strtotime( $sched_gmt . ' UTC' ) : 0;
-rp_check( 'team-off publish with spacing schedules the post as future and never in the past', $pid_sched > 0 && 'future' === ( $sched_row['post_status'] ?? '' ) && 'scheduled' === get_post_meta( $pid_sched, '_presshub_journalist_team_state', true ) && $sched_ts >= time() + 90 * 60 - 5 );
+rp_check( 'orchestrator article stays Pending until unanimous approver approval', $pid_sched > 0 && 'pending' === ( $sched_row['post_status'] ?? '' ) && 'orchestrator' === ( $st['topics'][0]['path'] ?? '' ) );
 $slot_public = false;
 if ( method_exists( $A, 'next_publish_slot' ) ) {
     $rm = new ReflectionMethod( $A, 'next_publish_slot' );
     $slot_public = $rm->isPublic();
 }
+$GLOBALS['POSTS_STORE'][776] = [ 'ID' => 776, 'post_type' => 'post', 'post_status' => 'future', 'post_date_gmt' => gmdate( 'Y-m-d H:i:s', time() + 90 * 60 ) ];
+$GLOBALS['POST_META_STORE'][776] = [ '_presshub_research_article_date' => $date ];
+$GLOBALS['GET_POSTS_RESULT'] = [ 776 ];
 $slot2 = $slot_public ? $A::next_publish_slot( 777 ) : 0;
-rp_check( 'shared publish slot helper skips the taken slot without colliding or backdating', $slot_public && $sched_ts > 0 && $slot2 >= $sched_ts + 90 * 60 );
-// Spacing 0 publishes immediately (existing behaviour kept).
-$reset_world( [ 'presshub_ai_research_articles_status' => 'publish', 'presshub_ai_research_articles_stagger_min' => 0 ] );
+rp_check( 'shared publish slot helper skips taken future slot without colliding or backdating', $slot_public && $slot2 >= time() + 180 * 60 - 5 );
+// D17: images on and the image fails -> stay Pending + warning.
+$reset_world( [ 'presshub_ai_research_articles_stagger_min' => 0, 'presshub_ai_image_feature_enabled' => 1 ] );
 $seed_state( $date );
-$queue_openai( [ $article_json( 'Άρθρο προς δημοσίευση' ) ] );
-$RA::step( $date );
-$st0 = $RA::get_run_state( $date );
-$pid_now = (int) ( $st0['topics'][0]['post_id'] ?? 0 );
-rp_check( 'team-off publish with spacing 0 publishes immediately', $pid_now > 0 && 'publish' === ( $GLOBALS['POSTS_STORE'][ $pid_now ]['post_status'] ?? '' ) );
-// Team-off Draft target saves the post as Draft.
-$reset_world( [ 'presshub_ai_research_articles_status' => 'draft', 'presshub_ai_research_articles_stagger_min' => 0 ] );
-$seed_state( $date );
-$queue_openai( [ $article_json( 'Άρθρο ως πρόχειρο' ) ] );
-$RA::step( $date );
-$st_draft = $RA::get_run_state( $date );
-$pid_draft = (int) ( $st_draft['topics'][0]['post_id'] ?? 0 );
-rp_check( 'team-off Draft target saves the article as Draft', $pid_draft > 0 && 'draft' === ( $GLOBALS['POSTS_STORE'][ $pid_draft ]['post_status'] ?? '' ) );
-// D17: images on and the image fails while target is Publish -> stay Pending + warning.
-$reset_world( [ 'presshub_ai_research_articles_status' => 'publish', 'presshub_ai_research_articles_stagger_min' => 0, 'presshub_ai_image_feature_enabled' => 1 ] );
-$seed_state( $date );
-$queue_openai( [ $article_json( 'Άρθρο χωρίς εικόνα' ), new WP_Error( 'image_down', 'Η υπηρεσία εικόνας δεν απάντησε.' ) ] );
+$queue_openai( [ $orch_ready, $article_json( 'Άρθρο χωρίς εικόνα' ), new WP_Error( 'image_down', 'Η υπηρεσία εικόνας δεν απάντησε.' ) ] );
 $RA::step( $date );
 $st_img = $RA::get_run_state( $date );
 $pid_img = (int) ( $st_img['topics'][0]['post_id'] ?? 0 );
 $warn = $pid_img > 0 ? (string) get_post_meta( $pid_img, '_presshub_research_article_warning', true ) : '';
-rp_check( 'D17 image failure keeps the target-Publish article Pending with a recorded warning', $pid_img > 0 && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_img ]['post_status'] ?? '' ) && '' !== $warn );
+rp_check( 'D17 image failure keeps the article Pending with a recorded warning', $pid_img > 0 && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_img ]['post_status'] ?? '' ) && '' !== $warn );
 
 // ---------------------------------------------------------------------
 // 6. Research social tag (D4): prefilled research-<story_key> tag, no AI
