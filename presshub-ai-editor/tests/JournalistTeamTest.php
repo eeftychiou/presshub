@@ -590,12 +590,13 @@ $g1_answers[4] = wp_json_encode( $g1_writer_data, JSON_UNESCAPED_UNICODE | JSON_
 $queue_answers( $g1_answers );
 $GLOBALS['JT_REQUESTS'] = [];
 $out_g1 = $P::run( $req_g1 );
+PressHub_AI_Knowledge_Cuts::start_call( PressHub_AI_Journalist_Team::role( 'writer' )['action'] );
 $g1_cuts = PressHub_AI_Knowledge_Cuts::last_material();
 $writer_prompt_body = '';
 foreach ( $GLOBALS['JT_REQUESTS'] as $jr ) {
-    $body_json = json_encode( $jr['body'] ?? ( $jr['args']['body'] ?? '' ), JSON_UNESCAPED_UNICODE );
-    if ( false !== strpos( (string) $body_json, 'Εσωτερική σύνοψη.' ) ) {
-        $writer_prompt_body .= (string) $body_json;
+    $raw_req = (string) ( $jr['body'] ?? '' );
+    if ( false !== strpos( $raw_req, 'BACKGROUND (internal, not citable' ) ) {
+        $writer_prompt_body .= $raw_req;
     }
 }
 jt_check( 'G1 pipeline drops unverified dossier source_id and records cut', 'done' === ( $out_g1['status'] ?? '' ) && ! in_array( 'dossiersyntaxi-metarrythmisi-kypros', (array) ( $out_g1['draft']['source_ids'] ?? [] ), true ) && ! empty( $g1_cuts ) );
