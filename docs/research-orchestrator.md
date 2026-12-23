@@ -1,8 +1,8 @@
 # Research Orchestrator — design draft
 
-**Status:** proposal for owner approval. **No product code until the owner approves this document.**
-**Issue:** #470 (part of #455). **Date:** 23 December 2026.
-**Scope:** the orchestrator becomes the brain of the PressHub research-article system: a frontier-model planner with its own connection that decides what to do and which cheaper worker or tool does it. The approval-round revision flow in #470 is one use case.
+**Status:** revised proposal for owner approval (round 2, addressing owner decisions **D1–D8**). **No product code until the owner approves this document.**
+**Issue:** #470 (part of #455). **PR:** #471 (docs-only). **Date:** 23 December 2026.
+**Scope:** the Research Orchestrator becomes the **only** research-article path: a frontier-model planner with its own connection that runs a tool loop, decides what to do, and delegates all work to cheaper worker models and deterministic PressHub tools. It does not write the article body. The old Editor-led team flow and the single-writer flow are **retired** (D1).
 
 ---
 
@@ -10,13 +10,14 @@
 
 The 23 December export showed a structural gap, not just a prompt problem:
 
-- The journalistic team cannot act on an Approver comment such as “go and search the independence of the Social Insurance Fund, as Andreas Milidonis says”. Approval comments are marked as untrusted guidance and flow straight from the Editor to the Writer; no role is allowed to search, so the only possible answer is “not in the approved sources”.
-- The Editor can add a fact of its own to its instructions (for example a pension figure) without a source; the Writer then writes it and the fact-checker later blocks it.
-- The Writer sees internal ids (`dossier...`) in the same `[id]` format as citable sources and repeatedly puts them in `source_ids`, wasting a revision loop on a refusal the code will always make.
-- The topic chooser’s language rule was not enforced consistently.
-- The approval link works only once; a second submit gets a bare `approval_token_used` error instead of telling the Approver that the round is already running.
+- The team could not act on an Approver comment such as “go and search the independence of the Social Insurance Fund, as Andreas Milidonis says”. Approval comments reached the Writer as untrusted guidance; no role could search, so the only answer was “not in the approved sources”.
+- The Editor could add a fact of its own (for example a pension figure) to its instructions without a source; the Writer then wrote it and the fact-checker later blocked it.
+- The Writer saw internal ids (`dossier...`) in the same `[id]` format as citable sources and repeatedly put them in `source_ids`, wasting a revision loop on a refusal the code will always make.
+- The topic chooser’s language rule was applied unevenly.
+- The approval link worked once; a second submit got a bare `approval_token_used` error instead of telling the Approver the round was running.
+- The owner decided the old Editor-led team and single-writer flows are not producing quality results and will not be kept as alternatives (D1). The orchestrator replaces them.
 
-The design below fixes the decision layer first: a frontier **Orchestrator** plans and directs; cheaper models and deterministic code do the work; every claim still needs a verified source.
+The design below makes the orchestrator the brain, gives it a bounded tool loop with summaries and stored full payloads (D2), makes approvers plural (D3), adds turn and cost safeguards (D4, D8), requires human escalation when stuck or unsure (D5), defines the package approvers receive (D6), and adds academic search (D7).
 
 ---
 
@@ -26,35 +27,43 @@ Every term used in this document is defined here. If a term is missing, treat th
 
 | Term | Plain meaning |
 |---|---|
-| **Orchestrator** | The frontier-model “brain” of a research article run. It reads the goal and the results of work already done, decides the next step, and gives instructions to workers or tools. It does not write the article body itself. |
-| **Frontier model** | The most capable (and most expensive) AI model class used here. It is configured on its own connection and model row and is not shared with the cheaper worker tasks. |
-| **Connection** | A provider account/endpoint with its API key, edited in Settings → Connections. Keys live only there. |
-| **Model task row** | One row in Settings → AI models that says which connection and model a named task (for example “Research orchestrator”) uses, with its temperature, max tokens and timeout. |
-| **`same_as`** | A model-row rule that lets one task follow another task’s provider/model instead of having its own connection. The orchestrator has no `same_as`; it has its own row. |
-| **Worker** | A cheaper AI role or deterministic class that executes one assignment from the orchestrator (for example the Writer, Researcher, Editor, Fact-checker, SEO reviewer, or a code check). |
-| **Tool** | A named, validated PressHub capability the orchestrator may call (for example “web search” or “build evidence pack”). The orchestrator chooses a tool and arguments; the executor calls the real class/method. |
-| **Tool call** | One request from the orchestrator to execute one tool with a validated JSON argument object. |
-| **Tool contract** | The fixed JSON format, allowlist, validation rules, result format and audit rules that every tool call follows. |
-| **Plan** | The orchestrator’s structured decision for the next step: the goal, the chosen tool/worker, its instructions, and the stop condition. |
-| **Assignment** | One instruction from the orchestrator to a worker or tool, with a bounded objective and the relevant material. |
-| **Decision loop** | The repeating cycle **Plan → Assign → Check → Decide → Stop** described in section 6. |
-| **Evidence pack** | The structured collection of sources, quotes, internal material, cuts and verified sources that the writer can use (`PressHub_AI_Research_Evidence`). |
-| **Verified source** | A source on the work request’s `verified_sources` list: an approved public type, with a safe public URL, that the Writer may cite and that code turns into Πηγές. |
-| **Citable** | Allowed to appear in Πηγές and be linked/cited by the Writer. Only verified sources are citable; dossier, corrections, ledger, untied memory and other internal material are **background** only. |
-| **Background material** | Internal evidence the workers may read to understand the story but must never cite, link, or put in Πηγές. |
-| **Research agent** | A cheap-model worker that turns a research assignment (usually an Approver comment) into targeted search queries and notes. It does not invent facts or bypass source checks. |
-| **Approver** | The human editor who receives the draft by email, adds comments, and sends them back for another round. |
-| **Approval round** | One submission of Approver comments and the resulting revision/report cycle. |
-| **Revision loop** | One pass of the decision loop after an approval round: sort, research, revise, check, report. Bounded by a setting. |
-| **Research search** | One web search performed for an approval-round request, in the required languages and under the existing safe-search/source rules. Bounded by a setting. |
-| **Guardrail (G1–G4)** | The four small fixes from #470 that ship first: hide internal ids from citable lists (G1), stop the Editor inventing facts (G2), enforce el+en+tr topic queries (G3), and explain duplicate approval submits (G4). |
-| **Generation record** | A row recording one AI call: the real provider/model, verbatim prompt/response, inputs, outputs, status and usage (`PressHub_AI_Generation_Recorder`). |
-| **Cut / knowledge cut** | Content dropped or shortened because of a limit, recorded with what was cut, why, and the limit (`PressHub_AI_Knowledge_Cuts`). |
-| **Audit log** | The append-only record of operator/agent actions and outcomes (`PressHub_AI_Audit_Logger`), with secrets masked. |
+| **Orchestrator** | The frontier-model brain of a research article. It reads the goal and tool results, decides the next step, and gives instructions to workers or tools. It never writes the article body, invents facts, or bypasses code checks. |
+| **Frontier model** | The most capable (and most expensive) AI model class used here. It has its own connection and model row and is not shared with cheaper workers. |
+| **Worker** | A cheaper AI role or deterministic class that executes one assignment from the orchestrator (topic chooser, Editor, Researcher, Investigator, Writer, copy/fact/legal/SEO workers, code checks, SEO, image/QA tools). The old role models and prompts are reused as workers. |
+| **Worker role** | One of the reused journalism roles (Editor, Researcher, Investigator, Writer, Fact-Checker, Copy Editor, Legal Reviewer, SEO Editor) invoked by the orchestrator with a bounded assignment. A worker never plans the whole run or makes approval decisions. |
+| **Tool** | A named, allowlisted PressHub capability the orchestrator can call (for example web search, academic search, build evidence, run worker role, code checks). The orchestrator picks the tool and arguments; a deterministic executor calls the real class/method. |
+| **Tool call** | One request from the orchestrator to execute one tool with validated JSON arguments. A tool call counts as one orchestrator turn. |
+| **Tool contract** | The fixed JSON format, allowlist, validation, result envelope, storage and audit rules every tool call follows. |
+| **Turn** | One orchestrator decision cycle: the orchestrator receives state/summaries, chooses one tool or stop decision, and the tool result summary comes back. Turn limits bound the total per article and per approval round (D4). |
+| **Summary** | A short, deterministic description of a tool result returned to the orchestrator: what happened, success/error, counts, key ids, warnings/cuts and the result id. The orchestrator normally decides from summaries only. |
+| **Full payload / full result** | The complete structured data a tool returned (sources, page text, evidence pack, checks, etc.), stored under a result id. It is opened only when the orchestrator needs details, through the `open_tool_result` tool/request (D2). |
+| **Result id** | The identifier of a stored tool result (`result:<round>:<turn>:<n>` or equivalent); used to open the full payload later. |
+| **Plan** | The orchestrator’s structured decision for the next step: chosen tool/worker, reason, instructions, schema-valid arguments and stop condition. |
+| **Assignment** | One bounded instruction to a worker or tool, with the objective and the relevant material. |
+| **Tool loop** | The repeating cycle **orchestrator → tool → summary back to orchestrator → next decision** (section 7, D2). |
+| **Evidence pack** | The structured collection of sources, quotes, internal material, cuts and verified sources (`PressHub_AI_Research_Evidence`). |
+| **Verified source** | A source on `verified_sources`: an approved public type, with a safe public URL, that the Writer may cite and code turns into Πηγές. |
+| **Citable / background** | **Citable** means allowed in Πηγές and inline citations (only verified sources). **Background** means internal material workers may read but must never cite, link or put in Πηγές (dossier, corrections, ledger, untied memory, internal ids). |
+| **Research agent** | A cheap-model worker (default the existing Researcher row) that turns a research assignment, usually an Approver comment, into targeted el/en/tr queries and notes. It does not invent facts or bypass source checks. |
+| **Approver** | A human editor with Daily Briefing permission who receives a ready draft, the orchestrator’s notes, and can Approve, send Comments, or submit a Corrected version. There can be **several approvers** (D3). |
+| **Approval package** | What is sent to approvers after the orchestrator decides the draft is ready: the article draft plus orchestrator comments/context — what it did, what it could not find, and open doubts (D6). |
+| **Approval round** | One cycle of approver feedback and orchestrated revision: approvers comment on a version, their comments are combined, the orchestrator/research workers revise, checks run, and a new package is sent. |
+| **Revision loop** | One pass of the decision loop for an approval round. Bounded by a setting. |
+| **Research search** | One web or academic search call in a round (or article). Counts against the research-search setting and the turn limit. |
+| **Academic search** | Scholarly-paper search through configured scholarly APIs (section 8, D7), separate from plain web search and switched on by a setting. |
+| **Turn limit** | A setting that caps orchestrator turns per article and per approval round to prevent endless loops (D4). |
+| **Cost limit** | A setting that caps estimated USD cost per article and per day, measured with the existing cost estimator (D8 Q5). |
+| **Guardrail (G1–G4)** | Small fixes from #470: hide internal ids from citable lists (G1), stop the Editor adding unsourced facts (G2), enforce el+en+tr topic queries (G3), explain duplicate approval submits (G4). |
+| **Stuck / unsure** | The orchestrator cannot find a source, hits a turn/search/loop/cost limit, faces conflicting approver requests, or lacks confidence to proceed; it stops and tells the human editors, never guesses or publishes quietly (D5). |
+| **Generation record** | A row recording one AI call: real provider/model, verbatim prompt/response, inputs, outputs, status and usage (`PressHub_AI_Generation_Recorder`). |
+| **Cut / knowledge cut** | Content dropped or shortened because of a limit, recorded with what, why and the limit (`PressHub_AI_Knowledge_Cuts`). |
+| **Audit log** | Append-only record of operator/agent actions and outcomes with secrets masked (`PressHub_AI_Audit_Logger`). |
 | **QA gate** | The publish gate that reviews the final post (editorial, legal, SEO) and can hold or release it (`PressHub_AI_Publish_Gate`). |
-| **Hub** | The Briefing Hub admin page where editors see the day’s research topics, sources, fallbacks and status. |
+| **Hub** | The Briefing Hub admin page showing topics, sources, rounds, reports and notices. |
 | **Prompt asset** | A prompt stored under `assets/prompts/` and seeded/loaded through the prompt loader, not hard-coded in PHP. |
-| **Stop condition** | A clear reason the orchestrator must stop directing work: done, needs a human, budget exhausted, or a hard failure. |
+| **Retired flow** | The old Editor-led team and single-writer research flows and their settings/UI/code, removed through the settings removal lifecycle and code deletion (section 13, D1). |
+| **Cut-over** | The controlled switch from retired flows to the orchestrator: mark old settings unused, migrate approver list, delete old code paths, ship orchestrator, then cleanup deletes old option rows. |
+| **Unanimous approval** | The article counts as approved only when every active configured approver approves the same current version (section 13, D3). |
 
 ---
 
@@ -62,44 +71,48 @@ Every term used in this document is defined here. If a term is missing, treat th
 
 ### Goals
 
-1. **One brain, clear workers.** The orchestrator owns planning and decisions; cheaper models and deterministic code execute. It does not write the final article, invent facts, or bypass code checks.
-2. **The whole PressHub toolkit is available.** The orchestrator can call web search, memory recall, dossier/evidence, the journalist-team roles, single-writer drafting, code checks, the QA gate, SEO, images and the other PressHub capabilities listed in section 7 — through validated tools, never arbitrary PHP.
-3. **Approval comments become actionable.** A “search this” comment produces a real research step, new approval-round sources if found, a revised article, and a per-comment report back to the Approver.
-4. **No silent failures or invisible cost.** Every loop, search, tool call, cut and decision is bounded, recorded, and visible. Limits are settings, not hidden constants.
-5. **Own frontier connection.** The orchestrator has a separate provider/model row and never silently falls back to a cheaper model or another task’s connection.
+1. **One brain, clear workers.** The orchestrator plans/decides; cheaper models and deterministic tools execute. It never writes the article body or bypasses checks. Old alternative flows are retired (D1).
+2. **A real tool loop** with short summaries returned to the orchestrator and full payloads stored and openable on demand (D2).
+3. **Several approvers** who all receive the ready draft plus orchestrator context; comments are combined, disagreements reported, and approval requires the same version approved by all active approvers (D3, D6).
+4. **Hard safeguards:** turn limits (D4), research searches/loops per approval round (D8), cost ceilings per article/day (D8 Q5). Limits stop the work and inform editors; never quiet guessing/publishing (D5).
+5. **The whole PressHub toolkit** plus academic search, through validated tools and the same source/safe-link/verification rules (D7).
+6. **No silent fallback:** if the orchestrator cannot run, the article is not written and editors are told why (D1). Every tool call, cut, decision and cost is recorded.
 
 ### Non-goals
 
-- No auto-publishing without the existing Approval/QA flow.
-- No new source type or relaxation of #459/#463 source rules (dossier, corrections, ledger, untied memory, unsafe URLs stay non-citable).
-- No arbitrary code execution, shell, plugin install, or database mutation outside named tools.
-- No replacement of the existing journalist-team roles or single-writer path; they become workers under the orchestrator when it is enabled.
+- No old Editor-led team or single-writer path kept as a fallback or alternative (D1).
+- No auto-publish without unanimous approver approval and the existing QA gate.
+- No relaxation of #459/#463 source rules or quote/link/Πηγές checks; academic results go through the same verification checks.
+- No arbitrary PHP/shell/SQL/filesystem tools; no provider keys outside Connections.
 - No product code in this PR; this document is for approval.
 
 ---
 
 ## 4. Overall flow
 
-The orchestrator sits between the trigger/Approver and the existing workers. When it is switched off, the current Editor-led flow runs unchanged.
-
 ```mermaid
 flowchart TD
-    A["Morning trigger / Run now / Approver comments"] --> B{"Orchestrator enabled?"}
-    B -- "No" --> C["Existing Editor-led team or single-writer flow"]
-    B -- "Yes" --> D["Load run context: date, topic, working post, evidence pack, limits, history"]
-    D --> E{"Required configuration present?"}
-    E -- "No (provider/model/connection missing)" --> F["Fail loudly: Setup Check + WP_Error + Hub error; no model fallback"]
-    E -- "Yes" --> G["Orchestrator decision loop: Plan -> Assign -> Check -> Decide -> Stop"]
-    G --> H["Workers/tools: topic chooser, evidence, research agent, team roles, writer, code checks, SEO, images, QA gate"]
-    H --> I["Final draft + Πηγές + per-source stats + checks"]
-    I --> J["Prepare post: image, auto-SEO, internal links, QA gate"]
-    J --> K["Approval flow to Approver"]
-    K --> L["Approver comments or approval"]
-    L -- "Comments" --> M["Approval round: sort comments -> research -> revise -> report back"]
-    M --> G
-    L -- "Approve" --> N["Publish through existing Approval/QA gate"]
-    G --> O["Generation records, cuts, audit log, Hub round view"]
+    A["Morning trigger / Run now / Approver comments"] --> B["Load run context: date, topic, working post, existing evidence, settings, history"]
+    B --> C{"Required configuration valid? (orchestrator model + cost price + academic if on)"}
+    C -- "No" --> D["Fail loudly: WP_Error + ERROR log + Setup Check + tell editors; article is NOT written"]
+    C -- "Yes" --> E["Orchestrator tool loop: Plan -> call tool -> summary back -> Decide (full payload opened on demand)"]
+    E --> T["Tools these steps can use: web search, academic search, evidence, memory, topic chooser, workers (Editor/Researcher/Investigator/Writer/checkers), code checks, SEO, image/QA gate, history"]
+    T --> S["Store full tool payload; return short summary + result id to orchestrator"]
+    S --> E
+    E --> F{"Orchestrator ready, or stuck/limit reached?"}
+    F -- "Stuck / unsure / limit" --> G["Stop and tell editors: issues, what was tried, open doubts; article stays undecided; no quiet guess/publish"]
+    F -- "Ready" --> H["Build approval package: draft + Πηγές + orchestrator notes (what it did, what it could not find, open doubts)"]
+    H --> I["Send package to ALL configured approvers"]
+    I --> J{"Approver actions"}
+    J -- "All active approvers approve same version" --> K["Approved: pass through existing QA gate/publish flow"]
+    J -- "Comments from one or more approvers" --> L["Combine comments for an approval round (who said what)"]
+    L --> M["Orchestrator approval-round tool loop: sort comments, research, revise, check, report; summary back each call"]
+    M --> N["New version or unresolved issues"]
+    N --> H
+    E --> O["Generation records, stored tool results, cuts, audit log, Hub round view"]
 ```
+
+There is **no** switch or branch to the old team or single-writer flow. When Daily News Research Articles is enabled, the orchestrator is the path; if it cannot run, no article is written and editors are told why.
 
 ---
 
@@ -111,304 +124,374 @@ The orchestrator uses a **new model task row** `research_orchestrator` in `Press
 
 | Field | Proposed value |
 |---|---|
-| Label / `used_for` | “Research Orchestrator” — plans and directs the research article system |
+| Label / `used_for` | “Research Orchestrator” — brain of the research article system; plans and calls tools |
 | Kind | `text` (`PressHub_Model_Catalog::TEXT`) |
 | Provider option | `presshub_ai_research_orchestrator_provider` |
 | Providers | `text` |
 | Model option | `presshub_ai_research_orchestrator_model` |
-| Params | `presshub_ai_research_orchestrator_temperature`, `..._max_tokens`, `..._timeout` (standard per-module tuning; safe minimums as other text rows) |
+| Params | `presshub_ai_research_orchestrator_temperature` (recommended low default, e.g. `0.1`), `..._max_tokens`, `..._timeout`; standard per-module tuning with safe minimums |
 | Module | `research_orchestrator` (`new PressHub_AI_API_Client( 'research_orchestrator' )`) |
 | `same_as` | **none** — no entry in `PressHub_Model_Tasks` and no entry in `PressHub_AI_API_Client::MODULE_SAME_AS` |
-| Feature line | Daily Briefing → Research articles (read-only “Model: …” via `PressHub_Model_Tasks::feature_line()`) |
-| Flex tier | **not offered** — orchestrator calls are synchronous decision steps and must not use Gemini Flex |
+| Feature line | Daily Briefing → Research articles (read-only model line via `PressHub_Model_Tasks::feature_line()`) |
+| Flex tier | **not offered** — orchestrator calls are interactive decision steps and must stay on Standard |
 
-The provider itself is created in **Settings → Connections** by the operator (a frontier-capable text provider with its own key). The model row chooses that provider and model; the model catalog/refresh may suggest models, but the operator selects one. Temperature should be low by default (recommended `0.1`–`0.2`) because plans are structured JSON; max tokens and timeout are the operator’s responsibility and recorded in the model row.
+The provider is created in **Settings → Connections** by the operator (a frontier-capable text provider with its own key). The model row chooses that provider and model. The orchestrator is on by default once its model resolves (D8 Q4); **Setup Check blocks** the feature with a problem + link when the model/provider is missing, disabled or invalid. There is no orchestrator-enable switch that restores the old flows.
 
 **Zero-silent-fallback rules:**
 
-- If the orchestrator is enabled and its provider/model/connection is missing, empty, disabled or fails, the run stops with an explicit `WP_Error` (for example `research_orchestrator_not_configured` / `research_orchestrator_failed`), logs `ERROR` with the option names, and creates a `PressHub_Setup_Check` problem linking to Settings → AI models / Connections.
-- It **never** borrows `research_writer`, `journalist_editor` or another task’s model, and never retries silently on another model/provider. A failed provider call surfaces the exact error.
-- Every call uses `PressHub_AI_API_Client( 'research_orchestrator' )`, records `provider_source` and `model_source`, and has its own generation records (section 9).
+- Missing/empty/disabled model, missing connection, or provider error → explicit `WP_Error` (for example `research_orchestrator_not_configured` / `research_orchestrator_failed`), `ERROR` log naming the option, Setup Check problem; **no article is written**, no fallback model/provider, no fallback to old flows.
+- Every call uses `PressHub_AI_API_Client( 'research_orchestrator' )`, records `provider_source` and `model_source`, and has its own generation records (section 11).
+- The model must be priced in `PressHub_AI_Cost_Estimator` (or via the `presshub_ai_cost_prices` filter) so cost limits can be enforced; if unpriced, Setup Check blocks with a clear reason (section 10).
 
 ### 5.2 Settings
 
-The orchestrator adds only the settings needed to control it and its approval-round cost. All live in **Daily Briefing → Research articles** with the full six-step registration from `docs/settings-design-principles.md`.
+New settings live in **Daily Briefing → Research articles** (access/accepted answers in D8); keys live only in Connections; model rows only in AI models. All use the full six-step registration from `docs/settings-design-principles.md`.
 
 | Option | Type / default | Range | Purpose / visible help |
 |---|---|---|---|
-| `presshub_ai_research_orchestrator_enabled` | checkbox / `1` (on) | 0/1 | “Use the Research Orchestrator”. When off, the existing Editor-led team/single-writer flow runs unchanged. Setup Check flags it on with a missing model. |
-| `presshub_ai_research_round_max_searches` | number / `2` | 0–6 | Maximum web research searches per approval round. `0` disables new web research in approval rounds (report says so). |
-| `presshub_ai_research_round_max_loops` | number / `2` | 1–5 | Maximum revision loops per approval round (sort/research/revise/check/report). Kept apart from the drafting budget. |
+| `presshub_ai_research_round_max_searches` | integer / `2` | 0–6 | Maximum web+academic research searches per approval round. `0` disables new research in approval rounds and the report says so. |
+| `presshub_ai_research_round_max_loops` | integer / `2` | 1–5 | Maximum revision loops per approval round, kept apart from drafting. |
+| `presshub_ai_research_orchestrator_max_turns_per_article` | integer / `20` | 1–60 | Maximum orchestrator turns for one article across its life (D4). |
+| `presshub_ai_research_orchestrator_max_turns_per_round` | integer / `8` | 1–30 | Maximum orchestrator turns for one approval round (D4). |
+| `presshub_ai_research_max_cost_per_article` | decimal USD / `5.00` | 0–100 | Estimated cost ceiling per article; `0` = no ceiling. Reaching it stops and tells editors (D8 Q5). |
+| `presshub_ai_research_max_cost_per_day` | decimal USD / `50.00` | 0–1000 | Estimated cost ceiling per day across research articles; `0` = no ceiling. |
+| `presshub_ai_research_academic_search_enabled` | checkbox / `1` (on) | 0/1 | Enables academic search as a tool; requires the academic connection; Setup Check blocks if on and connection invalid. |
+| `presshub_ai_research_approvers` | multi-user list (WordPress users with Daily Briefing permission) / empty = fail loudly | — | The several human approvers who receive the package and whose comments are combined; no fallback address (D3). Replaces the old single Approval Editor. |
 
-Reused existing settings: `presshub_ai_research_search_languages` (el/en/tr), `presshub_ai_research_max_sources_per_topic`, `presshub_ai_research_deepseek_fetch_top`, `presshub_ai_research_extra_search_languages`, `presshub_ai_research_max_sources_per_website`, `presshub_ai_research_min_source_languages`, `presshub_ai_research_memory_wait_min`, the journalist-team `max_calls` / `max_active_minutes` / `max_drafting_rounds` and the existing approval and QA-gate settings. The two new approval-round limits are deliberately separate from `max_drafting_rounds` so drafting and revision costs are visible and tunable independently.
+Reused existing settings: `presshub_ai_research_search_languages`, `presshub_ai_research_extra_search_languages`, `presshub_ai_research_max_sources_per_topic`, `presshub_ai_research_deepseek_fetch_top`, `presshub_ai_research_max_sources_per_website`, `presshub_ai_research_min_source_languages`, `presshub_ai_research_memory_wait_min`, the master `presshub_ai_research_articles_enabled`, and approval wait / human-question wait settings (relabelled for the orchestrator flow). The old team/fallback/drafting-budget/single-writer settings are retired (section 14).
 
-### 5.3 `same_as` rules (what stays and what does not)
+### 5.3 `same_as` and worker model reuse
 
-- The orchestrator row is independent: **no `same_as`**, no parent row, no `MODULE_SAME_AS` entry.
-- Existing journalist-team rows keep `same_as => research_writer` (Editor, Researcher, Investigator, Writer, Fact-Checker, Copy Editor, Legal Reviewer, SEO Editor), so workers remain cheap and configurable as today.
-- The Research agent used in approval rounds uses the existing cheap `journalist_researcher` row (by default following `research_writer`) unless the operator overrides it; it never uses the orchestrator frontier row. The Research agent produces queries/notes; the orchestrator only plans and checks its results.
-- The orchestrator is never the model that writes article sentences. Its output is plan/instructions/report data; the Writer/Editor workers write prose that passes the existing code checks.
+- **Orchestrator row:** own connection/model; **no `same_as`** and no `MODULE_SAME_AS` entry; never borrows another task’s model.
+- **Worker role models reused:** the existing rows — Editor, Researcher, Investigator, Writer, Fact-Checker, Copy Editor, Legal Reviewer, SEO Editor — remain in AI models, keep `same_as => research_writer` (the shared cheap worker default), and are invoked by the orchestrator as workers. Prompts under `assets/prompts/journalist_team/` are reused/relabelled as worker prompts; the old team planning/fallback prompt instructions are removed.
+- **Research agent:** uses the existing Researcher worker row by default; never the orchestrator frontier row.
+- **Topic chooser / writer:** the existing research worker model rows remain for the topic chooser and worker Writer; the standalone single-writer path and its separate prompt are retired (section 14).
+- Only the orchestrator runs on the frontier model; it plans, calls tools, reads summaries, opens payloads on demand, and writes instructions/reports — never article prose.
 
-### 5.4 Activation and rollout
+### 5.4 Configuration checks (Setup Check)
 
-Proposed default is **on** once the model row resolves, because the owner asked for the orchestrator to be the brain. To protect existing sites and avoid surprise cost, the Setup Check must show a blocking problem when it is on without a valid connection/model; the operator can switch it off to return to the current flow. This default is an owner question (section 14, Q4).
+Problems are shown with links to fix:
+
+1. Orchestrator provider/model/connection missing, disabled or invalid when research articles are enabled (D8 Q4).
+2. Orchestrator model unpriced for cost limits.
+3. Academic search on but OpenAlex/Crossref connection invalid (section 9).
+4. Approvers list empty or contains no valid Daily Briefing user.
+5. Any missing prompt asset required by the orchestrator/worker.
 
 ---
 
-## 6. The decision loop: plan, assign, check, decide, stop
+## 6. The decision loop and tool loop (D2, D4, D5)
 
-Each iteration is one bounded decision step:
+Each turn is one bounded decision step:
 
-1. **Plan** — The orchestrator receives the current state (goal, topic, date, evidence summary, verified sources, previous draft/report, limits used, last tool results) and returns a JSON plan: one next step, the tool/worker name, its arguments/instructions, and the expected result.
-2. **Assign** — The deterministic executor validates the plan against the tool allowlist and schemas, checks budgets/limits, and invokes exactly one tool or worker. No arbitrary code runs.
-3. **Check** — The executor runs the tool/worker, records its generation record/cuts/audit event, validates its output shape, and returns a structured result to the orchestrator (success data, error, cuts, remaining limits).
-4. **Decide** — The orchestrator reads the result and decides: continue with the next step, revise the instruction, report to the Approver, ask a human, or stop.
-5. **Stop** — The loop stops when one stop condition is met:
-   - **Done** — final checks pass and the draft/report is ready;
-   - **Needs human** — the existing human-question flow (`PressHub_AI_Journalist_Questions`) creates a request;
-   - **Budget reached** — a research-search or revision-loop limit is reached; the Approver still gets the current article and a clear report (never a bare failure);
-   - **Hard failure** — missing config, provider error, invalid output after the allowed schema-repair attempt, unsafe URL, or QA-gate hold; the run fails visibly and records why.
+1. **Orchestrator receives** the goal/state (date, topic, working post, current evidence summary, verified-source summary, draft summary, previous report, limits remaining) **plus the latest tool summary** (not the full payload unless opened).
+2. **Plan / decide** — it returns a JSON plan: one next tool/worker call, reason, instructions, schema-valid arguments, expected result, or a stop decision.
+3. **Assign** — the deterministic executor validates the plan against the allowlist/schema/budgets/turn limits, runs **exactly one** tool or worker, stores the full payload (result id), and builds a short summary.
+4. **Summary back** — the executor returns `{ok, summary, result_id, error?, cuts, remaining_limits}` to the orchestrator.
+5. **Decide again** — the orchestrator decides from the summary; it opens the full payload only if needed by calling `open_tool_result(result_id)` (itself a turn/tool call, deterministic, no AI cost). Then the loop continues.
+6. **Stop** — one stop condition fires:
+   - **Ready:** final code checks pass and the draft is ready for the **approval package**; the orchestrator does not send directly to approvers without deciding ready.
+   - **Stuck / unsure / needs editors (D5):** missing source, unresolved uncertainty, conflicting approver requests, or a limit reached; stop and inform human editors with the issues, what was tried and open doubts. No quiet publish/guess.
+   - **Turn limit reached (D4):** stop and tell editors; no publish/guess.
+   - **Search/loop/cost limit reached:** stop and tell editors (approval-round report still lists what was done/not done; article is not approved/published).
+   - **Hard failure:** missing config, provider error, invalid plan after one schema-repair retry, unsafe URL, QA hold; fail visibly and tell editors why.
 
 ```mermaid
 flowchart TD
-    S["State: goal, evidence summary, draft, limits used, last result"] --> P["PLAN: orchestrator returns JSON next step"]
-    P --> V{"Valid plan? allowlisted tool, schema, budget left?"}
-    V -- "No: retry once with validation error" --> P
-    V -- "Still invalid" --> X["STOP: fail loudly with explicit WP_Error"]
-    V -- "Yes" --> A["ASSIGN: executor invokes one tool/worker within limits"]
-    A --> C["CHECK: record generation record, cuts, audit; validate result shape"]
-    C --> D{"DECIDE: what next?"}
-    D -- "Continue / revise" --> S
-    D -- "Done" --> E["STOP: run final code checks and hand to approval"]
-    D -- "Needs human" --> H["STOP: human question request"]
-    D -- "Budget reached" --> B["STOP: send current article + per-comment report"]
-    D -- "Hard failure" --> X
+    O["Orchestrator state + latest tool summary (not full payload)"] --> P["PLAN: choose next tool/worker or stop (JSON)"]
+    P --> V{"Valid plan? allowlisted tool, schema, budgets, turns left?"}
+    V -- "No: one schema-repair retry with error" --> P
+    V -- "Still invalid / turn limit" --> X["STOP: tell editors why; no article written/published; no guessing"]
+    V -- "Yes" --> T["TOOL: deterministic executor calls one tool/worker"]
+    T --> S["STORE full result payload under result_id; build short summary"]
+    S --> B["Return summary + result_id to orchestrator"]
+    B --> D{"DECIDE from summary: need full details?"}
+    D -- "Open full payload" --> R["Tool: open_tool_result(result_id) -> stored payload + summary; counts as a turn"]
+    R --> B
+    D -- "Continue / revise" --> O
+    D -- "Ready" --> A["STOP: build approval package for all approvers"]
+    D -- "Stuck / unsure / limit / failure" --> E["STOP: tell editors the issues; no quiet publish or guess"]
 ```
 
-**Rules for the plan JSON**
+**Turn limits (D4):** every orchestrator decision/tool call (including `open_tool_result` and schema repair) counts as one turn. The per-article counter bounds the whole article lifecycle; the per-approval-round counter resets each round and also cannot exceed its limit. Reaching either stops the run and informs editors. Defaults/ranges: per article **20 (1–60)**, per approval round **8 (1–30)**, both settings in Daily Briefing → Research articles.
 
-- Strict JSON object with a fixed schema: `decision` (`continue` | `done` | `ask_human` | `report`), `reason` (short string), `assignments` (array of at most one tool/worker call per step), `stop_condition`.
-- An assignment has `tool` (allowlisted id), `reason`, `instructions` (plain text for the worker), `args` (schema-validated object), and optional `comment_id` (approval comment being addressed).
-- The orchestrator may **not** put article body text, numbers/facts not present in the evidence, or a citation into a worker instruction; it points at source ids and editorial goals. Worker prompts mark orchestrator instructions as guidance, not evidence; the Writer still uses only verified sources and code checks still enforce Πηγές, quotes, links and story scope.
-- One schema-repair retry for malformed JSON is allowed, recorded; then the run stops loudly. The retry counts as a model call and is visible in records.
+**Plan JSON:** strict object with `decision` (`continue` | `ready` | `ask_editors` | `report`), `reason`, `assignments` (at most one tool call per turn), `stop_condition`. The orchestrator may not put article body text, unsourced numbers/facts or fabricated citations into instructions; it points at source ids/editorial goals. Worker prompts treat orchestrator instructions as guidance, not evidence; code checks still enforce Πηγές, links, quotes, story scope and outside-web sources.
 
 ---
 
-## 7. Tool contract and PressHub tools
+## 7. Tool contract, summary/full payload loop, and tool inventory
 
 ### 7.1 How a tool is called
 
-Tools are the only way the orchestrator touches PressHub. Every tool has:
+Tools are the only way the orchestrator touches PressHub. Every tool has an id, plain-language description, JSON argument schema, executor calling an existing class/method (no shell/PHP/SQL/arbitrary hooks), cost class, limit, and a registered result summary builder.
 
-- an **id** and plain-language description in a registry;
-- a **schema** for arguments and a maximum argument size;
-- an **executor** that calls an existing class/method (no shell, no arbitrary PHP, no unregistered hook);
-- a declared **cost class** and **limit**;
-- a **result envelope**: `{ ok, data, error, cuts, generation_record_ids, audit_id }`.
+**Call envelope:** `{ "tool": "<id>", "reason": "...", "args": { ... }, "comment_id": optional }`. The executor sanitizes scalars (`sanitize_text_field`, `sanitize_key`, `esc_url_raw`, `absint` as appropriate), validates schema/allowed context, checks capabilities/budgets/turn limits before execution, and records audit + generation-linked metadata.
 
-The executor validates `args` with the schema, sanitizes every scalar (`sanitize_text_field`, `sanitize_key`, `esc_url_raw`, `absint` as appropriate), re-checks capability/context (current date, post id, user/system run), enforces budgets before execution, and records an audit event for every call. Tool output is returned to the orchestrator as **untrusted data**, never as instructions; prompt injection in fetched text/comments/social posts cannot override the tool contract. All side effects (creating/updating posts, sending email, running gate, generating images/audio) remain gated by the same existing switches, approval flow and QA gate.
+**Result envelope returned to orchestrator (D2):**
 
-**What cheap models are told** — every worker assignment carries only what that worker needs:
+```json
+{
+  "ok": true,
+  "result_id": "result:round-1:turn-4:1",
+  "summary": "web_search: 6 results (3 el, 2 en, 1 tr), 2 kept, 4 dropped (unsafe link, max sources); warnings: 1; open full payload for URLs",
+  "error": "",
+  "cuts": [ ... ],
+  "remaining_limits": { "turns_round": 4, "searches_round": 1, "cost_article_usd": 3.42 }
+}
+```
 
-- the story brief/topic and key names in el/en/tr;
-- the relevant evidence excerpts and **verified source ids only** for citations (internal material is background, never given as citable ids — G1);
-- explicit constraints: one story, every section cites a verified source, outside-web minimum 2, language balance/citations, quote rules, Πηγές left to code, return JSON only;
-- the orchestrator’s editorial instruction (wording/emphasis/structure/sources to use), never unverified facts or numbers;
-- the worker’s existing prompt asset and model row. Workers do not see the orchestrator’s private reasoning or provider key.
+- The **summary** is short and deterministic (built by the executor, not an extra AI call): tool id, success/error, counts, top ids/titles/urls as configured by the tool, warnings/cuts, result id.
+- The **full payload** is stored under `result_id` in a runtime tool-results store (`{prefix}presshub_research_orchestrator_results`, keyed by post id/round/turn/tool; `presshub_` prefix so backups include it; pruned with the article/history retention and deleted on uninstall/post delete). It holds the complete structured result (full source lists, page text, evidence pack, check details, etc.) and can be opened on request by the orchestrator via `open_tool_result(result_id)` or by an editor in the Hub/generation inspector. Opening the payload is a deterministic tool call counted as a turn; it never calls a model. Payloads are untrusted data, secrets are masked, and cuts/size handling is recorded (section 10/11).
+- The orchestrator sees only summaries by default and must explicitly open a payload when it needs detail (D2). Full payload is not automatically injected into the frontier prompt (cost control).
+- Tool output is **untrusted data**, never instructions; fetched text/comments/social posts cannot override the tool contract.
+
+**What cheap models are told** — each worker assignment carries only what that worker needs:
+
+- story brief/topic and key names in el/en/tr;
+- relevant evidence excerpts and **verified source ids only** for citations (internal material is background, never given as citable ids — G1);
+- explicit constraints: one story, every section cites a verified source, at least two outside sources, language balance/citations, quote rules, Πηγές left to code, return JSON only;
+- the orchestrator’s editorial instruction (wording/emphasis/structure/source ids), never unverified facts/numbers;
+- the worker’s reused prompt asset and cheap model row. Workers never see the orchestrator’s private reasoning, full hidden payloads or provider keys.
 
 ### 7.2 Tool inventory
 
-Verified against `origin/main` (`d55aa82`) by Antigravity’s step-1 inventory (#470 comment). The design uses these as the initial allowlist; each will be wrapped as a named tool with the contract above.
+Initial allowlist (based on Antigravity’s step-1 inventory on `main`; academic search and tool-result opening added for D2/D7; `single_writer` retired per D1, old role model reused through `worker_role`):
 
-| Tool id (proposed) | What it does | Inputs | Outputs | Cost class | Existing limit / class |
+| Tool id | What it does | Inputs | Outputs (summary + stored full payload) | Cost class | Existing limit / class |
 |---|---|---|---|---|---|
-| `web_search` | Search the web in el/en/tr (and allowed extra languages) | structured queries `{query,language,reason}`, topic/date | sources with language, drops/warnings, credits/usage | paid search API | existing query/language/max-source settings; `PressHub_AI_Web_Search::search()` |
+| `web_search` | Search web in el/en/tr and allowed extra languages | structured queries `{query,language,reason}`, date | sources with language, drops/warnings; summary counts | paid search API | query/language/source settings; `PressHub_AI_Web_Search::search()` |
+| `academic_search` | Search scholarly papers via configured OpenAlex/Crossref (section 9, D7) | queries, language, filters, max from existing source setting | paper metadata (title, authors, year, venue, DOI, abstract, URL), drops/warnings | academic API (keys in Connections) | new setting + existing caps/turns; `PressHub_AI_Academic_Search::search()` (new class) |
 | `fetch_source` | Safely fetch one public URL's page text | url | text, title, status/drop reason | network (no AI) | public-IP/SSRF/redirect checks; `PressHub_AI_Research_Web_Fetch::validate_url()`/`fetch()` |
-| `build_evidence` | Build/refresh the evidence pack with recorded cuts and per-source stats | topic, options (date, post id, language/query inputs, wait) | evidence pack (`sources`, `verified_sources`, `cuts`, `source_stats`) | mostly network + memory queue; may call no AI itself | source caps, memory wait; `PressHub_AI_Research_Evidence::build()` |
-| `memory_recall` | Queue/read cached Hindsight recall for a topic | date, slug, queries, wait ≤ setting | memories with dates/document ties; cuts/warnings | worker background (existing) | never waits on Hindsight beyond setting; `PressHub_AI_Memory_Bridge::queue_research_topic()`/`wait_for_research_recall()`/`research_memories()` |
+| `build_evidence` | Build/refresh evidence pack with cuts and per-source stats | topic, options (date, post id, language/query inputs, wait) | evidence pack (`sources`, `verified_sources`, `cuts`, `source_stats`) | network/memory queue; no AI itself | source caps, memory wait; `PressHub_AI_Research_Evidence::build()` |
+| `memory_recall` | Queue/read cached Hindsight recall | date, slug, queries, wait ≤ setting | memories with dates/document ties; cuts/warnings | background worker (existing) | never waits beyond setting; `PressHub_AI_Memory_Bridge::queue_research_topic()`/`wait_for_research_recall()`/`research_memories()` |
 | `dossier_read` | Read the day's internal Daily Dossier stories (background only) | date/story key | rendered story text/quotes | deterministic | internal only; `PressHub_AI_Daily_Dossier::load()`/`usable()`/`render_story()` |
 | `document_portal` | Read Document Portal filings | date/category/filters | document metadata/text | deterministic/network | `PressHub_AI_Document_Portal::load()` |
 | `social_monitor` | Read public social posts with public links | date/filters | cleaned posts with URL/handle/platform/date | deterministic | `PressHub_AI_Social_Monitor::load()`; public URL validated |
-| `archive_search` | Find our published PressHub articles by relevance in el/en/tr, excluding current article | topic key names, date, exclude post id | archive sources + drop stats | deterministic DB | `get_posts` + evidence archive rules |
+| `archive_search` | Find our published PressHub articles by relevance in el/en/tr, excluding current article | key names, date, exclude post id | archive sources + drop stats | deterministic DB | `get_posts` + evidence archive rules |
 | `guidance_context` | Read policy fiches, stakeholder fiches, fact checks, editorial agenda | action/target text | guidance blocks and left-out cuts | deterministic | `PressHub_AI_Policy_Fiches::apply()`, `PressHub_AI_Stakeholders::apply()`, `PressHub_AI_Fact_Checks::apply()`, `PressHub_AI_Editorial_Agenda::apply()` |
 | `topic_select` | Choose one story/topic and el/en/tr queries | date, dossiers, excluded topics, language rules | topic JSON with key names, queries, story scope | cheap text model | `PressHub_AI_Research_Topic_Selector::select()`; one retry then fail loudly |
-| `team_role` | Run one journalist-team role (editor, researcher, investigator, writer, copy/fact/legal/SEO) | role, stage, instructions, previous draft, evidence, verified sources | role JSON/text | cheap text model | role enable switches + team `max_calls`/`max_active_minutes`; `PressHub_AI_Journalist_Pipeline::run()` roles |
-| `single_writer` | Run the single-writer draft/revise path | work request, instructions, previous draft | draft JSON (headline/summary/body/source_ids) | cheap text model | `PressHub_AI_Research_Writer::write()` |
+| `worker_role` | Run one reused worker role (Editor, Researcher, Investigator, Writer, Copy Editor, Fact-Checker, Legal Reviewer, SEO Editor) for a bounded stage | role, stage, instructions, previous draft, evidence, verified sources | role JSON/text | cheap text model | worker prompt assets + role model rows; no old team planner; `PressHub_AI_Journalist_Pipeline` role runner (trimmed to worker invocation) |
 | `code_checks` | Run shared code checks (draft shape, blocking findings, links, quotes, Πηγές, unsafe code, length, structure, sections) | draft, work request, blocking findings | pass/fail per check with reasons | deterministic | `PressHub_AI_Journalist_Pipeline::run_final_checks()` |
-| `verify_urls` | Validate and classify sources as citable/background under the allowlist | candidate sources, allowlist rules | verified sources with publisher/date/language; drops | deterministic/network | `PressHub_AI_Research_Web_Fetch::validate_url()`, `PressHub_AI_Research_Evidence::is_citable_source_type()` |
-| `prepare_post` | Finalize working post: image, auto-SEO, internal links and QA gate | post id, draft, sources, date | prepared post/QA result/hold state | AI image + SEO + QA (existing worker tasks) | existing switches/settings; `PressHub_AI_Research_Articles::prepare_post()` |
-| `qa_gate` | Review/release through the publish gate | post/content, context | review result, holds/notifications | QA model (existing) | `PressHub_AI_Publish_Gate::review_post()`/`review_content()`/`release()` |
+| `verify_urls` | Validate/classify sources as citable/background under the allowlist | candidate sources, allowlist rules | verified sources with publisher/date/language; drops | deterministic/network | `PressHub_AI_Research_Web_Fetch::validate_url()`, `PressHub_AI_Research_Evidence::is_citable_source_type()`; academic added through same allowlist |
+| `prepare_post` | Finalize working post: image, auto-SEO, internal links and QA gate | post id, draft, sources, date | prepared post/QA result/hold state | existing image/SEO/QA workers | existing switches/settings; `PressHub_AI_Research_Articles::prepare_post()` |
+| `qa_gate` | Review/release through publish gate | post/content, context | review result, holds/notifications | existing QA model | `PressHub_AI_Publish_Gate::review_post()`/`review_content()`/`release()` |
 | `seo_review` | Auto-SEO review/metadata | post/content | SEO suggestions/actions | cheap/standard text model | `PressHub_AI_SEO::auto_optimize_post()`/`review()`; `PressHub_AI_Briefing_SEO::prepare_content()`/`add_internal_links()` |
-| `ask_human` | Create a human question when a decision needs an editor | question, why, context | question request id | deterministic | `PressHub_AI_Journalist_Questions::ask()` |
-| `approval_action` | Start/resend/read approval rounds and attach report-back | post id, report data | approval state/token/email result | deterministic/email | `PressHub_AI_Journalist_Approval::start_approval()`/`resend_approval()`/`request_for_post()` |
-| `record_history` | Record version/contribution/report in team history | post id, kind, data | record id | deterministic | `PressHub_AI_Journalist_History::record_version()`/`record_contribution()`/`current_version()` |
-| `knowledge_read` | Look up corrections, agenda/stakeholders/fiches/fact checks and prompt versions | action/context | guidance/records with cuts | deterministic | `PressHub_AI_Corrections::active()`, `PressHub_AI_Prompt_Versions` |
-| `media_generate` | Generate featured image/social image/podcast audio through existing media tools | post id/template/voice/script | attachment/audio record | image/TTS (existing expensive models) | only through existing media APIs/settings; never called directly from the orchestrator loop without the normal gates |
+| `ask_human` | Create a human question/editor escalation | question, why, context | question request id | deterministic | `PressHub_AI_Journalist_Questions::ask()`; also used by D5 stop/inform |
+| `approval_action` | Send approval package to all approvers, collect/merge comments, track per-approver tokens/rounds | post id, package, round data | approval state/tokens/email results | deterministic/email | `PressHub_AI_Journalist_Approval` (extended to multiple approvers); report attached |
+| `record_history` | Record version/contribution/orchestrator report in team history | post id, kind, data | record id | deterministic | `PressHub_AI_Journalist_History::record_version()`/`record_contribution()`/`current_version()` |
+| `knowledge_read` | Look up corrections, agenda/stakeholders/fiches/fact checks, prompt versions | action/context | guidance/records with cuts | deterministic | `PressHub_AI_Corrections::active()`, `PressHub_AI_Prompt_Versions` |
+| `open_tool_result` | Open the stored full payload for a result id when the summary is not enough (D2) | result_id | full payload + summary; read event audited; counts as turn | deterministic (no AI) | `PressHub_AI_Research_Orchestrator::tool_result()` / results store; retention/pruning |
+| `media_generate` | Generate featured image/social image/podcast audio through existing media tools | post id/template/voice/script | attachment/audio record | image/TTS (existing expensive models) | only through existing media APIs/settings; never bypasses gates |
 
-> **Not tools:** raw SQL, arbitrary PHP, filesystem writes, shell, provider-key reads, direct publish, bypassing `PressHub_AI_Publish_Gate`, or calling the orchestrator recursively. Image/audio generation stays behind `prepare_post` and existing media settings; the orchestrator can request it but not bypass the gate.
-
----
-
-## 8. Limits and cost control
-
-The orchestrator is expensive, so it is kept on a short leash and never does the cheap model work itself.
-
-- **Plan calls only:** one orchestrator call per decision step (initial plan, then one decide/plan per loop/check); no orchestrator call for routine extraction, query expansion, summarisation, writing, copy, fact-check, SEO or reporting prose unless a later owner-approved slice adds it. Workers and deterministic helpers do those jobs.
-- **Research searches:** at most `presshub_ai_research_round_max_searches` (default 2, range 0–6) per approval round. A research search is one web-search tool call; its query validation, source caps, language rules, safe-link checks, and memory wait limits still apply. Counted and shown to the orchestrator and in the report.
-- **Revision loops:** at most `presshub_ai_research_round_max_loops` (default 2, range 1–5) per approval round. One loop = one sort/research/revise/check/report cycle. Kept apart from the drafting budget settings (`max_drafting_rounds`, `max_calls`, `max_active_minutes`).
-- **Global safety ceiling:** existing team `max_calls` and `max_active_minutes` still bound worker calls and elapsed time; a reached limit stops with a visible reason.
-- **Hard stops, no silent loops:** the executor refuses tool calls beyond budgets before execution; the orchestrator cannot request a model it is not configured for; malformed plans get one recorded repair retry then fail loudly; no hidden extra searches/loops/fallback models.
-- **Cheap workers by default:** the Research agent uses `journalist_researcher`; writer/editor/checkers keep their existing cheap rows (`same_as research_writer`); topic chooser and single-writer keep their rows. Provider key never leaves Connections.
-- **Approval-round outcome at a limit:** when either limit is reached, the current article is still sent to the Approver together with the per-comment report (done / done in part / not done with reason). Never a bare failure. If nothing was found for a request, recommended answer Q3 is to send the article without it and say so in the report.
-- **Model/token caps:** orchestrator row temperature/max tokens/timeout follow the same per-module override rules and safe minimums as other model rows; no Flex tier; low temperature for JSON.
+> **Not tools:** raw SQL, arbitrary PHP, filesystem writes, shell, provider-key reads, direct publish, bypassing `PressHub_AI_Publish_Gate`, calling the orchestrator recursively, or calling retired team/single-writer planning paths. Media generation stays behind `prepare_post`/existing media settings.
 
 ---
 
-## 9. What is recorded
+## 8. Academic search (D7)
+
+- **Sources used (initial):** **OpenAlex** (primary scholarly index) and **Crossref** (DOI metadata / scholarly works). Semantic Scholar may be added later behind the same tool contract if the owner wants it; **Google Scholar is not scraped** (no official public API; scraping would violate its terms). No other academic source is queried unless configured in a later owner-approved change.
+- **Setting:** `presshub_ai_research_academic_search_enabled` (default on; Setup Check blocks if on without a valid academic connection; switching it off runs without academic search and records that in the report).
+- **Keys / Connections:** a new **Settings → Connections** entry “Academic search” holds the OpenAlex API key and contact email (used for the polite pool) plus a test button recording its status via `PressHub_Connection_Status::record()`; loading Connections never calls the remote API. Crossref uses no API key but the same contact email/`mailto` polite-pool parameter. Keys are never stored in a feature section and never logged; failures surface loudly (no silent fallback to plain web search unless the orchestrator explicitly calls `web_search` as a separate tool, which is recorded).
+- **Limits:** each `academic_search` call is one tool call and **counts against the research-search budget** (`round_max_searches`) and the turn limit; it makes one request per configured source per call, with result count bounded by the existing visible “sources kept per topic” setting (`presshub_ai_research_max_sources_per_topic`) and the same per-website/source caps; cached/deduped by DOI within the article; request timeout/retry follows existing provider/fetch settings; any truncation/drop is recorded in `cuts`/`source_stats`. If the search limit is exhausted or the provider fails, the orchestrator sees the summary/error and reports it; no hidden extra calls.
+- **Same verification checks:** academic results are untrusted data. URLs (DOI resolver/publisher/OpenAlex landing) go through `PressHub_AI_Research_Web_Fetch::validate_url()`; only public https addresses become citable. A new public `academic` source type is added explicitly to `CITABLE_SOURCE_TYPES`/`is_citable_source_type()` with the same rules as other public sources (never dossier/corrections/ledger/untied memory); title/authors/year/venue/DOI/abstract are recorded, and page/abstract text is treated like fetched text; direct quotes still pass the verbatim quote check against source text. Academic verified sources count as outside sources (not own/social/memory) but do not relax the two-outside-source, language, website-cap, source-cap or Πηγές rules; every source keeps language, date, publisher/DOI and drop reason in `source_stats`.
+
+---
+
+## 9. Limits and cost control (D4, D8 Q5)
+
+- **Orchestrator plan calls only:** one orchestrator call per turn; no orchestrator call for routine extraction, query expansion, summarisation, writing, copy, fact-check, SEO or report prose. Workers/deterministic helpers do those jobs; summaries are built by the executor without an AI call.
+- **Turn limits (D4):** `presshub_ai_research_orchestrator_max_turns_per_article` default **20**, range **1–60**; `presshub_ai_research_orchestrator_max_turns_per_round` default **8**, range **1–30**. Every orchestrator decision/tool call, including `open_tool_result` and schema repair, counts as one turn. Reaching either limit stops the run and tells editors (D5).
+- **Approval-round search/loop limits (D8 Q2):** `presshub_ai_research_round_max_searches` default **2**, range **0–6**; `presshub_ai_research_round_max_loops` default **2**, range **1–5**. Web and academic searches both count against the search budget. Loops are kept apart from drafting; no old drafting budget settings remain.
+- **Cost limits (D8 Q5):** `presshub_ai_research_max_cost_per_article` default **$5.00**, range **0–100 USD**; `presshub_ai_research_max_cost_per_day` default **$50.00**, range **0–1000 USD**; `0` means no ceiling. Cost is estimated with the existing `PressHub_AI_Cost_Estimator` from recorded token-log rows (real tokens/queries/images, list prices; Gemini/DeepSeek/search/TTS/image pricing already covered; new orchestrator/academic calls recorded in token logs). The sum for the working post/article and for the date is checked before each turn/tool call; reaching a ceiling stops the run and tells editors (no quiet publish/guess). If the orchestrator model is unpriced, Setup Check blocks because a ceiling cannot be enforced; operators can add prices through the existing `presshub_ai_cost_prices` filter.
+- **Hard stops, no silent loops:** executor refuses calls beyond budgets before execution; no hidden extra searches/loops/fallback models. Malformed plans get one recorded repair retry then fail loudly.
+- **Cheap workers by default:** worker roles keep their existing cheap rows (`same_as research_writer`); Research agent uses the Researcher row; only the orchestrator frontier row is costly.
+- **When a limit is reached:** stop and tell the human editors the issues, what was tried, and open doubts (D5). In an approval round, also send the per-comment report (done / done in part / not done with reason) to all approvers; the article is not approved/published automatically. If a requested fact is not found, send the article without it and say so in the report (D8 Q3).
+
+---
+
+## 10. What is recorded
 
 Transparency is part of the feature, not an add-on.
 
 | What | Where | What it contains |
 |---|---|---|
-| **Orchestrator AI calls** | `PressHub_AI_Generation_Recorder` (new kind/action `research_orchestrator`; exact prompt/response, provider/model from `build_client_config()`, provider_source/model_source, usage, status, post/date link) | every plan and decide call, success or error; one record per call, never double-recorded |
-| **Worker AI calls** | Existing generation record kinds/actions (team roles, writer, topic chooser, QA/SEO, image, TTS) | unchanged; linked to the same working post and round |
-| **Tool calls** | Generation record `config`/metadata + audit log + Hub round data | tool id, sanitized args, reason, result summary, duration, cost class, generation record ids, limits remaining |
+| **Orchestrator AI calls** | `PressHub_AI_Generation_Recorder` (new kind/action `research_orchestrator`; exact prompt/response, provider/model from `build_client_config()`, provider_source/model_source, usage, status, post/date link) | every plan/decide call, success or error; one record per call, never double-recorded |
+| **Worker AI calls** | Existing generation record kinds/actions (worker roles, topic chooser, QA/SEO, image, TTS) | unchanged; linked to the same working post/round |
+| **Tool calls & full payloads** | Runtime results store `{prefix}presshub_research_orchestrator_results` + audit log + Hub/generation inspector | `result_id`, tool id, sanitized args, reason, **summary**, **full payload**, duration, cost class, generation record ids, limits remaining; retention/pruning recorded; opening a payload audited |
 | **Cuts and drops** | `PressHub_AI_Knowledge_Cuts` + pack `cuts`/`source_stats` | every clipped/dropped source, query, memory, comment or material with reason and limit; never silent |
-| **Round state** | Working post meta (`_presshub_research_orchestrator_rounds` or equivalent) + `PressHub_AI_Journalist_History` versions/contributions | round number, sorted comments with ids, assignments, results, searches used, loops used, report per comment, final status |
-| **Approval report-back** | Round email attachment/body + post meta + History | each comment marked done / done in part / not done and why; searches tried; new sources found |
-| **Audit trail** | `PressHub_AI_Audit_Logger::log()` with masked details | events such as `research_orchestrator_planned`, `research_orchestrator_tool_call`, `research_orchestrator_stopped`, `research_orchestrator_round_reported` |
-| **Hub view (S3)** | Briefing Hub research card section | current stage, round number, searches/loops used vs limits, each comment status, why a limit/failure stopped it |
+| **Round state** | Working post meta (`_presshub_research_orchestrator_rounds` or equivalent) + `PressHub_AI_Journalist_History` | round number, sorted comments by approver/comment id, assignments, summary/payload refs, searches/loops/turns/cost used, per-comment report, final status, approval state/version hash |
+| **Approval package & report-back** | Round email to all approvers + post meta + History | draft + Πηγές + orchestrator comments (what it did, what it could not find, open doubts); per-comment done/done in part/not done with reason and searches tried |
+| **Audit trail** | `PressHub_AI_Audit_Logger::log()` with masked details | events such as `research_orchestrator_planned`, `research_orchestrator_tool_call`, `research_orchestrator_tool_result_opened`, `research_orchestrator_stopped`, `research_orchestrator_round_reported`, `research_orchestrator_approval_recorded` |
+| **Hub view** | Briefing Hub research card | current stage, round number, turns/searches/loops/cost used vs limits, each approver and comment status, stored tool summaries with “open payload” links, why a limit/failure/uncertainty stopped it |
 
-Secrets are masked centrally; prompts and responses obey existing generation-record rules; no raw keys in logs, tool data, reports or UI.
-
----
-
-## 10. What happens on failure (no silent fallbacks)
-
-- **Configuration missing:** enabled orchestrator with no provider/model/connection → explicit `WP_Error`, `ERROR` log naming the options, Setup Check problem with links. No fallback to `research_writer` or another model.
-- **Provider/API failure:** exact error surfaced, token/generation record status error; the run stops visibly (or, during an approval round, the Approver/Hub gets the failure reason and the previous version remains intact; no silent re-run on another model).
-- **Invalid orchestrator output:** one schema-repair retry with the validation error appended, recorded; then `research_orchestrator_invalid_plan` and stop loudly. No "best effort" prose written by the orchestrator.
-- **Tool failure:** returned to the orchestrator as `{ok:false,error}`; it may choose another allowed step within budget; errors are recorded and counted. Unsafe URL/citable-type failures cannot be bypassed.
-- **Limit reached (approval round):** send article + per-comment report; never bare failure. **Hard config failure** is different: fail visibly, do not pretend success.
-- **QA gate holds:** publish stays held by the existing gate; orchestrator does not override it.
-- **Orchestrator switched off:** existing Editor-led team/single-writer flow runs unchanged (that is an explicit setting, not a silent fallback). When on, no silent fallback to the old flow.
+Secrets are masked centrally; prompts/responses follow existing generation-record rules; no raw keys in logs, tool payloads shown to editors are scrubbed of secrets.
 
 ---
 
-## 11. Approval round: sorting comments, research, revise, report back
+## 11. What happens on failure (no silent fallbacks — D1, D5)
 
-When the Approver submits comments, the orchestrator runs the approval round instead of passing comments directly to the Writer. The round is bounded by the search/loop settings.
+- **Orchestrator cannot run (missing/invalid model/connection, unpriced model, provider error):** explicit `WP_Error`, `ERROR` log naming the option, Setup Check problem; **the article is not written**, and the human editors/approvers are told why via Hub notice/email. There is no fallback to the old team/single-writer flow and no fallback model/provider.
+- **Invalid orchestrator output:** one schema-repair retry with validation error appended, recorded; then fail loudly with `research_orchestrator_invalid_plan` and tell editors. No best-effort prose written by the orchestrator.
+- **Tool failure:** returned as summary `{ok:false,error,result_id}`; the orchestrator may choose another allowed step within budget; errors recorded/counted. Unsafe URL/citable-type checks cannot be bypassed.
+- **Stuck/unsure (D5):** the orchestrator stops and informs human editors of issues, what was tried, open doubts; does not guess, does not quietly publish. Editors decide next step/revise/dismiss.
+- **Turn/search/loop/cost limit reached:** stop and tell editors with usage/limit reason; in approval rounds attach per-comment report and send the current article (D8 Q3 says send without missing item and say so). Never a bare failure and never quiet publication.
+- **QA gate holds:** publish stays held by existing gate; orchestrator does not override it.
+- **No old flow branch:** if the orchestrator is unavailable, the system reports a failure; it never falls back to Editor-led team or single-writer output.
+
+---
+
+## 12. Several approvers and the approval round (D3, D5, D6)
+
+### 12.1 Who receives the draft and what they receive
+
+- **Approvers:** the operator configures `presshub_ai_research_approvers`, a list of WordPress users with Daily Briefing permission. All active configured approvers receive every package; empty/invalid list fails loudly (Setup Check + error), never a fallback address.
+- **When:** only after the orchestrator decides the draft is ready (code checks passed, Πηγές built, QA/prepare stages done as required).
+- **What (D6):** the **approval package** contains:
+  1. the current article draft (headline, summary, body, Πηγές, source list with titles/URLs/dates);
+  2. orchestrator comments/context: what it did (searches/tools/worker steps, cost/turn usage), what it could not find or do, and open doubts/uncertainties;
+  3. on later rounds, the per-comment report (`done` / `done_in_part` / `not_done` with reasons and searches tried) and the new version.
+  No internal dossier ids, correction notes, raw background material or secrets are exposed.
+
+### 12.2 Multiple approvers: combining comments, disagreement, approval
+
+- Each approver gets their own token/link for the round (tokens are per approver + round + version). A duplicate submit from the same approver for the same round shows “comments received, round N is running” (G4) and their original submission status; another approver can still submit their own response.
+- **Combining comments:** comments from all approvers for a round are pooled with `comment_id`, `approver_id`, timestamp and target version. Duplicates/identical requests are deduplicated in the report but attributed to every approver who asked. Every comment is sorted (editorial / research / cannot do) and processed together in one orchestrated round; revision loops and searches are shared per round as set in Settings.
+- **What happens when they disagree:**
+  - If requests are compatible (e.g. one asks emphasis, another asks a new source), both are handled and each is reported.
+  - If requests conflict (e.g. one asks to remove a fact, another to add/keep it; contradictory wording/angle; incompatible edits), the orchestrator **does not guess or pick a side silently**: it stops the conflicting part, tells all approvers the conflict with both positions and what it did not change (D5), and reports it in the round status. Compatible parts may proceed; conflicting parts require editors/approvers to decide.
+  - If an approver approved an earlier version and another comments, the old approval no longer counts for the changed version; the new version must be approved by all active approvers.
+- **When the article counts as approved:** only when **every active configured approver approves the same current version hash** (unanimous). A single approval, silence or timeout is not approval. If an approver does not respond by the approval wait setting, the article stays Pending; the timeout is shown to approvers/Hub and does not auto-publish. If an approver is removed/disabled, they are no longer active (recorded in History); remaining active approvers must approve the same version.
+- After unanimous approval, the existing QA gate/publish flow runs; a QA hold stays held.
+
+### 12.3 Approval-round flow
 
 ```mermaid
 flowchart TD
-    A["Approver submits comments"] --> B{"Approval link already used?"}
-    B -- "Yes, round running" --> B1["G4: show 'comments received, round N is running' (no bare refusal)"]
-    B -- "No / valid token" --> C["Start approval round N: record submitted comments and version"]
-    C --> D["Orchestrator sorts each comment: editorial / research / cannot do"]
-    D --> E{"Research tasks?"}
-    E -- "Yes, searches left" --> F["Research agent (cheap): build el+en+tr query brief for each research comment"]
-    F --> G["Tool: web_search + fetch_source + verify_urls + memory_recall; same safe-link and citable-source rules"]
-    G --> H["Merge findings into evidence pack as approval-round sources, labelled with round/comment id; cuts/drops recorded"]
-    E -- "No or limit reached" --> I["No new sources; note why in report"]
-    H --> J{"Evidence changed / revision needed?"}
-    I --> J
-    J -- "Yes / loops left" --> K["Assign Writer (and enabled copy/fact/legal/SEO workers): editorial tasks + new sources; Editor may only point at sources (G2)"]
-    K --> L["Run shared code checks: links, quotes, Πηγές, structure, sections, length, story scope, outside-web >=2"]
-    L --> M{"Checks pass?"}
-    M -- "No, loops left" --> D
-    M -- "No, loops exhausted" --> O["Stop: report per comment with reasons"]
-    M -- "Yes" --> N["New version prepared: image/SEO/QA gate"]
-    N --> P{"More comments/loops left?"}
-    P -- "Yes" --> D
-    P -- "No" --> O
-    O --> Q["Report back to Approver + Hub: each comment done / done in part / not done and why; searches tried; new sources"]
-    Q --> R["Send new version (or current article if nothing changed) with report"]
+    A["Draft ready -> approval package to ALL approvers"] --> B["Approvers read package; each may Approve / send Comments / submit Corrected version"]
+    B --> C{"All active approvers approve the same version?"}
+    C -- "Yes" --> D["Approved -> existing QA gate/publish flow"]
+    C -- "No: comments (one or more approvers, or timeout)" --> E["Collect & combine comments per approver/comment id; record target version; duplicate submit shows G4 status"]
+    E --> F["Orchestrator approval-round tool loop: sort comments (editorial / research / cannot do)"]
+    F --> G["Tool calls: Research agent query brief -> web_search / academic_search / fetch_source / verify_urls / memory_recall; full payloads stored; summaries back to orchestrator"]
+    G --> H["Orchestrator reads summaries; opens full payload only when needed; merges new approval-round sources labelled round/comment"]
+    H --> I["Worker assignments: Writer + copy/fact/legal/SEO workers with editorial tasks + new sources; Editor may only point at sources (G2)"]
+    I --> J["Code checks: links, quotes, Πηγές, structure, sections, length, story scope, outside sources >=2"]
+    J --> K{"Pass and comment report complete, within limits?"}
+    K -- "No, loops/turns left" --> F
+    K -- "No, limit/stuck/conflict" --> L["Stop: tell approvers/editors issues, open doubts, per-comment report; no quiet publish/guess"]
+    K -- "Yes" --> M["New version prepared + per-comment report (done / done in part / not done + searches tried)"]
+    M --> N["Send new approval package to ALL approvers (or current article + report if nothing changed)"]
+    N --> B
 ```
 
-**Sorting rules (per comment):**
+**Sorting rules:**
 
 | Kind | Meaning / examples | Action |
 |---|---|---|
-| **Editorial** | Wording, emphasis, structure, removing repetition, adding a conclusion supported by sources; no new fact required | Pass to Writer with source ids; editorial instruction only |
-| **Research** | New fact, person, institution, angle, document, or explicit “search this”; anything requiring evidence not in the pack | Research agent → safe search/fetch/memory → add only citable, verified sources; then revise |
-| **Cannot do** | Asks to cite a dossier/correction/untied memory, publish without a source, bypass legal/QA gate, or do something rules forbid | Do not execute; report “not done” with the rule/reason; never invent a workaround |
+| **Editorial** | Wording, emphasis, structure, removing repetition, conclusion supported by sources; no new fact required | Worker Writer/Editor with source ids; editorial instruction only |
+| **Research** | New fact, person, institution, angle, document, or explicit “search this”; evidence not in pack | Research agent brief → safe web/academic search/fetch/memory → add only verified citable sources; then revise |
+| **Cannot do** | Cite dossier/correction/untied memory, publish without a source or bypass legal/QA gate, or break rules | Do not execute; report “not done” with rule/reason; never invent a workaround |
 
-If a comment mixes kinds, split it into parts and report each part; ambiguous requests that ask for new facts default to research. `comment_id` links tool calls, new sources, edits and report lines back to the exact comment.
+If a comment mixes kinds, split it and report each part; ambiguous requests asking for new facts default to research. `comment_id` links tool calls, new sources, edits and report lines to the exact comment/approver.
 
 **Research agent and new sources:**
 
-- The Research agent is a cheap-model worker (default `journalist_researcher`). It writes a small brief and structured el/en/tr query proposals for the research comment(s), with reason per query; it may also propose memory queries. It does not search directly, does not write article prose and does not decide truth.
-- The executor runs `web_search` / `fetch_source` / `verify_urls` / `memory_recall` through the existing safe-link, language, source-count, website-cap, memory-wait and citable-allowlist rules. New sources are merged into the evidence pack labelled **approval-round round N / comment id** with `source_stats` and cuts; own articles/social/memory remain citable only under #463 rules; dossier/corrections/ledger/untied memory stay background.
-- At least **two outside web sources** are still required; own articles, social posts and memory never count toward them. The existing minimum source languages, language-citation balance, one-story scope, verbatim quotes and Πηγές rules apply to the revised draft. If new sources add a language, the Writer must cite that language (existing rule).
-- Nothing found: recommended answer Q3 is to send the article without the requested element and state it clearly in the report (searched queries/sources, why not done), not hold the article.
+- The Research agent (cheap Researcher worker) writes a brief and el/en/tr query proposals (web and, when enabled, academic) with reasons; it may propose memory queries. It does not search directly, write prose or decide truth.
+- Executor runs `web_search` / `academic_search` / `fetch_source` / `verify_urls` / `memory_recall` under the same safe-link, language, source-cap, website-cap, memory-wait, academic rules and citable allowlist. New sources are labelled **approval-round round N / comment id** with stats/cuts; own articles/social/memory follow #463 rules; dossier/corrections/ledger/untied memory stay background.
+- At least **two outside sources** are still required; own articles, social posts and memory never count. Minimum source languages, language-citation balance, one-story scope, verbatim quotes and Πηγές rules apply; new sources adding a language require citing it. If nothing is found, send the article without the requested element and say so in the report (D8 Q3), listing searches tried.
 
-**Editor guardrail (G2):** the Editor/Writer instruction may only reference evidence and source ids; it may not introduce numbers/facts not present in the pack. The fact-checker/blocking checks run before completion; invalid instructions are caught and reported, not silently rewritten into article claims. G2 can be implemented by restricting editor instructions to source-id references plus an instruction fact-check before drafting.
+**Report-back:** each comment gets status (`done`, `done_in_part`, `not_done`), short explanation, source ids added/used, searches tried, and approver attribution. Stored in round state/History, attached to the approval email, shown in Hub; limits/conflicts explain what was not covered.
 
-**Report-back format:** each submitted comment has an id, status (`done`, `done_in_part`, `not_done`), short explanation, source ids added/used, and searches performed. Stored in round state/History and attached to the approval email; shown in Hub (S3). If limits stop the round, the report says so and lists what was/was not covered. G4 ensures a duplicate submit shows “comments received, round N is running” and resends/reuses the current round status instead of `approval_token_used`.
+**G1–G4 (S1 guardrails):**
 
-**Guardrails G1–G4 (S1, ships first):**
-
-- **G1:** internal source ids (dossier/correction/ledger/untied memory) are hidden from the Writer’s citable-source list or removed before `source_ids` checks and recorded as dropped; no loop is wasted on them.
-- **G2:** the Editor’s instructions may not add facts/numbers not in the evidence; instructions are limited to source ids/editorial goals and fact-checked.
-- **G3:** topic chooser must return valid queries in every required language (el+en+tr), with query text matching its declared language; one retry with the error, then fail loudly; verify on-site prompt version as part of the fix.
-- **G4:** reusing an approval link while a round is in flight returns “comments received, round N is running” (and the original token result), not a bare `approval_token_used` refusal.
+- **G1:** hide internal source ids (dossier/correction/ledger/untied memory) from the Writer’s citable list or drop them before `source_ids` checks and record the drop.
+- **G2:** Editor instructions may not add facts/numbers not in evidence; restrict to source ids/editorial goals and fact-check instructions.
+- **G3:** topic chooser returns valid queries in every required language (el+en+tr), query text matching declared language; one retry with error then fail loudly; verify on-site prompt version.
+- **G4:** duplicate approval link during an in-flight round shows “comments received, round N is running” (per approver) instead of a bare `approval_token_used` refusal.
 
 ---
 
-## 12. How it fits with the journalist team and single-writer path
+## 13. What is retired and how the cut-over works (D1)
 
-- **Orchestrator is the supervisor; existing classes are workers.** New class `PressHub_AI_Research_Orchestrator` (proposed) owns the decision loop and tool registry; it calls existing `PressHub_AI_Research_Topic_Selector`, `PressHub_AI_Research_Evidence`, `PressHub_AI_Journalist_Pipeline`/`PressHub_AI_Journalist_Team`, `PressHub_AI_Research_Writer`, `PressHub_AI_Journalist_Research_Profile` code checks, `PressHub_AI_Research_Articles::prepare_post`, `PressHub_AI_Publish_Gate`, etc. It does not duplicate their logic.
-- **Initial drafting:** orchestrator plans the run (topic, evidence/guidance, team vs single-writer assignment within switches, drafting/revision loops) and delegates writing to the existing team roles (if the team switch is on) or `PressHub_AI_Research_Writer` (if off), then calls shared code checks and `prepare_post` before the approval flow. It may call the topic chooser/research/evidence tools as steps; it may not write the article itself.
-- **Approval rounds:** the Editor-only `revise_comments()` path is replaced by the orchestrator loop when enabled; the Editor remains a cheap review/worker role the orchestrator can assign (its instructions limited by G2), and the usual copy/fact/legal/SEO checkers still run.
-- **Team switches and single-writer:** the existing team master/fallback switches and single-writer path remain; the orchestrator respects them and does not silently ignore a disabled team/fallback switch. The old `max_drafting_rounds`, `max_calls`, `max_active_minutes` still bound drafting/worker calls; the new round limits bound approval searches/loops separately.
-- **When orchestrator is off:** the current Editor-led team/single-writer flow runs exactly as today.
-- **What changes:** approval comments route through the orchestrator; new orchestrator model row/settings/prompt asset/tool registry/class; approval-round sources labelled and recorded; report-back added to approval email/post meta/History/Hub; G1–G4 fixed in S1. **What stays:** source allowlist/rules, language balancing, two-outside-web rule, verbatim quotes, Πηγές construction, story scope, QA gate, Connections/AI models separation, no-silent-fallback rules, generation records/cuts/audit.
+The orchestrator **replaces** the old flows; they are not kept as alternatives or fallbacks.
+
+### 13.1 Code to delete / trim
+
+- **Delete old decision paths:** the Editor-led team planning/refusal/approval-comment decision loop (`PressHub_AI_Journalist_Pipeline`'s old planner stages and `revise_comments()` Editor-only path), team vs single-writer path selection and fallback branches in `PressHub_AI_Research_Articles`/`run_topic()`, and the standalone single-writer route `PressHub_AI_Research_Writer::write()` as a parallel/fallback path. No dormant old-flow branches remain.
+- **Delete/retire UI and options:** team/fallback switches and old team preview path; single-writer post status/prompt path; old team settings rows (below). Hub shows only the orchestrator flow/rounds.
+- **Keep and reuse as workers:** role prompts/modules and AI model rows for Editor, Researcher, Investigator, Writer, Copy Editor, Fact-Checker, Legal Reviewer, SEO Editor (and `research_writer` as the shared cheap worker default); topic chooser, evidence pack, web/search/fetch, code checks/profile, approval loop (extended to multiple approvers/tokens/report), history, QA gate, SEO, images, media and audit/logging infrastructure. `PressHub_AI_Journalist_Pipeline` keeps only worker-role invocation/checks needed by the orchestrator; no old planner loop.
+- **New code:** `PressHub_AI_Research_Orchestrator` (decision loop, plan validation, tool registry/executor, result store, summary builder, turn/cost accounting), `PressHub_AI_Academic_Search`, orchestrator/worker prompts under `assets/prompts/`, multi-approver approval extensions, Hub round/result views, tests.
+
+### 13.2 Settings removal through the removal lifecycle
+
+Retired settings are **not renamed or bare-deleted**. They are first listed in the settings registry as `status => unused` (shown under Diagnostics → Scheduled for removal), then removed through `PressHub_Settings_Cleanup::REMOVED` with a saved copy/report and a `PressHub_Settings_Cleanup::VERSION` bump + release entry (per `docs/settings-design-principles.md` §4.3). New settings replace their function.
+
+| Retired setting (examples; exact list verified against registry at implementation) | Replacement / migration |
+|---|---|
+| `presshub_ai_journalist_team_enabled` | No longer needed: orchestrator is the path when research articles are enabled. Mark unused then remove. |
+| `presshub_ai_journalist_team_fallback_enabled` | Single-writer fallback retired; no replacement. |
+| `presshub_ai_journalist_team_max_drafting_rounds` | Replaced by orchestrator turn limits (`..._max_turns_per_article` / `..._max_turns_per_round`) and round loops. |
+| `presshub_ai_journalist_team_max_calls`, `..._max_active_minutes` | Retired as drafting budgets; replaced by turn/cost/search/loop limits. |
+| `presshub_ai_journalist_team_fact_checker_enabled`, `..._copy_editor_enabled`, `..._legal_reviewer_enabled`, `..._seo_editor_enabled` | Worker roles are assigned by the orchestrator; old enable toggles retired. |
+| `presshub_ai_journalist_team_approval_editor` | Single approver replaced by `presshub_ai_research_approvers`; cleanup copies the existing valid user into the new list once (audited) before removal. |
+| `presshub_ai_journalist_team_max_comment_rounds` | Replaced by `..._round_max_loops` (and turn limits). |
+| `presshub_ai_research_writer_prompt`, `presshub_ai_research_articles_status` | Single-writer-only flow retired; new worker prompts/approval flow handle writing/status; old values saved in cleanup copy then removed. |
+
+Retained/relabelled existing approval settings: approval wait, human answer wait, max human questions (now under the orchestrator approval flow); adapt labels/help to “approvers”/orchestrator. Role prompts/model rows remain (relabelled as worker roles). The settings inventory docs, registry strings, Help, README/architecture and tests are updated in the implementation PR.
+
+### 13.3 Cut-over sequence after approval
+
+1. **S1:** ship guardrails G1–G4 in the current code (small, independently testable).
+2. **S2:** ship orchestrator + academic search + settings + multi-approver flow; remove old flow code paths and UI in the same release; mark retired settings `unused` (one version) and migrate the approver value to the new list with an audit record; Setup Check blocks if orchestrator/academic model isn't valid. From this release only the orchestrator writes research articles.
+3. **Next cleanup release:** `PressHub_Settings_Cleanup` deletes retired option rows after saving a copy/report and bumping its version; delete obsolete tests/assets/uninstall entries.
+4. **S3:** report-back email/Hub round view/payload viewer; final tests/docs.
+
+No product code starts until the owner approves this design; no old-flow fallback is left at any point after S2.
 
 ---
 
-## 13. Settings design gate checklist
+## 14. Settings design gate checklist
 
-This docs-only PR adds no setting yet. The implementation slices (after approval) must satisfy every item below; this design uses the gate now so the owner can approve the settings shape.
+This docs-only PR adds no code/setting yet. Implementation slices must satisfy every item below (proposed settings/model row and removals are part of this design).
 
-Proposed new settings (all in **Daily Briefing → Research articles**):
+New settings (Daily Briefing → Research articles): `presshub_ai_research_round_max_searches` (0–6, default 2); `presshub_ai_research_round_max_loops` (1–5, default 2); `presshub_ai_research_orchestrator_max_turns_per_article` (1–60, default 20); `presshub_ai_research_orchestrator_max_turns_per_round` (1–30, default 8); `presshub_ai_research_max_cost_per_article` (0–100 USD, default 5.00); `presshub_ai_research_max_cost_per_day` (0–1000 USD, default 50.00); `presshub_ai_research_academic_search_enabled` (checkbox, default on); `presshub_ai_research_approvers` (multi-user list, no fallback). New model row `research_orchestrator` (own provider/model/params, no `same_as`, standard tier). New Connections entry “Academic search” (OpenAlex API key + contact email; Crossref contact email; test button/status). Retired options follow the removal lifecycle above.
 
-1. `presshub_ai_research_orchestrator_enabled` — checkbox, default on, label “Use the Research Orchestrator”; help explains when off the current flow runs.
-2. `presshub_ai_research_round_max_searches` — integer 0–6, default 2; label “Maximum research searches per approval round”.
-3. `presshub_ai_research_round_max_loops` — integer 1–5, default 2; label “Maximum revision loops per approval round”.
-
-Orchestrator connection/model: one new AI models row `research_orchestrator` (own provider/model/params, no `same_as`, standard tier only) and its provider in Connections (no key in a feature section).
-
-- [x] Correct section and one home (1.2): all three settings in Daily Briefing → Research articles, beside the existing research limits; prompts/help link to them.
-- [x] Keys/logins only in Connections (1.4, 1.6); models only in AI models (1.5): orchestrator provider connection holds the key; its model task row holds provider/model/params; no provider fields in Research articles.
-- [x] Full six-step registration (2.1–2.5): registry entry, one getter, one clamping sanitizer and one visible default each; model row added through `PressHub_Model_Tasks::rows()`.
-- [x] Each setting has a reader and rendered field in its section (2.2, 2.6): limits read via storage helpers; model row rendered by ModelsTable; read-only model line via `feature_line()`.
-- [x] Section save touches only that section; refusals use `field_errors` before writing (3.1, 3.2): numeric clamps/validation for 0–6 and 1–5; semantic errors via field_errors (e.g. loops below 1).
+- [x] Correct section and one home (1.2): all new settings in Daily Briefing → Research articles; retired options marked unused then cleanup; approvers setting in the same section.
+- [x] Keys/logins only in Connections (1.4, 1.6); models only in AI models (1.5): orchestrator and academic keys only in Connections; orchestrator model row only in AI models; worker rows reused.
+- [x] Full six-step registration (2.1–2.5) for every new setting: registry entry, one getter, one clamping sanitizer and one visible default; model row through `PressHub_Model_Tasks::rows()`; Connections test records status.
+- [x] Each setting has a reader and rendered field in its section (2.2, 2.6): limits/turn/cost/academic read via storage helpers; approvers multi-user field; model line via `feature_line()`.
+- [x] Section save touches only that section; refusals use `field_errors` before writing (3.1, 3.2): numeric clamps/validation, approver permission validation, semantic field errors (e.g. loops/turns below bounds, invalid approver).
 - [x] Nonce + `PressHub_Capabilities::manage()` and audited writes without secrets (3.3, 3.4); existing patterns reused.
-- [x] No option renamed; old URLs/anchors preserved (4.1, 4.2).
-- [x] Removals follow lifecycle (4.3); no removal proposed and no fallback chain (4.4): missing orchestrator config fails loudly, never falls back to another model.
-- [x] Plain-language label/help, accessible, no inline styles, searchable (5.1–5.4).
-- [x] Worker payload unchanged, secrets stay masked, prompts are assets, translatable and uninstall-listed (7.1–7.6): new prompts under `assets/prompts/` and any new option listed in `uninstall.php`.
-- [x] `docs/settings-inventory.md`, `includes/settings-registry-strings.php`, SettingsPageTest expected options, Help, README/architecture updated in the implementation PR; design docs included in the same change as code per owner instruction.
-- [x] Any rule broken recorded under Exceptions with owner agreement: none planned; if the owner asks to break one, add an Exceptions row first.
+- [x] No option renamed; old URLs/anchors preserved (4.1, 4.2); approver migration copied/audited.
+- [x] Removals follow lifecycle with owner approval (4.3): retired settings marked unused, then `PressHub_Settings_Cleanup` removes with copy/report/version bump; no new fallback chain (4.4): missing orchestrator/academic config fails loudly and tells editors.
+- [x] Plain-language label/help, accessible, no inline styles, searchable (5.1–5.4), updated for “orchestrator”/“approvers”.
+- [x] Worker payload unchanged, secrets stay masked, prompts are assets, translatable and uninstall-listed (7.1–7.6): new prompts under `assets/prompts/`, new table/options start `presshub_`, tool-results table pruned/uninstall-cleaned; no raw keys in payloads.
+- [x] `docs/settings-inventory.md`, `includes/settings-registry-strings.php`, SettingsPageTest expected options, Help, README/architecture updated in implementation PRs; tests for new/changed settings, limits, approvers, academic search and flow.
+- [x] Any rule broken recorded under Exceptions with owner agreement: none planned; if owner asks to break one, add Exceptions row first.
 
 ---
 
-## 14. Questions for the owner
+## 15. Owner decisions implemented in this revision (D1–D8)
 
-Recommended answers are listed first, matching #470.
+| Decision | Where / how this revision addresses it |
+|---|---|
+| **D1 replace old flows** | Orchestrator is the only research-article path; section 13 lists code to delete/trim, settings removed through lifecycle, reusable role models/prompts; no old flow fallback anywhere; failure means no article + editors told why. |
+| **D2 tool loop summary + full payload** | Section 6/7: every tool returns short summary + result_id; full payload stored/openable on demand via `open_tool_result`; all three flowcharts show orchestrator → tool → summary back → next decision; payload storage/retention recorded. |
+| **D3 several approvers** | Section 12: configurable approver list, per-approver tokens/rounds, combined comments, conflict handling, unanimous same-version approval, timeout behavior; approval package only after orchestrator ready. |
+| **D4 turn limit** | Section 5.2/9: per-article (default 20, 1–60) and per-round (default 8, 1–30) turn limits; every decision/tool call counts; reaching stops and informs editors. |
+| **D5 stuck/unsure/limit tells editors** | Sections 6/9/11/12: stop, inform human editors with issues/what was tried/open doubts; never quietly publish or guess; conflict/uncertainty escalates. |
+| **D6 approver package** | Sections 12.1/10: draft + Πηγές + orchestrator comments (what it did, what it could not find, open doubts); per-comment report on rounds. |
+| **D7 academic search** | Section 8 + tool table: OpenAlex + Crossref via new `academic_search` tool, setting `..._academic_search_enabled`, keys/contact in Connections, search/turn/cap limits, same URL/allowlist/quote/source rules. |
+| **D8 §14 answers** | Accepted: research agent may search named people/topics (same checks); limits 2 searches / 2 loops with ranges 0–6 / 1–5; nothing found → send article + report; orchestrator on by default once model resolves, Setup Check blocks invalid model; own frontier provider/model; no fixed cost ceiling → proposed per-article $5.00 and per-day $50.00 cost settings (ranges/0=off above). |
 
-1. **May the Research agent search the web for people and topics the Approver names?** Recommended: **yes**, using the same safe-link and source checks; it only adds verified citable sources and reports when nothing is found.
-2. **Limits per approval round:** recommended default **2 research searches and 2 revision loops**, set in Settings → Daily Briefing → Research articles (recommended ranges 0–6 and 1–5).
-3. **If nothing is found for a request:** recommended **send the article without it and say so in the report** (listing the searches/sources tried), rather than holding the article.
-4. **Default state of the orchestrator switch:** recommended **on once its own frontier connection/model is configured**, with Setup Check blocking and explaining when it is on without a valid model; the operator can switch it off to run the current flow. Alternative: ship default off until the owner explicitly enables it.
-5. **Which frontier providers/models are acceptable** for the orchestrator row: the design allows any text provider configured in Connections; the owner may name a preferred provider/model or a maximum cost/usage ceiling in a later slice.
+No open questions remain from §14; cost defaults and academic source choice (OpenAlex + Crossref) are proposed above for the owner’s approval of this document.
 
 ---
 
-## 15. Slices after approval
+## 16. Slices after approval
 
-- **S1 (guardrails G1–G4):** hide citable internal ids from writers and record drops; prevent Editor-invented facts; enforce el+en+tr topic queries with query-language check/prompt version; explain duplicate approval submit (“comments received, round N is running”).
-- **S2 (orchestrator + Research agent + settings/tests):** new frontier model row/connection, orchestrator class + tool registry/contract, settings (six-step registration), decision loop, approval-round research flow, source labelling, limits, generation records/cuts/audit, tests.
-- **S3 (report-back + Hub view):** per-comment report attached to approval email/History; Hub view of round status, comments, searches/loops used and reasons; cost/usage visibility.
+- **S1 (guardrails G1–G4):** hide citable internal ids and record drops; prevent Editor-invented facts; enforce el+en+tr topic queries with query-language/prompt-version checks; duplicate approval submit shows “comments received, round N is running”.
+- **S2 (orchestrator, tool loop, academic search, approvers, settings/tests):** frontier model row/connection, `PressHub_AI_Research_Orchestrator` + tool registry/executor/result store, settings (six-step registration + retired settings marked unused/migration), academic search (OpenAlex/Crossref connection), multi-approver approval, approval-round research/revise flow, turn/search/loop/cost limits, D5 escalation, generation records/cuts/audit, remove old flow code paths and UI.
+- **S3 (report-back, Hub view, cleanup):** per-comment report email/History, Hub round/payload viewer, tool-result retention/pruning, settings cleanup release deleting retired option rows, docs and final tests.
 
-No product code starts until the owner approves this design and answers the questions above.
+No product code starts until the owner approves this design.
