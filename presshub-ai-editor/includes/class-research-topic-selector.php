@@ -429,7 +429,7 @@ class PressHub_AI_Research_Topic_Selector {
                 $code    = (string) $parsed->get_error_code();
                 if ( in_array( $code, [ 'research_missing_search_language', 'research_query_language_mismatch', 'research_invalid_query_language' ], true ) || false !== stripos( $message, 'language' ) ) {
                     if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
-                        PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, 'topic chooser web_queries', 'missing_language', count( PressHub_AI_Settings_Storage::get_research_search_languages() ), 0 );
+                        PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, 'topic chooser web_queries (missing/mismatched language)', 'no_room', count( PressHub_AI_Settings_Storage::get_research_search_languages() ), 0 );
                     }
                     if ( class_exists( 'PressHub_AI_Logger' ) ) {
                         PressHub_AI_Logger::warning( 'Topic chooser web queries failed language check.', [

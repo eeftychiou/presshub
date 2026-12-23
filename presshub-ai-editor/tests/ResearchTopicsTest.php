@@ -589,7 +589,7 @@ $make_dossier( '2026-12-20' );
 $mismatched = $topic( 'road-changes', 'road-changes' );
 $mismatched['web_queries'][1] = [ 'query' => 'Ταμείο Κοινωνικών Ασφαλίσεων Κύπρος', 'language' => 'en', 'reason' => '' ];
 $GLOBALS['JT_QUEUE'] = [ $answer( [ $mismatched ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
-PressHub_AI_Knowledge_Cuts::start_call( 'research_topic_selector' );
+PressHub_AI_Knowledge_Cuts::clear_pending();
 $res_g3 = $TS::select( [ 'date' => '2026-12-20' ] );
 $g3_cuts = PressHub_AI_Knowledge_Cuts::last_material();
 rt_check( 'G3 Greek query tagged as en is rejected, recorded as cut, and retried', is_array( $res_g3 ) && 'selected' === ( $res_g3['status'] ?? '' ) && 2 === ( $res_g3['calls'] ?? 0 ) && ! empty( $g3_cuts ) );

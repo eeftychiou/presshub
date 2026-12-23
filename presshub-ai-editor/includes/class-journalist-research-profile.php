@@ -397,7 +397,7 @@ class PressHub_AI_Journalist_Research_Profile {
             }
             if ( ! isset( $sources[ $id ] ) ) {
                 if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
-                    PressHub_AI_Knowledge_Cuts::note_material( $action, 'unverified source_id ' . $id, 'dropped', 0, 1 );
+                    PressHub_AI_Knowledge_Cuts::note_material( $action, 'unverified source_id dropped: ' . $id, 'no_room', 0, 1 );
                 }
                 continue;
             }
@@ -482,6 +482,26 @@ class PressHub_AI_Journalist_Research_Profile {
                 }
                 if ( false === strpos( $corpus, $digits ) ) {
                     return [ 'passed' => false, 'reason' => 'Editor instructions introduce a figure not found in the evidence: ' . trim( (string) $token ) ];
+                }
+            }
+        }
+        if ( class_exists( 'PressHub_AI_Research_Story_Scope' ) ) {
+            $inst_entities   = PressHub_AI_Research_Story_Scope::named_entities( $combined );
+            $corpus_entities = PressHub_AI_Research_Story_Scope::named_entities( $corpus );
+            $folded_corpus   = PressHub_AI_Research_Story_Scope::fold( $corpus );
+            foreach ( $inst_entities as $entity ) {
+                if ( false !== strpos( $folded_corpus, $entity ) ) {
+                    continue;
+                }
+                $known = false;
+                foreach ( $corpus_entities as $ce ) {
+                    if ( PressHub_AI_Research_Story_Scope::tokens_match( $entity, $ce ) ) {
+                        $known = true;
+                        break;
+                    }
+                }
+                if ( ! $known ) {
+                    return [ 'passed' => false, 'reason' => 'Editor instructions introduce an ungrounded name or claim not found in the evidence: ' . $entity ];
                 }
             }
         }
@@ -593,7 +613,7 @@ class PressHub_AI_Journalist_Research_Profile {
             }
             if ( ! isset( $sources[ $id ] ) ) {
                 if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
-                    PressHub_AI_Knowledge_Cuts::note_material( 'research_article', 'unverified source_id ' . $id, 'dropped', 0, 1 );
+                    PressHub_AI_Knowledge_Cuts::note_material( 'research_article', 'unverified source_id dropped: ' . $id, 'no_room', 0, 1 );
                 }
                 return [ [ 'passed' => false, 'reason' => 'The draft cites a source that is not on the verified source list: ' . $id ], '', [] ];
             }

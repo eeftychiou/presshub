@@ -576,33 +576,37 @@ foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $
 }
 $GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 2;
 
-// #472 G1: internal ids are never shown in [id] form in prompts, and drop_unverified_source_ids drops + records cuts.
+// #472 G1: internal ids are never shown in [id] form in prompts, and unverified source_ids are dropped + recorded as cuts in the pipeline.
 $req_g1 = $req;
 $req_g1['evidence_pack']['sources'] = [
     [ 'id' => 'dossiersyntaxi-metarrythmisi-kypros', 'title' => 'Dossier story', 'kind' => 'internal', 'url' => '', 'content' => 'Εσωτερική σύνοψη.' ],
 ];
 $req_g1['evidence_pack']['notes'] = 'Internal note';
 PressHub_AI_Knowledge_Cuts::clear_pending();
-$kept_ids = $R::drop_unverified_source_ids( [ $req['verified_sources'][0]['id'], 'dossiersyntaxi-metarrythmisi-kypros' ], $req_g1, 'research_article' );
-PressHub_AI_Knowledge_Cuts::start_call( 'research_article' );
-$g1_cuts  = PressHub_AI_Knowledge_Cuts::last_material();
-jt_check( 'G1 drop_unverified_source_ids drops dossier id and records cut', [ $req['verified_sources'][0]['id'] ] === $kept_ids && ! empty( $g1_cuts ) && false !== strpos( (string) ( $g1_cuts[0]['item'] ?? '' ), 'dossiersyntaxi-metarrythmisi-kypros' ) );
-// #472 G1: prompt never exposes [dossiersyntaxi-...] header.
-$queue_answers( $answers );
+$g1_answers = $answers;
+$g1_writer_data = json_decode( $answers[4], true );
+$g1_writer_data['source_ids'][] = 'dossiersyntaxi-metarrythmisi-kypros';
+$g1_answers[4] = wp_json_encode( $g1_writer_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+$queue_answers( $g1_answers );
 $GLOBALS['JT_REQUESTS'] = [];
-$P::run( $req_g1 );
+$out_g1 = $P::run( $req_g1 );
+$g1_cuts = PressHub_AI_Knowledge_Cuts::last_material();
 $writer_prompt_body = '';
 foreach ( $GLOBALS['JT_REQUESTS'] as $jr ) {
-    $body_json = json_encode( $jr['args']['body'] ?? '', JSON_UNESCAPED_UNICODE );
+    $body_json = json_encode( $jr['body'] ?? ( $jr['args']['body'] ?? '' ), JSON_UNESCAPED_UNICODE );
     if ( false !== strpos( (string) $body_json, 'Εσωτερική σύνοψη.' ) ) {
         $writer_prompt_body .= (string) $body_json;
     }
 }
+jt_check( 'G1 pipeline drops unverified dossier source_id and records cut', 'done' === ( $out_g1['status'] ?? '' ) && ! in_array( 'dossiersyntaxi-metarrythmisi-kypros', (array) ( $out_g1['draft']['source_ids'] ?? [] ), true ) && ! empty( $g1_cuts ) );
 jt_check( 'G1 internal id not exposed as [id] in role prompt', '' !== $writer_prompt_body && false === strpos( $writer_prompt_body, '[dossiersyntaxi-metarrythmisi-kypros]' ) );
-// #472 G2: Editor instructions inventing unverified figure "€150–€250" are blocked by code check and retried.
+// #472 G2: Editor instructions inventing unverified figure "€150–€250" or ungrounded non-numeric claim are blocked and retried.
 $bad_editor_plan = wp_json_encode( [ 'decision' => 'write', 'plan' => 'Πλάνο.', 'angle' => 'Γωνία', 'sections' => [ 'Α', 'Β' ], 'roles' => [ 'researcher', 'investigator', 'writer' ], 'ready_when' => 'Δύο πηγές.', 'instructions' => 'Πρόσθεσε αυξήσεις €150–€250 στις συντάξεις.' ], JSON_UNESCAPED_UNICODE );
 $chk_g2 = $R::check_editor_instructions( json_decode( $bad_editor_plan, true ), $req, [] );
 jt_check( 'G2 check_editor_instructions blocks invented €150–€250 figure', empty( $chk_g2['passed'] ) && false !== strpos( (string) ( $chk_g2['reason'] ?? '' ), '150' ) );
+$bad_editor_claim = [ 'decision' => 'write', 'plan' => 'Πλάνο.', 'instructions' => 'Πρόσθεσε δήλωση του Κώστα Παπαδόπουλου για το Ταμείο.' ];
+$chk_g2_claim = $R::check_editor_instructions( $bad_editor_claim, $req, [] );
+jt_check( 'G2 check_editor_instructions blocks unsourced non-numeric claim/entity', empty( $chk_g2_claim['passed'] ) );
 $queue_answers( array_merge( [ $bad_editor_plan ], $answers ) );
 $out_g2 = $P::run( $req );
 jt_check( 'G2 pipeline rejects invented-figure Editor plan and retries', 'done' === ( $out_g2['status'] ?? '' ) );

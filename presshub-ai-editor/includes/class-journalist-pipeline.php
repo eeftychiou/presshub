@@ -307,11 +307,15 @@ class PressHub_AI_Journalist_Pipeline {
                 if ( empty( $writer['ok'] ) ) {
                     return self::failure( $state, (string) $writer['code'], (string) $writer['reason'] );
                 }
+                $draft_ids = array_values( array_map( 'strval', (array) $writer['data']['source_ids'] ) );
+                if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) && method_exists( 'PressHub_AI_Journalist_Research_Profile', 'drop_unverified_source_ids' ) ) {
+                    $draft_ids = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( $draft_ids, $req, PressHub_AI_Journalist_Team::role( 'writer' )['action'] );
+                }
                 $state['draft'] = [
                     'headline'   => (string) $writer['data']['headline'],
                     'summary'    => (string) $writer['data']['summary'],
                     'body'       => (string) $writer['data']['body'],
-                    'source_ids' => array_values( array_map( 'strval', (array) $writer['data']['source_ids'] ) ),
+                    'source_ids' => $draft_ids,
                 ];
                 $state['latest']['writer'] = $writer['data'];
 
@@ -430,11 +434,15 @@ class PressHub_AI_Journalist_Pipeline {
                         if ( empty( $writer['ok'] ) ) {
                             return self::failure( $state, (string) $writer['code'], (string) $writer['reason'] );
                         }
+                        $repair_ids = array_values( array_map( 'strval', (array) $writer['data']['source_ids'] ) );
+                        if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) && method_exists( 'PressHub_AI_Journalist_Research_Profile', 'drop_unverified_source_ids' ) ) {
+                            $repair_ids = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( $repair_ids, $req, PressHub_AI_Journalist_Team::role( 'writer' )['action'] );
+                        }
                         $state['draft'] = [
                             'headline'   => (string) $writer['data']['headline'],
                             'summary'    => (string) $writer['data']['summary'],
                             'body'       => (string) $writer['data']['body'],
-                            'source_ids' => array_values( array_map( 'strval', (array) $writer['data']['source_ids'] ) ),
+                            'source_ids' => $repair_ids,
                         ];
                         $state['latest']['writer'] = $writer['data'];
                         $checks = self::run_final_checks( $state['draft'], $req, $blocking );
@@ -826,7 +834,7 @@ class PressHub_AI_Journalist_Pipeline {
                 if ( empty( $inst_check['passed'] ) ) {
                     $reason = (string) ( $inst_check['reason'] ?? 'Editor instructions added unverified facts.' );
                     if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
-                        PressHub_AI_Knowledge_Cuts::note_material( $action, 'editor instructions unverified fact', 'blocked', 0, 1 );
+                        PressHub_AI_Knowledge_Cuts::note_material( $action, 'editor instructions blocked (unverified claim)', 'no_room', 0, 1 );
                     }
                     if ( class_exists( 'PressHub_AI_Logger' ) ) {
                         PressHub_AI_Logger::warning( 'Editor instructions blocked for introducing unverified facts.', [

@@ -658,10 +658,16 @@ $post_id = (int) ( $run_state['topics'][0]['post_id'] ?? 0 );
 rap_check( 'team on enters the approval loop on the same Pending post even with a publish target', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'awaiting_approval' === ( $A::get_state( $post_id )['approval_state'] ?? '' ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && 1 === count( $A::get_tokens( $post_id ) ) && 1 === $GLOBALS['RAP_PACK_CALLS'] );
 
 // #472 G4: second submit while comments round is running returns approval_round_running without starting a second round.
-$g4_tok_row = $A::get_tokens( $post_id )[0] ?? [];
-$g4_raw     = 'g4-used-token-' . $post_id;
-$GLOBALS['WPDB_TABLES']['wp_presshub_journalist_team_approval_tokens'][0]['token_hash'] = hash( 'sha256', $g4_raw );
-$GLOBALS['WPDB_TABLES']['wp_presshub_journalist_team_approval_tokens'][0]['used_at']    = time();
+global $wpdb;
+$g4_raw = $raw_token_from_emails();
+$g4_tbl = $A::tokens_table();
+if ( isset( $wpdb->tables[ $g4_tbl ] ) && is_array( $wpdb->tables[ $g4_tbl ] ) ) {
+    foreach ( $wpdb->tables[ $g4_tbl ] as $idx => $trow ) {
+        if ( (int) ( $trow['post_id'] ?? 0 ) === $post_id ) {
+            $wpdb->tables[ $g4_tbl ][ $idx ]['used_at'] = time();
+        }
+    }
+}
 $g4_state = $A::get_state( $post_id );
 $g4_state['approval_state'] = 'comments_open';
 update_post_meta( $post_id, '_presshub_journalist_team_approval', $g4_state );

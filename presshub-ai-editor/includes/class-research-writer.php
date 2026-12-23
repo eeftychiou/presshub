@@ -135,6 +135,9 @@ class PressHub_AI_Research_Writer {
             if ( null === $draft ) {
                 continue;
             }
+            if ( method_exists( $profile, 'drop_unverified_source_ids' ) ) {
+                $draft['source_ids'] = $profile::drop_unverified_source_ids( (array) ( $draft['source_ids'] ?? [] ), $req, self::ACTION );
+            }
             $checks = PressHub_AI_Journalist_Pipeline::run_final_checks( $draft, $req, [] );
             $failed = [];
             foreach ( $checks as $check ) {
