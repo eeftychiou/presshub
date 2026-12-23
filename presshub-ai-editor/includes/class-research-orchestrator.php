@@ -1021,7 +1021,7 @@ class PressHub_AI_Research_Orchestrator {
                     }
                     $w_draft = $w_res['parsed'];
                     if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
-                        $w_draft = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( $w_draft, $context['request'], 'writer' );
+                        $w_draft['source_ids'] = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( (array) ( $w_draft['source_ids'] ?? [] ), $context['request'], 'writer' );
                     }
                     $checks = PressHub_AI_Journalist_Pipeline::run_final_checks( $w_draft, $context['request'] );
                     $failed = array_values( array_filter( $checks, static function ( $c ) {
