@@ -238,13 +238,6 @@ class PressHub_AI_Journalist_Approval {
                 }
             }
         }
-        $key = 'presshub_ai_journalist_team_approval_editor';
-        if ( array_key_exists( $key, $post_data ) ) {
-            $val = is_scalar( $post_data[ $key ] ) ? (int) $post_data[ $key ] : 0;
-            if ( $val > 0 && ! self::is_valid_approver( $val ) ) {
-                $errors[ $key ] = __( 'Choose a WordPress user with the Daily Briefing permission and an email address, or None.', 'presshub-ai-editor' );
-            }
-        }
         return $errors;
     }
 
@@ -1606,7 +1599,7 @@ class PressHub_AI_Journalist_Approval {
         if ( is_wp_error( $out ) ) {
             return $out;
         }
-        if ( 'conflict' === (string) ( $out['status'] ?? '' ) || 'escalated' === (string) ( $out['status'] ?? '' ) ) {
+        if ( ! empty( $out['escalated'] ) || in_array( (string) ( $out['status'] ?? '' ), [ 'conflict', 'escalated', 'needs_editors' ], true ) ) {
             return new WP_Error( 'approval_comments_failed', (string) ( $out['reason'] ?? __( 'The Research Orchestrator stopped on the approval round.', 'presshub-ai-editor' ) ) );
         }
         $comment_report = (array) ( $out['comment_report'] ?? [] );

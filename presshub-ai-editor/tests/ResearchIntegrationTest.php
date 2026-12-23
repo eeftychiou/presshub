@@ -30,6 +30,12 @@ if ( ! function_exists( 'register_deactivation_hook' ) ) { function register_dea
 if ( ! function_exists( 'register_rest_route' ) ) { function register_rest_route( $ns, $route, $args ) { return true; } }
 defined( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER' ) || define( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER', true );
 require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
+add_filter( 'presshub_ai_cost_prices', static function ( $prices ) {
+    $prices['text']['gpt-4o'] = [ 'in' => 2.50, 'out' => 10.00, 'cache' => 1.25 ];
+    return $prices;
+} );
+PressHub_AI_Cost_Estimator::reset();
+
 require_once __DIR__ . '/settings-sections-helper.php';
 
 if ( ! function_exists( 'presshub_test_render_hub_page' ) ) {
@@ -89,11 +95,11 @@ $writer_asset_file = dirname( __DIR__ ) . '/assets/prompts/research/article_writ
 ri_check( 'single-writer prompt asset exists', is_readable( $writer_asset_file ) && strlen( trim( (string) file_get_contents( $writer_asset_file ) ) ) > 300 );
 $writer_key = 'presshub_ai_research_writer_prompt';
 $writer_entry = PressHub_Settings_Registry::all()[ $writer_key ] ?? null;
-ri_check( 'single-writer prompt option registered/rendered', is_array( $writer_entry ) && ( $writer_entry['type'] ?? '' ) === 'string' && ! empty( $writer_entry['rendered'] ) );
+ri_check( 'retired single-writer prompt option marked unused and not rendered', is_array( $writer_entry ) && ( $writer_entry['type'] ?? '' ) === 'string' && 'unused' === ( $writer_entry['status'] ?? '' ) && empty( $writer_entry['rendered'] ) );
 ri_check( 'single-writer prompt loader returns asset', method_exists( 'PressHub_AI_Prompt_Loader', 'get_research_article_writer_prompt' ) && trim( (string) PressHub_AI_Prompt_Loader::get_research_article_writer_prompt() ) === trim( (string) file_get_contents( $writer_asset_file ) ) );
 ri_check( 'single-writer prompt tracked in Prompt Versions', PressHub_AI_Prompt_Versions::is_tracked( $writer_key ) && PressHub_AI_Prompt_Versions::label( $writer_key ) !== $writer_key && isset( PressHub_AI_Prompt_Versions::tracked()[ $writer_key ] ) );
 ri_check( 'single-writer prompt getter falls back to asset', trim( (string) $S::get_research_writer_prompt() ) === trim( (string) file_get_contents( $writer_asset_file ) ) );
-ri_check( 'single-writer prompt field rendered with load default', false !== strpos( $html, 'name="' . $writer_key . '"' ) && false !== strpos( $html, 'data-target="' . $writer_key . '"' ) );
+ri_check( 'retired single-writer prompt field is not rendered in Research articles', false === strpos( $html, 'name="' . $writer_key . '"' ) );
 
 $img_key = 'presshub_ai_research_article_image_template';
 ri_check( 'research image template setting registered default editorial_photo in writing-qa', isset( PressHub_Settings_Registry::all()[ $img_key ] ) && 'writing-qa' === PressHub_Settings_Sections::section_of( $img_key ) && 'editorial_photo' === $S::default_research_article_image_template() );
@@ -587,7 +593,7 @@ update_post_meta( $old_post, '_presshub_journalist_team_state', 'awaiting_approv
 $removed = $RA::prune( '2026-12-20' );
 ri_check( 'active approval marker run state is not pruned and marker stays', null !== $RA::get_run_state( $old_date ) && 'awaiting_approval' === get_post_meta( $old_post, '_presshub_journalist_team_state', true ) );
 update_option( 'presshub_ai_journalist_team_enabled', 0 );
-ri_check( 'team switch off closes a finished Pending fallback post to team automation', 'finalised' === get_post_meta( $old_post, '_presshub_journalist_team_state', true ) );
+ri_check( 'retired team switch no longer closes an active approval marker', 'awaiting_approval' === get_post_meta( $old_post, '_presshub_journalist_team_state', true ) );
 // An editor publishing the Pending post updates its marker to published.
 update_post_meta( $old_post, '_presshub_journalist_team_state', 'fallback' );
 do_action( 'transition_post_status', 'publish', 'pending', (object) [ 'ID' => $old_post, 'post_type' => 'post' ] );

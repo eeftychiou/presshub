@@ -53,6 +53,12 @@ if ( ! function_exists( 'set_url_scheme' ) ) {
 }
 defined( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER' ) || define( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER', true );
 require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
+add_filter( 'presshub_ai_cost_prices', static function ( $prices ) {
+    $prices['text']['gpt-4o'] = [ 'in' => 2.50, 'out' => 10.00, 'cache' => 1.25 ];
+    return $prices;
+} );
+PressHub_AI_Cost_Estimator::reset();
+
 require_once __DIR__ . '/settings-sections-helper.php';
 
 $failures = 0;
@@ -684,7 +690,7 @@ $GLOBALS['MOCK_USERS'][10] = (object) [
     'roles' => [ 'editor' ],
     'allcaps' => [ 'read' => true, 'edit_posts' => true, 'edit_others_posts' => true, PressHub_Capabilities::briefing() => true ],
 ];
-$p_res = $make_post();
+$p_res = $make_ready_post();
 $A::start_approval( $p_res );
 $GLOBALS['SENT_EMAILS'] = [];
 $resent = $A::resend_approval( $p_res, 9 );
@@ -693,7 +699,7 @@ rap_check( 'resend_approval with 2 approvers issues 2 tokens and emails both', !
 
 // Two-loop approval round shares round_searches across loops and resets loops on a new approval round.
 $reset_world( [ 'presshub_ai_research_approvers' => [ 9 ], 'presshub_ai_research_round_max_loops' => 2, 'presshub_ai_research_round_max_searches' => 2 ] );
-$p_loop = $make_post();
+$p_loop = $make_ready_post();
 $A::start_approval( $p_loop );
 $tok_l1 = $raw_token_from_emails( 'approver@example.test' );
 $GLOBALS['SENT_EMAILS'] = [];

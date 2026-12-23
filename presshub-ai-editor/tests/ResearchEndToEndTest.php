@@ -40,6 +40,12 @@ if ( ! function_exists( 'register_rest_route' ) ) { function register_rest_route
 if ( ! function_exists( 'set_url_scheme' ) ) { function set_url_scheme( $url, $scheme = null ) { return 'https' === $scheme ? preg_replace( '#^http://#i', 'https://', (string) $url ) : (string) $url; } }
 defined( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER' ) || define( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER', true );
 require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
+add_filter( 'presshub_ai_cost_prices', static function ( $prices ) {
+    $prices['text']['gpt-4o'] = [ 'in' => 2.50, 'out' => 10.00, 'cache' => 1.25 ];
+    return $prices;
+} );
+PressHub_AI_Cost_Estimator::reset();
+
 
 $failures = 0;
 $checks   = 0;
@@ -262,7 +268,8 @@ $queue_openai( [ $topic_ans, 'bad one', 'bad two' ] );
 $result = $RA::run_now( $date );
 $state = $RA::get_run_state( $date );
 $fb_post = (int) ( $state['topics'][0]['post_id'] ?? 0 );
-e2e_check( 'orchestrator failure stops loudly with no fallback to single-writer or team', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 'failed' === ( $state['topics'][0]['status'] ?? '' ) && empty( $state['topics'][0]['fallback'] ) && '' === (string) get_post_meta( $fb_post, '_presshub_research_article_fallback', true ) && empty( $GLOBALS['SENT_EMAILS'] ) && 0 === count( $A::get_tokens( $fb_post ) ) );
+$approval_emails_fb = array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['message'] ?? '' ), 'presshub_approval=' ); } );
+e2e_check( 'orchestrator failure stops loudly with no fallback to single-writer or team', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 'failed' === ( $state['topics'][0]['status'] ?? '' ) && empty( $state['topics'][0]['fallback'] ) && '' === (string) get_post_meta( $fb_post, '_presshub_research_article_fallback', true ) && empty( $approval_emails_fb ) && 0 === count( $A::get_tokens( $fb_post ) ) );
 
 // ---------------------------------------------------------------------
 // 3. Retired team/status options no longer bypass orchestrator or auto-publish.

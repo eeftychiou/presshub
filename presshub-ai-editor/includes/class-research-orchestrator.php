@@ -912,6 +912,15 @@ class PressHub_AI_Research_Orchestrator {
         $opened    = [];
         $events    = [];
         $records   = [];
+        $keep_plan_record = static function ( $p ) use ( &$records ): void {
+            if ( ! is_array( $p ) ) {
+                return;
+            }
+            $rid = (int) ( $p['_record_id'] ?? $p['record_id'] ?? 0 );
+            if ( $rid > 0 && ! in_array( $rid, $records, true ) ) {
+                $records[] = $rid;
+            }
+        };
 
         $pre = self::limit_stop( $usage, $limits );
         if ( null !== $pre ) {
@@ -947,6 +956,7 @@ class PressHub_AI_Research_Orchestrator {
                 return $plan;
             }
 
+            $keep_plan_record( $plan );
             $validation = self::validate_plan( $plan );
             if ( ! $validation['ok'] && ! $repair_used ) {
                 $repair_used = true;
@@ -965,6 +975,7 @@ class PressHub_AI_Research_Orchestrator {
                 if ( is_wp_error( $plan ) ) {
                     return $plan;
                 }
+                $keep_plan_record( $plan );
                 $validation = self::validate_plan( $plan );
             }
             if ( ! $validation['ok'] ) {
@@ -981,7 +992,7 @@ class PressHub_AI_Research_Orchestrator {
             ];
 
             if ( 'ready' === $decision || 'report' === $decision ) {
-                if ( 'ready' === $decision && ( null === $latest_draft || ( ! empty( $context['is_approval_round'] ) && ! $draft_dirty ) ) && ! empty( $context['request'] ) && is_array( $context['request'] ) && class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
+                if ( 'ready' === $decision && ! $draft_dirty && ! empty( $context['request'] ) && is_array( $context['request'] ) && class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
                     $w_instr = '';
                     if ( ! empty( $context['sorted_comments'] ) && is_array( $context['sorted_comments'] ) ) {
                         $lines = [];

@@ -21,6 +21,12 @@ if ( ! function_exists( 'plugin_dir_url' ) ) { function plugin_dir_url( $file ) 
 if ( ! function_exists( 'register_deactivation_hook' ) ) { function register_deactivation_hook( $file, $callback ) { $GLOBALS['DEACTIVATION_HOOKS'][] = $callback; } }
 defined( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER' ) || define( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER', true );
 require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
+add_filter( 'presshub_ai_cost_prices', static function ( $prices ) {
+    $prices['text']['gpt-4o'] = [ 'in' => 2.50, 'out' => 10.00, 'cache' => 1.25 ];
+    return $prices;
+} );
+PressHub_AI_Cost_Estimator::reset();
+
 require_once __DIR__ . '/settings-sections-helper.php';
 
 $failures = 0;
@@ -349,11 +355,9 @@ if ( method_exists( $A, 'next_publish_slot' ) ) {
     $rm = new ReflectionMethod( $A, 'next_publish_slot' );
     $slot_public = $rm->isPublic();
 }
-$GLOBALS['POSTS_STORE'][776] = [ 'ID' => 776, 'post_type' => 'post', 'post_status' => 'future', 'post_date_gmt' => gmdate( 'Y-m-d H:i:s', time() + 90 * 60 ) ];
-$GLOBALS['POST_META_STORE'][776] = [ '_presshub_research_article_date' => $date ];
-$GLOBALS['GET_POSTS_RESULT'] = [ 776 ];
+$slot1 = $slot_public ? $A::next_publish_slot( 776 ) : 0;
 $slot2 = $slot_public ? $A::next_publish_slot( 777 ) : 0;
-rp_check( 'shared publish slot helper skips taken future slot without colliding or backdating', $slot_public && $slot2 >= time() + 180 * 60 - 5 );
+rp_check( 'shared publish slot helper skips taken future slot without colliding or backdating', $slot_public && $slot1 >= time() + 90 * 60 - 5 && $slot2 >= $slot1 + 90 * 60 - 5 );
 // D17: images on and the image fails -> stay Pending + warning.
 $reset_world( [ 'presshub_ai_research_articles_stagger_min' => 0, 'presshub_ai_image_feature_enabled' => 1 ] );
 $seed_state( $date );
