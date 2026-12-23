@@ -378,6 +378,146 @@ class PressHub_AI_Journalist_Research_Profile {
         return 'web' === $kind || 'web' === $type || 'web_search' === $source_type;
     }
 
+    /**
+     * Drop any source_id not on the verified source list and record each drop
+     * as a cut (G1).
+     *
+     * @param string[] $source_ids Raw cited source IDs.
+     * @param array    $request    Normalized work request.
+     * @param string   $action     Action name for PressHub_AI_Knowledge_Cuts.
+     * @return string[] Verified source IDs only.
+     */
+    public static function drop_unverified_source_ids( array $source_ids, array $request, string $action = 'research_article' ): array {
+        $sources = self::sources_by_id( $request );
+        $kept    = [];
+        foreach ( $source_ids as $id ) {
+            $id = sanitize_key( (string) $id );
+            if ( '' === $id ) {
+                continue;
+            }
+            if ( ! isset( $sources[ $id ] ) ) {
+                if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                    PressHub_AI_Knowledge_Cuts::note_material( $action, 'unverified source_id dropped: ' . $id, 'no_room', 0, 1 );
+                }
+                continue;
+            }
+            $kept[ $id ] = true;
+        }
+        return array_keys( $kept );
+    }
+
+    /**
+     * G2: Editor instructions/plan may not introduce figures/numbers or quotes
+     * absent from the evidence, brief, draft, or human editor guidance.
+     */
+    public static function check_editor_instructions( array $parsed, array $request, array $state = [] ): array {
+        $texts = [];
+        foreach ( [ 'instructions', 'plan', 'reason' ] as $field ) {
+            if ( isset( $parsed[ $field ] ) && is_scalar( $parsed[ $field ] ) && '' !== trim( (string) $parsed[ $field ] ) ) {
+                $texts[] = trim( (string) $parsed[ $field ] );
+            }
+        }
+        if ( empty( $texts ) ) {
+            return [ 'passed' => true, 'reason' => '' ];
+        }
+        $combined = implode( "\n", $texts );
+
+        $corpus_parts = [];
+        $source_texts = [];
+        foreach ( (array) ( $request['verified_sources'] ?? [] ) as $s ) {
+            if ( is_array( $s ) ) {
+                $t = (string) ( $s['title'] ?? '' ) . ' ' . (string) ( $s['text'] ?? '' );
+                $corpus_parts[] = $t;
+                $source_texts[] = $t;
+            }
+        }
+        foreach ( (array) ( $request['evidence_pack']['sources'] ?? [] ) as $ps ) {
+            if ( is_array( $ps ) ) {
+                $t = (string) ( $ps['title'] ?? '' ) . ' ' . (string) ( $ps['content'] ?? ( $ps['text'] ?? '' ) );
+                $corpus_parts[] = $t;
+                $source_texts[] = $t;
+            }
+        }
+        $brief = is_array( $request['brief'] ?? null ) ? $request['brief'] : [];
+        $corpus_parts[] = (string) ( $brief['title'] ?? '' );
+        $corpus_parts[] = (string) ( $brief['angle'] ?? '' );
+        $corpus_parts[] = implode( ' ', (array) ( $brief['questions'] ?? [] ) );
+        if ( ! empty( $state['draft'] ) && is_array( $state['draft'] ) ) {
+            $corpus_parts[] = (string) ( $state['draft']['headline'] ?? '' );
+            $corpus_parts[] = (string) ( $state['draft']['summary'] ?? '' );
+            $corpus_parts[] = (string) ( $state['draft']['body'] ?? '' );
+        }
+        if ( ! empty( $state['approval_comments'] ) ) {
+            $corpus_parts[] = (string) $state['approval_comments'];
+        }
+        if ( ! empty( $state['human_answers'] ) && is_array( $state['human_answers'] ) ) {
+            foreach ( $state['human_answers'] as $ans ) {
+                if ( is_array( $ans ) ) {
+                    $corpus_parts[] = (string) ( $ans['question'] ?? '' ) . ' ' . (string) ( $ans['answer'] ?? '' );
+                }
+            }
+        }
+        $corpus = implode( "\n", $corpus_parts );
+
+        if ( preg_match_all( '/«([^»]+)»/u', $combined, $qm ) ) {
+            $source_blob = implode( "\n", $source_texts );
+            foreach ( $qm[1] as $quote ) {
+                $quote = trim( (string) $quote );
+                if ( '' !== $quote && false === strpos( $source_blob, $quote ) ) {
+                    return [ 'passed' => false, 'reason' => 'Editor instructions include an unverified quote: «' . $quote . '»' ];
+                }
+            }
+        }
+
+        $allowed_nums = [
+            (string) ( $request['min_words'] ?? self::MIN_WORDS ),
+            (string) ( $request['max_words'] ?? self::MAX_WORDS ),
+            '90',
+        ];
+        if ( preg_match_all( '/(?:[€$£]\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*[€$£%]|\b\d{2,}(?:[.,]\d+)?\b)/u', $combined, $nm ) ) {
+            foreach ( $nm[0] as $token ) {
+                $digits = preg_replace( '/[^0-9.,]/', '', (string) $token );
+                if ( '' === $digits || in_array( $digits, $allowed_nums, true ) ) {
+                    continue;
+                }
+                if ( false === strpos( $corpus, $digits ) ) {
+                    return [ 'passed' => false, 'reason' => 'Editor instructions introduce a figure not found in the evidence: ' . trim( (string) $token ) ];
+                }
+            }
+        }
+        if ( class_exists( 'PressHub_AI_Research_Story_Scope' ) ) {
+            $inst_only = [];
+            foreach ( [ 'instructions', 'plan' ] as $field ) {
+                if ( isset( $parsed[ $field ] ) && is_scalar( $parsed[ $field ] ) && '' !== trim( (string) $parsed[ $field ] ) ) {
+                    $inst_only[] = trim( (string) $parsed[ $field ] );
+                }
+            }
+            $inst_entities   = $inst_only ? PressHub_AI_Research_Story_Scope::named_entities( implode( "\n", $inst_only ) ) : [];
+            $corpus_entities = PressHub_AI_Research_Story_Scope::named_entities( $corpus );
+            $folded_corpus   = PressHub_AI_Research_Story_Scope::fold( $corpus );
+            foreach ( $inst_entities as $entity ) {
+                $elen = function_exists( 'mb_strlen' ) ? mb_strlen( $entity, 'UTF-8' ) : strlen( $entity );
+                if ( $elen < 3 || in_array( $entity, [ 'πλανο', 'γωνια', 'πηγες', 'αρθρο' ], true ) ) {
+                    continue;
+                }
+                if ( false !== strpos( $folded_corpus, $entity ) ) {
+                    continue;
+                }
+                $known = false;
+                foreach ( $corpus_entities as $ce ) {
+                    if ( PressHub_AI_Research_Story_Scope::tokens_match( $entity, $ce ) ) {
+                        $known = true;
+                        break;
+                    }
+                }
+                if ( ! $known ) {
+                    return [ 'passed' => false, 'reason' => 'Editor instructions introduce an ungrounded name or claim not found in the evidence: ' . $entity ];
+                }
+            }
+        }
+        return [ 'passed' => true, 'reason' => '' ];
+    }
+
     // ------------------------------------------------------------------
     // Final code checks (each returns [ 'passed' => bool, 'reason' => string ]).
     // ------------------------------------------------------------------
@@ -482,6 +622,9 @@ class PressHub_AI_Journalist_Research_Profile {
                 continue;
             }
             if ( ! isset( $sources[ $id ] ) ) {
+                if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                    PressHub_AI_Knowledge_Cuts::note_material( 'research_article', 'unverified source_id dropped: ' . $id, 'no_room', 0, 1 );
+                }
                 return [ [ 'passed' => false, 'reason' => 'The draft cites a source that is not on the verified source list: ' . $id ], '', [] ];
             }
             $ids[ $id ] = true;

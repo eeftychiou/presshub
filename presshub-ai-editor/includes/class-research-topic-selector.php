@@ -426,6 +426,22 @@ class PressHub_AI_Research_Topic_Selector {
             $parsed = self::parse_topics( $decoded, $max_queries );
             if ( is_wp_error( $parsed ) ) {
                 $message = $parsed->get_error_message();
+                $code    = (string) $parsed->get_error_code();
+                if ( in_array( $code, [ 'research_missing_search_language', 'research_query_language_mismatch', 'research_invalid_query_language' ], true ) || false !== stripos( $message, 'language' ) ) {
+                    if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                        PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, 'topic chooser web_queries (missing/mismatched language)', 'no_room', count( PressHub_AI_Settings_Storage::get_research_search_languages() ), 0 );
+                    }
+                    if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                        PressHub_AI_Logger::warning( 'Topic chooser web queries failed language check.', [
+                            'action'          => self::ACTION,
+                            'date'            => $date,
+                            'attempt'         => $attempt,
+                            'error_code'      => $code,
+                            'reason'          => $message,
+                            'prompt_versions' => $prompt_refs,
+                        ] );
+                    }
+                }
                 self::mark_record_error( $record_id, $message );
                 $last_error = $message;
                 if ( $attempt < self::MAX_ATTEMPTS ) {
@@ -775,9 +791,34 @@ class PressHub_AI_Research_Topic_Selector {
                         )
                     );
                 }
+                $q_text = trim( (string) $entry['query'] );
+                $q_lang = sanitize_key( trim( (string) $entry['language'] ) );
+                if ( 'el' === $q_lang && 1 !== preg_match( '/\p{Greek}/u', $q_text ) ) {
+                    return new WP_Error(
+                        'research_query_language_mismatch',
+                        sprintf(
+                            /* translators: 1: topic number, 2: query text */
+                            __( 'topic %1$d web query "%2$s" is tagged "el" but contains no Greek text.', 'presshub-ai-editor' ),
+                            $n,
+                            $q_text
+                        )
+                    );
+                }
+                if ( in_array( $q_lang, [ 'en', 'tr' ], true ) && ( 1 === preg_match( '/\p{Greek}/u', $q_text ) || 1 !== preg_match( '/[a-zA-Z]/', $q_text ) ) ) {
+                    return new WP_Error(
+                        'research_query_language_mismatch',
+                        sprintf(
+                            /* translators: 1: topic number, 2: query text, 3: language code */
+                            __( 'topic %1$d web query "%2$s" is tagged "%3$s" but does not match that language.', 'presshub-ai-editor' ),
+                            $n,
+                            $q_text,
+                            $q_lang
+                        )
+                    );
+                }
                 $queries[] = [
-                    'query'    => trim( (string) $entry['query'] ),
-                    'language' => sanitize_key( trim( (string) $entry['language'] ) ),
+                    'query'    => $q_text,
+                    'language' => $q_lang,
                     'reason'   => isset( $entry['reason'] ) && is_scalar( $entry['reason'] ) ? trim( (string) $entry['reason'] ) : '',
                 ];
             }

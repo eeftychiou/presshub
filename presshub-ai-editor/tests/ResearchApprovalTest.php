@@ -657,6 +657,24 @@ $run_state = $RA::get_run_state( $date );
 $post_id = (int) ( $run_state['topics'][0]['post_id'] ?? 0 );
 rap_check( 'team on enters the approval loop on the same Pending post even with a publish target', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'awaiting_approval' === ( $A::get_state( $post_id )['approval_state'] ?? '' ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && 1 === count( $A::get_tokens( $post_id ) ) && 1 === $GLOBALS['RAP_PACK_CALLS'] );
 
+// #472 G4: second submit while comments round is running returns approval_round_running without starting a second round.
+global $wpdb;
+$g4_raw = $raw_token_from_emails();
+$g4_tbl = $A::table();
+if ( isset( $wpdb->tables[ $g4_tbl ] ) && is_array( $wpdb->tables[ $g4_tbl ] ) ) {
+    foreach ( $wpdb->tables[ $g4_tbl ] as $idx => $trow ) {
+        if ( (int) ( $trow['post_id'] ?? 0 ) === $post_id ) {
+            $wpdb->tables[ $g4_tbl ][ $idx ]['used_at'] = time();
+        }
+    }
+}
+$g4_state = $A::get_state( $post_id );
+$g4_state['approval_state'] = 'comments_open';
+update_post_meta( $post_id, '_presshub_journalist_team_approval', $g4_state );
+$GLOBALS['RAP_REQUESTS'] = [];
+$g4_res = $A::submit_comments( $post_id, $g4_raw, 'Second submit', 9 );
+rap_check( 'G4 duplicate submit while round runs shows round running instead of approval_token_used', is_wp_error( $g4_res ) && 'approval_round_running' === $g4_res->get_error_code() && false !== stripos( $g4_res->get_error_message(), 'Comments received, round 1 is running' ) && 0 === count( $GLOBALS['RAP_REQUESTS'] ) );
+
 // ---------------------------------------------------------------------
 // 11. Uninstall drops the approval token table and options/markers.
 // ---------------------------------------------------------------------

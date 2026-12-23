@@ -583,6 +583,17 @@ $res = $TS::select( [ 'date' => '2026-12-20' ] );
 $queued_recall = (array) ( $GLOBALS['OPTIONS_STORE']['presshub_ai_memory_bridge_queue'] ?? [] );
 $recall_ids = array_keys( $queued_recall );
 rt_check( 'chosen topic queues its memory recall before evidence build', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && in_array( 'recall:research:2026-12-20:road-changes', $recall_ids, true ) && 'memory question' === ( $queued_recall['recall:research:2026-12-20:road-changes']['query'] ?? '' ) );
+// #472 G3: Greek-only query tagged as "en" is rejected by parse_topics and recorded with prompt version.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$mismatched = $topic( 'road-changes', 'road-changes' );
+$mismatched['web_queries'][1] = [ 'query' => 'Ταμείο Κοινωνικών Ασφαλίσεων Κύπρος', 'language' => 'en', 'reason' => '' ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $mismatched ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+PressHub_AI_Knowledge_Cuts::clear_pending();
+$res_g3 = $TS::select( [ 'date' => '2026-12-20' ] );
+$g3_rec = PressHub_AI_Generation_Recorder::get( (int) ( $res_g3['generation_record_ids'][1] ?? 0 ) );
+$g3_cuts = (array) ( $g3_rec['config']['material_left_out'] ?? [] );
+rt_check( 'G3 Greek query tagged as en is rejected, recorded as cut, and retried', is_array( $res_g3 ) && 'selected' === ( $res_g3['status'] ?? '' ) && 2 === ( $res_g3['calls'] ?? 0 ) && ! empty( $g3_cuts ) && ! empty( $g3_rec['config']['prompt_versions'] ) );
 
 // ---------------------------------------------------------------------
 // 5. Topic preview command (WP-CLI) and hooks.
