@@ -262,7 +262,7 @@ $_GET = [];
 // ---------------------------------------------------------------------
 // 5. Docs updated.
 // ---------------------------------------------------------------------
-$agents = (string) file_get_contents( dirname( __DIR__, 2 ) . '/AGENTS.md' );
+$agents = (string) file_get_contents( dirname( __DIR__, 2 ) . '/agents.md' );
 $design = (string) file_get_contents( dirname( __DIR__, 2 ) . '/docs/research-orchestrator.md' );
 $readme = (string) file_get_contents( dirname( __DIR__, 2 ) . '/README.md' );
 s3_check( 'AGENTS.md has the Research Orchestrator architecture entry', false !== stripos( $agents, 'Research Orchestrator' ) && false !== strpos( $agents, 'PressHub_AI_Research_Orchestrator' ) );
