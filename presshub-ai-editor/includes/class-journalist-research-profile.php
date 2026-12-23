@@ -486,10 +486,20 @@ class PressHub_AI_Journalist_Research_Profile {
             }
         }
         if ( class_exists( 'PressHub_AI_Research_Story_Scope' ) ) {
-            $inst_entities   = PressHub_AI_Research_Story_Scope::named_entities( $combined );
+            $inst_only = [];
+            foreach ( [ 'instructions', 'plan' ] as $field ) {
+                if ( isset( $parsed[ $field ] ) && is_scalar( $parsed[ $field ] ) && '' !== trim( (string) $parsed[ $field ] ) ) {
+                    $inst_only[] = trim( (string) $parsed[ $field ] );
+                }
+            }
+            $inst_entities   = $inst_only ? PressHub_AI_Research_Story_Scope::named_entities( implode( "\n", $inst_only ) ) : [];
             $corpus_entities = PressHub_AI_Research_Story_Scope::named_entities( $corpus );
             $folded_corpus   = PressHub_AI_Research_Story_Scope::fold( $corpus );
             foreach ( $inst_entities as $entity ) {
+                $elen = function_exists( 'mb_strlen' ) ? mb_strlen( $entity, 'UTF-8' ) : strlen( $entity );
+                if ( $elen < 3 || in_array( $entity, [ 'πλανο', 'γωνια', 'πηγες', 'αρθρο' ], true ) ) {
+                    continue;
+                }
                 if ( false !== strpos( $folded_corpus, $entity ) ) {
                     continue;
                 }

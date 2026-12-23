@@ -591,8 +591,9 @@ $mismatched['web_queries'][1] = [ 'query' => 'Ταμείο Κοινωνικών 
 $GLOBALS['JT_QUEUE'] = [ $answer( [ $mismatched ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
 PressHub_AI_Knowledge_Cuts::clear_pending();
 $res_g3 = $TS::select( [ 'date' => '2026-12-20' ] );
-$g3_cuts = PressHub_AI_Knowledge_Cuts::last_material();
-rt_check( 'G3 Greek query tagged as en is rejected, recorded as cut, and retried', is_array( $res_g3 ) && 'selected' === ( $res_g3['status'] ?? '' ) && 2 === ( $res_g3['calls'] ?? 0 ) && ! empty( $g3_cuts ) );
+$g3_rec = PressHub_AI_Generation_Recorder::get( (int) ( $res_g3['generation_record_ids'][1] ?? 0 ) );
+$g3_cuts = (array) ( $g3_rec['config']['material_left_out'] ?? [] );
+rt_check( 'G3 Greek query tagged as en is rejected, recorded as cut, and retried', is_array( $res_g3 ) && 'selected' === ( $res_g3['status'] ?? '' ) && 2 === ( $res_g3['calls'] ?? 0 ) && ! empty( $g3_cuts ) && ! empty( $g3_rec['config']['prompt_versions'] ) );
 
 // ---------------------------------------------------------------------
 // 5. Topic preview command (WP-CLI) and hooks.

@@ -660,7 +660,7 @@ rap_check( 'team on enters the approval loop on the same Pending post even with 
 // #472 G4: second submit while comments round is running returns approval_round_running without starting a second round.
 global $wpdb;
 $g4_raw = $raw_token_from_emails();
-$g4_tbl = $A::tokens_table();
+$g4_tbl = $A::table();
 if ( isset( $wpdb->tables[ $g4_tbl ] ) && is_array( $wpdb->tables[ $g4_tbl ] ) ) {
     foreach ( $wpdb->tables[ $g4_tbl ] as $idx => $trow ) {
         if ( (int) ( $trow['post_id'] ?? 0 ) === $post_id ) {

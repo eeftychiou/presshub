@@ -594,7 +594,7 @@ PressHub_AI_Knowledge_Cuts::start_call( PressHub_AI_Journalist_Team::role( 'writ
 $g1_cuts = PressHub_AI_Knowledge_Cuts::last_material();
 $writer_prompt_body = '';
 foreach ( $GLOBALS['JT_REQUESTS'] as $jr ) {
-    $raw_req = (string) ( $jr['body'] ?? '' );
+    $raw_req = (string) ( $jr[1]['body'] ?? ( $jr['body'] ?? '' ) );
     if ( false !== strpos( $raw_req, 'BACKGROUND (internal, not citable' ) ) {
         $writer_prompt_body .= $raw_req;
     }
@@ -608,6 +608,9 @@ jt_check( 'G2 check_editor_instructions blocks invented €150–€250 figure',
 $bad_editor_claim = [ 'decision' => 'write', 'plan' => 'Πλάνο.', 'instructions' => 'Πρόσθεσε δήλωση του Κώστα Παπαδόπουλου για το Ταμείο.' ];
 $chk_g2_claim = $R::check_editor_instructions( $bad_editor_claim, $req, [] );
 jt_check( 'G2 check_editor_instructions blocks unsourced non-numeric claim/entity', empty( $chk_g2_claim['passed'] ) );
+$benign_editor = [ 'decision' => 'write', 'plan' => 'Πλάνο.', 'reason' => 'ΟΚ.', 'instructions' => 'Γράψε το άρθρο με τις δύο πηγές.' ];
+$chk_g2_ok = $R::check_editor_instructions( $benign_editor, $req, [] );
+jt_check( 'G2 check_editor_instructions allows benign Greek plan/reason', ! empty( $chk_g2_ok['passed'] ) );
 $queue_answers( array_merge( [ $bad_editor_plan ], $answers ) );
 $out_g2 = $P::run( $req );
 jt_check( 'G2 pipeline rejects invented-figure Editor plan and retries', 'done' === ( $out_g2['status'] ?? '' ) );
