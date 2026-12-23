@@ -59,16 +59,22 @@ class PressHub_Setup_Check {
             }
         }
 
-        // #445: the team is switched on but no usable Approval Editor is chosen.
-        if ( class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_journalist_team_enabled() ) {
-            $approval_editor = PressHub_AI_Settings_Storage::get_journalist_approval_editor();
-            $approver_ok     = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::is_valid_approver( $approval_editor ) : ( $approval_editor > 0 );
-            if ( ! $approver_ok ) {
-                $text = __( 'The AI journalist team is switched on, but no valid Approval Editor is chosen; finished team articles cannot be sent for approval or published.', 'presshub-ai-editor' );
+        // #475: research articles are switched on, but no usable approver is chosen.
+        if ( class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_enabled() ) {
+            $approvers   = PressHub_AI_Settings_Storage::get_research_approvers();
+            $valid_count = 0;
+            foreach ( $approvers as $uid ) {
+                $ok = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::is_valid_approver( (int) $uid ) : ( (int) $uid > 0 );
+                if ( $ok ) {
+                    $valid_count++;
+                }
+            }
+            if ( 0 === $valid_count ) {
+                $text = __( 'Daily research articles are switched on, but no valid Research approver is chosen; finished articles cannot be sent for approval or published.', 'presshub-ai-editor' );
                 $problems[ $text ] = [
                     'text'  => $text,
-                    'url'   => PressHub_Settings_Sections::url( 'daily-briefing', 'presshub_ai_journalist_team_approval_editor' ),
-                    'link'  => __( 'Choose an Approval Editor', 'presshub-ai-editor' ),
+                    'url'   => PressHub_Settings_Sections::url( 'daily-briefing', 'presshub_ai_research_approvers' ),
+                    'link'  => __( 'Choose Research approvers', 'presshub-ai-editor' ),
                     'level' => 'error',
                 ];
             }

@@ -107,36 +107,31 @@ $A::create_table();
 // ---------------------------------------------------------------------
 $all = PressHub_Settings_Registry::all();
 $keys = [
-    'presshub_ai_journalist_team_approval_editor'     => [ 'default' => 0, 'depends_on' => 'presshub_ai_journalist_team_enabled' ],
-    'presshub_ai_journalist_team_approval_wait_hours' => [ 'default' => 24, 'depends_on' => 'presshub_ai_journalist_team_enabled' ],
-    'presshub_ai_journalist_team_max_comment_rounds'  => [ 'default' => 2, 'depends_on' => 'presshub_ai_journalist_team_enabled' ],
-    'presshub_ai_research_articles_status'            => [ 'default' => 'pending', 'depends_on' => null ],
+    'presshub_ai_research_approvers'                  => [ 'default' => [], 'depends_on' => null ],
+    'presshub_ai_research_round_max_searches'         => [ 'default' => 2, 'depends_on' => null ],
+    'presshub_ai_research_round_max_loops'            => [ 'default' => 2, 'depends_on' => null ],
+    'presshub_ai_journalist_team_approval_wait_hours' => [ 'default' => 24, 'depends_on' => null ],
     'presshub_ai_research_articles_stagger_min'       => [ 'default' => 90, 'depends_on' => null ],
 ];
 foreach ( $keys as $key => $expect ) {
     $e = $all[ $key ] ?? null;
     rap_check( "setting {$key} registered/rendered/default", is_array( $e ) && 'active' === ( $e['status'] ?? '' ) && ! empty( $e['rendered'] ) && $expect['default'] === ( $e['default'] ?? null ) );
-    if ( null !== $expect['depends_on'] ) {
-        rap_check( "setting {$key} has single master dependency", $expect['depends_on'] === ( $e['depends_on'] ?? '' ) );
-    }
 }
-rap_check( 'question settings parent mapping unchanged', 'presshub_ai_journalist_team_enabled' === ( $all['presshub_ai_journalist_team_max_human_questions']['depends_on'] ?? '' ) );
+rap_check( 'retired single-approver/comment-rounds/status options are marked unused', 'unused' === ( $all['presshub_ai_journalist_team_approval_editor']['status'] ?? '' ) && 'unused' === ( $all['presshub_ai_journalist_team_max_comment_rounds']['status'] ?? '' ) && 'unused' === ( $all['presshub_ai_research_articles_status']['status'] ?? '' ) );
 rap_check( 'approval wait clamps 1..168', 1 === $S::sanitize_journalist_approval_wait_hours( 0 ) && 168 === $S::sanitize_journalist_approval_wait_hours( 999 ) && 24 === $S::sanitize_journalist_approval_wait_hours( 'x' ) );
-rap_check( 'comment rounds clamp 1..5', 1 === $S::sanitize_journalist_max_comment_rounds( 0 ) && 5 === $S::sanitize_journalist_max_comment_rounds( 99 ) && 2 === $S::sanitize_journalist_max_comment_rounds( 'x' ) );
-rap_check( 'target status allows pending/draft/publish only', 'pending' === $S::sanitize_research_articles_status( 'nope' ) && 'draft' === $S::sanitize_research_articles_status( 'draft' ) && 'publish' === $S::sanitize_research_articles_status( 'publish' ) );
+rap_check( 'round max searches clamps 0..6', 0 === $S::sanitize_research_round_max_searches( -1 ) && 6 === $S::sanitize_research_round_max_searches( 99 ) && 2 === $S::sanitize_research_round_max_searches( 'x' ) );
+rap_check( 'round max loops clamps 1..5', 1 === $S::sanitize_research_round_max_loops( 0 ) && 5 === $S::sanitize_research_round_max_loops( 99 ) && 2 === $S::sanitize_research_round_max_loops( 'x' ) );
 rap_check( 'spacing clamps 0..360', 0 === $S::sanitize_research_articles_stagger_min( -5 ) && 360 === $S::sanitize_research_articles_stagger_min( 999 ) && 90 === $S::sanitize_research_articles_stagger_min( 'x' ) );
-rap_check( 'getters return defaults', 0 === $S::get_journalist_approval_editor() && 24 === $S::get_journalist_approval_wait_hours() && 2 === $S::get_journalist_max_comment_rounds() && 'pending' === $S::get_research_articles_status() && 90 === $S::get_research_articles_stagger_min() );
+rap_check( 'getters return defaults', [] === $S::get_research_approvers() && 24 === $S::get_journalist_approval_wait_hours() && 2 === $S::get_research_round_max_searches() && 2 === $S::get_research_round_max_loops() && 90 === $S::get_research_articles_stagger_min() );
 $daily = presshub_test_render_section( 'daily-briefing' );
-foreach ( array_keys( $keys ) as $key ) {
-    rap_check( "field rendered for {$key}", false !== strpos( $daily, 'name="' . $key . '"' ) );
-}
-rap_check( 'approval editor select lists None and eligible editors only', false !== strpos( $daily, 'name="presshub_ai_journalist_team_approval_editor"' ) && false !== strpos( $daily, 'value="0"' ) && false !== strpos( $daily, 'value="9"' ) && false === strpos( $daily, 'value="12"' ) && false !== strpos( $daily, 'Approval Editor' ) );
+rap_check( 'daily-briefing renders approvers, round limits, wait and spacing', false !== strpos( $daily, 'id="presshub_ai_research_approvers"' ) && false !== strpos( $daily, 'name="presshub_ai_research_round_max_searches"' ) && false !== strpos( $daily, 'name="presshub_ai_research_round_max_loops"' ) && false !== strpos( $daily, 'name="presshub_ai_journalist_team_approval_wait_hours"' ) && false !== strpos( $daily, 'name="presshub_ai_research_articles_stagger_min"' ) );
+rap_check( 'approvers checklist lists eligible editors only', false !== strpos( $daily, 'value="9"' ) && false === strpos( $daily, 'value="12"' ) && false !== strpos( $daily, 'Research approvers' ) );
 // Semantic validation of an invalid choice.
-$bad = $A::validate_settings( [ 'presshub_ai_journalist_team_approval_editor' => 12 ] );
-rap_check( 'invalid approval editor choice refused with field error', isset( $bad['presshub_ai_journalist_team_approval_editor'] ) );
-$bad2 = $A::validate_settings( [ 'presshub_ai_journalist_team_approval_editor' => 999 ] );
-rap_check( 'missing approval editor user refused with field error', isset( $bad2['presshub_ai_journalist_team_approval_editor'] ) );
-rap_check( 'eligible approval editor choice accepted', [] === $A::validate_settings( [ 'presshub_ai_journalist_team_approval_editor' => 9 ] ) );
+$bad = $A::validate_settings( [ 'presshub_ai_research_approvers' => [ 12 ] ] );
+rap_check( 'invalid research approver choice refused with field error', isset( $bad['presshub_ai_research_approvers'] ) );
+$bad2 = $A::validate_settings( [ 'presshub_ai_research_approvers' => [ 999 ] ] );
+rap_check( 'missing research approver user refused with field error', isset( $bad2['presshub_ai_research_approvers'] ) );
+rap_check( 'eligible research approver choice accepted', [] === $A::validate_settings( [ 'presshub_ai_research_approvers' => [ 9 ] ] ) );
 
 // Setup check: missing approver fails loudly while the team is on.
 $GLOBALS['OPTIONS_STORE'] = [
@@ -693,6 +688,25 @@ $child_rc  = 0;
 exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $child ) . ' 2>&1', $child_out, $child_rc );
 @unlink( $child );
 rap_check( 'uninstall removes approval tokens table/options/marker and keeps unrelated data', 0 === $child_rc && false !== strpos( implode( "\n", $child_out ), 'GONE|keep|yes' ) );
+
+// ---------------------------------------------------------------------
+// #475 (S2c): Multi-approver pool, unanimous same-version approval, conflicts, migration.
+// ---------------------------------------------------------------------
+$GLOBALS['OPTIONS_STORE'] = [ 'presshub_ai_journalist_team_approval_editor' => 9 ];
+$migrated = $S::get_research_approvers();
+rap_check( 'legacy single Approval Editor migrates once to presshub_ai_research_approvers', [ 9 ] === $migrated && 1 === (int) get_option( 'presshub_ai_research_approvers_migrated', 0 ) );
+
+$combined = $A::combine_comments( [
+    [ 'comment_id' => 'c1', 'approver_id' => 9, 'text' => 'Remove the Cyprus tax figure from paragraph 2.' ],
+    [ 'comment_id' => 'c2', 'approver_id' => 10, 'text' => 'Remove the Cyprus tax figure from paragraph 2.' ],
+    [ 'comment_id' => 'c3', 'approver_id' => 11, 'text' => 'Keep the Cyprus tax figure in paragraph 2.' ],
+] );
+rap_check( 'combine_comments deduplicates identical requests and detects direct conflicts', 2 === count( $combined['pooled'] ) && [ 9, 10 ] === $combined['pooled'][0]['approvers'] && 1 === count( $combined['conflicts'] ) );
+
+// Setup Check errors when research articles on and approvers empty.
+$GLOBALS['OPTIONS_STORE'] = [ 'presshub_ai_research_articles_enabled' => 1, 'presshub_ai_research_approvers' => [] ];
+$setup_msgs = implode( ' | ', array_column( PressHub_Setup_Check::problems(), 'text' ) );
+rap_check( 'Setup Check flags missing research approvers when research articles enabled', false !== stripos( $setup_msgs, 'approver' ) );
 
 if ( $failures > 0 ) {
     echo "ResearchApprovalTest: FAIL ({$failures} of {$checks} checks failed)\n";

@@ -470,41 +470,39 @@ class PressHub_AI_Help_Admin {
 
     /** Email approval and the approval box, with live settings and safety rules. */
     private static function section_approval(): string {
-        $approver = PressHub_AI_Settings_Storage::get_journalist_approval_editor();
-        $wait     = PressHub_AI_Settings_Storage::get_journalist_approval_wait_hours();
-        $rounds   = PressHub_AI_Settings_Storage::get_journalist_max_comment_rounds();
-        $stagger  = PressHub_AI_Settings_Storage::get_research_articles_stagger_min();
-        $target   = PressHub_AI_Settings_Storage::get_research_articles_status();
-        $valid    = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::is_valid_approver( $approver ) : $approver > 0;
-        $html  = self::p( __( 'When the team is on and the quality gate passes, PressHub sends one approval email to the chosen Approval Editor with the full article, Πηγές, version, round, deadline and single-use approval links. The Approval Editor opens the post editor\'s Editor approval box to Approve, send Comments or submit a Corrected version. Nothing publishes from the team before that action.', 'presshub-ai-editor' ) );
+        $approvers = PressHub_AI_Settings_Storage::get_research_approvers();
+        $wait      = PressHub_AI_Settings_Storage::get_journalist_approval_wait_hours();
+        $loops     = PressHub_AI_Settings_Storage::get_research_round_max_loops();
+        $searches  = PressHub_AI_Settings_Storage::get_research_round_max_searches();
+        $stagger   = PressHub_AI_Settings_Storage::get_research_articles_stagger_min();
+        $valid_cnt = 0;
+        foreach ( $approvers as $uid ) {
+            $ok = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::is_valid_approver( (int) $uid ) : ( (int) $uid > 0 );
+            if ( $ok ) {
+                $valid_cnt++;
+            }
+        }
+        $html  = self::p( __( 'When the Research Orchestrator finishes a draft and the quality gate passes, PressHub sends the approval package (draft, Πηγές, sources, orchestrator notes, and any round comment report) to every configured Research approver with their own single-use approval links. The article publishes only when every active approver approves the same version.', 'presshub-ai-editor' ) );
         $html .= self::ul( [
             sprintf(
-                /* translators: %s: approval editor state */
-                __( 'Approval Editor: %s. It must be a WordPress user with the Daily Briefing permission, edit rights and a valid email address. None or an unusable user fails loudly in Setup Check, the Hub and the audit log; no fallback address is ever used and no approval email is sent.', 'presshub-ai-editor' ),
-                $valid ? __( 'a valid user is chosen', 'presshub-ai-editor' ) : __( 'None or unusable', 'presshub-ai-editor' )
+                /* translators: %d: valid approver count */
+                __( 'Research approvers: %d valid user(s) configured. Every approver must have the Daily Briefing permission, edit rights and a valid email address. None or an unusable list fails loudly in Setup Check, the Hub and the audit log; no fallback address is ever used.', 'presshub-ai-editor' ),
+                $valid_cnt
             ),
             sprintf(
-                /* translators: 1: wait hours, 2: comment rounds */
-                __( 'Approval wait: %1$d hours (1 to 168). Maximum team comment rounds: %2$d (1 to 5). Each review round sends a fresh email and new token; old tokens stop working.', 'presshub-ai-editor' ),
+                /* translators: 1: wait hours, 2: revision loops, 3: searches per round */
+                __( 'Approval wait: %1$d hours (1 to 168). Maximum revision loops per round: %2$d (1 to 5). Maximum searches per round: %3$d (0 to 6). Each review round sends a fresh email and new per-approver tokens; old tokens stop working.', 'presshub-ai-editor' ),
                 $wait,
-                $rounds
+                $loops,
+                $searches
             ),
-            __( 'Tokens are random, stored only as SHA-256 hashes, bound to the post, round, current version hash, editor and expiry, and are single-use. They are never written to logs, audit rows, history or post meta; the approval email is the only place the raw token appears. Opening a link (GET) shows the box read-only and changes nothing; every action is a logged-in form with a security code.', 'presshub-ai-editor' ),
-            __( 'The box is read-only for other users. Only the chosen Approval Editor can approve, comment or correct; a site administrator can view and resend. Approve requires a current valid token, the right logged-in editor, a matching passing QA gate and a valid approver. If the article or its gate changed after the email, approval is refused.', 'presshub-ai-editor' ),
+            __( 'Tokens are random, stored only as SHA-256 hashes, bound to the post, round, current version hash, approver and expiry, and are single-use. Opening a link (GET) shows the box read-only and changes nothing; every action is a logged-in form with a security code.', 'presshub-ai-editor' ),
+            __( 'Comments from multiple approvers are pooled by comment id, sorted into editorial, research, or cannot-do, and handled by the Research Orchestrator. Conflicting requests stop the conflicting part and report both positions to all approvers instead of guessing. If a research search finds nothing, the article is sent without that element and the report lists the searches tried.', 'presshub-ai-editor' ),
             sprintf(
                 /* translators: %d: spacing minutes */
-                __( 'Approve publishes immediately when approval spacing is 0; when spacing is above 0 (now %d minutes) it reserves the next free future slot, never backdated and never colliding, shows the slot on the Hub, and publishes with the normal social and memory steps at that time.', 'presshub-ai-editor' ),
+                __( 'Unanimous same-version approval publishes immediately when approval spacing is 0; when spacing is above 0 (now %d minutes) it reserves the next free future slot, never backdated and never colliding.', 'presshub-ai-editor' ),
                 $stagger
             ),
-            __( 'Comments become one Editor comments-review call plus the team Writer revision, enabled specialists, Editor review and code checks, then Πηγές and the QA gate run again. A passing gate sends a fresh approval email; a QA hold marks the post Pending in Held by QA with no new approval email. After the maximum comment rounds no automatic revision runs and the editor is told; a failed comment revision never runs a fallback and notifies the Approval Editor and site administrator/QA email.', 'presshub-ai-editor' ),
-            __( 'A Corrected version is sanitised, has Πηγές checked and rebuilt from verified sources, passes link and quote checks, refreshes image, SEO and internal links and runs the QA gate. A passing version publishes or takes its spaced slot; a failed or held version is saved, stays Pending in Held by QA and notifies the Approval Editor, Hub and site administrator/QA email. Nothing is published on failure.', 'presshub-ai-editor' ),
-            __( 'If nobody answers within the wait, the approval state becomes expired: the post stays Pending, no tokens work and nothing publishes or schedules automatically. The Approval Editor gets a timeout notice and the box opens read-only; pressing Resend (Approval Editor or site administrator) creates a fresh token, round and wait before any late answer can be submitted. A QA hold sends no approval email until the hold clears and the gate passes.', 'presshub-ai-editor' ),
-            sprintf(
-                /* translators: %s: target status */
-                __( 'Manual edit, version restore, reassigning the Approval Editor or switching the team off invalidates outstanding tokens and the old gate; a manual edit also schedules final checks and the QA gate again before a fresh approval email. While the team is off, the #411 target status "%s" applies and there is no team approval email. Preview creates no token and sends no email. Two topics stay independent: one may wait for approval or comments while another drafts.', 'presshub-ai-editor' ),
-                $target
-            ),
-            __( 'Approval mailbox replies: the Approval Editor can also reply to the approval email from a separate dedicated approval mailbox login (Connections → Approval mailbox, off by default; never the Press inbox or the QA alert email setting). The email carries a single-use reply code, Reply-To and Message-ID; a reply acts only when the sender and Reply-To exactly equal the Approval Editor email, the reply code matches a current unused unexpired round, thread headers match, SPF/DKIM/DMARC do not fail, the body is plain text with no attachments or forwards, and exactly one marker is present: APPROVE, COMMENTS: or CORRECTED VERSION: (the corrected text runs the same link/quote/Πηγές checks and QA gate). Rejected replies are logged, change nothing and send a short notice to use the secure link; secure links remain authoritative and fallback, and a mailbox read failure only logs a warning. With mailbox reading off, behaviour is exactly as before.', 'presshub-ai-editor' ),
         ] );
         return self::section( 'approval', $html );
     }

@@ -103,7 +103,7 @@ am_check( 'approval mailbox password is secret and separate from press inbox', !
 foreach ( [ 'presshub_ai_approval_mailbox_enabled', 'presshub_ai_approval_mailbox_folder', 'presshub_ai_approval_mailbox_processed_folder', 'presshub_ai_approval_mailbox_max_messages' ] as $key ) {
     $e = $all[ $key ] ?? null;
     am_check( "setting {$key} registered in Research articles", is_array( $e ) && 'active' === ( $e['status'] ?? '' ) && ! empty( $e['rendered'] ) && 'daily-briefing' === PressHub_Settings_Sections::section_of( $key ) );
-    am_check( "setting {$key} depends on the team master switch", 'presshub_ai_journalist_team_enabled' === ( $e['depends_on'] ?? '' ) );
+    am_check( "setting {$key} has no retired team dependency", empty( $e['depends_on'] ) );
 }
 am_check( 'mailbox reading is off by default', 0 === (int) ( $all['presshub_ai_approval_mailbox_enabled']['default'] ?? -1 ) && false === $M::is_enabled() && false === $M::is_configured() );
 am_check( 'approval mailbox getters/sanitizers', 993 === $S::sanitize_approval_mailbox_port( 'abc' ) && 65535 === $S::sanitize_approval_mailbox_port( 99999 ) && 'ssl' === $S::sanitize_approval_mailbox_encryption( 'bad' ) && 30 === $S::sanitize_approval_mailbox_timeout( 'abc' ) && 20 === $S::sanitize_approval_mailbox_max_messages( 'abc' ) && 'INBOX' === $S::sanitize_approval_mailbox_folder( '' ) && 'Processed' === $S::sanitize_approval_mailbox_processed_folder( '' ) );
@@ -194,10 +194,10 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A ):
         'presshub_ai_journalist_team_max_active_minutes' => 45,
         'presshub_ai_journalist_team_max_human_questions' => 1,
         'presshub_ai_journalist_team_human_answer_wait_min' => 30,
-        'presshub_ai_journalist_team_approval_editor' => 9,
+        'presshub_ai_research_approvers' => [ 9 ],
         'presshub_ai_journalist_team_approval_wait_hours' => 24,
-        'presshub_ai_journalist_team_max_comment_rounds' => 2,
-        'presshub_ai_research_articles_status' => 'pending',
+        'presshub_ai_research_round_max_loops' => 2,
+        'presshub_ai_research_round_max_searches' => 2,
         'presshub_ai_research_articles_stagger_min' => 0,
         'presshub_ai_research_articles_min_words' => 450,
         'presshub_ai_research_articles_max_words' => 900,

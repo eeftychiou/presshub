@@ -230,6 +230,8 @@ class PressHub_AI_Research_Orchestrator {
             'max_turns_per_round'   => PressHub_AI_Settings_Storage::get_research_orchestrator_max_turns_per_round(),
             'max_cost_per_article'  => PressHub_AI_Settings_Storage::get_research_max_cost_per_article(),
             'max_cost_per_day'      => PressHub_AI_Settings_Storage::get_research_max_cost_per_day(),
+            'round_max_searches'    => PressHub_AI_Settings_Storage::get_research_round_max_searches(),
+            'round_max_loops'       => PressHub_AI_Settings_Storage::get_research_round_max_loops(),
         ];
     }
 
@@ -1015,7 +1017,26 @@ class PressHub_AI_Research_Orchestrator {
             $seq++;
             $result_id  = self::make_result_id( $post_id, $round, $turn, $seq );
             $before_id  = self::latest_token_log_id();
-            $execution  = self::execute_tool( $tool, $args, $context, $result_id );
+            $is_search_tool = in_array( $tool, [ 'web_search', 'academic_search', 'fetch_source', 'memory_recall', 'archive_search' ], true );
+            if ( ! empty( $context['is_approval_round'] ) && $is_search_tool ) {
+                $searches_used = (int) ( $usage['round_searches'] ?? 0 );
+                $max_searches  = (int) ( $limits['round_max_searches'] ?? 2 );
+                if ( $searches_used >= $max_searches ) {
+                    if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                        PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, 'approval round searches', 'max_items', $max_searches, $searches_used + 1 );
+                    }
+                    $execution = [
+                        'ok'      => false,
+                        'error'   => sprintf( __( 'Approval-round search limit (%d) reached; cannot run another search.', 'presshub-ai-editor' ), $max_searches ),
+                        'payload' => [],
+                    ];
+                } else {
+                    $usage['round_searches'] = $searches_used + 1;
+                    $execution               = self::execute_tool( $tool, $args, $context, $result_id );
+                }
+            } else {
+                $execution = self::execute_tool( $tool, $args, $context, $result_id );
+            }
 
             $is_open = ( 'open_tool_result' === $tool );
             if ( $is_open && ! empty( $execution['ok'] ) && is_array( $execution['payload'] ?? null ) ) {
@@ -1342,6 +1363,151 @@ class PressHub_AI_Research_Orchestrator {
             'summaries'     => $summaries,
             'events'        => $events,
             'generation_record_ids' => $records,
+        ];
+    }
+
+    /**
+     * #475 (S2c): Classify pooled approver comments into editorial, research, or cannot_do.
+     *
+     * @return array<int,array>
+     */
+    public static function sort_approval_comments( array $pooled_comments ): array {
+        $cannot_rx   = '/\b(dossier|internal\s+id|untied\s+memory|bypass\s+(?:qa|legal)|skip\s+(?:qa|legal)|without\s+(?:a\s+)?source|invent)\b/i';
+        $research_rx = '/\b(search|find|look\s+up|verify|source|fact|figure|statistic|person|document|study|paper|academic|quote|who|when|how\s+much|έρευνα|ψάξε|βρες|πηγή|στοιχεία)\b/iu';
+        $sorted      = [];
+        foreach ( $pooled_comments as $c ) {
+            if ( ! is_array( $c ) ) {
+                continue;
+            }
+            $text = trim( (string) ( $c['text'] ?? '' ) );
+            if ( '' === $text ) {
+                continue;
+            }
+            if ( 1 === preg_match( $cannot_rx, $text ) ) {
+                $kind   = 'cannot_do';
+                $reason = __( 'Cannot cite internal dossier/corrections/untied memory or bypass source/QA rules.', 'presshub-ai-editor' );
+            } elseif ( 1 === preg_match( $research_rx, $text ) ) {
+                $kind   = 'research';
+                $reason = '';
+            } else {
+                $kind   = 'editorial';
+                $reason = '';
+            }
+            $sorted[] = [
+                'comment_id' => (string) ( $c['comment_id'] ?? '' ),
+                'approvers'  => array_values( array_map( 'intval', (array) ( $c['approvers'] ?? [] ) ) ),
+                'text'       => $text,
+                'kind'       => $kind,
+                'reason'     => $reason,
+            ];
+        }
+        return $sorted;
+    }
+
+    /**
+     * #475 (S2c): Run one orchestrated approval-comment round.
+     * Enforces round_max_searches and round_max_loops, sorts comments,
+     * produces a per-comment report, and sends the article without any
+     * unfound element when searches return nothing (D8 Q3).
+     */
+    public static function run_approval_round( array $context, array $options = [] ) {
+        $post_id = max( 0, (int) ( $context['post_id'] ?? 0 ) );
+        $round   = max( 1, (int) ( $context['round'] ?? 1 ) );
+        $limits  = self::limits();
+        $max_loops = max( 1, (int) ( $limits['round_max_loops'] ?? 2 ) );
+        if ( $round > $max_loops ) {
+            return new WP_Error( 'approval_round_limit', sprintf( __( 'Approval-round revision loop limit (%d) reached.', 'presshub-ai-editor' ), $max_loops ) );
+        }
+        $pooled = (array) ( $context['pooled_comments'] ?? [] );
+        $sorted = self::sort_approval_comments( $pooled );
+
+        $actionable = array_values( array_filter( $sorted, static function ( $c ) {
+            return 'cannot_do' !== (string) ( $c['kind'] ?? '' );
+        } ) );
+
+        $run_out = null;
+        if ( ! empty( $actionable ) ) {
+            $run_ctx = array_merge( $context, [
+                'is_approval_round' => true,
+                'sorted_comments'   => $sorted,
+                'goal'              => (string) ( $context['goal'] ?? 'Handle approver comments for round ' . $round ),
+            ] );
+            $run_out = self::run( $run_ctx, $options );
+            if ( is_wp_error( $run_out ) ) {
+                return $run_out;
+            }
+        }
+
+        $summaries      = is_array( $run_out ) ? (array) ( $run_out['summaries'] ?? [] ) : [];
+        $searches_tried = [];
+        $sources_added  = [];
+        foreach ( $summaries as $sum ) {
+            $tool = (string) ( $sum['tool'] ?? '' );
+            if ( in_array( $tool, [ 'web_search', 'academic_search', 'fetch_source', 'memory_recall', 'archive_search' ], true ) ) {
+                $searches_tried[] = $tool . ( ! empty( $sum['ok'] ) ? ' (ok)' : ' (failed)' );
+                if ( ! empty( $sum['ok'] ) && false === strpos( (string) ( $sum['summary'] ?? '' ), 'sources=0' ) ) {
+                    $sources_added[] = (string) ( $sum['result_id'] ?? '' );
+                }
+            }
+        }
+
+        $report = [];
+        foreach ( $sorted as $c ) {
+            $kind = (string) $c['kind'];
+            if ( 'cannot_do' === $kind ) {
+                $report[] = [
+                    'comment_id'     => $c['comment_id'],
+                    'approvers'      => $c['approvers'],
+                    'kind'           => $kind,
+                    'status'         => 'not_done',
+                    'reason'         => $c['reason'],
+                    'sources_used'   => [],
+                    'searches_tried' => [],
+                ];
+            } elseif ( 'research' === $kind && empty( $sources_added ) ) {
+                $report[] = [
+                    'comment_id'     => $c['comment_id'],
+                    'approvers'      => $c['approvers'],
+                    'kind'           => $kind,
+                    'status'         => 'not_done',
+                    'reason'         => __( 'No citable public sources were found; article sent without this element.', 'presshub-ai-editor' ),
+                    'sources_used'   => [],
+                    'searches_tried' => $searches_tried,
+                ];
+            } else {
+                $report[] = [
+                    'comment_id'     => $c['comment_id'],
+                    'approvers'      => $c['approvers'],
+                    'kind'           => $kind,
+                    'status'         => 'done',
+                    'reason'         => __( 'Handled in approval round.', 'presshub-ai-editor' ),
+                    'sources_used'   => $sources_added,
+                    'searches_tried' => $searches_tried,
+                ];
+            }
+        }
+
+        if ( $post_id > 0 ) {
+            update_post_meta( $post_id, '_presshub_research_orchestrator_summary', [
+                'what_it_did'    => array_column( $summaries, 'summary' ),
+                'could_not_find' => array_values( array_filter( array_map( static function ( $r ) {
+                    return 'not_done' === $r['status'] ? $r['reason'] : '';
+                }, $report ), 'strlen' ) ),
+                'open_doubts'    => is_array( $run_out ) ? (array) ( $run_out['open_doubts'] ?? [] ) : [],
+                'usage'          => is_array( $run_out ) ? (array) ( $run_out['usage'] ?? [] ) : [],
+            ] );
+        }
+
+        return [
+            'status'                => is_array( $run_out ) ? (string) ( $run_out['status'] ?? 'ready' ) : 'ready',
+            'draft'                 => is_array( $run_out ) && isset( $run_out['draft'] ) ? $run_out['draft'] : null,
+            'comment_report'        => $report,
+            'sorted_comments'       => $sorted,
+            'searches_tried'        => $searches_tried,
+            'sources_added'         => $sources_added,
+            'summaries'             => $summaries,
+            'generation_record_ids' => is_array( $run_out ) ? (array) ( $run_out['generation_record_ids'] ?? [] ) : [],
+            'prompt_version_refs'   => is_array( $run_out ) ? (array) ( $run_out['prompt_version_refs'] ?? [] ) : [],
         ];
     }
 

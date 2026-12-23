@@ -2098,6 +2098,9 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $out['model_warnings'][] = PressHub_Model_Tasks::label_of( (string) $opt ) . ': ' . $msg;
             }
             $out['model_warning_fields'] = $warnings;
+            if ( ! empty( $post_data['presshub_ai_research_approvers_present'] ) && ! array_key_exists( 'presshub_ai_research_approvers', $post_data ) ) {
+                $post_data['presshub_ai_research_approvers'] = [];
+            }
             $result = PressHub_Settings_Registry::save_section( $tab, $post_data, $with_social );
         } else {
             // #233: the registry decides which options belong to this tab, so a

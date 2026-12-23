@@ -74,9 +74,9 @@ $max_key  = 'presshub_ai_journalist_team_max_human_questions';
 $wait_key = 'presshub_ai_journalist_team_human_answer_wait_min';
 $all      = PressHub_Settings_Registry::all();
 ri_env_exists:
-rq_check( 'max questions registered default 1 depends on master', is_array( $all[ $max_key ] ?? null ) && 1 === ( $all[ $max_key ]['default'] ?? null ) && 'presshub_ai_journalist_team_enabled' === ( $all[ $max_key ]['depends_on'] ?? '' ) && ! empty( $all[ $max_key ]['rendered'] ) && 'active' === ( $all[ $max_key ]['status'] ?? '' ) );
-rq_check( 'answer wait registered default 30 depends on master', is_array( $all[ $wait_key ] ?? null ) && 30 === ( $all[ $wait_key ]['default'] ?? null ) && 'presshub_ai_journalist_team_enabled' === ( $all[ $wait_key ]['depends_on'] ?? '' ) && ! empty( $all[ $wait_key ]['rendered'] ) && 'active' === ( $all[ $wait_key ]['status'] ?? '' ) );
-rq_check( 'question settings use the one single parent dependency', 'presshub_ai_journalist_team_enabled' === ( $all[ $max_key ]['depends_on'] ?? '' ) && 'presshub_ai_journalist_team_enabled' === ( $all[ $wait_key ]['depends_on'] ?? '' ) );
+rq_check( 'max questions registered default 1 active', is_array( $all[ $max_key ] ?? null ) && 1 === ( $all[ $max_key ]['default'] ?? null ) && empty( $all[ $max_key ]['depends_on'] ) && ! empty( $all[ $max_key ]['rendered'] ) && 'active' === ( $all[ $max_key ]['status'] ?? '' ) );
+rq_check( 'answer wait registered default 30 active', is_array( $all[ $wait_key ] ?? null ) && 30 === ( $all[ $wait_key ]['default'] ?? null ) && empty( $all[ $wait_key ]['depends_on'] ) && ! empty( $all[ $wait_key ]['rendered'] ) && 'active' === ( $all[ $wait_key ]['status'] ?? '' ) );
+rq_check( 'question settings have no retired team dependency', empty( $all[ $max_key ]['depends_on'] ) && empty( $all[ $wait_key ]['depends_on'] ) );
 rq_check( 'max questions clamps 0..3', 0 === $S::sanitize_journalist_max_human_questions( -5 ) && 3 === $S::sanitize_journalist_max_human_questions( 99 ) && 1 === $S::sanitize_journalist_max_human_questions( 'abc' ) );
 rq_check( 'answer wait clamps 5..120', 5 === $S::sanitize_journalist_human_answer_wait_min( 1 ) && 120 === $S::sanitize_journalist_human_answer_wait_min( 999 ) && 30 === $S::sanitize_journalist_human_answer_wait_min( 'abc' ) );
 rq_check( 'getters return defaults 1 and 30 in minutes', 1 === $S::get_journalist_max_human_questions() && 30 === $S::get_journalist_human_answer_wait_min() );
