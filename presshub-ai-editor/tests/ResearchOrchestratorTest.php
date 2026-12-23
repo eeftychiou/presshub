@@ -1,0 +1,322 @@
+<?php
+/**
+ * #473 (S2a): Research Orchestrator core — own frontier model row, tool loop
+ * with short summary + stored full payload/open_tool_result, turn and cost
+ * limits, escalation, generation records, cuts and Setup Check.
+ */
+
+require_once __DIR__ . '/wordpress-stubs.php';
+require_once __DIR__ . '/wp-action-wrapper.php';
+if ( ! function_exists( 'plugin_dir_path' ) ) { function plugin_dir_path( $file ) { return dirname( $file ) . '/'; } }
+if ( ! function_exists( 'plugin_dir_url' ) ) { function plugin_dir_url( $file ) { return 'http://example.test/wp-content/plugins/presshub-ai-editor/'; } }
+if ( ! function_exists( 'register_deactivation_hook' ) ) { function register_deactivation_hook( $file, $callback ) { $GLOBALS['DEACTIVATION_HOOKS'][] = $callback; } }
+if ( ! function_exists( 'register_rest_route' ) ) { function register_rest_route( $ns, $route, $args ) { return true; } }
+if ( ! function_exists( 'delete_post_meta' ) ) {
+    function delete_post_meta( $post_id, $key, $value = '' ) {
+        unset( $GLOBALS['POST_META_STORE'][ $post_id ][ $key ] );
+        return true;
+    }
+}
+if ( ! function_exists( 'add_meta_box' ) ) { function add_meta_box( $id, $title, $callback, $screen = null, $context = 'advanced', $priority = 'default' ) { return true; } }
+defined( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER' ) || define( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER', true );
+
+require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
+require_once __DIR__ . '/settings-sections-helper.php';
+
+$failures = 0;
+$checks   = 0;
+function ro_check( string $label, bool $ok ): void {
+    global $failures, $checks;
+    $checks++;
+    if ( ! $ok ) {
+        $failures++;
+        echo "  FAIL: {$label}\n";
+    }
+}
+
+$O = 'PressHub_AI_Research_Orchestrator';
+$S = 'PressHub_AI_Settings_Storage';
+ro_check( 'orchestrator class exists', class_exists( $O ) );
+if ( ! class_exists( $O ) ) {
+    echo "ResearchOrchestratorTest: {$checks} checks, {$failures} failed.\n";
+    exit( 1 );
+}
+
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'manage_options' ];
+$GLOBALS['CURRENT_USER_ID']   = 1;
+( new PressHub_AI_Settings() )->register_settings();
+PressHub_AI_Generation_Recorder::create_table();
+PressHub_AI_Token_Logger::create_table();
+PressHub_AI_Audit_Logger::create_table();
+PressHub_AI_Journalist_Questions::create_table();
+$O::create_table();
+
+function ro_gemini_ok( string $text ): array {
+    return [
+        'response' => [ 'code' => 200 ],
+        'body'     => wp_json_encode( [
+            'candidates'    => [ [ 'content' => [ 'parts' => [ [ 'text' => $text ] ] ], 'finishReason' => 'STOP' ] ],
+            'usageMetadata' => [ 'promptTokenCount' => 200, 'candidatesTokenCount' => 80 ],
+        ] ),
+    ];
+}
+
+function ro_providers(): array {
+    return [
+        [ 'id' => 'gemini-main', 'type' => 'gemini', 'name' => 'Gemini', 'enabled' => true, 'api_key' => 'AIzaSyTESTKEY0000000000000000000000001', 'default_model' => 'gemini-2.5-pro', 'available_models' => [ 'gemini-2.5-pro', 'gemini-3.1-flash' ] ],
+        [ 'id' => 'gemini-other', 'type' => 'gemini', 'name' => 'Other', 'enabled' => true, 'api_key' => 'AIzaSyOTHERKEY00000000000000000000001', 'default_model' => 'gemini-3.1-flash', 'available_models' => [ 'gemini-3.1-flash' ] ],
+    ];
+}
+
+function ro_reset( array $over = [] ): void {
+    global $wpdb, $O;
+    $GLOBALS['OPTIONS_STORE'] = array_merge( [
+        'presshub_ai_configured_providers' => ro_providers(),
+        'presshub_ai_research_articles_enabled' => 1,
+        'presshub_ai_research_orchestrator_provider' => 'gemini-main',
+        'presshub_ai_research_orchestrator_model' => 'gemini-2.5-pro',
+    ], $over );
+    $GLOBALS['POST_META_STORE'] = [];
+    $GLOBALS['POSTS_STORE'] = [];
+    $GLOBALS['CAPTURE_FILTER'] = null;
+    $wpdb->tables['wp_presshub_research_orchestrator_results'] = [];
+    $wpdb->tables['wp_presshub_ai_generation_records'] = [];
+    $wpdb->tables['wp_presshub_ai_token_logs'] = [];
+    $wpdb->tables['wp_presshub_ai_audit_logs'] = [];
+    $wpdb->auto_increments['wp_presshub_research_orchestrator_results'] = 0;
+    $wpdb->auto_increments['wp_presshub_ai_generation_records'] = 0;
+    delete_option( $O::DAY_COST_OPTION );
+    delete_option( $O::NOTICES_OPTION );
+    update_option( $O::DB_VERSION_OPTION, $O::DB_VERSION );
+}
+
+// ---------------------------------------------------------------------
+// 1. Settings, model row, prompt asset.
+// ---------------------------------------------------------------------
+ro_reset();
+$settings = [
+    'presshub_ai_research_orchestrator_max_turns_per_article' => [ 20, 1, 60, 'sanitize_research_orchestrator_max_turns_per_article', 'get_research_orchestrator_max_turns_per_article' ],
+    'presshub_ai_research_orchestrator_max_turns_per_round'   => [ 8, 1, 30, 'sanitize_research_orchestrator_max_turns_per_round', 'get_research_orchestrator_max_turns_per_round' ],
+    'presshub_ai_research_max_cost_per_article'               => [ 5.0, 0.0, 100.0, 'sanitize_research_max_cost_per_article', 'get_research_max_cost_per_article' ],
+    'presshub_ai_research_max_cost_per_day'                   => [ 50.0, 0.0, 1000.0, 'sanitize_research_max_cost_per_day', 'get_research_max_cost_per_day' ],
+];
+foreach ( $settings as $key => [ $default, $min, $max, $san, $get ] ) {
+    $entry = PressHub_Settings_Registry::all()[ $key ] ?? null;
+    ro_check( "setting {$key} registered/active/rendered/default", is_array( $entry ) && 'active' === $entry['status'] && ! empty( $entry['rendered'] ) && $entry['default'] === $default );
+    ro_check( "setting {$key} belongs to Daily Briefing", 'daily-briefing' === PressHub_Settings_Sections::section_of( $key ) );
+    ro_check( "setting {$key} clamp min/max/default", $min == $S::$san( -5 ) && $max == $S::$san( 99999 ) && $default == $S::$san( 'abc' ) && $default == $S::$get() );
+}
+$daily = presshub_test_render_section( 'daily-briefing' );
+foreach ( array_keys( $settings ) as $key ) {
+    ro_check( "section renders {$key}", false !== strpos( $daily, 'name="' . $key . '"' ) );
+}
+ro_check( 'cost sanitizers clamp and round to 2 decimals', 5.01 === $S::sanitize_research_max_cost_per_article( '5.006' ) && 50.0 === $S::sanitize_research_max_cost_per_day( '50' ) && 0.0 === $S::sanitize_research_max_cost_per_article( -3 ) );
+
+$rows = PressHub_Model_Tasks::rows();
+$row  = $rows['research_orchestrator'] ?? null;
+ro_check( 'orchestrator model row exists with own provider/model and no same_as', is_array( $row ) && 'presshub_ai_research_orchestrator_provider' === $row['provider'] && 'presshub_ai_research_orchestrator_model' === $row['model'] && 'research_orchestrator' === $row['module'] && empty( $row['same_as'] ) );
+ro_check( 'orchestrator model option registered', isset( PressHub_Model_Tasks::MODEL_OPTIONS['presshub_ai_research_orchestrator_model'] ) && 'text' === PressHub_Model_Tasks::MODEL_OPTIONS['presshub_ai_research_orchestrator_model'] );
+ro_check( 'orchestrator is not a same_as child in the API client', ! isset( PressHub_AI_API_Client::MODULE_SAME_AS['research_orchestrator'] ) );
+ro_check( 'orchestrator prompt asset exists and demands summary/open_tool_result/ask_editors', is_readable( dirname( __DIR__ ) . '/assets/prompts/research/orchestrator.txt' ) && false !== strpos( $O::system_prompt(), 'open_tool_result' ) && false !== strpos( $O::system_prompt(), 'ask_editors' ) );
+ro_check( 'orchestrator generation kind registered/labelled', in_array( 'research_orchestrator', PressHub_AI_Generation_Recorder::KINDS, true ) && 'Research orchestrator' === PressHub_AI_Generation_Inspector::kind_label( 'research_orchestrator' ) );
+
+// ---------------------------------------------------------------------
+// 2. Setup Check blocks missing/invalid/unpriced model; clears when valid.
+// ---------------------------------------------------------------------
+ro_reset();
+unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_provider'] );
+$texts = implode( ' | ', array_column( PressHub_Setup_Check::problems(), 'text' ) );
+ro_check( 'Setup Check reports missing orchestrator provider when research articles are on', false !== stripos( $texts, 'Research Orchestrator cannot run' ) && false !== stripos( $texts, 'no provider' ) );
+$p = PressHub_Setup_Check::problems();
+$hit = null;
+foreach ( $p as $item ) { if ( false !== stripos( (string) ( $item['text'] ?? '' ), 'Research Orchestrator' ) ) { $hit = $item; break; } }
+ro_check( 'Setup Check orchestrator problem links to its model row', is_array( $hit ) && false !== strpos( (string) ( $hit['url'] ?? '' ), 'model-research-orchestrator' ) && '' !== (string) ( $hit['link'] ?? '' ) );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_provider'] = 'gemini-main';
+unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_model'] );
+ro_check( 'Setup Check reports missing orchestrator model', is_wp_error( $O::configuration() ) && 'research_orchestrator_model_missing' === $O::configuration()->get_error_code() );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_model'] = 'gemini-2.5-pro';
+ro_check( 'valid own frontier model clears orchestrator Setup Check', '' === $O::setup_problem() && is_array( $O::configuration() ) );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_model'] = 'gemini-unpriced-test';
+ro_check( 'unpriced orchestrator model fails loudly', is_wp_error( $O::configuration() ) && 'research_orchestrator_model_unpriced' === $O::configuration()->get_error_code() );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_model'] = 'gemini-2.5-pro';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'][0]['enabled'] = false;
+ro_check( 'disabled orchestrator provider fails loudly (no fallback to other provider)', is_wp_error( $O::configuration() ) && 'research_orchestrator_provider_disabled' === $O::configuration()->get_error_code() );
+
+// ---------------------------------------------------------------------
+// 3. Result store and loop: summary without payload, open_tool_result.
+// ---------------------------------------------------------------------
+ro_reset();
+$O::store_result( 'result:77:1:1:1', 'test_tool', [ 'full' => 'BIG_PAYLOAD_SECRET', 'n' => 2 ], 'test_tool: ok' );
+$r = $O::get_result( 'result:77:1:1:1', 0 );
+ro_check( 'stored full payload can be opened by result id', is_array( $r ) && 'BIG_PAYLOAD_SECRET' === ( $r['payload']['full'] ?? '' ) && 'test_tool: ok' === ( $r['summary'] ?? '' ) );
+ro_check( 'missing result id returns a visible error', is_wp_error( $O::get_result( 'result:nope' ) ) );
+$GLOBALS['GET_POSTS_RESULT'] = [];
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+$GLOBALS['POST_META_STORE'][77] = [];
+add_filter( 'presshub_ai_research_orchestrator_tools', static function ( $tools ) {
+    $tools['test_echo'] = [
+        'label' => 'Echo', 'description' => 'Echo test tool', 'cost_class' => 'deterministic', 'required' => [ 'value' ],
+        'call' => static function ( array $args ) {
+            return [ 'echo' => (string) ( $args['value'] ?? '' ), 'secret_payload' => 'BIG_PAYLOAD_ONLY_IN_STORE' ];
+        },
+    ];
+    return $tools;
+} );
+$O::clear_all_results();
+$captured_views = [];
+$decisions = 0;
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Write one article', 'topic_key' => 'roads', 'state' => [ 'headline' => 'Test' ] ],
+    [ 'decide' => static function ( array $view ) use ( &$captured_views, &$decisions ) {
+        $captured_views[] = $view;
+        $decisions++;
+        if ( 1 === $decisions ) {
+            return [ 'decision' => 'continue', 'reason' => 'echo first', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'test', 'args' => [ 'value' => 'alpha' ] ] ];
+        }
+        if ( 2 === $decisions ) {
+            return [ 'decision' => 'continue', 'reason' => 'need full payload', 'assignment' => [ 'tool' => 'open_tool_result', 'reason' => 'read full', 'args' => [ 'result_id' => $view['summaries'][0]['result_id'] ?? '' ] ] ];
+        }
+        return [ 'decision' => 'ready', 'reason' => 'draft ready', 'issues' => [], 'open_doubts' => [] ];
+    } ]
+);
+ro_check( 'loop stops at ready after tool + open_tool_result + ready', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 3 === (int) ( $run['usage']['article_turns'] ?? 0 ) && 3 === (int) ( $run['usage']['round_turns'] ?? 0 ) );
+ro_check( 'first decision view has no summaries', isset( $captured_views[0] ) && empty( $captured_views[0]['summaries'] ) && empty( $captured_views[0]['opened_payloads'] ) );
+ro_check( 'second view has only the short summary, never the full payload', isset( $captured_views[1] ) && 1 === count( $captured_views[1]['summaries'] ) && false !== strpos( (string) $captured_views[1]['summaries'][0]['summary'], 'test_echo: ok' ) && false === strpos( (string) wp_json_encode( $captured_views[1] ), 'BIG_PAYLOAD_ONLY_IN_STORE' ) );
+ro_check( 'third view has the opened full payload after open_tool_result', isset( $captured_views[2]['opened_payloads'] ) && 1 === count( $captured_views[2]['opened_payloads'] ) && in_array( 'BIG_PAYLOAD_ONLY_IN_STORE', array_column( $captured_views[2]['opened_payloads'], 'secret_payload' ), true ) );
+$stored = $O::get_result( (string) ( $run['summaries'][0]['result_id'] ?? '' ), 77 );
+ro_check( 'loop stored full payload separately from the summary and opened it by result id', is_array( $stored ) && 'BIG_PAYLOAD_ONLY_IN_STORE' === ( $stored['payload']['secret_payload'] ?? '' ) && ! empty( $run['opened'] ) );
+ro_check( 'open_tool_result is audited', ! empty( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ?? [] ) && false !== strpos( (string) wp_json_encode( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ), 'research_orchestrator_tool_result_opened' ) );
+ro_check( 'tool calls are audited', false !== strpos( (string) wp_json_encode( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ), 'research_orchestrator' ) );
+
+// ---------------------------------------------------------------------
+// 4. Turn limits per article and per round, escalation notice + question.
+// ---------------------------------------------------------------------
+ro_reset();
+add_filter( 'presshub_ai_research_orchestrator_tools', static function ( $tools ) { return $tools; } );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 2;
+$GLOBALS['POST_META_STORE'][77] = [];
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Loop forever', 'topic_key' => 'roads' ],
+    [ 'decide' => static function ( array $view ) {
+        return [ 'decision' => 'continue', 'reason' => 'keep looping', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'again', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+ro_check( 'per-article turn limit stops and escalates to editors', 'needs_editors' === ( $run['status'] ?? '' ) && 'max_turns_per_article' === ( $run['reason_code'] ?? '' ) && 2 === (int) ( $run['usage']['article_turns'] ?? 0 ) && 2 === (int) ( $run['usage']['round_turns'] ?? 0 ) );
+$notice = get_post_meta( 77, $O::NOTICE_META, true );
+ro_check( 'turn limit stores an editor notice with limits and message', is_array( $notice ) && 'max_turns_per_article' === ( $notice['code'] ?? '' ) && false !== strpos( (string) ( $notice['message'] ?? '' ), 'turn limit' ) && ! empty( $O::notices() ) );
+ro_check( 'turn limit audit event recorded', false !== strpos( (string) wp_json_encode( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ?? [] ), 'research_orchestrator_escalated' ) );
+
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 10;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 2;
+$GLOBALS['POST_META_STORE'][77] = [];
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 2, 'goal' => 'Round loop', 'topic_key' => 'roads' ],
+    [ 'decide' => static function () {
+        return [ 'decision' => 'continue', 'reason' => 'again', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'again', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+ro_check( 'per-round turn limit stops separately from per-article', 'needs_editors' === ( $run['status'] ?? '' ) && 'max_turns_per_round' === ( $run['reason_code'] ?? '' ) && 2 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 2 === (int) ( $run['usage']['article_turns'] ?? 0 ) );
+
+// ---------------------------------------------------------------------
+// 5. Cost limits per article and per day.
+// ---------------------------------------------------------------------
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_cost_per_article'] = 1.5;
+$GLOBALS['POST_META_STORE'][77] = [];
+$O::record_cost( 77, '2026-12-20', 1.5, 1 );
+$called = 0;
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Costly', 'topic_key' => 'roads' ],
+    [ 'decide' => static function () use ( &$called ) { $called++; return [ 'decision' => 'ready', 'reason' => 'no' ]; } ]
+);
+ro_check( 'per-article cost limit stops before another turn and escalates', 'needs_editors' === ( $run['status'] ?? '' ) && 'max_cost_per_article' === ( $run['reason_code'] ?? '' ) && 0 === $called && 1.5 === (float) ( $run['usage']['cost_article_usd'] ?? 0 ) );
+ro_check( 'cost limit notice records USD usage', false !== stripos( (string) ( $run['notice']['message'] ?? '' ), '$1.50' ) );
+
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_cost_per_article'] = 100.0;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_cost_per_day'] = 10.0;
+$GLOBALS['POST_META_STORE'][77] = [];
+$O::record_cost( 78, '2026-12-20', 10.0, 1 );
+$called = 0;
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Daily costly', 'topic_key' => 'roads' ],
+    [ 'decide' => static function () use ( &$called ) { $called++; return [ 'decision' => 'ready', 'reason' => 'no' ]; } ]
+);
+ro_check( 'per-day cost limit stops before another turn and escalates', 'needs_editors' === ( $run['status'] ?? '' ) && 'max_cost_per_day' === ( $run['reason_code'] ?? '' ) && 0 === $called && 10.0 === (float) ( $run['usage']['cost_day_usd'] ?? 0 ) );
+ro_check( 'cost ledger is per day', 10.0 === (float) ( $O::usage( 77, '2026-12-20', 1 )['cost_day_usd'] ?? 0 ) && 0.0 === (float) ( $O::usage( 77, '2026-12-21', 1 )['cost_day_usd'] ?? 0 ) );
+
+// ---------------------------------------------------------------------
+// 6. Stuck/unsure escalation, invalid plan, config failure, purge.
+// ---------------------------------------------------------------------
+ro_reset();
+$GLOBALS['POST_META_STORE'][77] = [];
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Unsure', 'topic_key' => 'roads' ],
+    [ 'decide' => static function ( array $view ) {
+        return [ 'decision' => 'ask_editors', 'reason' => 'I cannot verify the pension figure from a public source.', 'issues' => [ 'Pension figure unsupported' ], 'open_doubts' => [ 'Which official table?' ] ];
+    } ]
+);
+ro_check( 'ask_editors stops with issues, doubts and editor notice', 'needs_editors' === ( $run['status'] ?? '' ) && 'stuck_or_unsure' === ( $run['reason_code'] ?? '' ) && in_array( 'Pension figure unsupported', (array) ( $run['notice']['details']['issues'] ?? [] ), true ) && in_array( 'Which official table?', (array) ( $run['notice']['details']['open_doubts'] ?? [] ), true ) );
+$n = get_post_meta( 77, $O::NOTICE_META, true );
+ro_check( 'stuck notice stored with human-readable message', is_array( $n ) && false !== strpos( (string) ( $n['message'] ?? '' ), 'cannot verify the pension figure' ) );
+
+ro_reset();
+$GLOBALS['POST_META_STORE'][77] = [];
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+$n_calls = 0;
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Bad JSON', 'topic_key' => 'roads' ],
+    [ 'decide' => static function () use ( &$n_calls ) { $n_calls++; return [ 'decision' => 'not_allowed', 'reason' => 'bad' ]; } ]
+);
+ro_check( 'invalid plan gets one repair retry then stops loudly', 2 === $n_calls && 'needs_editors' === ( $run['status'] ?? '' ) && 'invalid_plan' === ( $run['reason_code'] ?? '' ) );
+
+ro_reset();
+delete_option( 'presshub_ai_research_orchestrator_provider' );
+$res = $O::run( [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'No model' ], [ 'decide' => static function () { return [ 'decision' => 'ready', 'reason' => 'should not run' ]; } ] );
+ro_check( 'missing orchestrator config returns WP_Error without fallback or write', is_wp_error( $res ) && 'research_orchestrator_provider_missing' === $res->get_error_code() );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'] = ro_providers();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_provider'] = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_model'] = 'gemini-2.5-pro';
+$O::store_result( 'result:purge:1', 'test_echo', [ 'x' => 1 ], 'summary', [ 'post_id' => 77 ] );
+$O::purge_post_results( 77 );
+ro_check( 'deleting/purging an article removes its stored tool results', is_wp_error( $O::get_result( 'result:purge:1', 77 ) ) );
+
+// ---------------------------------------------------------------------
+// 7. Real orchestrator model call records generation record (no silent fallback).
+// ---------------------------------------------------------------------
+ro_reset();
+$GLOBALS['POST_META_STORE'][77] = [];
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
+    $captured = is_array( $args ) && isset( $args[1] ) ? $args[1] : $args;
+    $captured['url'] = is_array( $args ) ? (string) ( $args[0] ?? '' ) : '';
+    $GLOBALS['RO_REQUESTS'][] = $captured;
+    $next = array_shift( $GLOBALS['RO_QUEUE'] );
+    if ( $next instanceof WP_Error ) { return $next; }
+    return ro_gemini_ok( (string) $next );
+};
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']   = [ wp_json_encode( [ 'decision' => 'ready', 'reason' => 'checks passed', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE ), wp_json_encode( [ 'decision' => 'ready', 'reason' => 'checks passed', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE ) ];
+$run = $O::run( [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Model call', 'topic_key' => 'roads' ] );
+ro_check( 'default loop calls the frontier orchestrator model and stops ready', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 1 === count( $GLOBALS['RO_REQUESTS'] ) );
+$recs = $GLOBALS['wpdb']->tables['wp_presshub_ai_generation_records'] ?? [];
+$found = null;
+foreach ( $recs as $rec ) { if ( 'research_orchestrator' === ( $rec['kind'] ?? '' ) ) { $found = $rec; break; } }
+$found_cfg = is_array( $found ) ? json_decode( (string) ( $found['config_json'] ?? '{}' ), true ) : [];
+ro_check( 'orchestrator call stored as research_orchestrator generation record with own module/source', is_array( $found ) && 'research_orchestrator' === ( $found_cfg['module'] ?? '' ) && false !== strpos( (string) ( $found_cfg['provider_source'] ?? '' ), 'module_option' ) && 'success' === ( $found['status'] ?? '' ) && '' !== (string) ( $found['user_prompt'] ?? '' ) );
+$req_url = (string) ( $GLOBALS['RO_REQUESTS'][0]['url'] ?? '' );
+ro_check( 'model call sent the orchestrator system/user prompt to the configured frontier provider', false !== strpos( $req_url, 'gemini' ) && false !== strpos( (string) wp_json_encode( $GLOBALS['RO_REQUESTS'][0] ), 'open_tool_result' ) );
+$tlogs = $GLOBALS['wpdb']->tables['wp_presshub_ai_token_logs'] ?? [];
+$found_log = null;
+foreach ( $tlogs as $row ) { if ( 'research_orchestrator' === ( $row['action_trigger'] ?? '' ) ) { $found_log = $row; break; } }
+ro_check( 'orchestrator token log uses the research_orchestrator action and priced model', is_array( $found_log ) && 'gemini-2.5-pro' === ( $found_log['model'] ?? '' ) );
+
+if ( $failures > 0 ) {
+    echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
+    exit( 1 );
+}
+echo "ResearchOrchestratorTest: ALL {$checks} CHECKS PASSED\nOK\n";

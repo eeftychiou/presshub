@@ -135,6 +135,12 @@ class PressHub_Settings_Sections {
         'presshub_ai_briefing_tts_model'             => 'ai-models',
         'presshub_ai_briefing_tts_timeout'           => 'ai-models',
         'presshub_social_tiktok_shorts_music_model'  => 'ai-models',
+        // #473 S2a: the Research Orchestrator own frontier model row.
+        'presshub_ai_research_orchestrator_provider'    => 'ai-models',
+        'presshub_ai_research_orchestrator_model'       => 'ai-models',
+        'presshub_ai_research_orchestrator_temperature' => 'ai-models',
+        'presshub_ai_research_orchestrator_max_tokens'  => 'ai-models',
+        'presshub_ai_research_orchestrator_timeout'     => 'ai-models',
         // #429: the Web research model row (search settings stay in Daily Briefing).
         'presshub_ai_research_search_provider'       => 'ai-models',
         'presshub_ai_research_search_model'          => 'ai-models',

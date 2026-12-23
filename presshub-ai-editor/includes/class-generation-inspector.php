@@ -606,6 +606,7 @@ class PressHub_AI_Generation_Inspector {
             'daily_dossier'    => __( 'Daily dossier', 'presshub-ai-editor' ),
             'light_story'      => __( 'Daily light story', 'presshub-ai-editor' ),
             'research_topic_selection' => __( 'Research topic selection', 'presshub-ai-editor' ),
+            'research_orchestrator' => __( 'Research orchestrator', 'presshub-ai-editor' ),
             'research_web_search'      => __( 'Research web search', 'presshub-ai-editor' ),
             'research_article'         => __( 'Research article', 'presshub-ai-editor' ),
             'journalist_editor'           => __( 'Journalist editor', 'presshub-ai-editor' ),

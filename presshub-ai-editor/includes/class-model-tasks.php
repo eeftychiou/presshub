@@ -47,6 +47,8 @@ class PressHub_Model_Tasks {
         'presshub_ai_journalist_copy_editor_model'    => 'text',
         'presshub_ai_journalist_legal_reviewer_model' => 'text',
         'presshub_ai_journalist_seo_editor_model'     => 'text',
+        // #473 S2a research orchestrator (own frontier connection, no same_as).
+        'presshub_ai_research_orchestrator_model'     => 'text',
     ];
 
     /** Group anchor of the table on AI models. */
@@ -181,6 +183,17 @@ class PressHub_Model_Tasks {
                 'params'    => $temp( 'presshub_ai_research_writer_temperature', '0.7' ) + $tokens( 'presshub_ai_research_writer_max_tokens' ) + $timeout( 'presshub_ai_research_writer_timeout', '10', '600', '300' ),
                 'module'    => 'research_writer',
                 'feature'   => [ 'daily-briefing', 'briefing-research' ],
+            ],
+            'research_orchestrator' => [
+                'label'       => __( 'Research Orchestrator', 'presshub-ai-editor' ),
+                'used_for'    => __( 'Plans and directs the research article system through the tool loop', 'presshub-ai-editor' ),
+                'kind'        => PressHub_Model_Catalog::TEXT,
+                'provider'    => 'presshub_ai_research_orchestrator_provider',
+                'providers'   => 'text',
+                'model'       => 'presshub_ai_research_orchestrator_model',
+                'params'      => $temp( 'presshub_ai_research_orchestrator_temperature', '0.1' ) + $tokens( 'presshub_ai_research_orchestrator_max_tokens' ) + $timeout( 'presshub_ai_research_orchestrator_timeout', '10', '600', '300' ),
+                'module'      => 'research_orchestrator',
+                'feature'     => [ 'daily-briefing', 'briefing-research' ],
             ],
             'image_prompt'     => [
                 'label'     => __( 'Image prompt', 'presshub-ai-editor' ),
