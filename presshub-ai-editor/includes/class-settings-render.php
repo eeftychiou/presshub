@@ -1242,8 +1242,16 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_articles_category_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_articles_status"><?php echo esc_html__( 'Research article target status (team off)', 'presshub-ai-editor' ); ?></label></th>
-                                <td><?php $this->render_research_articles_status_field(); ?></td>
+                                <th scope="row"><label for="presshub_ai_research_round_max_searches"><?php echo esc_html__( 'Maximum searches per approval round', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_round_max_searches_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_round_max_loops"><?php echo esc_html__( 'Maximum revision loops per approval round', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_round_max_loops_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_approvers"><?php echo esc_html__( 'Research approvers', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_approvers_field(); ?></td>
                             </tr>
                             <tr>
                                 <th scope="row"><label for="presshub_ai_research_articles_stagger_min"><?php echo esc_html__( 'Publish spacing (minutes)', 'presshub-ai-editor' ); ?></label></th>
@@ -1252,10 +1260,6 @@ class PressHub_AI_Settings_Render {
                             <tr>
                                 <th scope="row"><label for="presshub_ai_research_topic_prompt"><?php echo esc_html__( 'Topic chooser instructions', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_topic_prompt_field(); ?></td>
-                            </tr>
-                            <tr>
-                                <th scope="row"><label for="presshub_ai_research_writer_prompt"><?php echo esc_html__( 'Single-writer article instructions', 'presshub-ai-editor' ); ?></label></th>
-                                <td><?php $this->render_research_writer_prompt_field(); ?></td>
                             </tr>
                             <tr>
                                 <th scope="row"><?php echo esc_html__( 'Web research model', 'presshub-ai-editor' ); ?></th>
@@ -1294,55 +1298,10 @@ class PressHub_AI_Settings_Render {
             require_once __DIR__ . '/class-prompt-loader.php';
         }
         ?>
-            <h4><?php echo esc_html__( 'AI journalist team', 'presshub-ai-editor' ); ?></h4>
-            <p class="description"><?php echo esc_html__( 'The team drafting path for research articles, the fallback switch, the eight AI journalist roles, the optional specialist checkers and the work limits. The team writes research articles only; the morning brief, podcast and other outputs are not changed. Default: team off, fallback on, all four specialists on, 2 drafting rounds, 30 calls and 45 active minutes.', 'presshub-ai-editor' ); ?></p>
+            <h4><?php echo esc_html__( 'Research worker roles and approval settings', 'presshub-ai-editor' ); ?></h4>
+            <p class="description"><?php echo esc_html__( 'Approval timing, approval mailbox reading, and editable instructions for the eight worker roles that the Research Orchestrator assigns.', 'presshub-ai-editor' ); ?></p>
             <table class="form-table" role="presentation">
                 <tbody>
-                    <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_enabled"><?php echo esc_html__( 'Enable the AI journalist team for research articles', 'presshub-ai-editor' ); ?></label></th>
-                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_enabled', __( 'Enable the AI journalist team for research articles', 'presshub-ai-editor' ), __( 'Master switch for the team drafting path. When off, the single-writer #411 path runs unchanged. Default: off.', 'presshub-ai-editor' ) ); ?></td>
-                    </tr>
-                    <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_fallback_enabled"><?php echo esc_html__( 'Fall back to the single-writer research path if the team fails', 'presshub-ai-editor' ); ?></label></th>
-                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_fallback_enabled', __( 'Fall back to the single-writer research path if the team fails', 'presshub-ai-editor' ), __( 'When on, a team failure drafts the same working post with the single writer and shows the fallback. When off, the topic fails loudly. Default: on.', 'presshub-ai-editor' ) ); ?></td>
-                    </tr>
-                    <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_fact_checker_enabled"><?php echo esc_html__( 'Enable Fact-Checker', 'presshub-ai-editor' ); ?></label></th>
-                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_fact_checker_enabled', __( 'Enable Fact-Checker', 'presshub-ai-editor' ), __( 'Adds the Fact-Checker role to each drafting and revision round. Default: on.', 'presshub-ai-editor' ) ); ?></td>
-                    </tr>
-                    <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_copy_editor_enabled"><?php echo esc_html__( 'Enable Copy Editor', 'presshub-ai-editor' ); ?></label></th>
-                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_copy_editor_enabled', __( 'Enable Copy Editor', 'presshub-ai-editor' ), __( 'Adds the Copy Editor role. Default: on.', 'presshub-ai-editor' ) ); ?></td>
-                    </tr>
-                    <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_legal_reviewer_enabled"><?php echo esc_html__( 'Enable Legal Reviewer', 'presshub-ai-editor' ); ?></label></th>
-                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_legal_reviewer_enabled', __( 'Enable Legal Reviewer', 'presshub-ai-editor' ), __( 'Adds the Legal Reviewer role. Default: on.', 'presshub-ai-editor' ) ); ?></td>
-                    </tr>
-                    <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_seo_editor_enabled"><?php echo esc_html__( 'Enable SEO Editor', 'presshub-ai-editor' ); ?></label></th>
-                        <td><?php $this->render_switch_field( 'presshub_ai_journalist_team_seo_editor_enabled', __( 'Enable SEO Editor', 'presshub-ai-editor' ), __( 'Adds the SEO Editor role. Default: on.', 'presshub-ai-editor' ) ); ?></td>
-                    </tr>
-                    <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_max_drafting_rounds"><?php echo esc_html__( 'Maximum drafting rounds', 'presshub-ai-editor' ); ?></label></th>
-                        <td>
-                            <input type="number" min="1" max="4" step="1" name="presshub_ai_journalist_team_max_drafting_rounds" id="presshub_ai_journalist_team_max_drafting_rounds" value="<?php echo esc_attr( (string) $S::get_journalist_max_drafting_rounds() ); ?>" class="small-text" />
-                            <p class="description"><?php echo esc_html__( 'Writer draft or revision plus the enabled checkers and Editor review before the first approval email (1 to 4). Default: 2.', 'presshub-ai-editor' ); ?></p>
-                        </td>
-                    </tr>
-                    <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_max_calls"><?php echo esc_html__( 'Maximum team AI calls per article', 'presshub-ai-editor' ); ?></label></th>
-                        <td>
-                            <input type="number" min="12" max="60" step="1" name="presshub_ai_journalist_team_max_calls" id="presshub_ai_journalist_team_max_calls" value="<?php echo esc_attr( (string) $S::get_journalist_max_calls() ); ?>" class="small-text" />
-                            <p class="description"><?php echo esc_html__( 'All eight roles’ calls for one article, including retries and later revision rounds (12 to 60). Default: 30.', 'presshub-ai-editor' ); ?></p>
-                        </td>
-                    </tr>
-                    <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_max_active_minutes"><?php echo esc_html__( 'Maximum team active working time', 'presshub-ai-editor' ); ?></label></th>
-                        <td>
-                            <input type="number" min="5" max="120" step="1" name="presshub_ai_journalist_team_max_active_minutes" id="presshub_ai_journalist_team_max_active_minutes" value="<?php echo esc_attr( (string) $S::get_journalist_max_active_minutes() ); ?>" class="small-text" />
-                            <p class="description"><?php echo esc_html__( 'Active working time across the article, excluding human waits and scheduled-task idle time (5 to 120 minutes). Default: 45.', 'presshub-ai-editor' ); ?></p>
-                        </td>
-                    </tr>
                     <tr>
                         <th scope="row"><label for="presshub_ai_journalist_team_max_human_questions"><?php echo esc_html__( 'Maximum questions to human editors per article', 'presshub-ai-editor' ); ?></label></th>
                         <td><?php $this->render_journalist_team_max_human_questions_field(); ?></td>
@@ -1352,16 +1311,8 @@ class PressHub_AI_Settings_Render {
                         <td><?php $this->render_journalist_team_human_answer_wait_min_field(); ?></td>
                     </tr>
                     <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_max_comment_rounds"><?php echo esc_html__( 'Maximum comment rounds', 'presshub-ai-editor' ); ?></label></th>
-                        <td><?php $this->render_journalist_team_max_comment_rounds_field(); ?></td>
-                    </tr>
-                    <tr>
                         <th scope="row"><label for="presshub_ai_journalist_team_approval_wait_hours"><?php echo esc_html__( 'Approval wait', 'presshub-ai-editor' ); ?></label></th>
                         <td><?php $this->render_journalist_team_approval_wait_hours_field(); ?></td>
-                    </tr>
-                    <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_approval_editor"><?php echo esc_html__( 'Approval Editor', 'presshub-ai-editor' ); ?></label></th>
-                        <td><?php $this->render_journalist_team_approval_editor_field(); ?></td>
                     </tr>
                     <tr>
                         <th scope="row"><label for="presshub_ai_approval_mailbox_enabled"><?php echo esc_html__( 'Read approval replies from the approval mailbox', 'presshub-ai-editor' ); ?></label></th>
@@ -1427,17 +1378,45 @@ class PressHub_AI_Settings_Render {
         <?php
     }
 
-    /** #445: target status for the single-writer path while the team is off. */
-    public function render_research_articles_status_field() {
-        $option   = 'presshub_ai_research_articles_status';
-        $selected = PressHub_AI_Settings_Storage::get_research_articles_status();
+    /** #475 S2c: maximum searches per approval round (0-6, default 2). */
+    public function render_research_round_max_searches_field() {
+        $option = 'presshub_ai_research_round_max_searches';
         ?>
-        <select name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>">
-            <option value="pending" <?php selected( $selected, 'pending' ); ?>><?php echo esc_html__( 'Pending Review', 'presshub-ai-editor' ); ?></option>
-            <option value="draft" <?php selected( $selected, 'draft' ); ?>><?php echo esc_html__( 'Draft', 'presshub-ai-editor' ); ?></option>
-            <option value="publish" <?php selected( $selected, 'publish' ); ?>><?php echo esc_html__( 'Publish', 'presshub-ai-editor' ); ?></option>
-        </select>
-        <p class="description"><?php echo esc_html__( 'Status after the quality gate passes for the #411 single-writer path when the AI journalist team is off (default: Pending Review). It does not apply while the team is on: team articles always wait for the Approval Editor.', 'presshub-ai-editor' ); ?></p>
+        <input type="number" min="0" max="6" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_research_round_max_searches() ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Searches the Research Orchestrator may dispatch during one approval-comment round (0 to 6). Default: 2.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #475 S2c: maximum revision loops per approval round (1-5, default 2). */
+    public function render_research_round_max_loops_field() {
+        $option = 'presshub_ai_research_round_max_loops';
+        ?>
+        <input type="number" min="1" max="5" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_research_round_max_loops() ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Revision loops the Research Orchestrator may run during one approval-comment round (1 to 5). Default: 2.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #475 S2c: Research approvers (multi-user checklist of eligible editors). */
+    public function render_research_approvers_field() {
+        $option   = 'presshub_ai_research_approvers';
+        $selected = PressHub_AI_Settings_Storage::get_research_approvers();
+        $editors  = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::eligible_editors() : [];
+        ?>
+        <fieldset id="<?php echo esc_attr( $option ); ?>">
+            <input type="hidden" name="<?php echo esc_attr( $option ); ?>_present" value="1" />
+            <input type="hidden" name="<?php echo esc_attr( $option ); ?>[]" value="" />
+            <?php if ( empty( $editors ) ) : ?>
+                <p class="description"><?php echo esc_html__( 'No WordPress users with Daily Briefing permission and an email address were found.', 'presshub-ai-editor' ); ?></p>
+            <?php else : ?>
+                <?php foreach ( $editors as $editor ) : $eid = (int) $editor->ID; ?>
+                    <label class="presshub-checkbox-row">
+                        <input type="checkbox" name="<?php echo esc_attr( $option ); ?>[]" value="<?php echo esc_attr( (string) $eid ); ?>" <?php checked( in_array( $eid, $selected, true ) ); ?> />
+                        <?php echo esc_html( (string) ( $editor->display_name ?: $editor->user_email ) . ' (' . $editor->user_email . ')' ); ?>
+                    </label><br />
+                <?php endforeach; ?>
+            <?php endif; ?>
+        </fieldset>
+        <p class="description"><?php echo esc_html__( 'WordPress users with the Daily Briefing permission who receive every finished research article package. All active approvers must approve the same version; none is refused loudly with no fallback.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -5667,7 +5646,7 @@ class PressHub_AI_Settings_Render {
             $enabled,
             PressHub_Settings_Sections::url( 'daily-briefing', 'briefing-research' ),
             __( 'Change in Daily Briefing → Research articles', 'presshub-ai-editor' ),
-            'presshub_ai_journalist_team_enabled',
+            'presshub_ai_research_articles_enabled',
         ];
         return $rows;
     }

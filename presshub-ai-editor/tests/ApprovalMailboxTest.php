@@ -20,6 +20,12 @@ if ( ! function_exists( 'register_rest_route' ) ) { function register_rest_route
 if ( ! function_exists( 'set_url_scheme' ) ) { function set_url_scheme( $url, $scheme = null ) { return 'https' === $scheme ? preg_replace( '#^http://#i', 'https://', (string) $url ) : (string) $url; } }
 defined( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER' ) || define( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER', true );
 require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
+add_filter( 'presshub_ai_cost_prices', static function ( $prices ) {
+    $prices['text']['gpt-4o'] = [ 'in' => 2.50, 'out' => 10.00, 'cache' => 1.25 ];
+    return $prices;
+} );
+PressHub_AI_Cost_Estimator::reset();
+
 require_once __DIR__ . '/settings-sections-helper.php';
 
 $failures = 0;
@@ -103,7 +109,7 @@ am_check( 'approval mailbox password is secret and separate from press inbox', !
 foreach ( [ 'presshub_ai_approval_mailbox_enabled', 'presshub_ai_approval_mailbox_folder', 'presshub_ai_approval_mailbox_processed_folder', 'presshub_ai_approval_mailbox_max_messages' ] as $key ) {
     $e = $all[ $key ] ?? null;
     am_check( "setting {$key} registered in Research articles", is_array( $e ) && 'active' === ( $e['status'] ?? '' ) && ! empty( $e['rendered'] ) && 'daily-briefing' === PressHub_Settings_Sections::section_of( $key ) );
-    am_check( "setting {$key} depends on the team master switch", 'presshub_ai_journalist_team_enabled' === ( $e['depends_on'] ?? '' ) );
+    am_check( "setting {$key} has no retired team dependency", empty( $e['depends_on'] ) );
 }
 am_check( 'mailbox reading is off by default', 0 === (int) ( $all['presshub_ai_approval_mailbox_enabled']['default'] ?? -1 ) && false === $M::is_enabled() && false === $M::is_configured() );
 am_check( 'approval mailbox getters/sanitizers', 993 === $S::sanitize_approval_mailbox_port( 'abc' ) && 65535 === $S::sanitize_approval_mailbox_port( 99999 ) && 'ssl' === $S::sanitize_approval_mailbox_encryption( 'bad' ) && 30 === $S::sanitize_approval_mailbox_timeout( 'abc' ) && 20 === $S::sanitize_approval_mailbox_max_messages( 'abc' ) && 'INBOX' === $S::sanitize_approval_mailbox_folder( '' ) && 'Processed' === $S::sanitize_approval_mailbox_processed_folder( '' ) );
@@ -178,6 +184,8 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A ):
         'presshub_ai_configured_providers' => $providers,
         'presshub_ai_research_writer_provider' => 'openai-main',
         'presshub_ai_research_writer_model' => 'gpt-4o',
+        'presshub_ai_research_orchestrator_provider' => 'openai-main',
+        'presshub_ai_research_orchestrator_model' => 'gpt-4o',
         'presshub_ai_research_search_provider' => 'openai-main',
         'presshub_ai_research_search_model' => 'gpt-4o',
         'presshub_ai_dossier_enabled' => 1,
@@ -194,10 +202,10 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A ):
         'presshub_ai_journalist_team_max_active_minutes' => 45,
         'presshub_ai_journalist_team_max_human_questions' => 1,
         'presshub_ai_journalist_team_human_answer_wait_min' => 30,
-        'presshub_ai_journalist_team_approval_editor' => 9,
+        'presshub_ai_research_approvers' => [ 9 ],
         'presshub_ai_journalist_team_approval_wait_hours' => 24,
-        'presshub_ai_journalist_team_max_comment_rounds' => 2,
-        'presshub_ai_research_articles_status' => 'pending',
+        'presshub_ai_research_round_max_loops' => 2,
+        'presshub_ai_research_round_max_searches' => 2,
         'presshub_ai_research_articles_stagger_min' => 0,
         'presshub_ai_research_articles_min_words' => 450,
         'presshub_ai_research_articles_max_words' => 900,
@@ -427,14 +435,15 @@ $pc = $make_post();
 $start( $pc );
 $infc = $extract_code();
 $GLOBALS['SENT_EMAILS'] = [];
-$queue_openai( [ $comments_ans, $article_json, $review_done, $good_qa ] );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'revise with writer', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
+$queue_openai( [ $orch_ready, $article_json, $good_qa ] );
 $client_c = new AM_Fake_Imap_Client();
 $client_c->add( $reply_raw( [ 'subject' => 'Re: ' . $infc['subject'], 'text' => "COMMENTS:\r\nΔιόρθωσε την πρώτη παράγραφο.", 'in_reply_to' => $infc['message_id'] ] ) );
 $mc = new $M( $client_c, $mailbox_cfg );
 $rc = $mc->poll();
 $stc = $A::get_state( $pc );
 $newmailc = $extract_code();
-am_check( 'COMMENTS reply runs the team revision and sends a fresh round; token consumed once', 1 === (int) ( $rc['accepted'] ?? 0 ) && 1 === (int) ( $stc['comment_round'] ?? 0 ) && 'awaiting_approval' === ( $stc['approval_state'] ?? '' ) && 4 === count( $GLOBALS['AM_REQUESTS'] ) && '' !== $newmailc['code'] && $newmailc['code'] !== $infc['code'] && 1 === count( $GLOBALS['SENT_EMAILS'] ) );
+am_check( 'COMMENTS reply runs the orchestrator revision and sends a fresh round; token consumed once', 1 === (int) ( $rc['accepted'] ?? 0 ) && 1 === (int) ( $stc['comment_round'] ?? 0 ) && 'awaiting_approval' === ( $stc['approval_state'] ?? '' ) && 3 === count( $GLOBALS['AM_REQUESTS'] ) && '' !== $newmailc['code'] && $newmailc['code'] !== $infc['code'] && 1 === count( $GLOBALS['SENT_EMAILS'] ) );
 $enable_mailbox();
 $pcor = $make_post();
 $start( $pcor );

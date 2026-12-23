@@ -700,6 +700,60 @@ class PressHub_AI_Journalist_Pipeline {
         return self::drafting_loop( $state, $instructions, 1, null, 'revise' );
     }
 
+    /**
+     * Run a single journalist team role (e.g. 'writer') for a normalized request
+     * and return ['ok' => bool, 'parsed' => array|null, 'generation_record_id' => int, 'prompt_version_ref' => array|null, ...].
+     */
+    public static function run_single_role( string $role, array $request, array $context = [] ): array {
+        $profile = 'PressHub_AI_Journalist_Research_Profile';
+        try {
+            $req = $profile::normalize( $request );
+        } catch ( \Throwable $t ) {
+            return self::role_fail( 'invalid_request', 'The work request is invalid: ' . $t->getMessage() );
+        }
+        $req['mode'] = (string) ( $req['mode'] ?? 'team' );
+        $work_key    = $profile::work_key( $req );
+        $limits      = PressHub_AI_Journalist_Team::limits( (array) ( $req['limits'] ?? [] ) );
+        $draft       = is_array( $context['draft'] ?? null ) ? $context['draft'] : null;
+        $state       = [
+            'req'             => $req,
+            'work_key'        => $work_key,
+            'limits'          => $limits,
+            'started'         => self::now(),
+            'calls'           => 0,
+            'rounds'          => 0,
+            'records'         => [],
+            'contributions'   => [],
+            'latest'          => $draft ? [ 'writer' => $draft ] : [],
+            'seo'             => null,
+            'draft'           => $draft,
+            'checks'          => [],
+            'prompt_refs'     => [],
+            'human_answers'   => [],
+            'asked_questions' => [],
+        ];
+        $stage    = (string) ( $context['stage'] ?? ( $draft ? 'revise' : 'draft' ) );
+        $role_ctx = [
+            'round'        => max( 1, (int) ( $context['round'] ?? 1 ) ),
+            'instructions' => (string) ( $context['instructions'] ?? '' ),
+        ];
+        if ( $draft ) {
+            $role_ctx['previous_draft'] = $draft;
+        }
+        $res = self::invoke_role( $role, $stage, $role_ctx, $state );
+        if ( empty( $res['ok'] ) ) {
+            return $res;
+        }
+        $rec_id     = ! empty( $state['records'] ) ? (int) end( $state['records'] ) : 0;
+        $prompt_ref = ! empty( $state['prompt_refs'] ) ? end( $state['prompt_refs'] ) : null;
+        return [
+            'ok'                   => true,
+            'parsed'               => $res['data'] ?? null,
+            'generation_record_id' => $rec_id,
+            'prompt_version_ref'   => is_array( $prompt_ref ) ? $prompt_ref : null,
+        ];
+    }
+
     /** Active working seconds so far. */
     private static function elapsed( array $state ): float {
         return max( 0.0, self::now() - (float) ( $state['started'] ?? self::now() ) );
@@ -1404,7 +1458,7 @@ class PressHub_AI_Journalist_Pipeline {
     }
 
     /** Add the code-built Πηγές block and filtered body to the accepted draft. */
-    private static function finalize_draft( array $draft ): array {
+    public static function finalize_draft( array $draft ): array {
         $body = '' !== self::$last_filtered_body ? self::$last_filtered_body : PressHub_AI_Journalist_Research_Profile::filter_body( (string) ( $draft['body'] ?? '' ) )[0];
         return [
             'headline'   => (string) ( $draft['headline'] ?? '' ),

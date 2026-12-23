@@ -30,6 +30,12 @@ if ( ! function_exists( 'register_deactivation_hook' ) ) { function register_dea
 if ( ! function_exists( 'register_rest_route' ) ) { function register_rest_route( $ns, $route, $args ) { return true; } }
 defined( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER' ) || define( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER', true );
 require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
+add_filter( 'presshub_ai_cost_prices', static function ( $prices ) {
+    $prices['text']['gpt-4o'] = [ 'in' => 2.50, 'out' => 10.00, 'cache' => 1.25 ];
+    return $prices;
+} );
+PressHub_AI_Cost_Estimator::reset();
+
 require_once __DIR__ . '/settings-sections-helper.php';
 
 if ( ! function_exists( 'presshub_test_render_hub_page' ) ) {
@@ -81,22 +87,19 @@ PressHub_AI_QA_Review_Store::create_table();
 // ---------------------------------------------------------------------
 $master = PressHub_Settings_Registry::all()['presshub_ai_journalist_team_enabled'] ?? null;
 $fallback = PressHub_Settings_Registry::all()['presshub_ai_journalist_team_fallback_enabled'] ?? null;
-ri_check( 'team master switch registered checkbox default off', is_array( $master ) && ! empty( $master['checkbox'] ) && 0 === $master['default'] && ! empty( $master['rendered'] ) );
-ri_check( 'team fallback switch registered checkbox default on depends on master', is_array( $fallback ) && ! empty( $fallback['checkbox'] ) && 1 === $fallback['default'] && 'presshub_ai_journalist_team_enabled' === ( $fallback['depends_on'] ?? '' ) );
-ri_check( 'settings getters default off/on', false === $S::get_journalist_team_enabled() && true === $S::get_journalist_team_fallback_enabled() );
+ri_check( 'retired team master and fallback switches are marked unused', is_array( $master ) && 'unused' === ( $master['status'] ?? '' ) && empty( $master['rendered'] ) && empty( $master['checkbox'] ) && is_array( $fallback ) && 'unused' === ( $fallback['status'] ?? '' ) && empty( $fallback['rendered'] ) && empty( $fallback['checkbox'] ) );
 $html = presshub_test_render_section( 'daily-briefing' );
-ri_check( 'both switches rendered in Research articles', false !== strpos( $html, 'name="presshub_ai_journalist_team_enabled"' ) && false !== strpos( $html, 'name="presshub_ai_journalist_team_fallback_enabled"' ) );
-ri_check( 'team master switch sits in Daily Briefing', 'daily-briefing' === PressHub_Settings_Sections::section_of( 'presshub_ai_journalist_team_enabled' ) );
+ri_check( 'retired team switches are not rendered in Research articles', false === strpos( $html, 'name="presshub_ai_journalist_team_enabled"' ) && false === strpos( $html, 'name="presshub_ai_journalist_team_fallback_enabled"' ) );
 
 $writer_asset_file = dirname( __DIR__ ) . '/assets/prompts/research/article_writer.txt';
 ri_check( 'single-writer prompt asset exists', is_readable( $writer_asset_file ) && strlen( trim( (string) file_get_contents( $writer_asset_file ) ) ) > 300 );
 $writer_key = 'presshub_ai_research_writer_prompt';
 $writer_entry = PressHub_Settings_Registry::all()[ $writer_key ] ?? null;
-ri_check( 'single-writer prompt option registered/rendered', is_array( $writer_entry ) && ( $writer_entry['type'] ?? '' ) === 'string' && ! empty( $writer_entry['rendered'] ) );
+ri_check( 'retired single-writer prompt option marked unused and not rendered', is_array( $writer_entry ) && ( $writer_entry['type'] ?? '' ) === 'string' && 'unused' === ( $writer_entry['status'] ?? '' ) && empty( $writer_entry['rendered'] ) );
 ri_check( 'single-writer prompt loader returns asset', method_exists( 'PressHub_AI_Prompt_Loader', 'get_research_article_writer_prompt' ) && trim( (string) PressHub_AI_Prompt_Loader::get_research_article_writer_prompt() ) === trim( (string) file_get_contents( $writer_asset_file ) ) );
 ri_check( 'single-writer prompt tracked in Prompt Versions', PressHub_AI_Prompt_Versions::is_tracked( $writer_key ) && PressHub_AI_Prompt_Versions::label( $writer_key ) !== $writer_key && isset( PressHub_AI_Prompt_Versions::tracked()[ $writer_key ] ) );
 ri_check( 'single-writer prompt getter falls back to asset', trim( (string) $S::get_research_writer_prompt() ) === trim( (string) file_get_contents( $writer_asset_file ) ) );
-ri_check( 'single-writer prompt field rendered with load default', false !== strpos( $html, 'name="' . $writer_key . '"' ) && false !== strpos( $html, 'data-target="' . $writer_key . '"' ) );
+ri_check( 'retired single-writer prompt field is not rendered in Research articles', false === strpos( $html, 'name="' . $writer_key . '"' ) );
 
 $img_key = 'presshub_ai_research_article_image_template';
 ri_check( 'research image template setting registered default editorial_photo in writing-qa', isset( PressHub_Settings_Registry::all()[ $img_key ] ) && 'writing-qa' === PressHub_Settings_Sections::section_of( $img_key ) && 'editorial_photo' === $S::default_research_article_image_template() );
@@ -208,10 +211,14 @@ $reset_world = static function ( array $extra = [] ) use ( $providers ): void {
         'presshub_ai_configured_providers' => $providers,
         'presshub_ai_research_writer_provider' => 'openai-main',
         'presshub_ai_research_writer_model' => 'gpt-4o',
+        'presshub_ai_research_orchestrator_provider' => 'openai-main',
+        'presshub_ai_research_orchestrator_model' => 'gpt-4o',
         'presshub_ai_research_search_provider' => 'openai-main',
         'presshub_ai_research_search_model' => 'gpt-4o',
-        'presshub_ai_journalist_team_enabled' => 0,
-        'presshub_ai_journalist_team_fallback_enabled' => 1,
+        'presshub_ai_research_approvers' => [ 9 ],
+        'presshub_ai_journalist_team_approval_wait_hours' => 24,
+        'presshub_ai_research_round_max_loops' => 2,
+        'presshub_ai_research_round_max_searches' => 2,
         'presshub_ai_seo_auto_enabled' => 0,
         'presshub_ai_image_feature_enabled' => 0,
         'presshub_ai_qa_enabled' => 0,
@@ -294,25 +301,26 @@ $r = $RA::ensure_working_post( $date, array_merge( $topic, [ 'slug' => 'foreign'
 ri_check( 'existing post with no team marker stops the run', is_wp_error( $r ) );
 
 // ---------------------------------------------------------------------
-// 4. Team path: #411 evidence pack used once, same post pending, Πηγές,
-//    generation records, marker finalised, nothing auto-published.
+// 4. Orchestrator path (#475 D1): #411 evidence pack used once, same post
+//    pending, Πηγές, generation records, marker finalised, nothing auto-published.
 // ---------------------------------------------------------------------
-$reset_world( [ 'presshub_ai_journalist_team_enabled' => 1, 'presshub_ai_research_articles_status' => 'publish' ] );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'Έτοιμο.', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
+$reset_world();
 $seed_state( $date );
-$queue_openai( $team_answers() );
+$queue_openai( [ $orch_ready, $article_json() ] );
 $step = $RA::step( $date );
-ri_check( 'team step completes the topic', ! is_wp_error( $step ) && 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'team' === ( $step['topics'][0]['path'] ?? '' ) );
+ri_check( 'orchestrator step completes the topic', ! is_wp_error( $step ) && 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'orchestrator' === ( $step['topics'][0]['path'] ?? '' ) );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-ri_check( 'team run created exactly one post', $post_id > 0 && 1 === count( $GLOBALS['POSTS_STORE'] ) );
+ri_check( 'orchestrator run created exactly one post', $post_id > 0 && 1 === count( $GLOBALS['POSTS_STORE'] ) );
 $hub_stats_card = $RA::render_hub_card( $date );
 ri_check( 'Briefing Hub card shows per source kind how many were kept and dropped', false !== strpos( $hub_stats_card, 'Sources kept and dropped for this topic:' ) && false !== strpos( $hub_stats_card, 'Web sources: 2 kept' ) );
-ri_check( 'team post is Pending never published even with publish target option', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && in_array( 'pending', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) && false === in_array( 'publish', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) && false === in_array( 'future', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) );
-ri_check( 'team post has title/body/Πηγές/excerpt', 'Αλλαγές στους δρόμους της πόλης' === get_post( $post_id )->post_title && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) && false !== strpos( (string) get_post( $post_id )->post_content, 'https://news.example/a' ) && '' !== (string) ( get_post( $post_id )->post_excerpt ?? '' ) );
-ri_check( 'team post marker finalised after pending hand-off', 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) );
+ri_check( 'orchestrator post is Pending never auto-published', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && in_array( 'pending', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) && false === in_array( 'publish', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) && false === in_array( 'future', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) );
+ri_check( 'orchestrator post has title/body/Πηγές/excerpt', 'Αλλαγές στους δρόμους της πόλης' === get_post( $post_id )->post_title && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) && false !== strpos( (string) get_post( $post_id )->post_content, 'https://news.example/a' ) && '' !== (string) ( get_post( $post_id )->post_excerpt ?? '' ) );
+ri_check( 'orchestrator post marker finalised after pending hand-off', 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) );
 ri_check( 'evidence pack built exactly once for the topic (no second search layer)', 1 === $GLOBALS['RT_PACK_CALLS'] && $date === $GLOBALS['RT_PACK_DATE'] && 'roads' === $GLOBALS['RT_PACK_TOPIC'] );
 $post_records = $records_for_post( $post_id );
-$team_kinds = array_column( $post_records, 'kind' );
-ri_check( 'all ten team generation records attached to the post', 10 === count( $post_records ) && 8 === count( array_unique( $team_kinds ) ) );
+$rec_kinds = array_column( $post_records, 'kind' );
+ri_check( 'orchestrator and writer generation records attached to the post', count( $post_records ) >= 2 && in_array( 'research_orchestrator', $rec_kinds, true ) && in_array( 'journalist_writer', $rec_kinds, true ) );
 ri_check( 'sources meta saved on post', ! empty( get_post_meta( $post_id, '_presshub_research_article_sources', true ) ) && ! empty( get_post_meta( $post_id, '_sources', true ) ) );
 // Step again after done: no duplicate post, no extra calls.
 $calls_before = count( $GLOBALS['RT_REQUESTS'] );
@@ -320,107 +328,27 @@ $again = $RA::step( $date );
 ri_check( 'finished run is not duplicated on the next step', ! is_wp_error( $again ) && 1 === count( $GLOBALS['POSTS_STORE'] ) && $calls_before === count( $GLOBALS['RT_REQUESTS'] ) );
 
 // ---------------------------------------------------------------------
-// 5. Team failure -> visible fallback single writer on the same post.
+// 5. #475 (D1): Orchestrator failure fails loudly with zero fallback.
 // ---------------------------------------------------------------------
-$reset_world( [ 'presshub_ai_journalist_team_enabled' => 1, 'presshub_ai_journalist_team_fallback_enabled' => 1 ] );
+$reset_world();
 $seed_state( $date );
-$queue_openai( [ 'not json one', 'not json two', $article_json( 'Άρθρο από fallback' ) ] );
-$step = $RA::step( $date );
-ri_check( 'fallback runs and completes the topic', ! is_wp_error( $step ) && 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'fallback' === ( $step['topics'][0]['path'] ?? '' ) && ! empty( $step['topics'][0]['fallback'] ) );
-$post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-ri_check( 'fallback used the same working post and made one post', 1 === count( $GLOBALS['POSTS_STORE'] ) && $post_id > 0 );
-ri_check( 'fallback is visible on the post marker and meta', 'fallback' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && '' !== (string) get_post_meta( $post_id, '_presshub_research_article_fallback_reason', true ) );
-ri_check( 'fallback article is Pending with some Πηγές', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) );
-ri_check( 'fallback article content is the single-writer article', false !== strpos( (string) get_post( $post_id )->post_title, 'fallback' ) );
-$post_records = $records_for_post( $post_id );
-$rec_kinds = array_column( $post_records, 'kind' );
-ri_check( 'team failure history saved on post (team records + fallback record)', 3 === count( $post_records ) && 2 === count( array_filter( $rec_kinds, static function ( $k ) { return 0 === strpos( (string) $k, 'journalist_' ); } ) ) && in_array( 'research_article', $rec_kinds, true ) );
-$failure_meta = get_post_meta( $post_id, '_presshub_journalist_team_last_failure', true );
-ri_check( 'team failure details saved on the post', is_array( $failure_meta ) && ! empty( $failure_meta['reason'] ) && ! empty( $failure_meta['generation_record_ids'] ) );
-ri_check( 'single evidence pack shared by team and fallback', 1 === $GLOBALS['RT_PACK_CALLS'] );
-$fail_meta = get_post_meta( $post_id, '_presshub_journalist_team_last_failure', true );
-ri_check( 'fallback topic records the team failure reason', false !== stripos( (string) ( $step['topics'][0]['error'] ?? '' ), 'team' ) && false !== stripos( (string) ( is_array( $fail_meta ) ? ( $fail_meta['reason'] ?? '' ) : '' ), 'editor' ) );
-$hub_fallback = $RA::render_hub_card( $date );
-ri_check( 'Briefing Hub card labels single-writer fallback and reason', false !== strpos( $hub_fallback, 'single-writer fallback' ) && false !== stripos( $hub_fallback, 'editor' ) );
-if ( class_exists( 'PressHub_AI_Log_Paths' ) ) {
-    $app_log = PressHub_AI_Log_Paths::get_file( 'app' );
-    $log_txt = ( is_string( $app_log ) && file_exists( $app_log ) ) ? (string) file_get_contents( $app_log ) : '';
-    ri_check( 'log line records single-writer fallback and reason', false !== strpos( $log_txt, 'single-writer fallback' ) && false !== stripos( $log_txt, 'editor' ) );
-}
-
-// #461: source-only objection at max_drafting_rounds is fixed by team without fallback.
-$reset_world( [ 'presshub_ai_journalist_team_enabled' => 1, 'presshub_ai_journalist_team_fallback_enabled' => 1, 'presshub_ai_journalist_team_max_drafting_rounds' => 1 ] );
-foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $slug ) {
-    $GLOBALS['OPTIONS_STORE'][ 'presshub_ai_journalist_team_' . $slug . '_enabled' ] = 0;
-}
-$seed_state( $date );
-$bad_src_article = wp_json_encode( [
-    'headline'   => 'Ομάδα με διόρθωση πηγών',
-    'summary'    => 'Σύνοψη.',
-    'body'       => json_decode( $article_json( 'Ομάδα' ), true )['body'],
-    'source_ids' => [ 'dossierinternal' ],
-], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-$queue_openai( [
-    wp_json_encode( [ 'decision' => 'write', 'plan' => 'Πλάνο.', 'angle' => 'Γωνία.', 'sections' => [ 'Α', 'Β' ], 'roles' => [ 'researcher', 'investigator', 'writer' ], 'ready_when' => 'Δύο πηγές.' ], JSON_UNESCAPED_UNICODE ),
-    wp_json_encode( [ 'notes' => 'Σημειώσεις.', 'gaps' => [], 'searches' => [], 'sources' => [] ], JSON_UNESCAPED_UNICODE ),
-    wp_json_encode( [ 'summary' => 'ΟΚ.', 'findings' => [] ], JSON_UNESCAPED_UNICODE ),
-    wp_json_encode( [ 'decision' => 'write', 'reason' => 'ΟΚ.', 'instructions' => 'Γράψε.' ], JSON_UNESCAPED_UNICODE ),
-    $bad_src_article,
-    wp_json_encode( [ 'decision' => 'done', 'reason' => 'Έτοιμο.', 'instructions' => '', 'question' => '' ], JSON_UNESCAPED_UNICODE ),
-    wp_json_encode( [ 'decision' => 'revise', 'reason' => 'Διόρθωσε πηγές.', 'instructions' => 'Χρησιμοποίησε μόνο verified_sources.' ], JSON_UNESCAPED_UNICODE ),
-    $article_json( 'Ομάδα μετά από διόρθωση πηγών' ),
-] );
-$step_repaired = $RA::step( $date );
-ri_check( 'source-only objection fixed by team without falling back', ! is_wp_error( $step_repaired ) && 'done' === ( $step_repaired['topics'][0]['status'] ?? '' ) && 'team' === ( $step_repaired['topics'][0]['path'] ?? '' ) && empty( $step_repaired['topics'][0]['fallback'] ) );
-foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $slug ) {
-    unset( $GLOBALS['OPTIONS_STORE'][ 'presshub_ai_journalist_team_' . $slug . '_enabled' ] );
-}
-
-// Fallback disabled: topic fails loudly, no single-writer call, no publication.
-$reset_world( [ 'presshub_ai_journalist_team_enabled' => 1, 'presshub_ai_journalist_team_fallback_enabled' => 0 ] );
-$seed_state( $date );
-$queue_openai( [ 'bad one', 'bad two' ] );
+$queue_openai( [ 'not json one', 'not json two' ] );
 $step = $RA::step( $date );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-ri_check( 'fallback off fails the topic loudly', 'failed' === ( $step['topics'][0]['status'] ?? '' ) && false !== stripos( (string) ( $step['topics'][0]['error'] ?? '' ), 'editor' ) );
-ri_check( 'fallback off makes no single-writer call', 2 === count( $GLOBALS['RT_REQUESTS'] ) );
+ri_check( 'orchestrator failure fails loudly with no fallback to single-writer or team', 'failed' === ( $step['topics'][0]['status'] ?? '' ) && empty( $step['topics'][0]['fallback'] ) && '' === (string) get_post_meta( $post_id, '_presshub_research_article_fallback', true ) );
 ri_check( 'failed topic post stays draft and unpublished', $post_id > 0 && 'draft' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
-
-// Fallback failure is reported.
-$reset_world( [ 'presshub_ai_journalist_team_enabled' => 1, 'presshub_ai_journalist_team_fallback_enabled' => 1 ] );
-$seed_state( $date );
-$queue_openai( [ 'bad one', 'bad two', 'bad writer one', 'bad writer two' ] );
-$step = $RA::step( $date );
-ri_check( 'fallback failure fails the topic and reports both failures', 'failed' === ( $step['topics'][0]['status'] ?? '' ) && false !== stripos( (string) ( $step['topics'][0]['error'] ?? '' ), 'fallback' ) && false !== stripos( (string) ( $step['topics'][0]['error'] ?? '' ), 'editor' ) );
-ri_check( 'fallback failure leaves no pending/published post', 0 === count( array_filter( $GLOBALS['POSTS_STORE'], static function ( $p ) { return in_array( $p['post_status'] ?? '', [ 'pending', 'publish', 'future' ], true ); } ) ) );
+ri_check( 'failed orchestrator leaves no pending/published post', 0 === count( array_filter( $GLOBALS['POSTS_STORE'], static function ( $p ) { return in_array( $p['post_status'] ?? '', [ 'pending', 'publish', 'future' ], true ); } ) ) );
 
 // ---------------------------------------------------------------------
-// 6. Team off: #411 single-writer baseline path; switch off mid-run.
+// 6. Retired team switch = 0 still uses orchestrator (never single-writer).
 // ---------------------------------------------------------------------
 $reset_world( [ 'presshub_ai_journalist_team_enabled' => 0 ] );
 $seed_state( $date );
-$queue_openai( [ $article_json( 'Άρθρο single writer' ) ] );
+$queue_openai( [ $orch_ready, $article_json( 'Άρθρο orchestrator' ) ] );
 $step = $RA::step( $date );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-ri_check( 'team off runs the single-writer path once', 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'single' === ( $step['topics'][0]['path'] ?? '' ) && 1 === count( $GLOBALS['RT_REQUESTS'] ) );
-ri_check( 'team off article is Pending and finalised with Πηγές', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) );
-$recs = $records_for_post( $post_id );
-ri_check( 'single-writer call recorded as research_article with prompt version', 1 === count( $recs ) && 'research_article' === ( $recs[0]['kind'] ?? '' ) && ! empty( $recs[0]['config']['prompt_versions'][0]['version_id'] ) );
-
-// Switch off mid-run (topic started as team): single-writer runs if fallback on; no team calls.
-$reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_journalist_team_fallback_enabled' => 1 ] );
-$seed_state( $date, [ 'path' => 'team' ] );
-$queue_openai( [ $article_json( 'Άρθρο μετά από switch off' ) ] );
-$step = $RA::step( $date );
-ri_check( 'switch off mid-run runs fallback once without team calls', 'done' === ( $step['topics'][0]['status'] ?? '' ) && 1 === count( $GLOBALS['RT_REQUESTS'] ) && 'fallback' === ( $step['topics'][0]['path'] ?? '' ) );
-$post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-ri_check( 'switch off finished post closes to team automation (finalised, Pending)', 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
-// Switch off mid-run with fallback off fails the topic with no AI calls.
-$reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_journalist_team_fallback_enabled' => 0 ] );
-$seed_state( $date, [ 'path' => 'team' ] );
-$queue_openai( [] );
-$step = $RA::step( $date );
-ri_check( 'switch off mid-run with fallback off fails loudly without calls', 'failed' === ( $step['topics'][0]['status'] ?? '' ) && 0 === count( $GLOBALS['RT_REQUESTS'] ) );
+ri_check( 'retired team-off flag still runs orchestrator path', 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'orchestrator' === ( $step['topics'][0]['path'] ?? '' ) );
+ri_check( 'orchestrator article is Pending and finalised with Πηγές', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) );
 
 // #460: one story per article — the single-writer path runs the section check,
 // gets one revision (post 3303 case) and then fails visibly with the reason on the Hub.
@@ -457,28 +385,25 @@ $un_3303_good = wp_json_encode( [
         . '<h2>Επιπτώσεις στην Κύπρο</h2><p>' . $un_para . ' <a href="https://news.example/b">Δεύτερη πηγή</a></p>',
     'source_ids' => [ 'web1', 'web2' ],
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-$reset_world( [ 'presshub_ai_journalist_team_enabled' => 0 ] );
-$seed_state( $date, $un_topic_over );
+$reset_world();
+$un_req = PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $date, array_merge( $topic, $un_topic_over ), $pack, 0, 'single' );
 $GLOBALS['RT_QUEUE'] = [ $un_3303_bad, $un_3303_good ];
 $GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
     $GLOBALS['RT_REQUESTS'][] = [ 'url' => (string) ( $args[0] ?? '' ), 'args' => (array) ( $args[1] ?? [] ) ];
     $next = array_shift( $GLOBALS['RT_QUEUE'] );
     return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'choices' => [ [ 'message' => [ 'content' => (string) $next ] ] ] ] ) ];
 };
-$step = $RA::step( $date );
-ri_check( 'single-writer section check lets a revised draft through', ! is_wp_error( $step ) && 'done' === ( $step['topics'][0]['status'] ?? '' ) && 2 === count( $GLOBALS['RT_REQUESTS'] ) );
-$reset_world( [ 'presshub_ai_journalist_team_enabled' => 0 ] );
-$seed_state( $date, $un_topic_over );
+$rw_ok = $RW::write( $un_req );
+ri_check( 'research writer section check lets a revised draft through', ! is_wp_error( $rw_ok ) && is_array( $rw_ok['draft'] ?? null ) && 2 === count( $GLOBALS['RT_REQUESTS'] ) );
+$reset_world();
 $GLOBALS['RT_QUEUE'] = [ $un_3303_bad, $un_3303_bad ];
 $GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
     $GLOBALS['RT_REQUESTS'][] = [ 'url' => (string) ( $args[0] ?? '' ), 'args' => (array) ( $args[1] ?? [] ) ];
     $next = array_shift( $GLOBALS['RT_QUEUE'] );
     return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'choices' => [ [ 'message' => [ 'content' => (string) $next ] ] ] ] ) ];
 };
-$step = $RA::step( $date );
-ri_check( 'post 3303 bad section: one revision then the topic fails visibly', ! is_wp_error( $step ) && 'failed' === ( $step['topics'][0]['status'] ?? '' ) && 2 === count( $GLOBALS['RT_REQUESTS'] ) && false !== stripos( (string) ( $step['topics'][0]['error'] ?? '' ), 'does not belong to the story' ) );
-$card = $RA::render_hub_card( $date );
-ri_check( 'failed section reason is shown on the Briefing Hub', false !== stripos( $card, 'does not belong to the story' ) );
+$rw_fail = $RW::write( $un_req );
+ri_check( 'post 3303 bad section: one revision then fails visibly', is_wp_error( $rw_fail ) && 2 === count( $GLOBALS['RT_REQUESTS'] ) && false !== stripos( $rw_fail->get_error_message(), 'does not belong to the story' ) );
 
 // ---------------------------------------------------------------------
 // 7. QA hand-off on the same post: hold stays Held by QA with notification.
@@ -487,7 +412,7 @@ $reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_qa_enab
 $GLOBALS['MOCK_WP_MAIL_CB'] = static function ( $to, $subject, $message, $headers ) { $GLOBALS['SENT_EMAILS'][] = [ 'to' => $to, 'subject' => $subject, 'message' => $message ]; return true; };
 $seed_state( $date );
 $low_qa = wp_json_encode( [ 'score' => 20, 'feedback' => 'Δεν είναι έτοιμο.', 'libel_risk' => 'Low', 'legal_concerns' => 'None identified', 'legal_issues' => [], 'seo' => [ 'seo_score' => 50, 'focus_keyphrase' => 'κυκλοφορία', 'summary' => '', 'suggestions' => [], 'suggested_tags' => [], 'suggested_meta_description' => '' ] ], JSON_UNESCAPED_UNICODE );
-$queue_openai( [ $article_json( 'Άρθρο για QA hold' ), $low_qa ] );
+$queue_openai( [ $orch_ready, $article_json( 'Άρθρο για QA hold' ), $low_qa ] );
 $step = $RA::step( $date );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
 ri_check( 'QA hold marks the topic held and post marker held', 'held' === ( $step['topics'][0]['status'] ?? '' ) && 'held' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) );
@@ -495,14 +420,14 @@ ri_check( 'QA hold keeps the same post Pending with target meta for Held by QA',
 ri_check( 'QA hold sends the existing Held by QA notification', ! empty( $GLOBALS['SENT_EMAILS'] ) );
 
 // QA pass also keeps the same post Pending and clears the target for normal WP approval.
-$reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_qa_enabled' => 1, 'presshub_ai_seo_review_enabled' => 0 ] );
+$reset_world( [ 'presshub_ai_qa_enabled' => 1, 'presshub_ai_seo_review_enabled' => 0, 'presshub_ai_research_approvers' => [] ] );
 $GLOBALS['SENT_EMAILS'] = [];
 $seed_state( $date );
 $good_qa = wp_json_encode( [ 'score' => 92, 'feedback' => 'Έτοιμο.', 'libel_risk' => 'Low', 'legal_concerns' => 'None identified', 'legal_issues' => [], 'seo' => [ 'seo_score' => 90, 'focus_keyphrase' => 'κυκλοφορία', 'summary' => 'Καλό.', 'suggestions' => [], 'suggested_tags' => [], 'suggested_meta_description' => '' ] ], JSON_UNESCAPED_UNICODE );
-$queue_openai( [ $article_json( 'Άρθρο για QA pass' ), $good_qa ] );
+$queue_openai( [ $orch_ready, $article_json( 'Άρθρο για QA pass' ), $good_qa ] );
 $step = $RA::step( $date );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-ri_check( 'QA pass finishes the same post Pending with target cleared', 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && '' === (string) get_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, true ) );
+ri_check( 'QA pass finishes the same post Pending with target cleared', 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && '' === (string) get_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, true ) );
 ri_check( 'QA pass sends no Held by QA email', empty( $GLOBALS['SENT_EMAILS'] ) );
 
 // Other topics carry on after one topic fails (single-writer path).
@@ -513,7 +438,7 @@ $state_two = $RA::get_run_state( $date );
 $tb = array_merge( $topic_b, [ 'status' => 'pending', 'post_id' => 0, 'error' => '', 'attempts' => 0, 'next_at' => 0, 'path' => '', 'fallback' => false, 'generation_record_ids' => [] ] );
 $state_two['topics'][] = $tb;
 $RA::save_run_state( $date, $state_two );
-$queue_openai( [ 'bad one', 'bad two', $article_json( 'Δεύτερο θέμα' ) ] );
+$queue_openai( [ 'bad one', 'bad two', $orch_ready, $article_json( 'Δεύτερο θέμα' ) ] );
 $all = $RA::run_now( $date );
 ri_check( 'one failed topic does not stop the other topic', is_array( $all ) && 'partial' === ( $all['status'] ?? '' ) && 'failed' === ( $all['topics'][0]['status'] ?? '' ) && 'done' === ( $all['topics'][1]['status'] ?? '' ) && 2 === count( $GLOBALS['POSTS_STORE'] ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ (int) $all['topics'][1]['post_id'] ]['post_status'] ?? '' ) );
 
@@ -533,7 +458,7 @@ $GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
     $next = array_shift( $GLOBALS['RT_QUEUE'] );
     return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'choices' => [ [ 'message' => [ 'content' => (string) $next ] ] ] ] ) ];
 };
-$GLOBALS['RT_QUEUE'] = [ $article_json( 'After stale lock' ) ];
+$GLOBALS['RT_QUEUE'] = [ $orch_ready, $article_json( 'After stale lock' ) ];
 $step = $RA::step( $date );
 ri_check( 'stale lock is taken over and topic completes', ! is_wp_error( $step ) && 'done' === ( $step['topics'][0]['status'] ?? '' ) && '' === (string) get_option( $RA::post_lock_option( $date, 'roads' ), '' ) );
 // Date lock refuses a second concurrent step.
@@ -549,7 +474,7 @@ $GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
     $next = array_shift( $GLOBALS['RT_QUEUE'] );
     return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'choices' => [ [ 'message' => [ 'content' => (string) $next ] ] ] ] ) ];
 };
-$GLOBALS['RT_QUEUE'] = [ $article_json( 'Watchdog resumed' ) ];
+$GLOBALS['RT_QUEUE'] = [ $orch_ready, $article_json( 'Watchdog resumed' ) ];
 $RA::handle_tick();
 $state = $RA::get_run_state( $date );
 ri_check( 'watchdog tick resumes and completes the unfinished run', 'done' === ( $state['topics'][0]['status'] ?? '' ) && 1 === count( $GLOBALS['POSTS_STORE'] ) );
@@ -564,7 +489,7 @@ $topic_answer = wp_json_encode( [ 'topics' => [ [
     'key_questions' => $topic['key_questions'], 'web_queries' => $topic['web_queries'], 'hindsight_queries' => $topic['hindsight_queries'],
     'matched_dossier_keys' => [ 'roads' ], 'matched_entities' => [ 'Δήμος' ], 'whats_new' => '', 'suggested_category' => 'Τοπικά',
 ] ], 'reason' => '' ], JSON_UNESCAPED_UNICODE );
-$queue_openai( [ $topic_answer, $article_json( 'Run now article' ) ] );
+$queue_openai( [ $topic_answer, $orch_ready, $article_json( 'Run now article' ) ] );
 $GLOBALS['NONCE_VALID'] = true;
 $_POST = [ '_wpnonce' => 'valid', 'date' => $date ];
 $_REQUEST = $_POST;
@@ -618,7 +543,7 @@ $threw = false;
 try { $RA::handle_retry_topic(); } catch ( Throwable $t ) { $threw = true; }
 ri_check( 'Hub Retry failed topic requires the security code', $threw );
 $GLOBALS['NONCE_VALID'] = true;
-$queue_openai( [ $article_json( 'Άρθρο μετά από retry' ) ] );
+$queue_openai( [ $orch_ready, $article_json( 'Άρθρο μετά από retry' ) ] );
 $audit_before = 0;
 foreach ( (array) ( $wpdb->tables ?? [] ) as $name => $rows ) { if ( false !== strpos( (string) $name, 'audit' ) ) { $audit_before += count( (array) $rows ); } }
 $redirect = '';
@@ -638,7 +563,7 @@ $mixed_topic = [
     'matched_dossier_keys' => [ 'roads', 'israel-visit' ], 'matched_entities' => [ 'Δήμος' ], 'whats_new' => '', 'suggested_category' => 'Τοπικά',
 ];
 $mixed_answer = wp_json_encode( [ 'topics' => [ json_decode( $topic_answer, true )['topics'][0], $mixed_topic ], 'reason' => '' ], JSON_UNESCAPED_UNICODE );
-$queue_openai( [ $mixed_answer, $mixed_answer, $article_json( 'Run now article' ) ] );
+$queue_openai( [ $mixed_answer, $mixed_answer, $orch_ready, $article_json( 'Run now article' ) ] );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_count'] = 2;
 $GLOBALS['NONCE_VALID'] = true;
 $_POST = [ '_wpnonce' => 'valid', 'date' => $date ];
@@ -656,23 +581,19 @@ $hub = presshub_test_render_hub_page( $date );
 ri_check( 'Hub research card is rendered on the Daily Briefing Hub page', false !== strpos( $hub, 'presshub-research-articles-card' ) && false !== strpos( $hub, 'Research articles' ) );
 
 // ---------------------------------------------------------------------
-// 10. Pruning: fallback is active so its run state is kept; terminal state pruned,
-//     post marker kept.
+// 10. Pruning: active approval marker keeps run state; terminal state pruned.
 // ---------------------------------------------------------------------
-$reset_world( [ 'presshub_ai_journalist_team_enabled' => 1, 'presshub_ai_journalist_team_fallback_enabled' => 1 ] );
+$reset_world();
 $old_date = '2026-12-01';
 $seed_state( $old_date );
-$queue_openai( [ 'bad one', 'bad two', $article_json( 'Παλιό fallback' ) ] );
+$queue_openai( [ $orch_ready, $article_json( 'Παλιό άρθρο' ) ] );
 $RA::step( $old_date );
 $old_post = (int) ( $RA::get_run_state( $old_date )['topics'][0]['post_id'] ?? 0 );
-ri_check( 'old fallback post marker is fallback', 'fallback' === get_post_meta( $old_post, '_presshub_journalist_team_state', true ) );
+update_post_meta( $old_post, '_presshub_journalist_team_state', 'awaiting_approval' );
 $removed = $RA::prune( '2026-12-20' );
-ri_check( 'fallback (active marker) run state is not pruned and marker stays', null !== $RA::get_run_state( $old_date ) && 'fallback' === get_post_meta( $old_post, '_presshub_journalist_team_state', true ) );
-// Switch off with a finished Pending fallback post closes it to team automation.
-update_option( 'presshub_ai_journalist_team_fallback_enabled', 1 );
-update_option( 'presshub_ai_journalist_team_enabled', 1 );
+ri_check( 'active approval marker run state is not pruned and marker stays', null !== $RA::get_run_state( $old_date ) && 'awaiting_approval' === get_post_meta( $old_post, '_presshub_journalist_team_state', true ) );
 update_option( 'presshub_ai_journalist_team_enabled', 0 );
-ri_check( 'team switch off closes a finished Pending fallback post to team automation', 'finalised' === get_post_meta( $old_post, '_presshub_journalist_team_state', true ) );
+ri_check( 'retired team switch no longer closes an active approval marker', 'awaiting_approval' === get_post_meta( $old_post, '_presshub_journalist_team_state', true ) );
 // An editor publishing the Pending post updates its marker to published.
 update_post_meta( $old_post, '_presshub_journalist_team_state', 'fallback' );
 do_action( 'transition_post_status', 'publish', 'pending', (object) [ 'ID' => $old_post, 'post_type' => 'post' ] );

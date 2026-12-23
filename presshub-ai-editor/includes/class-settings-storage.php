@@ -782,6 +782,22 @@ class PressHub_AI_Settings_Storage {
                 'sanitize_callback' => $academic_sanitizer,
             ] );
         }
+        // #475 S2c: approval round limits and multi-approver list.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_round_max_searches', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_round_max_searches' ],
+            'type'              => 'integer',
+            'default'           => 2,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_round_max_loops', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_round_max_loops' ],
+            'type'              => 'integer',
+            'default'           => 2,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_approvers', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_approvers' ],
+            'type'              => 'array',
+            'default'           => [],
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_orchestrator_provider', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
             'type'              => 'string',
@@ -5919,6 +5935,94 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_journalist_human_answer_wait_min(): int {
         return self::sanitize_journalist_human_answer_wait_min( get_option( 'presshub_ai_journalist_team_human_answer_wait_min', 30 ) );
+    }
+
+    /** #475 S2c: maximum searches per approval round (0-6, default 2). */
+    public static function sanitize_research_round_max_searches( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        if ( ! is_numeric( $value ) ) {
+            return 2;
+        }
+        return max( 0, min( 6, (int) $value ) );
+    }
+
+    public static function get_research_round_max_searches(): int {
+        return self::sanitize_research_round_max_searches( get_option( 'presshub_ai_research_round_max_searches', 2 ) );
+    }
+
+    /** #475 S2c: maximum revision loops per approval round (1-5, default 2). */
+    public static function sanitize_research_round_max_loops( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        if ( ! is_numeric( $value ) ) {
+            return 2;
+        }
+        return max( 1, min( 5, (int) $value ) );
+    }
+
+    public static function get_research_round_max_loops(): int {
+        return self::sanitize_research_round_max_loops( get_option( 'presshub_ai_research_round_max_loops', 2 ) );
+    }
+
+    /** #475 S2c: configured research approvers (list of unique positive user IDs). */
+    public static function sanitize_research_approvers( $value ): array {
+        if ( is_string( $value ) ) {
+            $value = '' === trim( $value ) ? [] : preg_split( '/[\s,]+/', trim( $value ) );
+        }
+        if ( ! is_array( $value ) ) {
+            return [];
+        }
+        $out = [];
+        foreach ( $value as $item ) {
+            $id = is_scalar( $item ) && is_numeric( $item ) ? (int) $item : 0;
+            if ( $id > 0 && ! in_array( $id, $out, true ) ) {
+                $out[] = $id;
+            }
+        }
+        return $out;
+    }
+
+    public static function get_research_approvers(): array {
+        $raw = get_option( 'presshub_ai_research_approvers', null );
+        if ( null === $raw || false === $raw ) {
+            $migrated = self::migrate_research_approvers_from_single_editor();
+            if ( is_array( $migrated ) ) {
+                return $migrated;
+            }
+            return [];
+        }
+        return self::sanitize_research_approvers( $raw );
+    }
+
+    /**
+     * #475 S2c: one-time audited copy of the retired single Approval Editor
+     * into presshub_ai_research_approvers before the old option is removed.
+     */
+    public static function migrate_research_approvers_from_single_editor(): ?array {
+        if ( get_option( 'presshub_ai_research_approvers_migrated', 0 ) ) {
+            return null;
+        }
+        $existing = get_option( 'presshub_ai_research_approvers', null );
+        if ( is_array( $existing ) && ! empty( $existing ) ) {
+            update_option( 'presshub_ai_research_approvers_migrated', 1, false );
+            return self::sanitize_research_approvers( $existing );
+        }
+        $legacy_id = self::sanitize_journalist_approval_editor( get_option( 'presshub_ai_journalist_team_approval_editor', 0 ) );
+        if ( $legacy_id <= 0 ) {
+            return null;
+        }
+        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) && ! PressHub_AI_Journalist_Approval::is_valid_approver( $legacy_id ) ) {
+            return null;
+        }
+        $list = [ $legacy_id ];
+        update_option( 'presshub_ai_research_approvers', $list, false );
+        update_option( 'presshub_ai_research_approvers_migrated', 1, false );
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( 'research_approvers_migrated', 'settings', 'presshub_ai_research_approvers', [
+                'from' => 'presshub_ai_journalist_team_approval_editor',
+                'user_ids' => $list,
+            ] );
+        }
+        return $list;
     }
 
     /** Approval Editor user ID (0 = None). Semantic validity is checked by the approval class/Setup Check. */

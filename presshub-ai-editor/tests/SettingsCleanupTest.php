@@ -74,8 +74,25 @@ class SettingsCleanupTest {
                 $failures[] = "{$key} is still rendered on a Settings section.";
             }
         }
-        if ( PressHub_Settings_Registry::unused() ) {
-            $failures[] = 'Nothing should be left in Scheduled for removal; got ' . implode( ', ', array_keys( PressHub_Settings_Registry::unused() ) );
+        $unused_keys = array_keys( PressHub_Settings_Registry::unused() );
+        sort( $unused_keys );
+        $expected_unused = [
+            'presshub_ai_journalist_team_approval_editor',
+            'presshub_ai_journalist_team_copy_editor_enabled',
+            'presshub_ai_journalist_team_enabled',
+            'presshub_ai_journalist_team_fact_checker_enabled',
+            'presshub_ai_journalist_team_fallback_enabled',
+            'presshub_ai_journalist_team_legal_reviewer_enabled',
+            'presshub_ai_journalist_team_max_active_minutes',
+            'presshub_ai_journalist_team_max_calls',
+            'presshub_ai_journalist_team_max_comment_rounds',
+            'presshub_ai_journalist_team_max_drafting_rounds',
+            'presshub_ai_journalist_team_seo_editor_enabled',
+            'presshub_ai_research_articles_status',
+            'presshub_ai_research_writer_prompt',
+        ];
+        if ( $unused_keys !== $expected_unused ) {
+            $failures[] = 'Scheduled for removal should list only the 13 #475 retired options; got ' . implode( ', ', $unused_keys );
         }
         $src = '';
         foreach ( glob( dirname( __DIR__ ) . '/includes/*.php' ) as $f ) {

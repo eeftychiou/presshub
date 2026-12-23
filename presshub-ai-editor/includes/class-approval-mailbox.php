@@ -632,9 +632,10 @@ class PressHub_AI_Approval_Mailbox {
     private function send_rejection_notice( string $reason, int $post_id = 0 ): void {
         $to = '';
         if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
-            $approver_id = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_journalist_approval_editor() : 0;
-            $user = function_exists( 'get_userdata' ) ? get_userdata( $approver_id ) : null;
-            if ( $user && ! empty( $user->user_email ) && PressHub_AI_Journalist_Approval::is_valid_approver( $approver_id ) ) {
+            $active = PressHub_AI_Journalist_Approval::active_approvers();
+            $approver_id = (int) ( $active[0] ?? 0 );
+            $user = $approver_id > 0 && function_exists( 'get_userdata' ) ? get_userdata( $approver_id ) : null;
+            if ( $user && ! empty( $user->user_email ) ) {
                 $to = (string) $user->user_email;
             }
         }

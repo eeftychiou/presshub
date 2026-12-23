@@ -74,9 +74,9 @@ $max_key  = 'presshub_ai_journalist_team_max_human_questions';
 $wait_key = 'presshub_ai_journalist_team_human_answer_wait_min';
 $all      = PressHub_Settings_Registry::all();
 ri_env_exists:
-rq_check( 'max questions registered default 1 depends on master', is_array( $all[ $max_key ] ?? null ) && 1 === ( $all[ $max_key ]['default'] ?? null ) && 'presshub_ai_journalist_team_enabled' === ( $all[ $max_key ]['depends_on'] ?? '' ) && ! empty( $all[ $max_key ]['rendered'] ) && 'active' === ( $all[ $max_key ]['status'] ?? '' ) );
-rq_check( 'answer wait registered default 30 depends on master', is_array( $all[ $wait_key ] ?? null ) && 30 === ( $all[ $wait_key ]['default'] ?? null ) && 'presshub_ai_journalist_team_enabled' === ( $all[ $wait_key ]['depends_on'] ?? '' ) && ! empty( $all[ $wait_key ]['rendered'] ) && 'active' === ( $all[ $wait_key ]['status'] ?? '' ) );
-rq_check( 'question settings use the one single parent dependency', 'presshub_ai_journalist_team_enabled' === ( $all[ $max_key ]['depends_on'] ?? '' ) && 'presshub_ai_journalist_team_enabled' === ( $all[ $wait_key ]['depends_on'] ?? '' ) );
+rq_check( 'max questions registered default 1 active', is_array( $all[ $max_key ] ?? null ) && 1 === ( $all[ $max_key ]['default'] ?? null ) && empty( $all[ $max_key ]['depends_on'] ) && ! empty( $all[ $max_key ]['rendered'] ) && 'active' === ( $all[ $max_key ]['status'] ?? '' ) );
+rq_check( 'answer wait registered default 30 active', is_array( $all[ $wait_key ] ?? null ) && 30 === ( $all[ $wait_key ]['default'] ?? null ) && empty( $all[ $wait_key ]['depends_on'] ) && ! empty( $all[ $wait_key ]['rendered'] ) && 'active' === ( $all[ $wait_key ]['status'] ?? '' ) );
+rq_check( 'question settings have no retired team dependency', empty( $all[ $max_key ]['depends_on'] ) && empty( $all[ $wait_key ]['depends_on'] ) );
 rq_check( 'max questions clamps 0..3', 0 === $S::sanitize_journalist_max_human_questions( -5 ) && 3 === $S::sanitize_journalist_max_human_questions( 99 ) && 1 === $S::sanitize_journalist_max_human_questions( 'abc' ) );
 rq_check( 'answer wait clamps 5..120', 5 === $S::sanitize_journalist_human_answer_wait_min( 1 ) && 120 === $S::sanitize_journalist_human_answer_wait_min( 999 ) && 30 === $S::sanitize_journalist_human_answer_wait_min( 'abc' ) );
 rq_check( 'getters return defaults 1 and 30 in minutes', 1 === $S::get_journalist_max_human_questions() && 30 === $S::get_journalist_human_answer_wait_min() );
@@ -278,192 +278,57 @@ $out = $P::run( $R::sample_work_request() ); // preview mode
 rq_check( 'preview makes no question request row, email or timeout event', 'failed' === ( $out['status'] ?? '' ) && 0 === count( $wpdb->tables[ $Q::table() ] ?? [] ) && 0 === count( $GLOBALS['SENT_EMAILS'] ) && 0 === count( $GLOBALS['SCHEDULED_EVENTS'] ) );
 
 // ---------------------------------------------------------------------
-// 3. Live team asks at review; UI/card/notice/post box; answer schedules
-//    the next step; resume is one Editor call; human answer never a source.
+// 3. Question UI, respond(), decline, timeout, and D1 no-fallback.
 // ---------------------------------------------------------------------
 $reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 1 ] );
-$seed_state( $date );
-$queue_openai( [ $plan_ans, $research_ans, $invest_ans, $write_ans, $article_json(), $ask_ans( 'Ποιο είναι το νέο στοιχείο για το ρεπορτάζ;', true ) ] );
-$step = $RA::step( $date );
-$q_id = (int) ( $step['topics'][0]['question_id'] ?? 0 );
-$post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-rq_check( 'live team pauses the topic with a waiting question, same draft post, no publication', 'waiting_question' === ( $step['topics'][0]['status'] ?? '' ) && $q_id > 0 && $post_id > 0 && 1 === count( $GLOBALS['POSTS_STORE'] ) && 'draft' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'draft' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) );
-$question = $Q::get_question( $q_id );
-rq_check( 'question row saved with reason, blocking, choices, evidence and sources', is_array( $question ) && 'pending' === $question['status'] && 1 === (int) $question['blocking'] && false !== strpos( (string) $question['question'], 'Ποιο είναι το νέο στοιχείο' ) && false !== strpos( (string) $question['reason'], 'Χρειάζεται' ) && false !== strpos( (string) $question['choices'], 'Ναι' ) && false !== strpos( (string) $question['source_links'], 'https://news.example/a' ) );
-rq_check( 'question asked email sent once and timeout scheduled', 1 === count( $GLOBALS['SENT_EMAILS'] ) && count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) { return PressHub_AI_Journalist_Questions::TIMEOUT_HOOK === ( $e['hook'] ?? '' ); } ) ) === 1 );
-rq_check( 'evidence pack built once and six team records attached before waiting', 1 === $GLOBALS['RQ_PACK_CALLS'] && 6 === count( $records_for_post( $post_id ) ) && 6 === count( $GLOBALS['RQ_REQUESTS'] ) );
+$post_id = 105;
+$GLOBALS['POSTS_STORE'][ $post_id ] = [ 'ID' => $post_id, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα δρόμων', 'post_content' => '' ];
+$GLOBALS['POST_META_STORE'][ $post_id ] = [ '_presshub_research_article_date' => $date, '_presshub_journalist_team_state' => 'draft' ];
+$seed_state( $date, [ 'post_id' => $post_id, 'status' => 'waiting_question', 'path' => 'orchestrator' ] );
+$q_asked = $Q::ask( [
+    'post_id'          => $post_id,
+    'work_key'         => $date . ':roads',
+    'date'             => $date,
+    'topic_key'        => 'roads',
+    'question'         => 'Ποιο είναι το νέο στοιχείο για το ρεπορτάζ;',
+    'reason'           => 'Χρειάζεται επιβεβαίωση.',
+    'blocking'         => true,
+    'choices'          => [ 'Ναι', 'Όχι' ],
+    'evidence_summary' => 'Δύο πηγές.',
+    'source_links'     => [ [ 'title' => 'Πρώτη πηγή', 'url' => 'https://news.example/a' ] ],
+    'state'            => [ 'state' => [ 'demo' => true ], 'resume' => [ 'point' => 'decision', 'round' => 0 ], 'paused_elapsed' => 0 ],
+    'draft_version'    => 1,
+] );
+$q_id = (int) ( $q_asked['id'] ?? 0 );
+$seed_state( $date, [ 'post_id' => $post_id, 'status' => 'waiting_question', 'path' => 'orchestrator', 'question_id' => $q_id ] );
+rq_check( 'question row saved with reason, blocking, choices and sources', is_array( $q_asked ) && $q_id > 0 && 'pending' === $q_asked['status'] && 1 === (int) $q_asked['blocking'] && false !== strpos( (string) $q_asked['question'], 'Ποιο είναι το νέο στοιχείο' ) && false !== strpos( (string) $q_asked['source_links'], 'https://news.example/a' ) );
 
-// UI surfaces: only briefing users see them.
-$hub = $RA::render_hub_card( $date );
-$box = $Q::render_post_box( get_post( $post_id ) );
+$box    = $Q::render_post_box( get_post( $post_id ) );
 $notice = $Q::render_admin_notice();
-rq_check( 'Hub card shows the team question with answer form', false !== strpos( $hub, 'Ποιο είναι το νέο στοιχείο' ) && false !== strpos( $hub, 'Team question' ) && false !== strpos( $hub, $Q::ANSWER_ACTION ) && false !== strpos( $hub, 'name="answer"' ) );
+$hub_s  = $Q::render_hub_section( $date );
 rq_check( 'post editor box shows the team question with answer and decline forms', false !== strpos( $box, 'Ποιο είναι το νέο στοιχείο' ) && false !== strpos( $box, $Q::ANSWER_ACTION ) && false !== strpos( $box, 'name="answer"' ) && false !== strpos( $box, 'Continue without an answer' ) );
-rq_check( 'admin notice shows the team question and links to the post', false !== strpos( $notice, 'Ποιο είναι το νέο στοιχείο' ) && false !== strpos( $notice, 'post.php?post=' . $post_id ) );
+rq_check( 'admin notice and hub section show the team question', false !== strpos( $notice, 'Ποιο είναι το νέο στοιχείο' ) && false !== strpos( $notice, 'post.php?post=' . $post_id ) && false !== strpos( $hub_s, 'Ποιο είναι το νέο στοιχείο' ) );
 $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts' ];
 rq_check( 'only briefing users see question UI', '' === $Q::render_post_box( get_post( $post_id ) ) && '' === $Q::render_admin_notice() && '' === $Q::render_hub_section( $date ) );
 $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'manage_options' ];
 
-// Answer handler: permission and security code.
-$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts' ];
-$GLOBALS['NONCE_VALID'] = true;
-$requests_before = count( $GLOBALS['RQ_REQUESTS'] );
-$_POST = [ '_wpnonce' => 'valid', 'question_id' => $q_id, 'answer' => 'Η απάντηση του εκδότη.' ];
-$threw = false;
-try { $Q::handle_answer(); } catch ( Throwable $t ) { $threw = true; }
-rq_check( 'answering requires Daily Briefing permission', $threw && $requests_before === count( $GLOBALS['RQ_REQUESTS'] ) && 'pending' === ( $Q::get_question( $q_id )['status'] ?? '' ) );
-$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'manage_options' ];
-$GLOBALS['NONCE_VALID'] = false;
-$threw = false;
-try { $Q::handle_answer(); } catch ( Throwable $t ) { $threw = true; }
-rq_check( 'answering requires the security code', $threw && $requests_before === count( $GLOBALS['RQ_REQUESTS'] ) && 'pending' === ( $Q::get_question( $q_id )['status'] ?? '' ) );
-$GLOBALS['NONCE_VALID'] = true;
-$audit_before = $audit_count();
-$redirect = '';
-try { $Q::handle_answer(); } catch ( Throwable $t ) { $redirect = $t->getMessage(); }
-$_POST = [];
-$question = $Q::get_question( $q_id );
-$state = $RA::get_run_state( $date );
-rq_check( 'answer saves an answered contribution and audit, and schedules the next step', 0 === strpos( $redirect, 'wp_safe_redirect:' ) && 'answered' === $question['status'] && false !== strpos( (string) $question['answer'], 'Η απάντηση του εκδότη' ) && 1 === (int) $question['answered_by'] && $audit_count() > $audit_before && 'pending' === ( $state['topics'][0]['status'] ?? '' ) && $q_id === (int) ( $state['topics'][0]['resume_question_id'] ?? 0 ) );
-rq_check( 'answer does not call AI yet and schedules the step hook once', $requests_before === count( $GLOBALS['RQ_REQUESTS'] ) && count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) use ( $date ) { return PressHub_AI_Research_Articles::STEP_HOOK === ( $e['hook'] ?? '' ) && [ $date ] === ( $e['args'] ?? [] ); } ) ) >= 1 );
-$contrib_meta = get_post_meta( $post_id, '_presshub_journalist_team_human_contributions', true );
-$contribs = $Q::get_contributions( $post_id );
-rq_check( 'human answer saved as contribution on the post and in the store', is_array( $contrib_meta ) && false !== strpos( wp_json_encode( $contrib_meta, JSON_UNESCAPED_UNICODE ), 'Η απάντηση του εκδότη' ) && is_array( $contribs ) && false !== strpos( wp_json_encode( $contribs, JSON_UNESCAPED_UNICODE ), 'Η απάντηση του εκδότη' ) );
-$sources_meta_after = wp_json_encode( get_post_meta( $post_id, '_presshub_research_article_sources', true ) );
-rq_check( 'human answer is not added to the verified sources', false === strpos( $sources_meta_after, 'Η απάντηση του εκδότη' ) );
+$ans = $Q::respond( $q_id, 'Ισχύει από τη Δευτέρα.', false, '', 1 );
+$q_after = $Q::get_question( $q_id );
+rq_check( 'respond stores human answer and marks question answered', ! is_wp_error( $ans ) && 'answered' === ( $q_after['status'] ?? '' ) && false !== strpos( (string) ( $q_after['answer'] ?? '' ), 'Δευτέρα' ) );
 
-// Resume: one Editor review call only (specialists off) and continue on the same post.
-$queue_openai( [ $review_done ] );
-$RA::handle_step( $date );
-$state = $RA::get_run_state( $date );
-$post_id = (int) ( $state['topics'][0]['post_id'] ?? 0 );
-$recs = $records_for_post( $post_id );
-$new_rec = end( $recs );
-rq_check( 'answer resume runs exactly one Editor resume call', 'done' === ( $state['topics'][0]['status'] ?? '' ) && 7 === count( $GLOBALS['RQ_REQUESTS'] ) && 7 === count( $recs ) && 'journalist_editor' === ( $new_rec['kind'] ?? '' ) && 'review' === ( $new_rec['config']['stage'] ?? '' ) && $q_id === (int) ( $new_rec['config']['human_question_id'] ?? 0 ) );
-rq_check( 'resume keeps the same post Pending and finalised with Πηγές', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) && 1 === count( $GLOBALS['POSTS_STORE'] ) );
-rq_check( 'resume reuses the same evidence pack (no second search/evidence layer)', 1 === $GLOBALS['RQ_PACK_CALLS'] );
-rq_check( 'resume prompt includes the human answer as guidance, not a verified source', false !== strpos( (string) ( $new_rec['user_prompt'] ?? '' ), 'Η απάντηση του εκδότη' ) && false === strpos( (string) $sources_meta_after, 'Η απάντηση του εκδότη' ) );
+$q_d = $Q::ask( [ 'post_id' => $post_id + 1, 'work_key' => '2026-12-21:water', 'date' => '2026-12-21', 'topic_key' => 'water', 'question' => 'Ερώτηση άρνησης;', 'reason' => 'Λόγος', 'blocking' => false ] );
+$qd_id = (int) ( $q_d['id'] ?? 0 );
+$decl = $Q::respond( $qd_id, '', true, 'Συνέχισε χωρίς απάντηση.', 1 );
+$q_decl = $Q::get_question( $qd_id );
+rq_check( 'decline stores Continue without an answer', ! is_wp_error( $decl ) && 'declined' === ( $q_decl['status'] ?? '' ) && false !== strpos( (string) ( $q_decl['decline_reason'] ?? '' ), 'Συνέχισε' ) );
 
-// Final quote check rejects a quote taken from the human answer (not a verified source).
-$pack_req = $R::work_request_from_evidence( $date, $topic, $pack, $post_id, 'team' );
-$answer_quote_draft = json_decode( $article_json( 'Έλεγχος', 'Η απάντηση του εκδότη.' ), true );
-$quote_checks = $P::run_final_checks( $answer_quote_draft, $pack_req );
-$by_name = [];
-foreach ( $quote_checks as $c ) { $by_name[ $c['name'] ] = $c; }
-rq_check( 'unsourced quote from a human answer is rejected by final checks', false === $by_name['quotes']['passed'] );
-
-// Late answer on a finished run is stored and does not restart anything.
-$queue_openai( [] );
-$requests_before = count( $GLOBALS['RQ_REQUESTS'] );
-$step_events_before = count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) { return PressHub_AI_Research_Articles::STEP_HOOK === ( $e['hook'] ?? '' ); } ) );
-$GLOBALS['NONCE_VALID'] = true;
-$_POST = [ '_wpnonce' => 'valid', 'question_id' => $q_id, 'answer' => 'Καθυστερημένη απάντηση.' ];
-try { $Q::handle_answer(); } catch ( Throwable $t ) {}
-$_POST = [];
-$question_late = $Q::get_question( $q_id );
-rq_check( 'late answer is stored as a late contribution and does not restart the finished run', false !== strpos( (string) $question_late['late_answer'], 'Καθυστερημένη απάντηση' ) && 'done' === ( $RA::get_run_state( $date )['topics'][0]['status'] ?? '' ) && $requests_before === count( $GLOBALS['RQ_REQUESTS'] ) && $step_events_before === count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) { return PressHub_AI_Research_Articles::STEP_HOOK === ( $e['hook'] ?? '' ); } ) ) );
-
-// ---------------------------------------------------------------------
-// 4. Non-blocking timeout: open question recorded and Editor continues.
-// ---------------------------------------------------------------------
-$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 1 ] );
-$seed_state( $date );
-$queue_openai( [ $plan_ans, $research_ans, $invest_ans, $ask_ans( 'Προαιρετική ερώτηση;', false ) ] );
-$step = $RA::step( $date );
-$q_id = (int) ( $step['topics'][0]['question_id'] ?? 0 );
-$post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-rq_check( 'non-blocking question is stored with blocking 0', is_array( $Q::get_question( $q_id ) ) && 0 === (int) $Q::get_question( $q_id )['blocking'] );
-$GLOBALS['OPTIONS_STORE'][ 'presshub_ai_journalist_team_human_answer_wait_min' ] = 5;
-$Q::set_now( (int) $Q::get_question( $q_id )['expires_at'] + 1 );
-$queue_openai( [ $write_ans, $article_json( 'Άρθρο μετά από ανοιχτή ερώτηση' ), $review_done ] );
-$Q::expire_due();
-$q_open = $Q::get_question( $q_id );
-$state = $RA::get_run_state( $date );
-$post_id = (int) ( $state['topics'][0]['post_id'] ?? 0 );
-rq_check( 'non-blocking timeout records an open question and continues the same topic', 'open' === ( $q_open['status'] ?? '' ) && 'done' === ( $state['topics'][0]['status'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) );
-rq_check( 'open question saved on the run/post and shown on Hub and post box', false !== strpos( wp_json_encode( $state['topics'][0]['open_questions'] ?? [], JSON_UNESCAPED_UNICODE ), 'Προαιρετική ερώτηση' ) && false !== strpos( wp_json_encode( get_post_meta( $post_id, '_presshub_journalist_team_open_questions', true ), JSON_UNESCAPED_UNICODE ), 'Προαιρετική ερώτηση' ) && false !== strpos( $RA::render_hub_card( $date ), 'Προαιρετική ερώτηση' ) && false !== strpos( $Q::render_post_box( get_post( $post_id ) ), 'Προαιρετική ερώτηση' ) );
-rq_check( 'non-blocking timeout resumed with one Editor decision call and kept one evidence pack', 1 === $GLOBALS['RQ_PACK_CALLS'] && 7 === count( $GLOBALS['RQ_REQUESTS'] ) && 7 === count( $records_for_post( $post_id ) ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) );
-// Late answer on the open, finished question is stored and does not restart.
-$queue_openai( [] );
-$requests_before = count( $GLOBALS['RQ_REQUESTS'] );
-$_POST = [ '_wpnonce' => 'valid', 'question_id' => $q_id, 'answer' => 'Πολύ αργά.' ];
-try { $Q::handle_answer(); } catch ( Throwable $t ) {}
-$_POST = [];
-rq_check( 'late answer on an open question is stored without restarting', false !== strpos( (string) ( $Q::get_question( $q_id )['late_answer'] ?? '' ), 'Πολύ αργά' ) && 'done' === ( $RA::get_run_state( $date )['topics'][0]['status'] ?? '' ) && $requests_before === count( $GLOBALS['RQ_REQUESTS'] ) );
-
-// ---------------------------------------------------------------------
-// 5. Blocking timeout: team fails and fallback writes the same post.
-// ---------------------------------------------------------------------
-$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 1, 'presshub_ai_journalist_team_fallback_enabled' => 1 ] );
-$seed_state( $date );
-$queue_openai( [ $plan_ans, $research_ans, $invest_ans, $ask_ans( 'Απαραίτητη διευκρίνιση;', true ) ] );
-$step = $RA::step( $date );
-$q_id = (int) ( $step['topics'][0]['question_id'] ?? 0 );
-$post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-$Q::set_now( (int) $Q::get_question( $q_id )['expires_at'] + 1 );
-$queue_openai( [ $article_json( 'Άρθρο fallback μετά από ερώτηση' ) ] );
-$Q::expire_due();
-$state = $RA::get_run_state( $date );
-$q_exp = $Q::get_question( $q_id );
-rq_check( 'blocking timeout expires the question and fails the team into the same-post fallback', 'expired' === ( $q_exp['status'] ?? '' ) && 'done' === ( $state['topics'][0]['status'] ?? '' ) && 'fallback' === ( $state['topics'][0]['path'] ?? '' ) && $post_id === (int) ( $state['topics'][0]['post_id'] ?? 0 ) && 1 === count( $GLOBALS['POSTS_STORE'] ) );
-rq_check( 'blocking timeout fallback post is Pending, visible fallback and has Πηγές', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'fallback' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) );
-$block_recs = $records_for_post( $post_id );
-$block_last = end( $block_recs );
-rq_check( 'blocking timeout made one fallback call (no Editor resume call) and reused the evidence pack', 5 === count( $GLOBALS['RQ_REQUESTS'] ) && 1 === $GLOBALS['RQ_PACK_CALLS'] && 5 === count( $block_recs ) && 'research_article' === ( $block_last['kind'] ?? '' ) );
-// Late answer after blocking timeout is stored and does not restart.
-$requests_before = count( $GLOBALS['RQ_REQUESTS'] );
-$_POST = [ '_wpnonce' => 'valid', 'question_id' => $q_id, 'answer' => 'Καθυστερημένη απάντηση μετά το timeout.' ];
-try { $Q::handle_answer(); } catch ( Throwable $t ) {}
-$_POST = [];
-rq_check( 'late answer after blocking timeout is stored and does not restart', false !== strpos( (string) ( $Q::get_question( $q_id )['late_answer'] ?? '' ), 'Καθυστερημένη' ) && 'done' === ( $RA::get_run_state( $date )['topics'][0]['status'] ?? '' ) && $requests_before === count( $GLOBALS['RQ_REQUESTS'] ) );
-
-// Blocking timeout with fallback off fails the topic loudly.
-$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 1, 'presshub_ai_journalist_team_fallback_enabled' => 0 ] );
-$seed_state( $date );
-$queue_openai( [ $plan_ans, $research_ans, $invest_ans, $ask_ans( 'Απαραίτητη διευκρίνιση;', true ) ] );
-$step = $RA::step( $date );
-$q_id = (int) ( $step['topics'][0]['question_id'] ?? 0 );
-$post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-$Q::set_now( (int) $Q::get_question( $q_id )['expires_at'] + 1 );
-$Q::expire_due();
-$state = $RA::get_run_state( $date );
-rq_check( 'blocking timeout with fallback off fails the topic without publication', 'failed' === ( $state['topics'][0]['status'] ?? '' ) && 'expired' === ( $Q::get_question( $q_id )['status'] ?? '' ) && 4 === count( $GLOBALS['RQ_REQUESTS'] ) && 'draft' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && false !== stripos( (string) ( $state['topics'][0]['error'] ?? '' ), 'question' ) );
-
-// ---------------------------------------------------------------------
-// 6. Decline ("Continue without an answer") stores a contribution and resumes.
-// ---------------------------------------------------------------------
-$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 1 ] );
-$seed_state( $date );
-$queue_openai( [ $plan_ans, $research_ans, $invest_ans, $ask_ans( 'Επιβεβαίωση;', true ) ] );
-$step = $RA::step( $date );
-$q_id = (int) ( $step['topics'][0]['question_id'] ?? 0 );
-$post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-$_POST = [ '_wpnonce' => 'valid', 'question_id' => $q_id, 'decision' => 'decline', 'reason' => 'Συνέχισε χωρίς απάντηση.' ];
-$GLOBALS['NONCE_VALID'] = true;
-try { $Q::handle_answer(); } catch ( Throwable $t ) {}
-$_POST = [];
-$q_decl = $Q::get_question( $q_id );
-rq_check( 'decline stores Continue without an answer contribution and schedules the next step', 'declined' === ( $q_decl['status'] ?? '' ) && false !== strpos( (string) $q_decl['decline_reason'], 'Συνέχισε' ) && 'pending' === ( $RA::get_run_state( $date )['topics'][0]['status'] ?? '' ) && count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) { return PressHub_AI_Research_Articles::STEP_HOOK === ( $e['hook'] ?? '' ); } ) ) >= 1 );
-$queue_openai( [ $write_ans, $article_json( 'Άρθρο μετά από άρνηση απάντησης' ), $review_done ] );
-$RA::handle_step( $date );
-rq_check( 'declined question resumes with one Editor call and keeps Pending', 'done' === ( $RA::get_run_state( $date )['topics'][0]['status'] ?? '' ) && 7 === count( $GLOBALS['RQ_REQUESTS'] ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
-
-// ---------------------------------------------------------------------
-// 7. Master switch off while a question waits cancels it and falls back.
-// ---------------------------------------------------------------------
-$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 1, 'presshub_ai_journalist_team_fallback_enabled' => 1 ] );
-$seed_state( $date );
-$queue_openai( [ $plan_ans, $research_ans, $invest_ans, $ask_ans( 'Ερώτηση πριν το switch off;', true ) ] );
-$step = $RA::step( $date );
-$q_id = (int) ( $step['topics'][0]['question_id'] ?? 0 );
-$post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-update_option( 'presshub_ai_journalist_team_enabled', 0 );
-$state = $RA::get_run_state( $date );
-rq_check( 'switch off while waiting cancels the question and schedules the fallback step', 'cancelled' === ( $Q::get_question( $q_id )['status'] ?? '' ) && 'pending' === ( $state['topics'][0]['status'] ?? '' ) && false !== stripos( (string) ( $state['topics'][0]['team_failure_reason'] ?? '' ), 'switch' ) && count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) { return PressHub_AI_Research_Articles::STEP_HOOK === ( $e['hook'] ?? '' ); } ) ) >= 1 );
-$queue_openai( [ $article_json( 'Άρθρο fallback μετά από switch off' ) ] );
-$RA::handle_step( $date );
-$state = $RA::get_run_state( $date );
-rq_check( 'switch off fallback writes the same post and closes it finalised', 'done' === ( $state['topics'][0]['status'] ?? '' ) && 'fallback' === ( $state['topics'][0]['path'] ?? '' ) && $post_id === (int) ( $state['topics'][0]['post_id'] ?? 0 ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) );
+$q_t = $Q::ask( [ 'post_id' => $post_id + 2, 'work_key' => $date . ':exp', 'date' => $date, 'topic_key' => 'exp', 'question' => 'Ερώτηση λήξης;', 'reason' => 'Λόγος', 'blocking' => true ] );
+$qt_id = (int) ( $q_t['id'] ?? 0 );
+$Q::set_now( (int) ( $q_t['expires_at'] ?? time() ) + 60 );
+$Q::handle_timeout( $qt_id );
+$q_exp = $Q::get_question( $qt_id );
+rq_check( 'timeout marks pending question expired', 'expired' === ( $q_exp['status'] ?? '' ) );
+$Q::set_now( null );
 
 // ---------------------------------------------------------------------
 // 8. Uninstall drops the questions table and its post markers.

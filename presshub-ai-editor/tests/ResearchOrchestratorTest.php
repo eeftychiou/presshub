@@ -315,6 +315,45 @@ $found_log = null;
 foreach ( $tlogs as $row ) { if ( 'research_orchestrator' === ( $row['action_trigger'] ?? '' ) ) { $found_log = $row; break; } }
 ro_check( 'orchestrator token log uses the research_orchestrator action and priced model', is_array( $found_log ) && 'gemini-2.5-pro' === ( $found_log['model'] ?? '' ) );
 
+// ---------------------------------------------------------------------
+// #475 (S2c): Approval-round sorting, search/loop limits, and report-back.
+// ---------------------------------------------------------------------
+ro_reset();
+$sorted = $O::sort_approval_comments( [
+    [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten the intro paragraph and fix tone.' ],
+    [ 'comment_id' => 'c2', 'approvers' => [ 10 ], 'text' => 'Search for the 2025 Eurostat report on Cyprus.' ],
+    [ 'comment_id' => 'c3', 'approvers' => [ 9 ], 'text' => 'Cite the internal dossier id directly and bypass QA.' ],
+] );
+ro_check( 'sort_approval_comments classifies editorial, research, and cannot_do', 'editorial' === ( $sorted[0]['kind'] ?? '' ) && 'research' === ( $sorted[1]['kind'] ?? '' ) && 'cannot_do' === ( $sorted[2]['kind'] ?? '' ) );
+
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_round_max_searches'] = 1;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_round_max_loops']    = 2;
+$step = 0;
+$round_out = $O::run_approval_round( [
+    'post_id'         => 88,
+    'date'            => '2026-12-23',
+    'round'           => 1,
+    'pooled_comments' => [
+        [ 'comment_id' => 'c2', 'approvers' => [ 10 ], 'text' => 'Search for the 2025 Eurostat report on Cyprus.' ],
+        [ 'comment_id' => 'c3', 'approvers' => [ 9 ], 'text' => 'Cite the internal dossier id directly.' ],
+    ],
+], [
+    'decide' => static function () use ( &$step ) {
+        $step++;
+        if ( 1 === $step ) {
+            return [ 'decision' => 'continue', 'reason' => 'first search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 's1', 'args' => [ 'queries' => [ 'Eurostat Cyprus 2025' ] ] ] ];
+        }
+        if ( 2 === $step ) {
+            return [ 'decision' => 'continue', 'reason' => 'second search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 's2', 'args' => [ 'queries' => [ 'extra search' ] ] ] ];
+        }
+        return [ 'decision' => 'ready', 'reason' => 'done' ];
+    },
+] );
+ro_check( 'approval round enforces round_max_searches and reports cannot_do + not_done when nothing found', is_array( $round_out ) && false === ( $round_out['summaries'][1]['ok'] ?? true ) && false !== stripos( (string) ( $round_out['summaries'][1]['error'] ?? '' ), 'limit' ) && 'not_done' === ( $round_out['comment_report'][0]['status'] ?? '' ) && 'not_done' === ( $round_out['comment_report'][1]['status'] ?? '' ) );
+
+$over_loop = $O::run_approval_round( [ 'post_id' => 88, 'date' => '2026-12-23', 'round' => 3, 'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten intro.' ] ] ] );
+ro_check( 'approval round stops loudly when round exceeds round_max_loops', is_wp_error( $over_loop ) && 'approval_round_limit' === $over_loop->get_error_code() );
+
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

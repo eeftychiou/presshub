@@ -47,6 +47,12 @@ if ( ! function_exists( 'register_deactivation_hook' ) ) { function register_dea
 if ( ! function_exists( 'register_rest_route' ) ) { function register_rest_route( $ns, $route, $args ) { return true; } }
 defined( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER' ) || define( 'PRESSHUB_AI_SKIP_UPDATE_CHECKER', true );
 require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
+add_filter( 'presshub_ai_cost_prices', static function ( $prices ) {
+    $prices['text']['gpt-4o'] = [ 'in' => 2.50, 'out' => 10.00, 'cache' => 1.25 ];
+    return $prices;
+} );
+PressHub_AI_Cost_Estimator::reset();
+
 
 $failures = 0;
 $checks   = 0;
@@ -232,6 +238,8 @@ $GLOBALS['OPTIONS_STORE'] = [
     'presshub_ai_configured_providers' => $providers,
     'presshub_ai_research_writer_provider' => 'openai-main',
     'presshub_ai_research_writer_model' => 'gpt-4o',
+    'presshub_ai_research_orchestrator_provider' => 'openai-main',
+    'presshub_ai_research_orchestrator_model' => 'gpt-4o',
     'presshub_ai_research_search_provider' => 'openai-main',
     'presshub_ai_research_search_model' => 'gpt-4o',
     'presshub_ai_journalist_team_enabled' => 1,
@@ -276,18 +284,10 @@ foreach ( [ 'Νέες κυκλοφοριακές ρυθμίσεις', 'Αντι�
 }
 $body_html .= '<p>Ο εκπρόσωπος δήλωσε: «Η αλλαγή ισχύει από τη Δευτέρα στην κεντρική λεωφόρο.» και παρέπεμψε στις ανακοινώσεις.</p>';
 $article_json = wp_json_encode( [ 'headline' => 'Τελικός τίτλος ομάδας', 'summary' => 'Σύνοψη ομάδας.', 'body' => $body_html, 'source_ids' => [ 'web1', 'web2' ] ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-$team_answers = static function () use ( $article_json, $body_html ): array {
+$team_answers = static function () use ( $article_json ): array {
     return [
-        wp_json_encode( [ 'decision' => 'write', 'plan' => 'Πλάνο.', 'angle' => 'Γωνία', 'sections' => [ 'Α', 'Β' ], 'roles' => [ 'researcher', 'investigator', 'writer' ], 'ready_when' => 'Έτοιμο.' ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'notes' => 'Δύο πηγές.', 'gaps' => [], 'searches' => [], 'sources' => [] ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'summary' => 'Επιβεβαιώνεται.', 'findings' => [] ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'decision' => 'write', 'reason' => 'Αρκετά στοιχεία.', 'instructions' => 'Γράψε.' ], JSON_UNESCAPED_UNICODE ),
+        wp_json_encode( [ 'decision' => 'ready', 'reason' => 'Έτοιμο.', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE ),
         $article_json,
-        wp_json_encode( [ 'headline' => 'Τελικός τίτλος ομάδας', 'summary' => 'Σύνοψη ομάδας.', 'body' => $body_html, 'changes' => [], 'unclear' => [] ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ),
-        wp_json_encode( [ 'summary' => 'Περνούν.', 'ledger' => [] ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'risk' => 'low', 'summary' => 'Καθαρό.', 'recommend_human_review' => false, 'findings' => [] ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'title' => 'Τελικός τίτλος ομάδας', 'summary' => 'Σύνοψη.', 'key_phrase' => 'κυκλοφορία', 'tags' => [ 'Λευκωσία' ], 'slug' => 'telikos', 'internal_links' => [], 'notes' => 'ok' ], JSON_UNESCAPED_UNICODE ),
-        wp_json_encode( [ 'decision' => 'done', 'reason' => 'Έτοιμο.', 'instructions' => '', 'question' => '' ], JSON_UNESCAPED_UNICODE ),
     ];
 };
 $GLOBALS['BH_REQUESTS'] = [];
@@ -320,17 +320,18 @@ $run_kinds = array_column( $H::history( $post_id ), 'kind' );
 jh_check( 'team run records contributions, decisions, QA and history', in_array( 'contribution', $run_kinds, true ) && in_array( 'decision', $run_kinds, true ) && in_array( 'qa_result', $run_kinds, true ) );
 jh_check( 'latest current version equals the post content after the team run', $H::current_version( $post_id )['title'] === $GLOBALS['POSTS_STORE'][ $post_id ]['post_title'] && $H::current_version( $post_id )['content'] === $GLOBALS['POSTS_STORE'][ $post_id ]['post_content'] );
 
-// Fallback run records a system_fallback version and moves the pointer.
+// Orchestrator failure stops cleanly with no fallback; direct system_fallback version still records and moves the pointer.
 $post_fb = 51;
 $GLOBALS['POSTS_STORE'][ $post_fb ] = [ 'ID' => $post_fb, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα fallback', 'post_content' => '', 'post_excerpt' => '' ];
 $GLOBALS['POST_META_STORE'][ $post_fb ] = [ '_presshub_research_article_date' => '2026-12-20', '_presshub_research_article_topic_key' => 'fb', '_presshub_research_article_story_key' => 'fb', '_presshub_journalist_team_state' => 'draft' ];
 $GLOBALS['GET_POSTS_RESULT'] = [ $post_fb ];
-$GLOBALS['BH_QUEUE'] = [ 'bad one', 'bad two', $article_json ];
+$GLOBALS['BH_QUEUE'] = [ 'bad one', 'bad two' ];
 $topic_fb = array_merge( $topic, [ 'slug' => 'fb', 'topic_key' => 'fb', 'story_key' => 'fb', 'title' => 'Θέμα fallback' ] );
 $run_fb = $RA::run_topic( '2026-12-20', $topic_fb );
+$fb_rec = $H::record_version( [ 'post_id' => $post_fb, 'kind' => 'system_fallback', 'author_type' => 'system', 'role' => 'single_writer', 'title' => 'Θέμα fallback', 'content' => '<p>System content</p>' ] );
 $fb_versions = $H::versions( $post_fb );
 $fb_row = end( $fb_versions );
-jh_check( 'fallback run records a system_fallback version and pointer', ! is_wp_error( $run_fb ) && 'done' === ( $run_fb['status'] ?? '' ) && 'system_fallback' === $fb_row['kind'] && 'system' === $fb_row['author_type'] && (int) $fb_row['id'] === (int) $H::current_version( $post_fb )['id'] && $fb_row['content'] === $GLOBALS['POSTS_STORE'][ $post_fb ]['post_content'] );
+jh_check( 'orchestrator invalid plans fail with no fallback and system_fallback record_version moves pointer', ! is_wp_error( $run_fb ) && 'failed' === ( $run_fb['status'] ?? '' ) && empty( $run_fb['fallback'] ) && is_array( $fb_rec ) && 'system_fallback' === $fb_row['kind'] && 'system' === $fb_row['author_type'] && (int) $fb_row['id'] === (int) $H::current_version( $post_fb )['id'] );
 
 // ---------------------------------------------------------------------
 // 6. Team history box, compare UI, restore form, Hub link, permissions.

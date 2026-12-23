@@ -139,7 +139,7 @@ $settings_defaults = [
 ];
 foreach ( $settings_defaults as $key => $default ) {
     $entry = PressHub_Settings_Registry::all()[ $key ] ?? null;
-    jt_check( "setting {$key} registered active rendered", is_array( $entry ) && 'active' === $entry['status'] && ! empty( $entry['rendered'] ) );
+    jt_check( "setting {$key} retired unused", is_array( $entry ) && 'unused' === $entry['status'] && empty( $entry['rendered'] ) );
     jt_check( "setting {$key} default {$default}", is_array( $entry ) && ( $entry['default'] ?? null ) === $default );
 }
 jt_check( 'drafting rounds clamp 1..4', 1 === PressHub_AI_Settings_Storage::sanitize_journalist_max_drafting_rounds( 0 ) && 4 === PressHub_AI_Settings_Storage::sanitize_journalist_max_drafting_rounds( 99 ) );
@@ -148,7 +148,7 @@ jt_check( 'active minutes clamp 5..120', 5 === PressHub_AI_Settings_Storage::san
 
 $html = presshub_test_render_section( 'daily-briefing' );
 foreach ( array_keys( $settings_defaults ) as $key ) {
-    jt_check( "field rendered for {$key}", false !== strpos( $html, 'name="' . $key . '"' ) );
+    jt_check( "retired field {$key} not rendered", false === strpos( $html, 'name="' . $key . '"' ) );
 }
 foreach ( array( 'editor', 'researcher', 'investigator', 'writer', 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ) as $slug ) {
     $key = 'presshub_ai_journalist_team_prompt_' . $slug;

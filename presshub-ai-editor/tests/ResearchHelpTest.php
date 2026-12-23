@@ -27,11 +27,10 @@ function rh_check( string $label, bool $ok ): void {
 $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'manage_options' ];
 
 $GLOBALS['OPTIONS_STORE'] = [
-    'presshub_ai_journalist_team_enabled' => 1,
-    'presshub_ai_journalist_team_fallback_enabled' => 1,
-    'presshub_ai_journalist_team_approval_editor' => 9,
+    'presshub_ai_research_approvers' => [ 9 ],
     'presshub_ai_journalist_team_approval_wait_hours' => 24,
-    'presshub_ai_journalist_team_max_comment_rounds' => 2,
+    'presshub_ai_research_round_max_loops' => 2,
+    'presshub_ai_research_round_max_searches' => 2,
     'presshub_ai_journalist_team_max_drafting_rounds' => 2,
     'presshub_ai_journalist_team_max_calls' => 30,
     'presshub_ai_journalist_team_max_active_minutes' => 45,
@@ -92,7 +91,8 @@ update_option( 'presshub_ai_journalist_team_max_active_minutes', 55 );
 update_option( 'presshub_ai_journalist_team_max_human_questions', 2 );
 update_option( 'presshub_ai_journalist_team_human_answer_wait_min', 35 );
 update_option( 'presshub_ai_journalist_team_approval_wait_hours', 12 );
-update_option( 'presshub_ai_journalist_team_max_comment_rounds', 4 );
+update_option( 'presshub_ai_research_round_max_loops', 4 );
+update_option( 'presshub_ai_research_round_max_searches', 5 );
 update_option( 'presshub_ai_research_max_queries_per_topic', 5 );
 update_option( 'presshub_ai_research_max_sources_per_topic', 8 );
 update_option( 'presshub_ai_research_deepseek_fetch_top', 4 );
@@ -133,12 +133,12 @@ $page_corr = PressHub_AI_Help_Admin::build_page();
 rh_check( 'Help shows Corrections budgets from the real budget_for_action()', false !== strpos( $page_corr, '321' ) && false !== strpos( $page_corr, 'journalist_editor' ) );
 delete_option( 'presshub_ai_corrections_budgets' );
 
-// Switching team/approval settings changes the Help status/wording without hard-coded values.
-update_option( 'presshub_ai_journalist_team_enabled', 0 );
+// Switching research approvers / approval settings changes the Help status/wording without hard-coded values.
+update_option( 'presshub_ai_research_approvers', [] );
 update_option( 'presshub_ai_research_articles_count', 1 );
 $page_off = PressHub_AI_Help_Admin::build_page();
-rh_check( 'Help follows team off and single-writer fallback wording live', false !== stripos( $page_off, 'off' ) && false !== stripos( $page_off, 'single writer' ) || false !== stripos( $page_off, 'single-writer' ) );
-update_option( 'presshub_ai_journalist_team_enabled', 1 );
+rh_check( 'Help follows research approvers count live', false !== stripos( $page_off, '0 valid user(s)' ) );
+update_option( 'presshub_ai_research_approvers', [ 9 ] );
 
 // No writes while rendering.
 $before = $GLOBALS['OPTIONS_STORE'];
