@@ -140,7 +140,8 @@ foreach ( $slugs as $slug ) {
     foreach ( $all as $key => $entry ) {
         if ( empty( $entry['removes'] ) ) {
             // #337: the daily roundup times are validated as HH:MM times before saving.
-            $payload[ $key ] = 'presshub_ai_social_trending_times' === $key ? '09:30, 21:00' : 'CHANGED';
+            // #474: the academic search contact email is validated as an address before saving.
+            $payload[ $key ] = 'presshub_ai_social_trending_times' === $key ? '09:30, 21:00' : ( 'presshub_ai_research_academic_contact_email' === $key ? 'changed@example.test' : 'CHANGED' );
         }
     }
     $r = sst_ajax( [ $ajax, 'save_settings_section' ], [ 'tab' => $slug, 'payload_b64' => base64_encode( (string) json_encode( $payload ) ) ] );

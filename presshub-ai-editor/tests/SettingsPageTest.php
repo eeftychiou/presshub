@@ -336,6 +336,11 @@ class SettingsPageTest
             'presshub_ai_research_orchestrator_temperature',
             'presshub_ai_research_orchestrator_max_tokens',
             'presshub_ai_research_orchestrator_timeout',
+            // #474 — S2b academic search switch and its Connections login.
+            'presshub_ai_research_academic_search_enabled',
+            'presshub_ai_research_academic_contact_email',
+            'presshub_ai_research_academic_openalex_api_key',
+            'presshub_ai_remove_research_academic_openalex_api_key',
             // #434 — Daily News Research Articles slice 2B: topic chooser settings, prompt and Research writer model row.
             'presshub_ai_research_articles_count',
             'presshub_ai_research_articles_dedup_days',

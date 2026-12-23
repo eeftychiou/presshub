@@ -10,19 +10,19 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
-| Connections (`connections`) | 31 | 3 | 9 |
+| Connections (`connections`) | 34 | 4 | 10 |
 | AI models (`ai-models`) | 71 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 30 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 139 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 140 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 17 | 0 | 0 |
-| **Total** | **432** | | |
+| **Total** | **436** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 43 option(s); both lists are at the end.
 
-## Connections (`connections`, 31)
+## Connections (`connections`, 34)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -57,6 +57,9 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_approval_mailbox_password` | Approval mailbox password | string |  | ai / briefing | secret, masked |
 | `presshub_ai_remove_approval_mailbox_password` | Remove approval mailbox password | string |  | ai / briefing | not shown on screen, removes `presshub_ai_approval_mailbox_password` |
 | `presshub_ai_approval_mailbox_timeout` | Approval mailbox connection timeout | integer | seconds | ai / briefing |  |
+| `presshub_ai_research_academic_contact_email` | Academic search contact email | string |  | ai / briefing |  |
+| `presshub_ai_research_academic_openalex_api_key` | OpenAlex API key | string |  | ai / briefing | secret, masked |
+| `presshub_ai_remove_research_academic_openalex_api_key` | Remove OpenAlex API key | string |  | ai / briefing | not shown on screen, removes `presshub_ai_research_academic_openalex_api_key` |
 
 ## AI models (`ai-models`, 71)
 
@@ -169,7 +172,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 139)
+## Daily Briefing (`daily-briefing`, 140)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -299,6 +302,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_orchestrator_max_turns_per_round` | Orchestrator turns per approval round | integer | turns | ai / briefing |  |
 | `presshub_ai_research_max_cost_per_article` | Orchestrator estimated cost limit per article (USD) | number | USD | ai / briefing |  |
 | `presshub_ai_research_max_cost_per_day` | Orchestrator estimated cost limit per day (USD) | number | USD | ai / briefing |  |
+| `presshub_ai_research_academic_search_enabled` | Academic search | integer |  | ai / briefing | checkbox |
 | `presshub_ai_research_max_sources_per_topic` | External sources kept per topic | integer | sources | ai / briefing |  |
 | `presshub_ai_research_search_languages` | Web search languages | array |  | ai / briefing |  |
 | `presshub_ai_research_extra_search_languages` | Also search other relevant languages | integer |  | ai / briefing | checkbox |

@@ -108,6 +108,19 @@ class PressHub_Setup_Check {
             }
         }
 
+        // #474: academic search on while research articles are on, but its connection is incomplete.
+        if ( class_exists( 'PressHub_AI_Academic_Search' ) && class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_enabled() && PressHub_AI_Settings_Storage::get_research_academic_search_enabled() ) {
+            $academic_problem = PressHub_AI_Academic_Search::setup_problem();
+            if ( '' !== $academic_problem ) {
+                $problems[ $academic_problem ] = [
+                    'text'  => $academic_problem,
+                    'url'   => PressHub_Settings_Sections::url( 'connections', 'academic-search' ),
+                    'link'  => __( 'Finish the Academic search connection', 'presshub-ai-editor' ),
+                    'level' => 'error',
+                ];
+            }
+        }
+
         // Press inbox: switched on but the login is incomplete.
         $inbox_on = class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_press_inbox_enabled();
         if ( $inbox_on && ( '' === PressHub_AI_Settings_Storage::get_press_inbox_host() || '' === PressHub_AI_Settings_Storage::get_press_inbox_username() || '' === PressHub_AI_Settings_Storage::get_press_inbox_password() ) ) {

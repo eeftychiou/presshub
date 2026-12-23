@@ -36,6 +36,9 @@ require_once __DIR__ . '/class-settings-registry.php';
  */
 class PressHub_AI_Settings_Storage {
 
+    /** #474: longest stored OpenAlex API key (characters). */
+    const MAX_ACADEMIC_KEY_CHARS = 512;
+
     const PROVIDERS = [ 'openai', 'anthropic', 'gemini' ];
 
     /**
@@ -768,6 +771,17 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'number',
             'default'           => 50.0,
         ] );
+        // #474 S2b: academic search switch and its Connections login (OpenAlex key + contact email).
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_academic_search_enabled', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_academic_search_enabled' ],
+            'type'              => 'integer',
+            'default'           => 1,
+        ] );
+        foreach ( self::get_academic_search_options_map() as $academic_option => $academic_sanitizer ) {
+            PressHub_Settings_Registry::register( 'presshub_ai_options', $academic_option, [
+                'sanitize_callback' => $academic_sanitizer,
+            ] );
+        }
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_orchestrator_provider', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
             'type'              => 'string',
@@ -3110,6 +3124,15 @@ class PressHub_AI_Settings_Storage {
             'presshub_ai_press_inbox_max_attachment_mb'   => [ __CLASS__, 'sanitize_press_inbox_max_attachment_mb' ],
             'presshub_ai_press_inbox_timeout'             => [ __CLASS__, 'sanitize_press_inbox_timeout' ],
             'presshub_ai_press_inbox_extract_attachments' => [ __CLASS__, 'sanitize_boolean' ],
+        ];
+    }
+
+    /** #474 S2b: academic search connection (Connections: OpenAlex key + contact email). */
+    public static function get_academic_search_options_map(): array {
+        return [
+            'presshub_ai_research_academic_contact_email'              => [ __CLASS__, 'sanitize_research_academic_contact_email' ],
+            'presshub_ai_research_academic_openalex_api_key'          => [ __CLASS__, 'sanitize_research_academic_openalex_api_key' ],
+            'presshub_ai_remove_research_academic_openalex_api_key'   => [ __CLASS__, 'sanitize_remove_research_academic_openalex_api_key' ],
         ];
     }
 
@@ -5688,6 +5711,70 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_research_max_cost_per_day(): float {
         return self::sanitize_research_max_cost_per_day( get_option( 'presshub_ai_research_max_cost_per_day', '50.00' ) );
+    }
+
+    /** #474 S2b: academic search switch (on by default). */
+    public static function sanitize_research_academic_search_enabled( $value ): int {
+        return self::sanitize_checkbox( $value );
+    }
+
+    public static function get_research_academic_search_enabled(): bool {
+        return 1 === (int) self::sanitize_research_academic_search_enabled( get_option( 'presshub_ai_research_academic_search_enabled', 1 ) );
+    }
+
+    /** #474 S2b: contact email (polite pool) of the Academic search connection. */
+    public static function sanitize_research_academic_contact_email( $value ): string {
+        $value = trim( (string) wp_unslash( $value ) );
+        if ( '' === $value ) {
+            return '';
+        }
+        $clean = function_exists( 'sanitize_email' ) ? sanitize_email( $value ) : $value;
+        return false !== strpos( $clean, '@' ) ? strtolower( trim( $clean ) ) : '';
+    }
+
+    public static function get_research_academic_contact_email(): string {
+        return self::sanitize_research_academic_contact_email( get_option( 'presshub_ai_research_academic_contact_email', '' ) );
+    }
+
+    /** #474 S2b: OpenAlex API key (masked secret; empty/masked keeps the stored key). */
+    public static function sanitize_research_academic_openalex_api_key( $value ): string {
+        $option = 'presshub_ai_research_academic_openalex_api_key';
+        if ( ! empty( self::$sanitizing_secrets[ $option ] ) ) {
+            return is_string( $value ) ? $value : '';
+        }
+        self::$sanitizing_secrets[ $option ] = true;
+        try {
+            $value    = is_string( $value ) ? str_replace( [ "\r", "\n" ], '', $value ) : '';
+            $existing = (string) get_option( $option, '' );
+            if ( '' === trim( $value ) || false !== strpos( $value, '••••' ) ) {
+                $final = $existing;
+            } else {
+                $final = substr( trim( $value ), 0, self::MAX_ACADEMIC_KEY_CHARS );
+            }
+            if ( $final !== $existing ) {
+                if ( class_exists( 'PressHub_Connection_Status' ) ) {
+                    PressHub_Connection_Status::forget( 'academic_search' );
+                }
+            }
+            update_option( $option, $final, false );
+            return $final;
+        } finally {
+            unset( self::$sanitizing_secrets[ $option ] );
+        }
+    }
+
+    public static function get_research_academic_openalex_api_key(): string {
+        return trim( (string) get_option( 'presshub_ai_research_academic_openalex_api_key', '' ) );
+    }
+
+    public static function sanitize_remove_research_academic_openalex_api_key( $value ) {
+        if ( in_array( $value, [ 1, '1', true, 'on', 'true', 'yes' ], true ) ) {
+            delete_option( 'presshub_ai_research_academic_openalex_api_key' );
+            if ( class_exists( 'PressHub_Connection_Status' ) ) {
+                PressHub_Connection_Status::forget( 'academic_search' );
+            }
+        }
+        return 0;
     }
 
     /** Minimum source languages per topic (1-3, default 2). */

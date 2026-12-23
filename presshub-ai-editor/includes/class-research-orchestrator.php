@@ -423,7 +423,7 @@ class PressHub_AI_Research_Orchestrator {
      * ---------------------------------------------------------------- */
 
     /**
-     * Registered tools. S2b adds academic_search; S2c adds the approval tools.
+     * Registered tools. S2c adds the approval tools.
      *
      * @return array<string,array>
      */
@@ -439,6 +439,21 @@ class PressHub_AI_Research_Orchestrator {
                         return new WP_Error( 'tool_unavailable', __( 'Web search is unavailable.', 'presshub-ai-editor' ) );
                     }
                     return PressHub_AI_Web_Search::search( (array) ( $args['queries'] ?? [] ), (array) ( $args['options'] ?? [] ) );
+                },
+            ],
+            'academic_search' => [
+                'label'       => __( 'Academic search', 'presshub-ai-editor' ),
+                'description' => 'Search scholarly papers via OpenAlex and Crossref (DOI metadata, verified links, recorded drops/cuts). Args: queries (strings or {query,language} entries), language (optional), filters {from_year,to_year}.',
+                'cost_class'  => 'academic_api',
+                'required'    => [ 'queries' ],
+                'call'        => static function ( array $args ) {
+                    if ( ! class_exists( 'PressHub_AI_Academic_Search' ) ) {
+                        return new WP_Error( 'tool_unavailable', __( 'Academic search is unavailable.', 'presshub-ai-editor' ) );
+                    }
+                    return PressHub_AI_Academic_Search::search( (array) ( $args['queries'] ?? [] ), [
+                        'language' => (string) ( $args['language'] ?? '' ),
+                        'filters'  => (array) ( $args['filters'] ?? [] ),
+                    ] );
                 },
             ],
             'fetch_source' => [

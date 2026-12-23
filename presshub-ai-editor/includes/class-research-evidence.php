@@ -76,6 +76,7 @@ class PressHub_AI_Research_Evidence {
         'social_post',
         'trending',
         'archive',
+        'academic',
     ];
 
     /** Whether a source_type is on the approved public citable list. */
@@ -98,6 +99,7 @@ class PressHub_AI_Research_Evidence {
             'press_release' => __( 'Press releases', 'presshub-ai-editor' ),
             'document'      => __( 'Documents', 'presshub-ai-editor' ),
             'trending'      => __( 'Trending signals', 'presshub-ai-editor' ),
+            'academic'      => __( 'Academic papers', 'presshub-ai-editor' ),
             'correction'    => __( 'Editor corrections', 'presshub-ai-editor' ),
             'ledger'        => __( 'Recent research ledger', 'presshub-ai-editor' ),
         ];
@@ -128,6 +130,7 @@ class PressHub_AI_Research_Evidence {
             'not_public'                  => __( 'not public', 'presshub-ai-editor' ),
             'not_research_article'        => __( 'linked record is not a PressHub article', 'presshub-ai-editor' ),
             'citable_via_article'         => __( 'citable through its published PressHub article', 'presshub-ai-editor' ),
+            'duplicate'                   => __( 'duplicate DOI or record', 'presshub-ai-editor' ),
         ];
         return (string) ( $labels[ $reason ] ?? $reason );
     }
@@ -694,7 +697,7 @@ class PressHub_AI_Research_Evidence {
             }
         }
         $external_usable = count( array_filter( $sources, static function ( $s ) {
-            return 'web' === ( $s['kind'] ?? '' ) && '' !== (string) ( $s['content'] ?? '' );
+            return in_array( (string) ( $s['kind'] ?? '' ), [ 'web', 'academic' ], true ) && '' !== (string) ( $s['content'] ?? '' );
         } ) );
         if ( $external_usable < self::MIN_EXTERNAL_SOURCES ) {
             self::log( 'error', 'Research evidence: fewer than two usable external sources; the topic cannot proceed.', [

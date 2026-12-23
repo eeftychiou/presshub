@@ -864,6 +864,13 @@ __( 'Orchestrator estimated cost limit per article (USD)', 'presshub-ai-editor' 
 __( 'Estimated cost ceiling for one article in USD (0 to 100, 0 = no ceiling), measured with the PressHub cost estimator. Reaching it stops the run and tells the editors. Default: 5.00.', 'presshub-ai-editor' );
 __( 'Orchestrator estimated cost limit per day (USD)', 'presshub-ai-editor' );
 __( 'Estimated cost ceiling per day across research articles in USD (0 to 1000, 0 = no ceiling). Reaching it stops the run and tells the editors. Default: 50.00.', 'presshub-ai-editor' );
+__( 'Academic search', 'presshub-ai-editor' );
+__( 'Let the Research Orchestrator search OpenAlex and Crossref for scholarly papers as an extra tool. Needs the Academic search connection in Settings → Connections while on. Default: on.', 'presshub-ai-editor' );
+__( 'Academic search contact email', 'presshub-ai-editor' );
+__( 'Contact email OpenAlex and Crossref use in their polite-pool requests. Required while academic search is on.', 'presshub-ai-editor' );
+__( 'OpenAlex API key', 'presshub-ai-editor' );
+__( 'The Academic search OpenAlex key. Stored in Connections and never shown again. Leave empty to keep the saved key.', 'presshub-ai-editor' );
+__( 'Remove OpenAlex API key', 'presshub-ai-editor' );
 __( 'Research orchestrator provider', 'presshub-ai-editor' );
 __( 'The frontier provider (its own connection) for the Research Orchestrator. It has no fallback provider; missing or invalid configuration blocks research articles in Setup Check.', 'presshub-ai-editor' );
 __( 'Research orchestrator model', 'presshub-ai-editor' );
