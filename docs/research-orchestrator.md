@@ -1,6 +1,6 @@
-# Research Orchestrator — design draft
+# Research Orchestrator — design and implementation record
 
-**Status:** revised proposal for owner approval (round 2, addressing owner decisions **D1–D8**). **No product code until the owner approves this document.**
+**Status:** approved by the owner on 23 December 2026 and implemented through S1–S3 (#472–#476, plugin v2.143.0). The built behaviour and any implementation notes are recorded below and in §17.
 **Issue:** #470 (part of #455). **PR:** #471 (docs-only). **Date:** 23 December 2026.
 **Scope:** the Research Orchestrator becomes the **only** research-article path: a frontier-model planner with its own connection that runs a tool loop, decides what to do, and delegates all work to cheaper worker models and deterministic PressHub tools. It does not write the article body. The old Editor-led team flow and the single-writer flow are **retired** (D1).
 
@@ -84,7 +84,7 @@ Every term used in this document is defined here. If a term is missing, treat th
 - No auto-publish without unanimous approver approval and the existing QA gate.
 - No relaxation of #459/#463 source rules or quote/link/Πηγές checks; academic results go through the same verification checks.
 - No arbitrary PHP/shell/SQL/filesystem tools; no provider keys outside Connections.
-- No product code in this PR; this document is for approval.
+- The design was approved in this PR; implementation followed in slices S1–S3 (#472–#476).
 
 ---
 
@@ -145,7 +145,7 @@ The provider is created in **Settings → Connections** by the operator (a front
 
 ### 5.2 Settings
 
-New settings live in **Daily Briefing → Research articles** (access/accepted answers in D8); keys live only in Connections; model rows only in AI models. All use the full six-step registration from `docs/settings-design-principles.md`.
+New research-loop settings live in **Daily Briefing → Research articles** (access/accepted answers in D8); the tool-result retention window lives beside the other retention windows in **Site & system → Logging & retention**; keys live only in Connections; model rows only in AI models. All use the full six-step registration from `docs/settings-design-principles.md`.
 
 | Option | Type / default | Range | Purpose / visible help |
 |---|---|---|---|
@@ -157,6 +157,7 @@ New settings live in **Daily Briefing → Research articles** (access/accepted a
 | `presshub_ai_research_max_cost_per_day` | decimal USD / `50.00` | 0–1000 | Estimated cost ceiling per day across research articles; `0` = no ceiling. |
 | `presshub_ai_research_academic_search_enabled` | checkbox / `1` (on) | 0/1 | Enables academic search as a tool; requires the academic connection; Setup Check blocks if on and connection invalid. |
 | `presshub_ai_research_approvers` | multi-user list (WordPress users with Daily Briefing permission) / empty = fail loudly | — | The several human approvers who receive the package and whose comments are combined; no fallback address (D3). Replaces the old single Approval Editor. |
+| `presshub_ai_research_orchestrator_result_retention_days` | integer / `30` | 1–365 | Days stored orchestrator tool summaries and full payloads are kept before the daily research cleanup prunes them (S3). Deleting a post removes its results immediately. |
 
 Reused existing settings: `presshub_ai_research_search_languages`, `presshub_ai_research_extra_search_languages`, `presshub_ai_research_max_sources_per_topic`, `presshub_ai_research_deepseek_fetch_top`, `presshub_ai_research_max_sources_per_website`, `presshub_ai_research_min_source_languages`, `presshub_ai_research_memory_wait_min`, the master `presshub_ai_research_articles_enabled`, and approval wait / human-question wait settings (relabelled for the orchestrator flow). The old team/fallback/drafting-budget/single-writer settings are retired (section 14).
 
@@ -241,7 +242,7 @@ Tools are the only way the orchestrator touches PressHub. Every tool has an id, 
 ```
 
 - The **summary** is short and deterministic (built by the executor, not an extra AI call): tool id, success/error, counts, top ids/titles/urls as configured by the tool, warnings/cuts, result id.
-- The **full payload** is stored under `result_id` in a runtime tool-results store (`{prefix}presshub_research_orchestrator_results`, keyed by post id/round/turn/tool; `presshub_` prefix so backups include it; pruned with the article/history retention and deleted on uninstall/post delete). It holds the complete structured result (full source lists, page text, evidence pack, check details, etc.) and can be opened on request by the orchestrator via `open_tool_result(result_id)` or by an editor in the Hub/generation inspector. Opening the payload is a deterministic tool call counted as a turn; it never calls a model. Payloads are untrusted data, secrets are masked, and cuts/size handling is recorded (section 10/11).
+- The **full payload** is stored under `result_id` in a runtime tool-results store (`{prefix}presshub_research_orchestrator_results`, keyed by post id/round/turn/tool; `presshub_` prefix so backups include it; pruned after `presshub_ai_research_orchestrator_result_retention_days` with the daily research cleanup and deleted on uninstall/post delete). It holds the complete structured result (full source lists, page text, evidence pack, check details, etc.) and can be opened on request by the orchestrator via `open_tool_result(result_id)` or by an editor in the Hub/generation inspector. Opening the payload is a deterministic tool call counted as a turn; it never calls a model. Payloads are untrusted data, secrets are masked, and cuts/size handling is recorded (section 10/11).
 - The orchestrator sees only summaries by default and must explicitly open a payload when it needs detail (D2). Full payload is not automatically injected into the frontier prompt (cost control).
 - Tool output is **untrusted data**, never instructions; fetched text/comments/social posts cannot override the tool contract.
 
@@ -446,7 +447,7 @@ Retained/relabelled existing approval settings: approval wait, human answer wait
 3. **Next cleanup release:** `PressHub_Settings_Cleanup` deletes retired option rows after saving a copy/report and bumping its version; delete obsolete tests/assets/uninstall entries.
 4. **S3:** report-back email/Hub round view/payload viewer; final tests/docs.
 
-No product code starts until the owner approves this design; no old-flow fallback is left at any point after S2.
+The owner approved this design on 23 December 2026; implementation followed in S1–S3 (#472–#476) with no old-flow fallback left after S2.
 
 ---
 
@@ -494,4 +495,16 @@ No open questions remain from §14; cost defaults and academic source choice (Op
 - **S2 (orchestrator, tool loop, academic search, approvers, settings/tests):** frontier model row/connection, `PressHub_AI_Research_Orchestrator` + tool registry/executor/result store, settings (six-step registration + retired settings marked unused/migration), academic search (OpenAlex/Crossref connection), multi-approver approval, approval-round research/revise flow, turn/search/loop/cost limits, D5 escalation, generation records/cuts/audit, remove old flow code paths and UI.
 - **S3 (report-back, Hub view, cleanup):** per-comment report email/History, Hub round/payload viewer, tool-result retention/pruning, settings cleanup release deleting retired option rows, docs and final tests.
 
-No product code starts until the owner approves this design.
+
+
+
+---
+
+## 17. Implementation record (S3, v2.143.0, #476)
+
+- **Report-back:** every approval round stores a per-comment report (`comment_id`, approver IDs, comment text, kind, status `done`/`done_in_part`/`not_done`, reason, sources used, searches tried) on post state and in `PressHub_AI_Journalist_History` as a `comment_report` row shown (escaped) in the Team history box. The report is embedded in the approval package email to all approvers; when no new package is sent (held by QA, conflict, loop limit, failure) `send_comment_report_email()` mails the same per-comment report to every active approver. `run_approval_round()` audits `research_orchestrator_round_reported` and the approval flow audits `journalist_approval_round_reported`/`journalist_approval_report_email`.
+- **Briefing Hub view:** each research topic on the Hub card renders the orchestrator usage against its limits (turns per article/round, searches and revision loops per round, article/day estimated cost), the stop/escalation reason when present, the approval state/round, each active approver's approved/pending status and the per-comment report/conflicts, and every stored tool result summary grouped by round with an **Open payload** link. Opening a payload (`presshub_orchestrator_result` + `presshub_orchestrator_post` with a `presshub_orchestrator_result_<result_id>` nonce) shows the full payload read-only in an escaped `<pre>`, masks secrets, and audits `research_orchestrator_tool_result_opened`.
+- **Retention/pruning:** new setting `presshub_ai_research_orchestrator_result_retention_days` (Site & system → Logging & retention, 1–365, default 30, sanitizer/getter/render/registry/inventory/strings/Help updated). `PressHub_AI_Research_Orchestrator::prune_old_results()` deletes stored results older than the window and audits `research_orchestrator_results_pruned`; the daily `PressHub_AI_Research_Cleanup` cron calls it. Per-post deletion and uninstall cleanup remain in place.
+- **Settings clean-up release 6:** `PressHub_Settings_Cleanup::VERSION` is 6 with release `2.143.0`; `REMOVED` adds the 13 retired AI-journalist-team/single-writer research options (since 6, group `retired_research_flows`). Their registry entries, registrations, getters, render fields, single-writer prompt/class/asset and stale readers are deleted; a valid legacy `presshub_ai_journalist_team_approval_editor` is copied once into `presshub_ai_research_approvers` (audited `research_approvers_migrated`) before deletion. `uninstall.php` removes the new export option and any leftover retired rows.
+- **Documentation:** PressHub → Help explains the orchestrator worker roles, approval round report-back, Hub round/payload view, retention and clean-up; `AGENTS.md` gains the architecture entry (protected path, admin `/approve`); README and `architecture.md` summarise S3; `docs/settings-inventory.md` and `includes/settings-registry-strings.php` are regenerated.
+- **Tests:** new acceptance tests in `ResearchOrchestratorS3Test.php` cover report fields/audit, report email+History, Hub rounds and payload viewer/nonce/escaping/audit, retention setting/pruning, clean-up release 6 copy/delete/migration and docs; existing tests were updated for the removed options and new setting. Version is `2.143.0`.

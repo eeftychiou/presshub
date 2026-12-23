@@ -76,23 +76,9 @@ class SettingsCleanupTest {
         }
         $unused_keys = array_keys( PressHub_Settings_Registry::unused() );
         sort( $unused_keys );
-        $expected_unused = [
-            'presshub_ai_journalist_team_approval_editor',
-            'presshub_ai_journalist_team_copy_editor_enabled',
-            'presshub_ai_journalist_team_enabled',
-            'presshub_ai_journalist_team_fact_checker_enabled',
-            'presshub_ai_journalist_team_fallback_enabled',
-            'presshub_ai_journalist_team_legal_reviewer_enabled',
-            'presshub_ai_journalist_team_max_active_minutes',
-            'presshub_ai_journalist_team_max_calls',
-            'presshub_ai_journalist_team_max_comment_rounds',
-            'presshub_ai_journalist_team_max_drafting_rounds',
-            'presshub_ai_journalist_team_seo_editor_enabled',
-            'presshub_ai_research_articles_status',
-            'presshub_ai_research_writer_prompt',
-        ];
+        $expected_unused = [];
         if ( $unused_keys !== $expected_unused ) {
-            $failures[] = 'Scheduled for removal should list only the 13 #475 retired options; got ' . implode( ', ', $unused_keys );
+            $failures[] = 'Scheduled for removal should be empty after cleanup 6; got ' . implode( ', ', $unused_keys );
         }
         $src = '';
         foreach ( glob( dirname( __DIR__ ) . '/includes/*.php' ) as $f ) {
@@ -343,17 +329,17 @@ class SettingsCleanupTest {
         $GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers']          = [ $gem( 'AIzaSyMAINKEY00000000000000000000001' ) ];
         PressHub_Settings_Cleanup::maybe_run();
         $runs = PressHub_Settings_Cleanup::reports();
-        // It runs clean-ups 2 to 5 together, under the newest version.
-        if ( [ 5, 1 ] !== array_keys( $runs ) || array_key_exists( 'presshub_ai_api_key', $GLOBALS['OPTIONS_STORE'] ) || ! array_key_exists( 'presshub_social_twitter_api_key', $GLOBALS['OPTIONS_STORE'] ) ) {
+        // It runs clean-ups 2 to 6 together, under the newest version.
+        if ( [ 6, 1 ] !== array_keys( $runs ) || array_key_exists( 'presshub_ai_api_key', $GLOBALS['OPTIONS_STORE'] ) || ! array_key_exists( 'presshub_social_twitter_api_key', $GLOBALS['OPTIONS_STORE'] ) ) {
             $failures[] = 'A site at clean-up 1 removes only the later options and keeps the 2.45.0 report.';
         }
-        if ( array_keys( $runs[5]['removed'] ?? [] ) !== array_merge( PressHub_Settings_Cleanup::removed_keys( 2 ), PressHub_Settings_Cleanup::removed_keys( 3 ), PressHub_Settings_Cleanup::removed_keys( 4 ), PressHub_Settings_Cleanup::removed_keys( 5 ) ) ) {
+        if ( array_keys( $runs[6]['removed'] ?? [] ) !== array_merge( PressHub_Settings_Cleanup::removed_keys( 2 ), PressHub_Settings_Cleanup::removed_keys( 3 ), PressHub_Settings_Cleanup::removed_keys( 4 ), PressHub_Settings_Cleanup::removed_keys( 5 ), PressHub_Settings_Cleanup::removed_keys( 6 ) ) ) {
             $failures[] = 'The new report lists only the options removed after clean-up 1.';
         }
         ob_start();
         PressHub_Settings_Cleanup::render_report();
         $both = (string) ob_get_clean();
-        if ( false === strpos( $both, 'Clean-up report, 2.116.0' ) || false === strpos( $both, 'Clean-up report, 2.45.0' ) || strpos( $both, '2.116.0' ) > strpos( $both, '2.45.0' ) || false === strpos( $both, 'cleanup=1' ) || false === strpos( $both, 'cleanup=5' ) ) {
+        if ( false === strpos( $both, 'Clean-up report, 2.143.0' ) || false === strpos( $both, 'Clean-up report, 2.45.0' ) || strpos( $both, '2.143.0' ) > strpos( $both, '2.45.0' ) || false === strpos( $both, 'cleanup=1' ) || false === strpos( $both, 'cleanup=6' ) ) {
             $failures[] = 'Usage & logs shows both reports, newest first, each with its own copy.';
         }
 
@@ -566,7 +552,7 @@ class SettingsCleanupTest {
 
         // 13. Uninstall removes the clean-up rows, including the copy.
         $uninstall = (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' );
-        foreach ( [ PressHub_Settings_Cleanup::VERSION_OPTION, PressHub_Settings_Cleanup::REPORT_OPTION, PressHub_Settings_Cleanup::EXPORT_OPTION, PressHub_Settings_Cleanup::export_option( 2 ), PressHub_Settings_Cleanup::export_option( 3 ), PressHub_Settings_Cleanup::export_option( 4 ), PressHub_Settings_Cleanup::export_option( 5 ), PressHub_Settings_Cleanup::NOTICE_OPTION, PressHub_Settings_Cleanup::LOCK_OPTION ] as $opt ) {
+        foreach ( [ PressHub_Settings_Cleanup::VERSION_OPTION, PressHub_Settings_Cleanup::REPORT_OPTION, PressHub_Settings_Cleanup::EXPORT_OPTION, PressHub_Settings_Cleanup::export_option( 2 ), PressHub_Settings_Cleanup::export_option( 3 ), PressHub_Settings_Cleanup::export_option( 4 ), PressHub_Settings_Cleanup::export_option( 5 ), PressHub_Settings_Cleanup::export_option( 6 ), PressHub_Settings_Cleanup::NOTICE_OPTION, PressHub_Settings_Cleanup::LOCK_OPTION ] as $opt ) {
             if ( false === strpos( $uninstall, "'" . $opt . "'" ) ) {
                 $failures[] = "uninstall.php should delete {$opt}.";
             }

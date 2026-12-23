@@ -129,25 +129,23 @@ jt_check( 'corrections budget clamps 0..20000', 0 === PressHub_AI_Settings_Stora
 
 // Settings: switches and limits have defaults, sanitizers and rendered fields.
 $settings_defaults = [
-    'presshub_ai_journalist_team_fact_checker_enabled' => 1,
-    'presshub_ai_journalist_team_copy_editor_enabled' => 1,
-    'presshub_ai_journalist_team_legal_reviewer_enabled' => 1,
-    'presshub_ai_journalist_team_seo_editor_enabled' => 1,
-    'presshub_ai_journalist_team_max_drafting_rounds' => 2,
-    'presshub_ai_journalist_team_max_calls' => 30,
-    'presshub_ai_journalist_team_max_active_minutes' => 45,
+    'presshub_ai_journalist_team_fact_checker_enabled',
+    'presshub_ai_journalist_team_copy_editor_enabled',
+    'presshub_ai_journalist_team_legal_reviewer_enabled',
+    'presshub_ai_journalist_team_seo_editor_enabled',
+    'presshub_ai_journalist_team_max_drafting_rounds',
+    'presshub_ai_journalist_team_max_calls',
+    'presshub_ai_journalist_team_max_active_minutes',
 ];
-foreach ( $settings_defaults as $key => $default ) {
-    $entry = PressHub_Settings_Registry::all()[ $key ] ?? null;
-    jt_check( "setting {$key} retired unused", is_array( $entry ) && 'unused' === $entry['status'] && empty( $entry['rendered'] ) );
-    jt_check( "setting {$key} default {$default}", is_array( $entry ) && ( $entry['default'] ?? null ) === $default );
+foreach ( $settings_defaults as $key ) {
+    jt_check( "retired team setting {$key} removed from registry after cleanup 6", null === ( PressHub_Settings_Registry::all()[ $key ] ?? null ) && ! PressHub_Settings_Registry::has( $key ) );
 }
 jt_check( 'drafting rounds clamp 1..4', 1 === PressHub_AI_Settings_Storage::sanitize_journalist_max_drafting_rounds( 0 ) && 4 === PressHub_AI_Settings_Storage::sanitize_journalist_max_drafting_rounds( 99 ) );
 jt_check( 'team calls clamp 12..60', 12 === PressHub_AI_Settings_Storage::sanitize_journalist_max_calls( 1 ) && 60 === PressHub_AI_Settings_Storage::sanitize_journalist_max_calls( 999 ) );
 jt_check( 'active minutes clamp 5..120', 5 === PressHub_AI_Settings_Storage::sanitize_journalist_max_active_minutes( 0 ) && 120 === PressHub_AI_Settings_Storage::sanitize_journalist_max_active_minutes( 999 ) );
 
 $html = presshub_test_render_section( 'daily-briefing' );
-foreach ( array_keys( $settings_defaults ) as $key ) {
+foreach ( $settings_defaults as $key ) {
     jt_check( "retired field {$key} not rendered", false === strpos( $html, 'name="' . $key . '"' ) );
 }
 foreach ( array( 'editor', 'researcher', 'investigator', 'writer', 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ) as $slug ) {
@@ -166,7 +164,7 @@ foreach ( array_keys( PressHub_Model_Tasks::rows() ) as $id ) {
 }
 // Inventory and translator strings list the new options.
 $inventory = (string) file_get_contents( dirname( __DIR__, 2 ) . '/docs/settings-inventory.md' );
-jt_check( 'inventory lists team switch', false !== strpos( $inventory, 'presshub_ai_journalist_team_fact_checker_enabled' ) );
+jt_check( 'inventory lists retention setting and retired team switch only in removal history', false !== strpos( $inventory, 'presshub_ai_research_orchestrator_result_retention_days' ) && ! preg_match( '/^\| `presshub_ai_journalist_team_fact_checker_enabled` \| [^|]+ \| [^|]+ \| [^|]+ \|/m', $inventory ) );
 jt_check( 'inventory lists corrections budget', false !== strpos( $inventory, 'presshub_ai_corrections_budgets' ) );
 
 // ---------------------------------------------------------------------
@@ -218,6 +216,9 @@ $answers_for = static function ( array $req ) use ( $valid_article ): array {
 $base_request = static function () use ( $R ): array {
     $req = $R::sample_work_request();
     $req['mode'] = 'preview';
+    if ( ! empty( $GLOBALS['JT_LIMITS'] ) && is_array( $GLOBALS['JT_LIMITS'] ) ) {
+        $req['limits'] = $GLOBALS['JT_LIMITS'];
+    }
     return $req;
 };
 $queue_answers = static function ( array $answers ): void {
@@ -248,6 +249,7 @@ $GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( $gemini_ok ) 
     return $gemini_ok( (string) $next );
 };
 $reset_provider = static function () use ( &$providers ): void {
+    $GLOBALS['JT_LIMITS'] = [];
     $GLOBALS['OPTIONS_STORE'] = [
         'presshub_ai_configured_providers'   => $providers,
         'presshub_ai_research_writer_provider' => 'gemini-main',
@@ -361,7 +363,7 @@ jt_check( 'temporary transport error retried once and continues', 'done' === ( $
 // 3e. Drafting rounds and work limits.
 // Editor asks for a revision but max drafting rounds is 1 -> fails after one round.
 $reset_provider();
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 1;
+$GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 1;
 $req = $base_request();
 $answers = $answers_for( $req );
 $revise = wp_json_encode( [ 'decision' => 'revise', 'reason' => 'Χρειάζεται αλλαγή.', 'instructions' => 'Ξαναγράψε.' ], JSON_UNESCAPED_UNICODE );
@@ -371,8 +373,8 @@ jt_check( 'drafting round limit enforced', 'failed' === ( $out['status'] ?? '' )
 
 // Call cap (12) enforced across extra rounds (would need 16 calls).
 $reset_provider();
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 4;
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_calls'] = 12;
+$GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 4;
+$GLOBALS['JT_LIMITS']['max_calls'] = 12;
 $req = $base_request();
 $answers = $answers_for( $req );
 $queue_answers( array_merge( [ $answers[0], $answers[1], $answers[2], $answers[3], $answers[4], $answers[5], $answers[6], $answers[7], $answers[8], $revise ], [ $answers[4], $answers[5], $answers[6], $answers[7], $answers[8], $answers[9] ] ) );
@@ -381,8 +383,8 @@ jt_check( 'team call cap enforced at 12', 'failed' === ( $out['status'] ?? '' ) 
 
 // Active-time limit: clock jumps 6 minutes on first call -> fails before second.
 $reset_provider();
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_calls'] = 30;
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_active_minutes'] = 5;
+$GLOBALS['JT_LIMITS']['max_calls'] = 30;
+$GLOBALS['JT_LIMITS']['max_active_minutes'] = 5;
 $req = $base_request();
 $answers = $answers_for( $req );
 $now = 1700000000.0;
@@ -404,12 +406,12 @@ $GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( $gemini_ok ) 
     if ( is_array( $next ) ) { return $next; }
     return $gemini_ok( (string) $next );
 };
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_active_minutes'] = 45;
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 2;
+$GLOBALS['JT_LIMITS']['max_active_minutes'] = 45;
+$GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 2;
 
 // 3f. Done refused while a blocking finding remains (rounds exhausted) and missing draft.
 $reset_provider();
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 1;
+$GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 1;
 $req = $base_request();
 $answers = $answers_for( $req );
 $blocking_fact = wp_json_encode( [ 'summary' => 'Ένα πρόβλημα.', 'ledger' => [ [ 'claim' => 'Λάθος', 'source_id' => $req['verified_sources'][0]['id'], 'status' => 'unsupported', 'blocking' => true, 'note' => 'Δεν υποστηρίζεται.' ] ] ], JSON_UNESCAPED_UNICODE );
@@ -420,7 +422,7 @@ jt_check( 'done refused with blocking finding', 'failed' === ( $out['status'] ??
 jt_check( 'blocking finding refusal recorded in checks', in_array( 'blocking_findings', array_column( $out['checks'], 'name' ), true ) && false === ( $out['checks'][1]['passed'] ?? null ) );
 // Missing draft: Writer returns empty body -> invalid answer? Empty body passes schema? Validator requires non-empty body, so malformed; test explicit final check directly instead.
 $P::set_clock( null );
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 2;
+$GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 2;
 
 // 4a. Cuts stay with the role that made them (guidance + Corrections).
 $reset_provider();
@@ -538,7 +540,7 @@ jt_check( 'short draft fails length check', false === $by_name['length']['passed
 jt_check( 'missing subheadings fails structure check', false === $by_name['structure']['passed'] );
 // Done cannot be accepted when final check fails: Editor review says done twice with bad draft -> fails.
 $reset_provider();
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 1;
+$GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 1;
 foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $slug ) {
     $GLOBALS['OPTIONS_STORE'][ 'presshub_ai_journalist_team_' . $slug . '_enabled' ] = 0;
 }
@@ -551,7 +553,7 @@ $queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_artic
 $out = $P::run( $req );
 jt_check( 'done refused when code final checks fail', 'failed' === ( $out['status'] ?? '' ) && ( false !== stripos( $out['reason'] ?? '', 'refused' ) || false !== stripos( $out['reason'] ?? '', 'Maximum drafting' ) ) && false !== stripos( $out['reason'] ?? '', 'sections' ) );
 // #460: the team gets one revision for a failed section check; then the topic fails visibly.
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 2;
+$GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 2;
 $bad_sections_data = json_decode( $valid_article( $req ), true );
 $bad_sections_data['body'] = str_replace( 'Αντιδράσεις κατοίκων', 'Περιφερειακές κινήσεις στο Ισραήλ και ο ρόλος των ΗΠΑ', $bad_sections_data['body'] );
 $bad_sections_json = wp_json_encode( $bad_sections_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
@@ -559,7 +561,7 @@ $queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_secti
 $out2 = $P::run( $req );
 jt_check( 'team path revises a failed section draft once then fails visibly', 'failed' === ( $out2['status'] ?? '' ) && false !== stripos( $out2['reason'] ?? '', 'does not belong to the story' ) && false !== stripos( $out2['reason'] ?? '', 'Maximum drafting' ) );
 // #461: source-only objection at max_drafting_rounds gets one source-only writer repair step.
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 1;
+$GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 1;
 $bad_sources_data = json_decode( $valid_article( $req ), true );
 $bad_sources_data['source_ids'] = [ 'dossierinternal' ];
 $bad_sources_json = wp_json_encode( $bad_sources_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
@@ -570,11 +572,11 @@ jt_check( 'source-only objection at max_drafting_rounds is fixed by source-only 
 $queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_article, $done, $decision_revise ] );
 $out_non_source = $P::run( $req );
 jt_check( 'non-source objection at max_drafting_rounds still fails without repair', 'failed' === ( $out_non_source['status'] ?? '' ) && 'max_drafting_rounds' === ( $out_non_source['code'] ?? '' ) );
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 1;
+$GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 1;
 foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $slug ) {
     unset( $GLOBALS['OPTIONS_STORE'][ 'presshub_ai_journalist_team_' . $slug . '_enabled' ] );
 }
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 2;
+$GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 2;
 
 // #472 G1: internal ids are never shown in [id] form in prompts, and unverified source_ids are dropped + recorded as cuts in the pipeline.
 $req_g1 = $req;
@@ -617,7 +619,7 @@ jt_check( 'G2 pipeline rejects invented-figure Editor plan and retries', 'done' 
 
 // 5. Preview action: permission, nonce, audit, no post/email/token.
 $reset_provider();
-$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_drafting_rounds'] = 2;
+$GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 2;
 $sample = $R::sample_work_request();
 $sample_answers = $answers_for( $sample );
 $queue_answers( $sample_answers );

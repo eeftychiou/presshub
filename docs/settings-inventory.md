@@ -13,14 +13,14 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Connections (`connections`) | 34 | 4 | 10 |
 | AI models (`ai-models`) | 71 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 30 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 143 | 13 | 0 |
+| Daily Briefing (`daily-briefing`) | 130 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
-| Site & system (`site-system`) | 17 | 0 | 0 |
-| **Total** | **439** | | |
+| Site & system (`site-system`) | 18 | 0 | 0 |
+| **Total** | **427** | | |
 
-**Scheduled for removal:** 13 option(s). **Removed by the clean-up (#237):** 43 option(s); both lists are at the end.
+**Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 56 option(s); both lists are at the end.
 
 ## Connections (`connections`, 34)
 
@@ -172,7 +172,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 143)
+## Daily Briefing (`daily-briefing`, 130)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -265,24 +265,12 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_briefing_podcast_prompt_3_conversational_news_reporting` | Briefing podcast prompt 3 conversational news reporting | string |  | ai / briefing |  |
 | `presshub_ai_podcast_show_notes_enabled` | Podcast show notes | integer |  | ai / briefing | checkbox |
 | `presshub_ai_podcast_lead_enabled` | Podcast lead story text | integer |  | ai / briefing | checkbox |
-| `presshub_ai_journalist_team_enabled` | Enable the AI journalist team for research articles | integer |  | ai / briefing | not shown on screen, **unused** |
-| `presshub_ai_journalist_team_fallback_enabled` | Fall back to the single-writer research path if the team fails | integer |  | ai / briefing | not shown on screen, **unused** |
-| `presshub_ai_journalist_team_fact_checker_enabled` | Enable Fact-Checker | integer |  | ai / briefing | not shown on screen, **unused** |
-| `presshub_ai_journalist_team_copy_editor_enabled` | Enable Copy Editor | integer |  | ai / briefing | not shown on screen, **unused** |
-| `presshub_ai_journalist_team_legal_reviewer_enabled` | Enable Legal Reviewer | integer |  | ai / briefing | not shown on screen, **unused** |
-| `presshub_ai_journalist_team_seo_editor_enabled` | Enable SEO Editor | integer |  | ai / briefing | not shown on screen, **unused** |
-| `presshub_ai_journalist_team_max_drafting_rounds` | Maximum drafting rounds | integer | rounds | ai / briefing | not shown on screen, **unused** |
-| `presshub_ai_journalist_team_max_calls` | Maximum team AI calls per article | integer | calls | ai / briefing | not shown on screen, **unused** |
-| `presshub_ai_journalist_team_max_active_minutes` | Maximum team active working time | integer | minutes | ai / briefing | not shown on screen, **unused** |
 | `presshub_ai_journalist_team_max_human_questions` | Maximum questions to human editors per article | integer | questions | ai / briefing |  |
 | `presshub_ai_journalist_team_human_answer_wait_min` | Wait for a human answer | integer | minutes | ai / briefing |  |
-| `presshub_ai_journalist_team_approval_editor` | Approval Editor | integer | user | ai / briefing | not shown on screen, **unused** |
 | `presshub_ai_journalist_team_approval_wait_hours` | Approval wait | integer | hours | ai / briefing |  |
-| `presshub_ai_journalist_team_max_comment_rounds` | Maximum comment rounds | integer | rounds | ai / briefing | not shown on screen, **unused** |
 | `presshub_ai_research_articles_enabled` | Enable daily research articles | integer |  | ai / briefing | checkbox |
 | `presshub_ai_research_trigger_fallback_min` | Run without the podcast after (minutes) | integer | minutes | ai / briefing |  |
 | `presshub_ai_research_articles_category` | Research article category | integer | category ID | ai / briefing |  |
-| `presshub_ai_research_articles_status` | Research article target status | string |  | ai / briefing | not shown on screen, **unused** |
 | `presshub_ai_research_articles_stagger_min` | Publish spacing (minutes) | integer | minutes | ai / briefing |  |
 | `presshub_ai_approval_mailbox_enabled` | Read approval replies from the approval mailbox | integer |  | ai / briefing | checkbox |
 | `presshub_ai_approval_mailbox_folder` | Approval mailbox folder | string |  | ai / briefing |  |
@@ -317,7 +305,6 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_articles_min_words` | Article minimum length (words) | integer | words | ai / briefing |  |
 | `presshub_ai_research_articles_max_words` | Article maximum length (words) | integer | words | ai / briefing |  |
 | `presshub_ai_research_topic_prompt` | Topic chooser instructions | string |  | ai / briefing |  |
-| `presshub_ai_research_writer_prompt` | Single-writer article instructions | string |  | ai / briefing | not shown on screen, **unused** |
 | `presshub_ai_research_memory_wait_min` | Wait for long-term memory (minutes) | integer | minutes | ai / briefing |  |
 
 ## Editorial knowledge (`editorial-knowledge`, 18)
@@ -479,7 +466,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_social_trending_briefing_count` | Trending posts given to the briefing | integer | posts | ai / social_listening | needs `presshub_ai_social_trending_enabled` on, was: Use in the Briefing |
 | `presshub_ai_social_trending_max_per_account` | Trending posts per account | integer | posts | ai / social_listening | needs `presshub_ai_social_trending_enabled` on |
 
-## Site & system (`site-system`, 17)
+## Site & system (`site-system`, 18)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -488,6 +475,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_rate_limit_per_hour` | Requests per window | integer | requests | ai / advanced | was: Requests per Window |
 | `presshub_ai_rate_limit_window_seconds` | Rate limit window (s) | integer | s | ai / advanced | was: Window Length (seconds) |
 | `presshub_ai_research_retention_days` | Research Log Retention (days) | integer | days | ai / advanced |  |
+| `presshub_ai_research_orchestrator_result_retention_days` | Orchestrator tool results | integer | days | ai / advanced |  |
 | `presshub_ai_log_level` | Diagnostic Log Level | string |  | ai / advanced |  |
 | `presshub_ai_log_tts_payloads` | Raw debug dump: TTS payloads | boolean |  | ai / advanced | checkbox, was: Raw debug dump (developer use) |
 | `presshub_ai_generation_record_retention_days` | Generation Record Retention (days) | integer | days | ai / advanced |  |
@@ -588,23 +576,9 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 
 ## Scheduled for removal
 
-| Option | Page / tab | Why it is unused |
-|---|---|---|
-| `presshub_ai_journalist_team_enabled` | ai / briefing | Retired in #475 (D1): the Research Orchestrator replaces the team switch. |
-| `presshub_ai_journalist_team_fallback_enabled` | ai / briefing | Retired in #475 (D1): single-writer fallback is removed. |
-| `presshub_ai_journalist_team_fact_checker_enabled` | ai / briefing | Retired in #475 (D1): worker roles are assigned by the Research Orchestrator. |
-| `presshub_ai_journalist_team_copy_editor_enabled` | ai / briefing | Retired in #475 (D1): worker roles are assigned by the Research Orchestrator. |
-| `presshub_ai_journalist_team_legal_reviewer_enabled` | ai / briefing | Retired in #475 (D1): worker roles are assigned by the Research Orchestrator. |
-| `presshub_ai_journalist_team_seo_editor_enabled` | ai / briefing | Retired in #475 (D1): worker roles are assigned by the Research Orchestrator. |
-| `presshub_ai_journalist_team_max_drafting_rounds` | ai / briefing | Retired in #475 (D1): replaced by orchestrator turn limits. |
-| `presshub_ai_journalist_team_max_calls` | ai / briefing | Retired in #475 (D1): replaced by orchestrator turn and cost limits. |
-| `presshub_ai_journalist_team_max_active_minutes` | ai / briefing | Retired in #475 (D1): replaced by orchestrator turn and cost limits. |
-| `presshub_ai_journalist_team_approval_editor` | ai / briefing | Retired in #475 (D3): migrated to presshub_ai_research_approvers. |
-| `presshub_ai_journalist_team_max_comment_rounds` | ai / briefing | Retired in #475 (D3): replaced by presshub_ai_research_round_max_loops. |
-| `presshub_ai_research_articles_status` | ai / briefing | Retired in #475 (D1): single-writer target status is removed. |
-| `presshub_ai_research_writer_prompt` | ai / briefing | Retired in #475 (D1): single-writer research path is removed. |
+None.
 
-## Removed in 2.45.0 and 2.46.0 and 2.71.0 and 2.95.0 and 2.116.0 (#237)
+## Removed in 2.45.0 and 2.46.0 and 2.71.0 and 2.95.0 and 2.116.0 and 2.143.0 (#237)
 
 Deleted on the first admin request after the upgrade, after a copy of all settings (no secrets) was saved; the report is on PressHub → Usage & logs. Reading one fires `_doing_it_wrong()` for one release.
 
@@ -653,3 +627,16 @@ Deleted on the first admin request after the upgrade, after a copy of all settin
 | `presshub_ai_social_trending_share_after_hour` | 2.116.0 | Replaced by the daily go-live times (`presshub_ai_social_trending_times`) in #337. On upgrade the old interval, quiet hours and share-after hour are copied into the daily times when those are not set, then removed. |
 | `presshub_ai_social_trending_quiet_from_hour` | 2.116.0 | Replaced by the daily go-live times (`presshub_ai_social_trending_times`) in #337. On upgrade the old interval, quiet hours and share-after hour are copied into the daily times when those are not set, then removed. |
 | `presshub_ai_social_trending_quiet_until_hour` | 2.116.0 | Replaced by the daily go-live times (`presshub_ai_social_trending_times`) in #337. On upgrade the old interval, quiet hours and share-after hour are copied into the daily times when those are not set, then removed. |
+| `presshub_ai_journalist_team_enabled` | 2.143.0 |  |
+| `presshub_ai_journalist_team_fallback_enabled` | 2.143.0 |  |
+| `presshub_ai_journalist_team_max_drafting_rounds` | 2.143.0 |  |
+| `presshub_ai_journalist_team_max_calls` | 2.143.0 |  |
+| `presshub_ai_journalist_team_max_active_minutes` | 2.143.0 |  |
+| `presshub_ai_journalist_team_fact_checker_enabled` | 2.143.0 |  |
+| `presshub_ai_journalist_team_copy_editor_enabled` | 2.143.0 |  |
+| `presshub_ai_journalist_team_legal_reviewer_enabled` | 2.143.0 |  |
+| `presshub_ai_journalist_team_seo_editor_enabled` | 2.143.0 |  |
+| `presshub_ai_journalist_team_approval_editor` | 2.143.0 |  |
+| `presshub_ai_journalist_team_max_comment_rounds` | 2.143.0 |  |
+| `presshub_ai_research_articles_status` | 2.143.0 |  |
+| `presshub_ai_research_writer_prompt` | 2.143.0 |  |

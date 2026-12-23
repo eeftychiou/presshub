@@ -85,9 +85,6 @@ update_option( 'presshub_ai_research_articles_min_words', 456 );
 update_option( 'presshub_ai_research_articles_max_words', 888 );
 update_option( 'presshub_ai_research_articles_count', 4 );
 update_option( 'presshub_ai_research_articles_dedup_days', 11 );
-update_option( 'presshub_ai_journalist_team_max_drafting_rounds', 3 );
-update_option( 'presshub_ai_journalist_team_max_calls', 41 );
-update_option( 'presshub_ai_journalist_team_max_active_minutes', 55 );
 update_option( 'presshub_ai_journalist_team_max_human_questions', 2 );
 update_option( 'presshub_ai_journalist_team_human_answer_wait_min', 35 );
 update_option( 'presshub_ai_journalist_team_approval_wait_hours', 12 );
@@ -100,11 +97,16 @@ update_option( 'presshub_ai_research_memory_wait_min', 15 );
 update_option( 'presshub_ai_research_articles_stagger_min', 45 );
 update_option( 'presshub_ai_research_trigger_fallback_min', 25 );
 update_option( 'presshub_ai_research_articles_category', 77 );
+update_option( 'presshub_ai_research_orchestrator_max_turns_per_article', 21 );
+update_option( 'presshub_ai_research_orchestrator_max_turns_per_round', 9 );
+update_option( 'presshub_ai_research_max_cost_per_article', '6.50' );
+update_option( 'presshub_ai_research_max_cost_per_day', '60.00' );
+update_option( 'presshub_ai_research_orchestrator_result_retention_days', 75 );
 $page2 = PressHub_AI_Help_Admin::build_page();
-foreach ( [ 456, 888, 41, 55, 35, 12, 15, 45, 25, 77 ] as $value ) {
+foreach ( [ 456, 888, 35, 12, 15, 45, 25, 77, 21, 9, '6.50', '60.00', 75 ] as $value ) {
     rh_check( "Help text follows live setting {$value}", false !== strpos( $page2, (string) $value ) );
 }
-rh_check( 'Help shows live research count, repeat window, role rounds, fallback grace and category', false !== strpos( $page2, '4 ' ) && false !== strpos( $page2, '11 ' ) && false !== strpos( $page2, '3 drafting' ) && false !== strpos( $page2, '25 minutes' ) && false !== strpos( $page2, 'category ID 77' ) );
+rh_check( 'Help shows live research count, repeat window, orchestrator limits, fallback grace and category', false !== strpos( $page2, '4 ' ) && false !== strpos( $page2, '11 ' ) && false !== strpos( $page2, '21 turns' ) && false !== strpos( $page2, '9 turns' ) && false !== strpos( $page2, '4 revision loops' ) && false !== strpos( $page2, '5 searches' ) && false !== strpos( $page2, '25 minutes' ) && false !== strpos( $page2, 'category ID 77' ) && false !== strpos( $page2, '75 days' ) );
 rh_check( 'Help section status/info changed when settings changed', $page2 !== $page444 );
 
 // Task table includes research and team tasks from real action names.

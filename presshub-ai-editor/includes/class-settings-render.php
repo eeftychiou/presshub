@@ -1472,37 +1472,12 @@ class PressHub_AI_Settings_Render {
         echo '<p class="description">' . esc_html__( 'WordPress category assigned to research articles (0 uses the site default category). Choose an existing category. Default: 0.', 'presshub-ai-editor' ) . '</p>';
     }
 
-    /** #445: maximum comment rounds (1-5, default 2). */
-    public function render_journalist_team_max_comment_rounds_field() {
-        $option = 'presshub_ai_journalist_team_max_comment_rounds';
-        ?>
-        <input type="number" min="1" max="5" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_journalist_max_comment_rounds() ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Comments submissions that start a team revision and a new approval email for one article (1 to 5). After the limit there are no automatic revisions; the article stays Pending for approval, a Corrected version or a WordPress edit. Default: 2.', 'presshub-ai-editor' ); ?></p>
-        <?php
-    }
-
     /** #445: approval wait in hours (1-168, default 24). */
     public function render_journalist_team_approval_wait_hours_field() {
         $option = 'presshub_ai_journalist_team_approval_wait_hours';
         ?>
         <input type="number" min="1" max="168" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_journalist_approval_wait_hours() ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'How long the Approval Editor has to answer before the approval email is marked timed out (1 to 168 hours). Links expire; nothing publishes automatically. Default: 24.', 'presshub-ai-editor' ); ?></p>
-        <?php
-    }
-
-    /** #445: Approval Editor select (None + eligible WordPress users). */
-    public function render_journalist_team_approval_editor_field() {
-        $option   = 'presshub_ai_journalist_team_approval_editor';
-        $selected = PressHub_AI_Settings_Storage::get_journalist_approval_editor();
-        $editors  = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::eligible_editors() : [];
-        ?>
-        <select name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>">
-            <option value="0" <?php selected( $selected, 0 ); ?>><?php echo esc_html__( 'None', 'presshub-ai-editor' ); ?></option>
-            <?php foreach ( $editors as $editor ) : ?>
-                <option value="<?php echo esc_attr( (string) (int) $editor->ID ); ?>" <?php selected( $selected, (int) $editor->ID ); ?>><?php echo esc_html( (string) ( $editor->display_name ?: $editor->user_email ) ); ?></option>
-            <?php endforeach; ?>
-        </select>
-        <p class="description"><?php echo esc_html__( 'The WordPress user with the Daily Briefing permission who receives each finished team article by email and can Approve it, send Comments or submit a Corrected version. None is refused loudly (Setup Check and Hub) with no fallback address. Default: None.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'How long the Research approvers have to answer before the approval email is marked timed out (1 to 168 hours). Links expire; nothing publishes automatically. Default: 24.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -1841,6 +1816,7 @@ class PressHub_AI_Settings_Render {
             'presshub_ai_token_log_retention_days'         => [ __( 'Token log', 'presshub-ai-editor' ), 'render_token_log_retention_days_field' ],
             'presshub_ai_audit_log_retention_days'         => [ __( 'Audit log', 'presshub-ai-editor' ), 'render_audit_log_retention_days_field' ],
             'presshub_ai_memory_retention_days'            => [ __( 'Editorial memory', 'presshub-ai-editor' ), 'render_memory_retention_days_field' ],
+            'presshub_ai_research_orchestrator_result_retention_days' => [ __( 'Orchestrator tool results', 'presshub-ai-editor' ), 'render_research_orchestrator_result_retention_days_field' ],
         ];
         ?>
         <table class="form-table presshub-retention-table" role="presentation" id="presshub-retention-table">
@@ -2740,6 +2716,16 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="1" max="3650" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( $value ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'How long completed or failed research logs are kept before the daily cleanup deletes them. Defaults to 30 days.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #476 S3: retention window for stored orchestrator tool results. */
+    public function render_research_orchestrator_result_retention_days_field() {
+        $option = 'presshub_ai_research_orchestrator_result_retention_days';
+        $value  = PressHub_AI_Settings_Storage::get_research_orchestrator_result_retention_days();
+        ?>
+        <input type="number" min="1" max="365" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'How long stored Research Orchestrator tool summaries and full payloads are kept before the daily cleanup prunes them (1 to 365 days). Default: 30 days. Deleting a post removes its stored results immediately.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -5335,29 +5321,6 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="400" max="3000" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'Maximum number of words in a finished research article (400 to 3,000). Must be greater than the minimum. Default: 900.', 'presshub-ai-editor' ); ?></p>
-        <?php
-    }
-
-    /** #439: Single-writer article prompt (#411 off/fallback only; asset default, editable, version history). */
-    public function render_research_writer_prompt_field() {
-        $option  = 'presshub_ai_research_writer_prompt';
-        $value   = (string) get_option( $option, '' );
-        $default = '';
-        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
-            require_once __DIR__ . '/class-prompt-loader.php';
-        }
-        try {
-            $default = PressHub_AI_Prompt_Loader::get_research_article_writer_prompt();
-        } catch ( \Throwable $e ) {
-            $default = '';
-        }
-        ?>
-        <textarea name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" rows="8" class="large-text code" placeholder="<?php echo esc_attr__( 'Leave empty to use the built-in single-writer article instructions...', 'presshub-ai-editor' ); ?>"><?php echo esc_textarea( $value ); ?></textarea>
-        <p>
-            <button type="button" class="button button-secondary presshub-show-default-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default="<?php echo esc_attr( $default ); ?>"><?php echo esc_html__( 'Load default template', 'presshub-ai-editor' ); ?></button>
-            <button type="button" class="button button-secondary presshub-reset-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default=""><?php echo esc_html__( 'Clear', 'presshub-ai-editor' ); ?></button>
-        </p>
-        <p class="description"><?php echo esc_html__( 'Editable system prompt for the #411 single-writer article path. Used only when the AI journalist team is off or as the visible fallback when the team fails; empty uses the built-in default from the prompt asset.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

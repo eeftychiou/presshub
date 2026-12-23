@@ -121,26 +121,10 @@ class SettingsRegistryTest {
             $failures[] = 'The qa tab alias should return only the presshub_ai_qa_* options.';
         }
 
-        // 6. #475 (S2c) marks the 13 retired team/single-writer options unused (for removal in the next cleanup release).
+        // 6. #476 (S3): cleanup 6 removed the 13 retired team/single-writer options; nothing remains unused.
         $unused = array_keys( PressHub_Settings_Registry::unused() );
-        sort( $unused );
-        $expected = [
-            'presshub_ai_journalist_team_approval_editor',
-            'presshub_ai_journalist_team_copy_editor_enabled',
-            'presshub_ai_journalist_team_enabled',
-            'presshub_ai_journalist_team_fact_checker_enabled',
-            'presshub_ai_journalist_team_fallback_enabled',
-            'presshub_ai_journalist_team_legal_reviewer_enabled',
-            'presshub_ai_journalist_team_max_active_minutes',
-            'presshub_ai_journalist_team_max_calls',
-            'presshub_ai_journalist_team_max_comment_rounds',
-            'presshub_ai_journalist_team_max_drafting_rounds',
-            'presshub_ai_journalist_team_seo_editor_enabled',
-            'presshub_ai_research_articles_status',
-            'presshub_ai_research_writer_prompt',
-        ];
-        if ( $unused !== $expected ) {
-            $failures[] = 'Unused options: expected ' . implode( ', ', $expected ) . '; got ' . implode( ', ', $unused );
+        if ( $unused !== [] ) {
+            $failures[] = 'Unused options should be empty after cleanup 6; got ' . implode( ', ', $unused );
         }
 
         // 7. Defaults resolve.

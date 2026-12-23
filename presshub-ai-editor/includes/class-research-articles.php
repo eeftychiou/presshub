@@ -1532,6 +1532,194 @@ class PressHub_AI_Research_Articles {
         return $html;
     }
 
+    /**
+     * #476 S3: read-only Hub view of the orchestrator rounds, usage vs limits,
+     * approvers/comments and stored tool result summaries for one article.
+     */
+    public static function render_orchestrator_rounds( int $post_id, string $date ): string {
+        if ( $post_id <= 0 || ! class_exists( 'PressHub_AI_Research_Orchestrator' ) ) {
+            return '';
+        }
+        $O       = 'PressHub_AI_Research_Orchestrator';
+        $usage   = $O::usage( $post_id, $date, 1 );
+        $limits  = $O::limits();
+        $results = $O::results_for_post( $post_id );
+        $state   = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::get_state( $post_id ) : [];
+        $notice  = get_post_meta( $post_id, $O::NOTICE_META, true );
+
+        $html  = '<div class="presshub-orchestrator-rounds" id="presshub-orchestrator-rounds-' . (int) $post_id . '">';
+        $html .= '<p class="presshub-orchestrator-usage"><strong>' . esc_html__( 'Orchestrator usage:', 'presshub-ai-editor' ) . '</strong> ';
+        $html .= esc_html( sprintf(
+            /* translators: 1: article turns, 2: article turn limit, 3: round turns, 4: round turn limit, 5: round searches, 6: search limit, 7: loop limit, 8: article cost, 9: article cost limit, 10: day cost, 11: day cost limit */
+            __( 'turns %1$d/%2$d on this article, %3$d/%4$d in the round; searches %5$d/%6$d in the round; revision loops up to %7$d per round; estimated cost $%8$.2f/$%9$.2f on the article and $%10$.2f/$%11$.2f today.', 'presshub-ai-editor' ),
+            (int) $usage['article_turns'],
+            (int) $limits['max_turns_per_article'],
+            (int) $usage['round_turns'],
+            (int) $limits['max_turns_per_round'],
+            (int) ( $usage['round_searches'] ?? 0 ),
+            (int) ( $limits['round_max_searches'] ?? 2 ),
+            (int) ( $limits['round_max_loops'] ?? 2 ),
+            (float) $usage['cost_article_usd'],
+            (float) $limits['max_cost_per_article'],
+            (float) $usage['cost_day_usd'],
+            (float) $limits['max_cost_per_day']
+        ) );
+        $html .= '</p>';
+
+        if ( is_array( $notice ) && ( ! empty( $notice['reason'] ) || ! empty( $notice['message'] ) ) ) {
+            $why = trim( (string) ( $notice['reason'] ?? ( $notice['message'] ?? '' ) ) );
+            if ( '' !== $why ) {
+                $html .= '<p class="presshub-orchestrator-stop"><strong>' . esc_html__( 'Stopped', 'presshub-ai-editor' ) . '</strong> ' . esc_html( $why ) . '</p>';
+            }
+        }
+
+        if ( is_array( $state ) && ! empty( $state['approver_ids'] ) ) {
+            $html .= '<div class="presshub-orchestrator-approval"><p><strong>' . esc_html__( 'Approval:', 'presshub-ai-editor' ) . '</strong> ';
+            $html .= esc_html( sprintf(
+                /* translators: 1: approval state, 2: approval round, 3: comment rounds used */
+                __( '%1$s · approval round %2$d · revision loops used %3$d', 'presshub-ai-editor' ),
+                (string) ( $state['approval_state'] ?? '' ),
+                (int) ( $state['round'] ?? 0 ),
+                (int) ( $state['comment_round'] ?? 0 )
+            ) );
+            $html .= '</p><ul class="presshub-orchestrator-approvers">';
+            $approvals = is_array( $state['approvals'] ?? null ) ? $state['approvals'] : [];
+            $vhash     = (string) ( $state['version_hash'] ?? '' );
+            foreach ( (array) $state['approver_ids'] as $uid ) {
+                $uid  = (int) $uid;
+                $user = $uid > 0 && function_exists( 'get_userdata' ) ? get_userdata( $uid ) : null;
+                $name = $user && ! empty( $user->display_name ) ? (string) $user->display_name : '#' . $uid;
+                $done = isset( $approvals[ $uid ] ) && is_array( $approvals[ $uid ] ) && (string) ( $approvals[ $uid ]['version_hash'] ?? '' ) === $vhash && '' !== $vhash;
+                $html .= '<li>' . esc_html( $name ) . ' — ' . esc_html( $done ? __( 'approved', 'presshub-ai-editor' ) : __( 'pending', 'presshub-ai-editor' ) ) . '</li>';
+            }
+            $html .= '</ul>';
+            $report = is_array( $state['comment_report'] ?? null ) ? $state['comment_report'] : [];
+            if ( $report ) {
+                $html .= '<ul class="presshub-orchestrator-comment-report">';
+                foreach ( $report as $rep ) {
+                    if ( ! is_array( $rep ) ) {
+                        continue;
+                    }
+                    $line = (string) ( $rep['comment_id'] ?? '' ) . ': ' . (string) ( $rep['text'] ?? '' );
+                    $line .= ' · ' . (string) ( $rep['status'] ?? '' );
+                    if ( '' !== (string) ( $rep['reason'] ?? '' ) ) {
+                        $line .= ' — ' . (string) $rep['reason'];
+                    }
+                    if ( ! empty( $rep['searches_tried'] ) ) {
+                        $line .= ' · ' . __( 'searches tried:', 'presshub-ai-editor' ) . ' ' . implode( ', ', array_map( 'strval', (array) $rep['searches_tried'] ) );
+                    }
+                    $html .= '<li>' . esc_html( $line ) . '</li>';
+                }
+                $html .= '</ul>';
+            }
+            if ( ! empty( $state['error'] ) ) {
+                $html .= '<p class="presshub-research-error">' . esc_html( (string) $state['error'] ) . '</p>';
+            }
+            if ( ! empty( $state['conflicts'] ) ) {
+                $html .= '<ul class="presshub-orchestrator-conflicts">';
+                foreach ( (array) $state['conflicts'] as $conf ) {
+                    $html .= '<li>' . esc_html( implode( ' vs ', array_map( 'strval', (array) ( $conf['positions'] ?? [] ) ) ) ) . '</li>';
+                }
+                $html .= '</ul>';
+            }
+            $html .= '</div>';
+        }
+
+        if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            $hist_rows = PressHub_AI_Journalist_History::history( $post_id );
+            $hist_html = '';
+            foreach ( (array) $hist_rows as $hrow ) {
+                if ( 'comment_report' !== (string) ( $hrow['kind'] ?? '' ) ) {
+                    continue;
+                }
+                $hr = (int) ( $hrow['round'] ?? 0 );
+                $ho = (string) ( $hrow['data']['outcome'] ?? '' );
+                $hn = (string) ( $hrow['data']['note'] ?? '' );
+                $hc = (array) ( $hrow['data']['comment_report'] ?? [] );
+                if ( empty( $hc ) ) {
+                    continue;
+                }
+                $hist_html .= '<li><strong>' . esc_html( sprintf( /* translators: %d: round */ __( 'Round %d report', 'presshub-ai-editor' ), $hr ) ) . '</strong>';
+                if ( '' !== $ho || '' !== $hn ) {
+                    $hist_html .= ' — ' . esc_html( trim( $ho . ( '' !== $hn ? ': ' . $hn : '' ), ' :' ) );
+                }
+                $hist_html .= '<ul>';
+                foreach ( $hc as $rep ) {
+                    if ( ! is_array( $rep ) ) {
+                        continue;
+                    }
+                    $line = (string) ( $rep['comment_id'] ?? '' ) . ': ' . (string) ( $rep['text'] ?? '' ) . ' · ' . (string) ( $rep['status'] ?? '' );
+                    if ( '' !== (string) ( $rep['reason'] ?? '' ) ) {
+                        $line .= ' — ' . (string) $rep['reason'];
+                    }
+                    $hist_html .= '<li>' . esc_html( $line ) . '</li>';
+                }
+                $hist_html .= '</ul></li>';
+            }
+            if ( '' !== $hist_html ) {
+                $html .= '<div class="presshub-orchestrator-report-history"><p><strong>' . esc_html__( 'Per-comment reports by round:', 'presshub-ai-editor' ) . '</strong></p><ul>' . $hist_html . '</ul></div>';
+            }
+        }
+
+        if ( $results ) {
+            $by_round = [];
+            foreach ( $results as $row ) {
+                $by_round[ (int) $row['round'] ][] = $row;
+            }
+            foreach ( $by_round as $round => $rows ) {
+                $html .= '<div class="presshub-orchestrator-round"><p><strong>' . esc_html( sprintf( /* translators: %d: round */ __( 'Orchestrator round %d', 'presshub-ai-editor' ), (int) $round ) ) . '</strong></p><ul>';
+                foreach ( $rows as $row ) {
+                    $rid = (string) $row['result_id'];
+                    $url = admin_url( 'admin.php?page=presshub-ai-briefing-hub&briefing_date=' . rawurlencode( $date ) . '&presshub_orchestrator_post=' . (int) $post_id . '&presshub_orchestrator_result=' . rawurlencode( $rid ) );
+                    $url = wp_nonce_url( $url, 'presshub_orchestrator_result_' . $rid, '_wpnonce' );
+                    $html .= '<li><strong>' . esc_html( (string) $row['tool'] ) . '</strong> (turn ' . (int) $row['turn'] . '): ' . esc_html( (string) $row['summary'] );
+                    $html .= ' · <a href="' . esc_url( $url ) . '">' . esc_html__( 'Open payload', 'presshub-ai-editor' ) . '</a></li>';
+                }
+                $html .= '</ul></div>';
+            }
+        } else {
+            $html .= '<p class="description">' . esc_html__( 'No tool results are stored for this article yet.', 'presshub-ai-editor' ) . '</p>';
+        }
+        $html .= '</div>';
+        return $html;
+    }
+
+    /**
+     * #476 S3: read-only, escaped full payload viewer for one stored tool
+     * result. Opening it is audited. Secrets are masked before display.
+     */
+    public static function render_orchestrator_payload( int $post_id, string $result_id ): string {
+        if ( ! class_exists( 'PressHub_AI_Research_Orchestrator' ) ) {
+            return '';
+        }
+        $O   = 'PressHub_AI_Research_Orchestrator';
+        $res = $O::get_result( $result_id, $post_id );
+        if ( is_wp_error( $res ) ) {
+            return '<div class="presshub-orchestrator-payload presshub-orchestrator-payload-error"><p>' . esc_html( $res->get_error_message() ) . '</p></div>';
+        }
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( 'research_orchestrator_tool_result_opened', 'research_orchestrator', (string) $post_id, [
+                'user_id'   => function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0,
+                'result_id' => $result_id,
+                'tool'      => (string) ( $res['tool'] ?? '' ),
+                'summary'   => (string) ( $res['summary'] ?? '' ),
+                'source'    => 'hub',
+            ] );
+        }
+        $json = wp_json_encode( (array) ( $res['payload'] ?? [] ), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+        if ( ! is_string( $json ) ) {
+            $json = '{}';
+        }
+        if ( class_exists( 'PressHub_AI_Secret_Masker' ) ) {
+            $json = PressHub_AI_Secret_Masker::mask_text( $json );
+        }
+        $html  = '<div class="presshub-orchestrator-payload" id="presshub-orchestrator-payload">';
+        $html .= '<p><strong>' . esc_html__( 'Stored tool result (read-only):', 'presshub-ai-editor' ) . '</strong> ' . esc_html( (string) ( $res['tool'] ?? '' ) ) . ' · ' . esc_html( (string) $result_id );
+        $html .= ' · ' . esc_html( (string) ( $res['summary'] ?? '' ) ) . ' · ' . esc_html( (string) ( $res['created_at'] ?? '' ) ) . '</p>';
+        $html .= '<pre class="presshub-orchestrator-payload-json">' . esc_html( $json ) . '</pre></div>';
+        return $html;
+    }
+
     /** Hub card: today's research run, team status, Run now and Retry failed topic. */
     public static function render_hub_card( string $date = '' ): string {
         if ( function_exists( 'current_user_can' ) && ! current_user_can( PressHub_Capabilities::briefing() ) ) {
@@ -1558,6 +1746,22 @@ class PressHub_AI_Research_Articles {
             $html .= ' — ' . esc_html( (string) $state['error'] );
         }
         $html .= '</p>';
+
+        // #476 S3: open one stored tool result payload (read-only, audited).
+        if ( isset( $_GET['presshub_orchestrator_result'], $_GET['presshub_orchestrator_post'] ) ) {
+            $view_rid  = sanitize_text_field( wp_unslash( (string) $_GET['presshub_orchestrator_result'] ) );
+            $view_post = absint( wp_unslash( (string) $_GET['presshub_orchestrator_post'] ) );
+            $view_nonce = isset( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['_wpnonce'] ) ) : '';
+            if ( '' !== $view_rid && $view_post > 0 ) {
+                if ( ! current_user_can( PressHub_Capabilities::briefing() ) ) {
+                    $html .= '<div class="presshub-orchestrator-payload presshub-orchestrator-payload-error"><p>' . esc_html__( 'You do not have permission to open stored tool results.', 'presshub-ai-editor' ) . '</p></div>';
+                } elseif ( wp_verify_nonce( $view_nonce, 'presshub_orchestrator_result_' . $view_rid ) ) {
+                    $html .= self::render_orchestrator_payload( $view_post, $view_rid );
+                } else {
+                    $html .= '<div class="presshub-orchestrator-payload presshub-orchestrator-payload-error"><p>' . esc_html__( 'The link to open this tool result is invalid or expired.', 'presshub-ai-editor' ) . '</p></div>';
+                }
+            }
+        }
 
         if ( $state && ! empty( $state['topics'] ) ) {
             $html .= '<ul class="presshub-research-topics">';
@@ -1592,6 +1796,7 @@ class PressHub_AI_Research_Articles {
                 if ( $pid > 0 ) {
                     $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit' ) ) . '">' . esc_html__( 'Open draft', 'presshub-ai-editor' ) . '</a>';
                     $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit#presshub-team-history' ) ) . '">' . esc_html__( 'Team history', 'presshub-ai-editor' ) . '</a>';
+                    $html .= self::render_orchestrator_rounds( $pid, $date );
                 }
                 $html .= '</li>';
             }

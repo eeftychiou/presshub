@@ -29,7 +29,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class PressHub_Settings_Cleanup {
 
     /** Bump to run a new clean-up; each REMOVED entry names the version that removes it. */
-    const VERSION = 5;
+    const VERSION = 6;
 
     const VERSION_OPTION  = 'presshub_settings_cleanup_version';
     const REPORT_OPTION   = 'presshub_settings_cleanup_report';
@@ -51,6 +51,7 @@ class PressHub_Settings_Cleanup {
         3 => '2.71.0',
         4 => '2.95.0',
         5 => '2.116.0',
+        6 => '2.143.0',
     ];
 
     /** Release that removed the first options (kept for callers of 2.45.0). */
@@ -109,6 +110,20 @@ class PressHub_Settings_Cleanup {
         'presshub_ai_social_trending_share_after_hour' => [ 'group' => 'trending_schedule', 'secret' => false, 'since' => 5 ],
         'presshub_ai_social_trending_quiet_from_hour'  => [ 'group' => 'trending_schedule', 'secret' => false, 'since' => 5 ],
         'presshub_ai_social_trending_quiet_until_hour' => [ 'group' => 'trending_schedule', 'secret' => false, 'since' => 5 ],
+        // 2.143.0 (#475/#476): the retired AI journalist team and single-writer research settings.
+        'presshub_ai_journalist_team_enabled'               => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_journalist_team_fallback_enabled'      => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_journalist_team_max_drafting_rounds'   => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_journalist_team_max_calls'             => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_journalist_team_max_active_minutes'    => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_journalist_team_fact_checker_enabled'  => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_journalist_team_copy_editor_enabled'   => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_journalist_team_legal_reviewer_enabled' => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_journalist_team_seo_editor_enabled'    => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_journalist_team_approval_editor'       => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_journalist_team_max_comment_rounds'    => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_research_articles_status'              => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
+        'presshub_ai_research_writer_prompt'                => [ 'group' => 'retired_research_flows', 'secret' => false, 'since' => 6 ],
     ];
 
     /** Where the social switches went (#309 E1), in the plugin's platform order. */
@@ -203,6 +218,10 @@ class PressHub_Settings_Cleanup {
             'trending_schedule' => [
                 'label'  => __( 'Trending roundup schedule (interval, quiet hours, share-after hour)', 'presshub-ai-editor' ),
                 'reason' => __( 'Replaced by the daily go-live times in Social listening → Trending.', 'presshub-ai-editor' ),
+            ],
+            'retired_research_flows' => [
+                'label'  => __( 'Retired AI journalist team and single-writer research settings (13)', 'presshub-ai-editor' ),
+                'reason' => __( 'The Research Orchestrator is the only research-article path; these settings were marked unused in 2.142.0. A valid legacy Approval Editor is copied into Research approvers first.', 'presshub-ai-editor' ),
             ],
         ];
     }
@@ -370,6 +389,9 @@ class PressHub_Settings_Cleanup {
             if ( self::removes_since( $keys, 5 ) ) {
                 $copied += self::keep_trending_schedule( $stored );
             }
+            if ( self::removes_since( $keys, 6 ) ) {
+                $copied += self::keep_research_approver( $stored );
+            }
             $social = trim( (string) ( $stored['presshub_social_github_token'] ?? '' ) );
             if ( '' !== $social && '' === trim( (string) get_option( self::GITHUB_TOKEN, '' ) ) ) {
                 update_option( self::GITHUB_TOKEN, $social, false );
@@ -476,6 +498,41 @@ class PressHub_Settings_Cleanup {
             $copied[ $pool ] = __( 'the Morning image pool', 'presshub-ai-editor' );
         }
         return $copied;
+    }
+
+    /**
+     * #476 S3: copy a valid legacy single Approval Editor into the Research
+     * approvers list once (audited) before the retired option is deleted.
+     * An existing approvers list always wins. Returns where the old value went.
+     *
+     * @return array<string,string>
+     */
+    private static function keep_research_approver( array $stored ): array {
+        $key = 'presshub_ai_journalist_team_approval_editor';
+        if ( ! array_key_exists( $key, $stored ) || ! is_numeric( $stored[ $key ] ) ) {
+            return [];
+        }
+        $legacy_id = max( 0, (int) $stored[ $key ] );
+        if ( $legacy_id <= 0 ) {
+            return [];
+        }
+        $existing = get_option( 'presshub_ai_research_approvers', null );
+        if ( is_array( $existing ) && ! empty( $existing ) ) {
+            update_option( 'presshub_ai_research_approvers_migrated', 1, false );
+            return [];
+        }
+        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) && ! PressHub_AI_Journalist_Approval::is_valid_approver( $legacy_id ) ) {
+            return [];
+        }
+        update_option( 'presshub_ai_research_approvers', [ $legacy_id ], false );
+        update_option( 'presshub_ai_research_approvers_migrated', 1, false );
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( 'research_approvers_migrated', 'settings', 'presshub_ai_research_approvers', [
+                'from'     => $key,
+                'user_ids' => [ $legacy_id ],
+            ] );
+        }
+        return [ $key => __( 'the Research approvers list', 'presshub-ai-editor' ) ];
     }
 
     /**

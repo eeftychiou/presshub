@@ -701,6 +701,193 @@ class PressHub_AI_Journalist_Approval {
         return [ 'pooled' => $pooled, 'conflicts' => $conflicts ];
     }
 
+    /** Plain-text per-comment report used in History content. */
+    public static function comment_report_text( array $comment_report, array $meta = [] ): string {
+        $lines = [];
+        if ( ! empty( $meta['outcome'] ) ) {
+            $lines[] = __( 'Outcome:', 'presshub-ai-editor' ) . ' ' . (string) $meta['outcome'];
+        }
+        if ( ! empty( $meta['note'] ) ) {
+            $lines[] = __( 'Note:', 'presshub-ai-editor' ) . ' ' . (string) $meta['note'];
+        }
+        foreach ( $comment_report as $rep ) {
+            if ( ! is_array( $rep ) ) {
+                continue;
+            }
+            $parts = [ (string) ( $rep['comment_id'] ?? '' ) . ': ' . (string) ( $rep['text'] ?? '' ) ];
+            $parts[] = __( 'status', 'presshub-ai-editor' ) . ': ' . (string) ( $rep['status'] ?? '' );
+            if ( '' !== (string) ( $rep['reason'] ?? '' ) ) {
+                $parts[] = __( 'reason', 'presshub-ai-editor' ) . ': ' . (string) $rep['reason'];
+            }
+            if ( ! empty( $rep['searches_tried'] ) ) {
+                $parts[] = __( 'searches tried', 'presshub-ai-editor' ) . ': ' . implode( ', ', array_map( 'strval', (array) $rep['searches_tried'] ) );
+            }
+            if ( ! empty( $rep['sources_used'] ) ) {
+                $parts[] = __( 'sources used', 'presshub-ai-editor' ) . ': ' . implode( ', ', array_map( 'strval', (array) $rep['sources_used'] ) );
+            }
+            $lines[] = implode( ' · ', $parts );
+        }
+        return implode( "\n", $lines );
+    }
+
+    /** Escaped HTML per-comment report for approval/report emails. */
+    private static function comment_report_html( array $comment_report, array $meta = [] ): string {
+        $html = '';
+        if ( ! empty( $meta['title'] ) ) {
+            $html .= '<p><strong>' . esc_html( (string) $meta['title'] ) . '</strong></p>';
+        }
+        if ( ! empty( $meta['outcome'] ) || ! empty( $meta['note'] ) ) {
+            $html .= '<p><strong>' . esc_html__( 'Outcome:', 'presshub-ai-editor' ) . '</strong> ' . esc_html( (string) ( $meta['outcome'] ?? '' ) );
+            if ( ! empty( $meta['note'] ) ) {
+                $html .= ' — ' . esc_html( (string) $meta['note'] );
+            }
+            $html .= '</p>';
+        }
+        if ( empty( $comment_report ) ) {
+            return $html . '<p>' . esc_html__( 'No per-comment report was produced.', 'presshub-ai-editor' ) . '</p>';
+        }
+        $html .= '<ul class="presshub-comment-report">';
+        foreach ( $comment_report as $rep ) {
+            if ( ! is_array( $rep ) ) {
+                continue;
+            }
+            $names = [];
+            foreach ( (array) ( $rep['approvers'] ?? [] ) as $uid ) {
+                $uid = (int) $uid;
+                $u   = $uid > 0 && function_exists( 'get_userdata' ) ? get_userdata( $uid ) : null;
+                $names[] = $u && ! empty( $u->display_name ) ? (string) $u->display_name : ( $uid > 0 ? '#' . $uid : '—' );
+            }
+            $parts = [];
+            $parts[] = '<strong>' . esc_html( (string) ( $rep['comment_id'] ?? '' ) ) . '</strong>: ' . esc_html( (string) ( $rep['text'] ?? '' ) );
+            $parts[] = esc_html__( 'status:', 'presshub-ai-editor' ) . ' ' . esc_html( (string) ( $rep['status'] ?? '' ) );
+            if ( '' !== (string) ( $rep['reason'] ?? '' ) ) {
+                $parts[] = esc_html__( 'reason:', 'presshub-ai-editor' ) . ' ' . esc_html( (string) $rep['reason'] );
+            }
+            if ( $names ) {
+                $parts[] = esc_html__( 'approvers:', 'presshub-ai-editor' ) . ' ' . esc_html( implode( ', ', $names ) );
+            }
+            if ( ! empty( $rep['searches_tried'] ) ) {
+                $parts[] = esc_html__( 'searches tried:', 'presshub-ai-editor' ) . ' ' . esc_html( implode( ', ', array_map( 'strval', (array) $rep['searches_tried'] ) ) );
+            }
+            if ( ! empty( $rep['sources_used'] ) ) {
+                $parts[] = esc_html__( 'sources used:', 'presshub-ai-editor' ) . ' ' . esc_html( implode( ', ', array_map( 'strval', (array) $rep['sources_used'] ) ) );
+            }
+            $html .= '<li>' . implode( ' · ', $parts ) . '</li>';
+        }
+        $html .= '</ul>';
+        return $html;
+    }
+
+    /** Build a per-comment report when the round stopped before the orchestrator report. */
+    public static function report_from_comments( array $comments, string $reason, string $kind = 'comment', array $searches_tried = [] ): array {
+        $report = [];
+        foreach ( $comments as $c ) {
+            if ( ! is_array( $c ) ) {
+                continue;
+            }
+            $report[] = [
+                'comment_id'     => (string) ( $c['comment_id'] ?? '' ),
+                'approvers'      => array_values( array_map( 'intval', (array) ( $c['approvers'] ?? [] ) ) ),
+                'text'           => (string) ( $c['text'] ?? '' ),
+                'kind'           => $kind,
+                'status'         => 'not_done',
+                'reason'         => $reason,
+                'searches_tried' => $searches_tried,
+                'sources_used'   => [],
+            ];
+        }
+        return $report;
+    }
+
+    /**
+     * #476 S3: store the per-comment report in History and on the approval
+     * state, and audit it. Returns the History row id (0 if unavailable).
+     */
+    public static function record_comment_report( int $post_id, array $comment_report, array $meta = [] ): int {
+        $state = self::get_state( $post_id );
+        $state['comment_report'] = $comment_report;
+        self::save_state( $post_id, $state );
+        $round   = (int) ( $meta['round'] ?? $state['round'] ?? 0 );
+        $outcome = (string) ( $meta['outcome'] ?? '' );
+        $note    = (string) ( $meta['note'] ?? '' );
+        $row     = null;
+        if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            $row = PressHub_AI_Journalist_History::record( [
+                'post_id'     => $post_id,
+                'kind'        => 'comment_report',
+                'author_type' => 'system',
+                'role'        => 'orchestrator',
+                'round'       => $round,
+                'title'       => __( 'Approval round comment report', 'presshub-ai-editor' ),
+                'content'     => self::comment_report_text( $comment_report, [ 'outcome' => $outcome, 'note' => $note ] ),
+                'data'        => [
+                    'comment_report' => $comment_report,
+                    'outcome'        => $outcome,
+                    'note'           => $note,
+                    'round'          => $round,
+                    'comment_round'  => (int) ( $meta['comment_round'] ?? 0 ),
+                ],
+            ] );
+        }
+        self::audit( 'journalist_approval_round_reported', $post_id, [
+            'round' => $round, 'outcome' => $outcome, 'comments' => count( $comment_report ),
+        ] );
+        return is_array( $row ) ? (int) ( $row['id'] ?? 0 ) : 0;
+    }
+
+    /**
+     * #476 S3: email the per-comment report to every active Research approver.
+     * Used for outcomes that do not send a fresh approval package (held,
+     * conflict, limit, failure); a new approval package carries the report too.
+     */
+    public static function send_comment_report_email( int $post_id, array $comment_report, string $outcome = '', string $note = '' ): bool {
+        $post = get_post( $post_id );
+        if ( ! $post ) {
+            return false;
+        }
+        $recipients = [];
+        foreach ( self::active_approvers() as $uid ) {
+            $user = self::eligible_user( (int) $uid );
+            if ( $user && ! empty( $user->user_email ) ) {
+                $email = strtolower( trim( (string) $user->user_email ) );
+                if ( is_email( $email ) ) {
+                    $recipients[] = $email;
+                }
+            }
+        }
+        $recipients = array_values( array_unique( $recipients ) );
+        if ( empty( $recipients ) ) {
+            self::log( 'warning', 'Approval round report email not sent: no valid Research approvers.', [ 'post_id' => $post_id ] );
+            return false;
+        }
+        $state   = self::get_state( $post_id );
+        $title   = (string) $post->post_title;
+        $subject = sprintf( /* translators: 1: site, 2: title */ __( '[%1$s] Approval round report: %2$s', 'presshub-ai-editor' ), self::site_name(), wp_html_excerpt( $title, 80, '…' ) );
+        $body    = '<!doctype html><html><body>';
+        $body   .= '<p>' . esc_html__( 'The Research Orchestrator finished the approval round for this research article. This is the per-comment report; the article is not approved or published automatically.', 'presshub-ai-editor' ) . '</p>';
+        $body   .= '<p><strong>' . esc_html__( 'Article:', 'presshub-ai-editor' ) . '</strong> ' . esc_html( $title ) . '<br />';
+        $body   .= '<strong>' . esc_html__( 'Round:', 'presshub-ai-editor' ) . '</strong> ' . (int) ( $state['round'] ?? 0 ) . '</p>';
+        $body   .= self::comment_report_html( $comment_report, [ 'outcome' => $outcome, 'note' => $note, 'title' => __( 'Per-comment report', 'presshub-ai-editor' ) ] );
+        $body   .= '<p><a href="' . esc_url( admin_url( 'post.php?post=' . (int) $post_id . '&action=edit#presshub-approval' ) ) . '">' . esc_html__( 'Open the article', 'presshub-ai-editor' ) . '</a></p>';
+        $body   .= '<p>' . esc_html__( 'This message contains no approval link or token. Use the latest secure approval email to act.', 'presshub-ai-editor' ) . '</p>';
+        $body   .= '</body></html>';
+        $sent_any = false;
+        foreach ( $recipients as $to ) {
+            try {
+                $sent = (bool) wp_mail( $to, $subject, $body, [ 'Content-Type: text/html; charset=UTF-8' ] );
+            } catch ( \Throwable $t ) {
+                $sent = false;
+            }
+            if ( $sent ) {
+                $sent_any = true;
+            } else {
+                self::log( 'warning', 'Approval round report email failed.', [ 'post_id' => $post_id, 'to' => $to ] );
+            }
+        }
+        self::audit( 'journalist_approval_report_email', $post_id, [ 'round' => (int) ( $state['round'] ?? 0 ), 'outcome' => $outcome, 'recipients' => count( $recipients ), 'sent' => $sent_any ] );
+        return $sent_any;
+    }
+
     private static function send_approval_email( int $post_id, string $raw_token, array $state, string $reply_code = '', string $message_id = '', int $target_user_id = 0, array $package = [] ): bool {
         $uid  = $target_user_id > 0 ? $target_user_id : (int) ( $state['approver_id'] ?? 0 );
         $user = self::eligible_user( $uid );
@@ -735,11 +922,7 @@ class PressHub_AI_Journalist_Approval {
             $body .= esc_html( implode( '; ', array_map( 'strval', $notes ) ) ) . '</p>';
         }
         if ( ! empty( $package['comment_report'] ) ) {
-            $body .= '<p><strong>' . esc_html__( 'Round comment report:', 'presshub-ai-editor' ) . '</strong></p><ul>';
-            foreach ( $package['comment_report'] as $rep ) {
-                $body .= '<li>' . esc_html( (string) ( $rep['comment_id'] ?? '' ) . ': ' . ( $rep['status'] ?? '' ) . ( ! empty( $rep['reason'] ) ? ' — ' . $rep['reason'] : '' ) ) . '</li>';
-            }
-            $body .= '</ul>';
+            $body .= self::comment_report_html( (array) $package['comment_report'], [ 'title' => __( 'Round comment report:', 'presshub-ai-editor' ) ] );
         }
         if ( ! empty( $package['conflicts'] ) ) {
             $body .= '<p><strong>' . esc_html__( 'Conflicting requests (paused for approvers to decide):', 'presshub-ai-editor' ) . '</strong></p><ul>';
@@ -1487,6 +1670,9 @@ class PressHub_AI_Journalist_Approval {
             self::save_state( $post_id, $state );
             self::set_marker( $post_id, 'awaiting_approval' );
             self::audit( 'journalist_approval_comments_limit', $post_id, [ 'round' => (int) $state['round'], 'comment_round' => (int) $state['comment_round'], 'user_id' => $user_id, 'via' => $via ] );
+            $limit_report = self::report_from_comments( $round_comments, __( 'The maximum number of approval revision loops was reached; no automatic revision ran.', 'presshub-ai-editor' ), 'comment' );
+            self::record_comment_report( $post_id, $limit_report, [ 'outcome' => 'comments_limit', 'note' => (string) $state['error'], 'round' => (int) $state['round'], 'comment_round' => (int) $state['comment_round'] ] );
+            self::send_comment_report_email( $post_id, $limit_report, 'comments_limit', (string) $state['error'] );
             self::notify_editors( $post_id, __( 'Research article comment rounds reached the limit', 'presshub-ai-editor' ), __( 'An approver sent comments after the maximum number of approval revision loops. No automatic revision ran; the article stays Pending and can be approved if the current version passed, corrected, or edited in WordPress.', 'presshub-ai-editor' ) );
             return [ 'outcome' => 'comments_limit', 'state' => $state ];
         }
@@ -1498,6 +1684,14 @@ class PressHub_AI_Journalist_Approval {
             self::save_state( $post_id, $state );
             self::set_marker( $post_id, 'awaiting_approval' );
             self::audit( 'journalist_approval_conflict', $post_id, [ 'round' => (int) $state['round'], 'conflicts' => $combined['conflicts'] ] );
+            $conflict_positions = [];
+            foreach ( $combined['conflicts'] as $conf ) {
+                $conflict_positions[] = implode( ' vs ', array_map( 'strval', (array) ( $conf['positions'] ?? [] ) ) );
+            }
+            $conf_note = $state['error'] . ( $conflict_positions ? ' ' . implode( ' | ', $conflict_positions ) : '' );
+            $conf_report = self::report_from_comments( $combined['pooled'], __( 'Conflicting requests; the article was not revised until the approvers decide.', 'presshub-ai-editor' ), 'conflict' );
+            self::record_comment_report( $post_id, $conf_report, [ 'outcome' => 'conflict', 'note' => $conf_note, 'round' => (int) $state['round'], 'comment_round' => (int) $state['comment_round'] ] );
+            self::send_comment_report_email( $post_id, $conf_report, 'conflict', $conf_note );
             self::notify_editors( $post_id, __( 'Research article approvers disagreed', 'presshub-ai-editor' ), $state['error'] );
             return [ 'outcome' => 'conflict', 'conflicts' => $combined['conflicts'], 'state' => $state ];
         }
@@ -1535,6 +1729,13 @@ class PressHub_AI_Journalist_Approval {
             self::save_state( $post_id, $state );
             self::set_marker( $post_id, 'awaiting_approval' );
             self::audit( 'journalist_approval_comments_failed', $post_id, [ 'reason' => $result->get_error_code(), 'comment_round' => $next_round, 'via' => $via ] );
+            $after_state = self::get_state( $post_id );
+            $fail_report = ( ! empty( $after_state['comment_report'] ) && is_array( $after_state['comment_report'] ) )
+                ? (array) $after_state['comment_report']
+                : self::report_from_comments( (array) ( $combined['pooled'] ?? [] ), sprintf( /* translators: %s: error */ __( 'The comment revision could not finish: %s', 'presshub-ai-editor' ), $result->get_error_message() ) );
+            $fail_note   = sprintf( /* translators: %s: error */ __( 'The comment revision could not finish: %s. No fallback ran; the article stays Pending.', 'presshub-ai-editor' ), $result->get_error_message() );
+            self::record_comment_report( $post_id, $fail_report, [ 'outcome' => 'failed', 'note' => $fail_note, 'round' => (int) ( $state['round'] ?? 0 ), 'comment_round' => $next_round ] );
+            self::send_comment_report_email( $post_id, $fail_report, 'failed', $fail_note );
             self::notify_editors( $post_id, __( 'Research article comment revision failed', 'presshub-ai-editor' ), sprintf( /* translators: %s: error */ __( 'The comment revision could not finish: %s. No fallback ran; the article stays Pending. You can approve the last complete version if its gate passed, submit a Corrected version, or edit/publish in WordPress.', 'presshub-ai-editor' ), $result->get_error_message() ) );
             return $result;
         }
@@ -1599,10 +1800,17 @@ class PressHub_AI_Journalist_Approval {
         if ( is_wp_error( $out ) ) {
             return $out;
         }
-        if ( ! empty( $out['escalated'] ) || in_array( (string) ( $out['status'] ?? '' ), [ 'conflict', 'escalated', 'needs_editors' ], true ) ) {
-            return new WP_Error( 'approval_comments_failed', (string) ( $out['reason'] ?? __( 'The Research Orchestrator stopped on the approval round.', 'presshub-ai-editor' ) ) );
-        }
         $comment_report = (array) ( $out['comment_report'] ?? [] );
+        if ( ! empty( $out['escalated'] ) || in_array( (string) ( $out['status'] ?? '' ), [ 'conflict', 'escalated', 'needs_editors' ], true ) ) {
+            $esc_reason = (string) ( $out['reason'] ?? __( 'The Research Orchestrator stopped on the approval round.', 'presshub-ai-editor' ) );
+            if ( empty( $comment_report ) ) {
+                $comment_report = self::report_from_comments( $pooled_comments, $esc_reason, 'comment', (array) ( $out['searches_tried'] ?? [] ) );
+            }
+            $cur = self::get_state( $post_id );
+            $cur['comment_report'] = $comment_report;
+            self::save_state( $post_id, $cur );
+            return new WP_Error( 'approval_comments_failed', $esc_reason );
+        }
         $state          = self::get_state( $post_id );
         $state['comment_report'] = $comment_report;
         self::save_state( $post_id, $state );
@@ -1653,6 +1861,8 @@ class PressHub_AI_Journalist_Approval {
                 self::save_state( $post_id, $state );
                 self::set_marker( $post_id, 'held' );
                 self::audit( 'journalist_approval_comments_held', $post_id, [ 'verdict' => $verdict, 'comment_round' => (int) $comment_round ] );
+                self::record_comment_report( $post_id, $comment_report, [ 'outcome' => 'held', 'note' => (string) $state['error'], 'round' => (int) ( $state['round'] ?? 0 ), 'comment_round' => (int) $comment_round ] );
+                self::send_comment_report_email( $post_id, $comment_report, 'held', (string) $state['error'] );
                 return [ 'outcome' => 'held', 'gate' => $gate, 'comment_report' => $comment_report ];
             }
         }
@@ -1663,6 +1873,7 @@ class PressHub_AI_Journalist_Approval {
             self::save_state( $post_id, $state );
             return new WP_Error( 'approval_restart_failed', $started->get_error_message() );
         }
+        self::record_comment_report( $post_id, $comment_report, [ 'outcome' => 'awaiting_approval', 'round' => (int) ( $started['round'] ?? 0 ), 'comment_round' => (int) $comment_round ] );
         return [ 'outcome' => 'awaiting_approval', 'state' => $started, 'comment_report' => $comment_report ];
     }
 

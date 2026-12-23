@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.142.0
+ * Version: 2.143.0
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.142.0' );
+define( 'PRESSHUB_AI_VERSION', '2.143.0' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -285,7 +285,6 @@ require_once PRESSHUB_AI_DIR . 'includes/class-journalist-team.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-history.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-research-profile.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-pipeline.php';
-require_once PRESSHUB_AI_DIR . 'includes/class-research-writer.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-research-articles.php';
 PressHub_AI_Research_Articles::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-questions.php';

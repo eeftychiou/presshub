@@ -215,7 +215,6 @@ class PressHub_AI_Prompt_Versions {
             $tracked[ 'presshub_social_prompt_' . $platform ] = $entry( $social( 'social_copy_' . $platform . '.txt' ), false, true );
         }
         $tracked['presshub_ai_research_topic_prompt'] = $entry( $core( 'get_research_topic_selector_prompt' ), true, false );
-        $tracked['presshub_ai_research_writer_prompt'] = $entry( $core( 'get_research_article_writer_prompt' ), true, false );
         $tracked['presshub_ai_qa_article_prompt']  = $entry( $core( 'get_article_qa_prompt' ), true, false );
         $tracked['presshub_ai_qa_briefing_prompt'] = $entry( $core( 'get_briefing_qa_prompt' ), true, false );
         // AI journalist team role prompts (#428/#430): eight editable assets.
@@ -259,8 +258,6 @@ class PressHub_AI_Prompt_Versions {
                 return __( 'QA review: Daily Briefing prompt', 'presshub-ai-editor' );
             case 'presshub_ai_research_topic_prompt':
                 return __( 'Research articles: topic chooser prompt', 'presshub-ai-editor' );
-            case 'presshub_ai_research_writer_prompt':
-                return __( 'Research articles: single-writer article prompt', 'presshub-ai-editor' );
             case 'presshub_ai_journalist_team_prompt_editor':
                 return __( 'AI journalist team: Editor instructions', 'presshub-ai-editor' );
             case 'presshub_ai_journalist_team_prompt_researcher':

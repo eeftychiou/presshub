@@ -66,6 +66,7 @@ class SettingsPageTest
             'presshub_ai_rate_limit_per_hour',
             'presshub_ai_rate_limit_window_seconds',
             'presshub_ai_research_retention_days',
+            'presshub_ai_research_orchestrator_result_retention_days',
             'presshub_ai_log_level',
             // Issue #80 — Settings-First: granular TTS payload debug toggle.
             'presshub_ai_log_tts_payloads',
@@ -356,18 +357,12 @@ class SettingsPageTest
             'presshub_ai_research_writer_max_tokens',
             'presshub_ai_research_writer_timeout',
             // #439 — #428 slice 2: team switches, single-writer prompt and research image template.
-            'presshub_ai_journalist_team_enabled',
-            'presshub_ai_journalist_team_fallback_enabled',
-            'presshub_ai_research_writer_prompt',
             'presshub_ai_research_article_image_template',
             // #442 — #428 slice 4: questions to editors during drafting.
             'presshub_ai_journalist_team_max_human_questions',
             'presshub_ai_journalist_team_human_answer_wait_min',
             // #445 — #428 slice 5: Approval Editor, approval wait, comment rounds, target status and approval spacing.
-            'presshub_ai_journalist_team_approval_editor',
             'presshub_ai_journalist_team_approval_wait_hours',
-            'presshub_ai_journalist_team_max_comment_rounds',
-            'presshub_ai_research_articles_status',
             'presshub_ai_research_articles_stagger_min',
             // #451 — approval by email reply through a dedicated Connections approval mailbox.
             'presshub_ai_approval_mailbox_enabled',
@@ -387,13 +382,6 @@ class SettingsPageTest
             'presshub_ai_research_trigger_fallback_min',
             'presshub_ai_research_articles_category',
             // #428/#430 slice 1 — AI journalist team settings, prompts, model rows and Corrections budget.
-            'presshub_ai_journalist_team_fact_checker_enabled',
-            'presshub_ai_journalist_team_copy_editor_enabled',
-            'presshub_ai_journalist_team_legal_reviewer_enabled',
-            'presshub_ai_journalist_team_seo_editor_enabled',
-            'presshub_ai_journalist_team_max_drafting_rounds',
-            'presshub_ai_journalist_team_max_calls',
-            'presshub_ai_journalist_team_max_active_minutes',
             'presshub_ai_journalist_team_prompt_editor',
             'presshub_ai_journalist_team_prompt_researcher',
             'presshub_ai_journalist_team_prompt_investigator',

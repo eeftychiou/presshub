@@ -63,15 +63,14 @@ function ri_check( string $label, bool $ok ): void {
 
 // Red-first guard: new classes/settings do not exist on the parent commit.
 ri_check( 'research articles runner class exists', class_exists( 'PressHub_AI_Research_Articles' ) );
-ri_check( 'single-writer class exists', class_exists( 'PressHub_AI_Research_Writer' ) );
-if ( ! class_exists( 'PressHub_AI_Research_Articles' ) || ! class_exists( 'PressHub_AI_Research_Writer' ) ) {
+ri_check( 'single-writer class is retired and gone', ! class_exists( 'PressHub_AI_Research_Writer' ) );
+if ( ! class_exists( 'PressHub_AI_Research_Articles' ) ) {
     echo "ResearchIntegrationTest: {$checks} checks, {$failures} failed (new classes missing).\n";
     exit( 1 );
 }
 
 $RA = 'PressHub_AI_Research_Articles';
 $RA::register_hooks();
-$RW = 'PressHub_AI_Research_Writer';
 $TS = 'PressHub_AI_Research_Topic_Selector';
 $S  = 'PressHub_AI_Settings_Storage';
 $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'manage_options' ];
@@ -85,21 +84,17 @@ PressHub_AI_QA_Review_Store::create_table();
 // ---------------------------------------------------------------------
 // 1. Settings: switches, single-writer prompt, image template, SEO mapping.
 // ---------------------------------------------------------------------
-$master = PressHub_Settings_Registry::all()['presshub_ai_journalist_team_enabled'] ?? null;
-$fallback = PressHub_Settings_Registry::all()['presshub_ai_journalist_team_fallback_enabled'] ?? null;
-ri_check( 'retired team master and fallback switches are marked unused', is_array( $master ) && 'unused' === ( $master['status'] ?? '' ) && empty( $master['rendered'] ) && empty( $master['checkbox'] ) && is_array( $fallback ) && 'unused' === ( $fallback['status'] ?? '' ) && empty( $fallback['rendered'] ) && empty( $fallback['checkbox'] ) );
 $html = presshub_test_render_section( 'daily-briefing' );
-ri_check( 'retired team switches are not rendered in Research articles', false === strpos( $html, 'name="presshub_ai_journalist_team_enabled"' ) && false === strpos( $html, 'name="presshub_ai_journalist_team_fallback_enabled"' ) );
-
+$retired = [ 'presshub_ai_journalist_team_enabled', 'presshub_ai_journalist_team_fallback_enabled', 'presshub_ai_research_writer_prompt' ];
+foreach ( $retired as $retired_key ) {
+    ri_check( "retired setting {$retired_key} removed after cleanup 6", null === ( PressHub_Settings_Registry::all()[ $retired_key ] ?? null ) && ! PressHub_Settings_Registry::has( $retired_key ) && false === strpos( $html, 'name="' . $retired_key . '"' ) );
+}
 $writer_asset_file = dirname( __DIR__ ) . '/assets/prompts/research/article_writer.txt';
-ri_check( 'single-writer prompt asset exists', is_readable( $writer_asset_file ) && strlen( trim( (string) file_get_contents( $writer_asset_file ) ) ) > 300 );
+ri_check( 'single-writer prompt asset retired and gone', ! file_exists( $writer_asset_file ) );
 $writer_key = 'presshub_ai_research_writer_prompt';
-$writer_entry = PressHub_Settings_Registry::all()[ $writer_key ] ?? null;
-ri_check( 'retired single-writer prompt option marked unused and not rendered', is_array( $writer_entry ) && ( $writer_entry['type'] ?? '' ) === 'string' && 'unused' === ( $writer_entry['status'] ?? '' ) && empty( $writer_entry['rendered'] ) );
-ri_check( 'single-writer prompt loader returns asset', method_exists( 'PressHub_AI_Prompt_Loader', 'get_research_article_writer_prompt' ) && trim( (string) PressHub_AI_Prompt_Loader::get_research_article_writer_prompt() ) === trim( (string) file_get_contents( $writer_asset_file ) ) );
-ri_check( 'single-writer prompt tracked in Prompt Versions', PressHub_AI_Prompt_Versions::is_tracked( $writer_key ) && PressHub_AI_Prompt_Versions::label( $writer_key ) !== $writer_key && isset( PressHub_AI_Prompt_Versions::tracked()[ $writer_key ] ) );
-ri_check( 'single-writer prompt getter falls back to asset', trim( (string) $S::get_research_writer_prompt() ) === trim( (string) file_get_contents( $writer_asset_file ) ) );
-ri_check( 'retired single-writer prompt field is not rendered in Research articles', false === strpos( $html, 'name="' . $writer_key . '"' ) );
+ri_check( 'single-writer prompt loader removed', ! method_exists( 'PressHub_AI_Prompt_Loader', 'get_research_article_writer_prompt' ) );
+ri_check( 'single-writer prompt no longer tracked in Prompt Versions', ! PressHub_AI_Prompt_Versions::is_tracked( $writer_key ) );
+ri_check( 'single-writer prompt getter removed', ! method_exists( $S, 'get_research_writer_prompt' ) );
 
 $img_key = 'presshub_ai_research_article_image_template';
 ri_check( 'research image template setting registered default editorial_photo in writing-qa', isset( PressHub_Settings_Registry::all()[ $img_key ] ) && 'writing-qa' === PressHub_Settings_Sections::section_of( $img_key ) && 'editorial_photo' === $S::default_research_article_image_template() );
@@ -385,26 +380,6 @@ $un_3303_good = wp_json_encode( [
         . '<h2>Επιπτώσεις στην Κύπρο</h2><p>' . $un_para . ' <a href="https://news.example/b">Δεύτερη πηγή</a></p>',
     'source_ids' => [ 'web1', 'web2' ],
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-$reset_world();
-$un_req = PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $date, array_merge( $topic, $un_topic_over ), $pack, 0, 'single' );
-$GLOBALS['RT_QUEUE'] = [ $un_3303_bad, $un_3303_good ];
-$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
-    $GLOBALS['RT_REQUESTS'][] = [ 'url' => (string) ( $args[0] ?? '' ), 'args' => (array) ( $args[1] ?? [] ) ];
-    $next = array_shift( $GLOBALS['RT_QUEUE'] );
-    return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'choices' => [ [ 'message' => [ 'content' => (string) $next ] ] ] ] ) ];
-};
-$rw_ok = $RW::write( $un_req );
-ri_check( 'research writer section check lets a revised draft through', ! is_wp_error( $rw_ok ) && is_array( $rw_ok['draft'] ?? null ) && 2 === count( $GLOBALS['RT_REQUESTS'] ) );
-$reset_world();
-$GLOBALS['RT_QUEUE'] = [ $un_3303_bad, $un_3303_bad ];
-$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
-    $GLOBALS['RT_REQUESTS'][] = [ 'url' => (string) ( $args[0] ?? '' ), 'args' => (array) ( $args[1] ?? [] ) ];
-    $next = array_shift( $GLOBALS['RT_QUEUE'] );
-    return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'choices' => [ [ 'message' => [ 'content' => (string) $next ] ] ] ] ) ];
-};
-$rw_fail = $RW::write( $un_req );
-ri_check( 'post 3303 bad section: one revision then fails visibly', is_wp_error( $rw_fail ) && 2 === count( $GLOBALS['RT_REQUESTS'] ) && false !== stripos( $rw_fail->get_error_message(), 'does not belong to the story' ) );
-
 // ---------------------------------------------------------------------
 // 7. QA hand-off on the same post: hold stays Held by QA with notification.
 // ---------------------------------------------------------------------

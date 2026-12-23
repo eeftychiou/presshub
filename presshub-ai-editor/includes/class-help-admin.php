@@ -278,33 +278,31 @@ class PressHub_AI_Help_Admin {
         return $labels[ $mode ] ?? $mode;
     }
 
-    /** Daily research articles (#411 slice 5B): plain English, live settings. */
+    /** Daily research articles (#411/#470/#475/#476): plain English, live settings. */
     private static function section_research(): string {
-        $count   = PressHub_AI_Settings_Storage::get_research_articles_count();
+        $count    = PressHub_AI_Settings_Storage::get_research_articles_count();
         $search_mode = PressHub_AI_Settings_Storage::get_research_search_mode();
-        $dedup   = PressHub_AI_Settings_Storage::get_research_articles_dedup_days();
-        $min     = PressHub_AI_Settings_Storage::get_research_articles_min_words();
-        $max     = PressHub_AI_Settings_Storage::get_research_articles_max_words();
-        $queries = PressHub_AI_Settings_Storage::get_research_max_queries_per_topic();
-        $sources = PressHub_AI_Settings_Storage::get_research_max_sources_per_topic();
-        $fetch   = PressHub_AI_Settings_Storage::get_research_deepseek_fetch_top();
-        $wait    = PressHub_AI_Settings_Storage::get_research_memory_wait_min();
-        $langs   = PressHub_AI_Settings_Storage::get_research_search_languages();
+        $dedup    = PressHub_AI_Settings_Storage::get_research_articles_dedup_days();
+        $min      = PressHub_AI_Settings_Storage::get_research_articles_min_words();
+        $max      = PressHub_AI_Settings_Storage::get_research_articles_max_words();
+        $queries  = PressHub_AI_Settings_Storage::get_research_max_queries_per_topic();
+        $sources  = PressHub_AI_Settings_Storage::get_research_max_sources_per_topic();
+        $fetch    = PressHub_AI_Settings_Storage::get_research_deepseek_fetch_top();
+        $wait     = PressHub_AI_Settings_Storage::get_research_memory_wait_min();
+        $langs    = PressHub_AI_Settings_Storage::get_research_search_languages();
         $extra_on = PressHub_AI_Settings_Storage::get_research_extra_search_languages();
         $min_langs = PressHub_AI_Settings_Storage::get_research_min_source_languages();
-        $per_site  = PressHub_AI_Settings_Storage::get_research_max_sources_per_website();
-        $stagger = PressHub_AI_Settings_Storage::get_research_articles_stagger_min();
-        $target  = PressHub_AI_Settings_Storage::get_research_articles_status();
-        $team_on = PressHub_AI_Settings_Storage::get_journalist_team_enabled();
-        $auto    = self::research_enabled();
-        $grace   = method_exists( 'PressHub_AI_Settings_Storage', 'get_research_trigger_fallback_min' ) ? PressHub_AI_Settings_Storage::get_research_trigger_fallback_min() : 45;
+        $per_site = PressHub_AI_Settings_Storage::get_research_max_sources_per_website();
+        $stagger  = PressHub_AI_Settings_Storage::get_research_articles_stagger_min();
+        $auto     = self::research_enabled();
+        $grace    = method_exists( 'PressHub_AI_Settings_Storage', 'get_research_trigger_fallback_min' ) ? PressHub_AI_Settings_Storage::get_research_trigger_fallback_min() : 45;
         $category = method_exists( 'PressHub_AI_Settings_Storage', 'get_research_articles_category' ) ? PressHub_AI_Settings_Storage::get_research_articles_category() : 0;
-        $html    = self::p( __( 'Daily research articles are original, attributed Greek articles written by PressHub on selected stories. They go deeper than the morning briefing: a topic chooser picks the day\'s topics, an evidence pack gathers verified sources, the writer drafts the article, code checks its links, quotes and Πηγές list, and the existing quality gate and editor approval decide whether it may be published.', 'presshub-ai-editor' ) );
-        $html   .= self::h3( __( 'How a day works', 'presshub-ai-editor' ) );
-        $html   .= self::ul( [
+        $html  = self::p( __( 'Daily research articles are original, attributed Greek articles written by PressHub on selected stories. The Research Orchestrator is the only research-article path: it plans on its own frontier model, calls PressHub tools and worker roles, keeps short summaries plus stored full payloads, and sends the finished draft to the configured Research approvers. It never writes the article body itself, invents facts, or bypasses code checks.', 'presshub-ai-editor' ) );
+        $html .= self::h3( __( 'How a day works', 'presshub-ai-editor' ) );
+        $html .= self::ul( [
             sprintf(
                 /* translators: %d: topics per day */
-                __( 'The topic chooser proposes up to %d topics for the day. Each topic becomes one working post for its date and topic key; a retry, review, fallback or correction updates that same post and never creates a duplicate.', 'presshub-ai-editor' ),
+                __( 'The topic chooser proposes up to %d topics for the day. Each topic becomes one working post for its date and topic key; a retry, review or correction updates that same post and never creates a duplicate.', 'presshub-ai-editor' ),
                 $count
             ),
             sprintf(
@@ -314,7 +312,7 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: 1: minimum words, 2: maximum words */
-                __( 'The article must be between %1$d and %2$d words, with two to four subheadings. The body leaves Πηγές to code: every link must be on the verified source list, every direct quote must appear word-for-word in a source, and Πηγές is built and checked by code.', 'presshub-ai-editor' ),
+                __( 'The article must be between %1$d and %2$d words, with two to four subheadings. Every link must be on the verified source list, every direct quote must appear word-for-word in a source, and Πηγές is built and checked by code.', 'presshub-ai-editor' ),
                 $min,
                 $max
             ),
@@ -332,12 +330,12 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: %s: current web research provider label */
-                __( 'Web research provider: %1$s. Google Gemini Search Grounding returns a grounded answer with cited pages; DeepSeek Search API searches and optionally fetches pages; DeepSeek Web Tools runs on deepseek-flash and lets the model search and read pages inside the model call. Server-side Web Tools searches and fetches are not billed per search or fetch: only model tokens are billed. Every returned or cited link passes the safe link check, and citations outside the returned sources are dropped and recorded.', 'presshub-ai-editor' ),
+                __( 'Web research provider: %1$s. Google Gemini Search Grounding returns a grounded answer with cited pages; DeepSeek Search API searches and optionally fetches pages; DeepSeek Web Tools runs on deepseek-flash and lets the model search and read pages inside the model call: the search itself is not billed separately, only its tokens are billed. Every returned or cited link passes the safe link check, and citations outside the returned sources are dropped and recorded.', 'presshub-ai-editor' ),
                 self::search_mode_label( $search_mode )
             ),
             sprintf(
                 /* translators: 1: max turns per article, 2: max turns per round, 3: max cost per article, 4: max cost per day */
-                __( 'The Research Orchestrator runs a bounded tool loop on its own frontier model: it plans and calls PressHub tools, receives short tool summaries and opens stored full payloads only when needed. It may use at most %1$d turns per article and %2$d turns per approval round, with estimated cost ceilings of $%3$.2f per article and $%4$.2f per day (0 disables a ceiling). When it is stuck, unsure or reaches a limit it stops and tells the human editors; it never guesses or publishes quietly.', 'presshub-ai-editor' ),
+                __( 'The Research Orchestrator runs a bounded tool loop on its own frontier model: it plans and calls PressHub tools, receives short tool summaries and opens stored full payloads only when needed. It may use at most %1$d turns per article and %2$d turns per approval round, with estimated cost ceilings of $%3$.2f per article and $%4$.2f per day (0 disables a ceiling). When it is stuck, unsure or reaches a limit it stops and tells the human editors and Research approvers; it never guesses or publishes quietly.', 'presshub-ai-editor' ),
                 PressHub_AI_Settings_Storage::get_research_orchestrator_max_turns_per_article(),
                 PressHub_AI_Settings_Storage::get_research_orchestrator_max_turns_per_round(),
                 PressHub_AI_Settings_Storage::get_research_max_cost_per_article(),
@@ -351,8 +349,7 @@ class PressHub_AI_Help_Admin {
                 PressHub_AI_Settings_Storage::get_research_max_sources_per_website()
             ),
             __( 'After the draft, the same post is prepared as Pending: its featured image flow runs with the research template, automatic SEO refreshes its metadata, internal links are added, Πηγές is rebuilt, and the existing quality gate reviews it. A gate hold or error leaves the post Pending in Held by QA and alerts the editor; nothing publishes on a hold.', 'presshub-ai-editor' ),
-            __( 'Who writes it depends on the AI journalist team switch. With the team on, the team drafts the article (or the visible single-writer fallback if the team fails and fallback is on) and, after a passing gate, sends the Approval Editor an approval email. With the team off, the single writer writes it and the target status below decides what happens after a passing gate. In both paths the post editor shows the approval box when the team approval loop applies.', 'presshub-ai-editor' ),
-            __( 'When an article is published (immediately, by approval, or at its scheduled slot), the existing social posting and long-term memory retention follow using the final post and its research metadata. Social posts use the research story tag so a repeated story key without a new development is treated as a repeat; long-term memory keeps the published article\'s title, deck, text or trimmed text, cuts, sources and date so later briefings and research can recall it. Drafts, previews, held and unpublished articles are never retained.', 'presshub-ai-editor' ),
+            __( 'Every research article goes through the orchestrated approval loop and stays Pending until every active Research approver approves the same version; no old team or single-writer path runs as a fallback. The working post editor shows the Editor approval box when approval applies.', 'presshub-ai-editor' ),
         ] );
         $html .= self::h3( __( 'Running and reading it', 'presshub-ai-editor' ) );
         $html .= self::ul( [
@@ -362,64 +359,43 @@ class PressHub_AI_Help_Admin {
                 $auto ? __( 'On', 'presshub-ai-editor' ) : __( 'Off (the enable switch is off by default)', 'presshub-ai-editor' ),
                 $grace
             ),
-            __( 'The Daily Briefing Hub shows today\'s run, each topic\'s state, fallback labels, errors and warnings, the Research articles card, the Team question box and the approval section. Preview runs the team on a sample work request without creating a post, sending an email or changing a ledger.', 'presshub-ai-editor' ),
+            __( 'The Daily Briefing Hub shows today\'s run, each topic\'s state, errors and warnings, the Research articles card with each orchestrator round: turns/searches/cost used against their limits, each approver and comment status, the per-comment report, stored tool-result summaries with Open payload links for the read-only escaped full payload, and why a limit, failure or open doubt stopped the run. It also shows the approval section and the question box.', 'presshub-ai-editor' ),
             sprintf(
-                /* translators: 1: team state, 2: target status, 3: spacing minutes */
-                __( 'The AI journalist team is %1$s. When the team is off, the #411 single-writer path applies the target status "%2$s" after a passing gate (Pending, Draft or Publish); when it is on, team and fallback articles always wait as Pending for approval. Publish spacing is %3$d minutes (0 publishes immediately). The working post uses category ID %4$d (0 means the site default) and pre-fills the research story tag.', 'presshub-ai-editor' ),
-                $team_on ? __( 'On', 'presshub-ai-editor' ) : __( 'Off', 'presshub-ai-editor' ),
-                $target,
+                /* translators: 1: spacing minutes, 2: category ID */
+                __( 'Approval spacing is %1$d minutes (0 publishes immediately; above 0 reserves the next free future slot and never backdates). The working post uses category ID %2$d (0 means the site default) and pre-fills the research story tag.', 'presshub-ai-editor' ),
                 $stagger,
                 $category
             ),
+            __( 'When an article is published (by unanimous approval or at its scheduled slot), the existing social posting and long-term memory retention follow using the final post and its research metadata. Drafts, previews, held and unpublished articles are never retained.', 'presshub-ai-editor' ),
         ] );
         return self::section( 'research', $html );
     }
 
-    /** The AI journalist team and its eight roles, with live limits and budgets. */
+    /** The reusable AI journalist worker roles and their live shared-guidance budgets. */
     private static function section_team(): string {
-        $limits = class_exists( 'PressHub_AI_Journalist_Team' ) ? PressHub_AI_Journalist_Team::limits() : [
-            'max_drafting_rounds' => PressHub_AI_Settings_Storage::get_journalist_max_drafting_rounds(),
-            'max_calls' => PressHub_AI_Settings_Storage::get_journalist_max_calls(),
-            'max_active_minutes' => PressHub_AI_Settings_Storage::get_journalist_max_active_minutes(),
-            'max_human_questions' => PressHub_AI_Settings_Storage::get_journalist_max_human_questions(),
-            'human_answer_wait_min' => PressHub_AI_Settings_Storage::get_journalist_human_answer_wait_min(),
-        ];
-        $team_on  = PressHub_AI_Settings_Storage::get_journalist_team_enabled();
-        $fallback = PressHub_AI_Settings_Storage::get_journalist_team_fallback_enabled();
-        $html  = self::p( __( 'The AI journalist team is a reusable drafting pipeline with eight AI roles. It is one engine: the Editor is the hand-off point, roles never call each other directly, every answer is recorded as a generation record, and the same work request, evidence pack and verified source list are used as the single-writer path. The team is off by default; the fallback switch is on by default.', 'presshub-ai-editor' ) );
+        $html  = self::p( __( 'The AI journalist team is the set of eight reusable worker roles the Research Orchestrator assigns work to. The orchestrator is the planning brain and the only hand-off point; worker roles are cheaper models that perform one bounded assignment each and never plan a whole run or make approval decisions. Every answer is recorded as a generation record, and the same work request, evidence pack and verified source list are used throughout.', 'presshub-ai-editor' ) );
         $html .= self::ul( [
-            sprintf(
-                /* translators: 1: on/off, 2: on/off */
-                __( 'Team master switch: %1$s. Fall back to the single writer if the team fails: %2$s. With the team off, the #411 single writer runs unchanged and no team call, question or approval email is made.', 'presshub-ai-editor' ),
-                $team_on ? __( 'On', 'presshub-ai-editor' ) : __( 'Off', 'presshub-ai-editor' ),
-                $fallback ? __( 'On', 'presshub-ai-editor' ) : __( 'Off', 'presshub-ai-editor' )
-            ),
-            sprintf(
-                /* translators: 1: drafting rounds, 2: calls, 3: active minutes */
-                __( 'Work limits: %1$d drafting rounds, %2$d team calls per article and %3$d active minutes. Waiting for a human question or approval does not count against active working time. Every role has one AI model row that follows the Research writer row unless overridden; missing providers or keys fail loudly before any call, with no site-default fallback.', 'presshub-ai-editor' ),
-                (int) $limits['max_drafting_rounds'],
-                (int) $limits['max_calls'],
-                (int) $limits['max_active_minutes']
-            ),
-            __( 'A team failure is recorded and shown: with the fallback switch on, the single writer drafts the same working post once and that fallback article follows the same QA gate and approval loop; with fallback off the topic fails loudly. A fallback comment revision uses the team and never starts a second fallback. Turning the master switch off mid-run stops team work, closes waiting questions/approvals, and leaves finished Pending posts for normal WordPress approval; published posts stay published.', 'presshub-ai-editor' ),
-            __( 'The team edits the same working post draft and keeps an append-only history: every version, role contribution, editor decision, human edit, fallback version, QA result and approval state. Users with the Daily Briefing permission can compare any two versions word by word and restore an older version while the team owns the post. Preview uses a sample work request, writes nothing, sends no email and makes no approval token.', 'presshub-ai-editor' ),
+            __( 'Worker roles are assigned by the Research Orchestrator; there are no team master or fallback switches and no single-writer route any more. The old team settings were retired in 2.142.0 and removed by the 2.143.0 settings clean-up release.', 'presshub-ai-editor' ),
+            __( 'Work limits belong to the Research Orchestrator: turns and estimated cost per article/round/day, searches and revision loops per approval round. Worker role calls count towards the orchestrator turn that starts them; a worker failure is surfaced to the orchestrator, which escalates to the editors instead of guessing.', 'presshub-ai-editor' ),
+            __( 'The roles edit the same working post draft and keep an append-only history: every version, role contribution, orchestrator decision, human edit, QA result, approval state and per-comment report. Users with the Daily Briefing permission can compare any two versions word by word and restore an older version while the post is still in draft or awaiting approval.', 'presshub-ai-editor' ),
+            __( 'Each role has one AI model row that follows the Research writer row unless overridden; missing providers or keys fail loudly before any call, with no site-default fallback.', 'presshub-ai-editor' ),
         ] );
         $html .= self::h3( __( 'What each role does', 'presshub-ai-editor' ) );
         $html .= self::table(
             [ __( 'Role', 'presshub-ai-editor' ), __( 'What it does', 'presshub-ai-editor' ) ],
             [
-                [ esc_html__( 'Editor', 'presshub-ai-editor' ), esc_html__( 'Plans the article, directs research and revisions, asks the human when a fact or decision is missing, decides when the draft is done or must fail, and is the only hand-off between roles. It checks that findings are resolved before accepting a draft.', 'presshub-ai-editor' ) ],
-                [ esc_html__( 'Researcher', 'presshub-ai-editor' ), esc_html__( 'Reviews the evidence pack and verified sources, reports gaps and requests extra internal or web research only through the existing #411 search limits and safe-fetch layer. It never browses or invents sources.', 'presshub-ai-editor' ) ],
+                [ esc_html__( 'Editor', 'presshub-ai-editor' ), esc_html__( 'Turns an orchestrator assignment into bounded editorial instructions and checks findings before a draft is accepted. It never adds unverified facts, figures or quotes of its own.', 'presshub-ai-editor' ) ],
+                [ esc_html__( 'Researcher', 'presshub-ai-editor' ), esc_html__( 'Turns a research assignment into targeted queries and notes from the evidence pack and verified sources; it never invents sources.', 'presshub-ai-editor' ) ],
                 [ esc_html__( 'Investigator', 'presshub-ai-editor' ), esc_html__( 'Checks each source, claim, quote and contradiction, maps claims to sources, marks blocking or non-blocking findings and says what evidence or human question is needed. It does not rewrite the article.', 'presshub-ai-editor' ) ],
-                [ esc_html__( 'Writer', 'presshub-ai-editor' ), esc_html__( 'Writes and revises the Greek article from the verified evidence only, with a headline, summary, two to four subheadings and inline links to verified sources. It leaves Πηγές to code and never invents facts, quotes or sources; human answers and approval comments are guidance, not verified sources.', 'presshub-ai-editor' ) ],
-                [ esc_html__( 'Fact-Checker', 'presshub-ai-editor' ), esc_html__( 'Optional specialist switch: checks factual claims, figures and attributions against the evidence, using the claim ledger and sourced notes; reports remain findings for the Editor and Writer.', 'presshub-ai-editor' ) ],
-                [ esc_html__( 'Copy Editor', 'presshub-ai-editor' ), esc_html__( 'Optional specialist switch: reviews clarity, headline, structure, style and Greek copy without changing facts or adding unsupported claims.', 'presshub-ai-editor' ) ],
-                [ esc_html__( 'Legal Reviewer', 'presshub-ai-editor' ), esc_html__( 'Optional specialist switch: flags legal and libel risk in wording and framing, without claiming legal clearance or giving legal advice; the human editor keeps the legal decision.', 'presshub-ai-editor' ) ],
-                [ esc_html__( 'SEO Editor', 'presshub-ai-editor' ), esc_html__( 'Optional specialist switch: suggests focus keyphrase, meta description, tags and search-friendly headings; automatic SEO still refreshes the final post metadata separately.', 'presshub-ai-editor' ) ],
+                [ esc_html__( 'Writer', 'presshub-ai-editor' ), esc_html__( 'Writes and revises the Greek article from the verified evidence only, with a headline, summary, two to four subheadings and inline links to verified sources. It leaves Πηγές to code and never invents facts, quotes or sources; approver comments and human answers are guidance, not verified sources.', 'presshub-ai-editor' ) ],
+                [ esc_html__( 'Fact-Checker', 'presshub-ai-editor' ), esc_html__( 'Checks factual claims, figures and attributions against the evidence, using the claim ledger and sourced notes; findings go to the orchestrator.', 'presshub-ai-editor' ) ],
+                [ esc_html__( 'Copy Editor', 'presshub-ai-editor' ), esc_html__( 'Reviews clarity, headline, structure, style and Greek copy without changing facts or adding unsupported claims.', 'presshub-ai-editor' ) ],
+                [ esc_html__( 'Legal Reviewer', 'presshub-ai-editor' ), esc_html__( 'Flags legal and libel risk in wording and framing, without claiming legal clearance or giving legal advice; the human editor keeps the legal decision.', 'presshub-ai-editor' ) ],
+                [ esc_html__( 'SEO Editor', 'presshub-ai-editor' ), esc_html__( 'Suggests focus keyphrase, meta description, tags and search-friendly headings; automatic SEO still refreshes the final post metadata separately.', 'presshub-ai-editor' ) ],
             ],
             true
         );
-        $html .= self::h3( __( 'What the team receives per role', 'presshub-ai-editor' ) );
+        $html .= self::h3( __( 'What each role receives', 'presshub-ai-editor' ) );
         $html .= self::p( __( 'The numbers come from the live shared-guidance budgets and Corrections budget. A dash means the role gets none. Shared editorial guidance is clipped under each role\'s own action so cuts never leak between roles; the Writer and specialist roles only receive what their budget allows, and Corrections go to the Editor, Researcher, Investigator, Fact-Checker and Legal Reviewer through the bounded Corrections block.', 'presshub-ai-editor' ) );
         $role_rows = [];
         $role_actions = [
@@ -453,7 +429,7 @@ class PressHub_AI_Help_Admin {
     private static function section_questions(): string {
         $max  = PressHub_AI_Settings_Storage::get_journalist_max_human_questions();
         $wait = PressHub_AI_Settings_Storage::get_journalist_human_answer_wait_min();
-        $html  = self::p( __( 'During drafting the AI Editor can ask a human fact or decision question when the verified evidence cannot settle it. Questions are shown in WordPress and by email; the team pauses only where the question is blocking, and the answer is guidance, never a verified source.', 'presshub-ai-editor' ) );
+        $html  = self::p( __( 'When a story cannot be settled from the verified evidence, the Research Orchestrator can escalate to human editors through the PressHub questions store. Questions are shown in WordPress and by email; the answer is guidance, never a verified source, and the orchestrator stops rather than guessing when it is stuck, unsure or reaches a limit.', 'presshub-ai-editor' ) );
         $html .= self::ul( [
             sprintf(
                 /* translators: 1: max questions, 2: wait minutes */
@@ -461,14 +437,14 @@ class PressHub_AI_Help_Admin {
                 $max,
                 $wait
             ),
-            __( 'Editors see the question in a WordPress admin notice, the Daily Briefing Hub research card and the working post editor\'s Team question box. One question-alert email goes to the Approval Editor when a valid editor is set, otherwise the Editor Notification Email or site administrator email. This alert is not an approval email and never contains an approval token or a working answer form without login.', 'presshub-ai-editor' ),
-            __( 'Only users with the Daily Briefing permission can see or answer a question. Answers and declines need a WordPress security code and are audited; they are stored as human contributions and guidance, never as verified sources, so a quote or fact from an answer cannot be cited. A preview run never asks a question or sends an email.', 'presshub-ai-editor' ),
-            __( 'A non-blocking question that times out becomes an open question and the team continues. A blocking timeout stops the team and runs the visible single-writer fallback when fallback is on, or fails the topic loudly when it is off. Late answers are stored as late contributions without restarting a finished run. Turning the team switch off cancels a waiting question.', 'presshub-ai-editor' ),
+            __( 'Editors see the question in a WordPress admin notice, the Daily Briefing Hub and the working post editor\'s question box. One question-alert email goes to the first valid Research approver when one is set, otherwise the Editor Notification Email or site administrator email. This alert is not an approval email and never contains an approval token or a working answer form without login.', 'presshub-ai-editor' ),
+            __( 'Only users with the Daily Briefing permission can see or answer a question. Answers and declines need a WordPress security code and are audited; they are stored as human contributions and guidance, never as verified sources, so a quote or fact from an answer cannot be cited.', 'presshub-ai-editor' ),
+            __( 'An answer resumes the stored topic step; a late answer is stored as a late contribution without restarting a finished run.', 'presshub-ai-editor' ),
         ] );
         return self::section( 'questions', $html );
     }
 
-    /** Email approval and the approval box, with live settings and safety rules. */
+    /** Email approval, the approval round report, and the approval box. */
     private static function section_approval(): string {
         $approvers = PressHub_AI_Settings_Storage::get_research_approvers();
         $wait      = PressHub_AI_Settings_Storage::get_journalist_approval_wait_hours();
@@ -482,7 +458,7 @@ class PressHub_AI_Help_Admin {
                 $valid_cnt++;
             }
         }
-        $html  = self::p( __( 'When the Research Orchestrator finishes a draft and the quality gate passes, PressHub sends the approval package (draft, Πηγές, sources, orchestrator notes, and any round comment report) to every configured Research approver with their own single-use approval links. The article publishes only when every active approver approves the same version.', 'presshub-ai-editor' ) );
+        $html  = self::p( __( 'When the Research Orchestrator finishes a draft and the quality gate passes, PressHub sends the approval package (draft, Πηγές, sources, orchestrator notes and any round comment report) to every configured Research approver with their own single-use approval links. The article publishes only when every active approver approves the same version.', 'presshub-ai-editor' ) );
         $html .= self::ul( [
             sprintf(
                 /* translators: %d: valid approver count */
@@ -496,11 +472,11 @@ class PressHub_AI_Help_Admin {
                 $loops,
                 $searches
             ),
-            __( 'Tokens are random, stored only as SHA-256 hashes, bound to the post, round, current version hash, approver and expiry, and are single-use. Opening a link (GET) shows the box read-only and changes nothing; every action is a logged-in form with a security code.', 'presshub-ai-editor' ),
-            __( 'Comments from multiple approvers are pooled by comment id, sorted into editorial, research, or cannot-do, and handled by the Research Orchestrator. Conflicting requests stop the conflicting part and report both positions to all approvers instead of guessing. If a research search finds nothing, the article is sent without that element and the report lists the searches tried.', 'presshub-ai-editor' ),
+            __( 'Comments from multiple approvers are pooled by comment id and sorted into editorial, research or cannot-do. The orchestrator runs the approval round, revises the same post, runs the code checks and QA gate, then sends a fresh package. A second approver can still submit comments while a round is open; a duplicate submit from the same approver shows "comments received, round N is running". Conflicting requests stop the round and report both positions instead of guessing. If research finds nothing, the article is sent without that element and the report lists the searches tried.', 'presshub-ai-editor' ),
+            __( 'Per-comment report back: every approver receives the per-comment report by email (done / done in part / not done, with reason and searches tried): it is attached to the new approval package on a revised round, or sent as its own report email when the round is held by QA, has a conflict, hits a limit or fails. The same report is stored in Team history and shown in the Briefing Hub round view.', 'presshub-ai-editor' ),
             sprintf(
                 /* translators: %d: spacing minutes */
-                __( 'Unanimous same-version approval publishes immediately when approval spacing is 0; when spacing is above 0 (now %d minutes) it reserves the next free future slot, never backdated and never colliding.', 'presshub-ai-editor' ),
+                __( 'Unanimous same-version approval publishes immediately when approval spacing is 0; when spacing is above 0 (now %d minutes) it reserves the next free future slot, never backdated and never colliding. A Corrected version also needs every active approver to approve the changed version before it publishes.', 'presshub-ai-editor' ),
                 $stagger
             ),
             __( 'Approval mailbox replies: configured Research approvers can also reply to the approval email from a separate dedicated approval mailbox login (Connections → Approval mailbox, off by default; never the Press inbox or the QA alert email setting). The email carries a single-use reply code, Reply-To and Message-ID; a reply acts only when the sender and Reply-To exactly equal an active approver email, the reply code matches a current unused unexpired round, thread headers match, SPF/DKIM/DMARC do not fail, the body is plain text with no attachments or forwards, and exactly one marker is present: APPROVE, COMMENTS: or CORRECTED VERSION:. Rejected replies are logged, change nothing and send a short notice to use the secure link; secure links remain authoritative and fallback, and a mailbox read failure only logs a warning.', 'presshub-ai-editor' ),
@@ -521,7 +497,6 @@ class PressHub_AI_Help_Admin {
         $max     = PressHub_AI_Settings_Storage::get_research_articles_max_words();
         $count   = PressHub_AI_Settings_Storage::get_research_articles_count();
         $dedup   = PressHub_AI_Settings_Storage::get_research_articles_dedup_days();
-        $limits  = class_exists( 'PressHub_AI_Journalist_Team' ) ? PressHub_AI_Journalist_Team::limits() : [];
         $html  = self::p( __( 'Research has hard limits at every layer. When a limit leaves out or shortens material that would otherwise reach the AI, the cut is recorded, never silent: the evidence pack returns its cuts list, the generation record lists what was left out under "Left out because of limits" with the limit and room needed, and the log notes it.', 'presshub-ai-editor' ) );
         $html .= self::ul( [
             sprintf(
@@ -544,13 +519,15 @@ class PressHub_AI_Help_Admin {
                 $per_site
             ),
             sprintf(
-                /* translators: 1: team drafting rounds, 2: team calls, 3: active minutes, 4: questions, 5: question wait minutes */
-                __( 'AI journalist team: %1$d drafting rounds, %2$d calls, %3$d active minutes, up to %4$d human questions and a %5$d-minute answer wait. Limits are enforced by code, not left to the model; malformed answers get at most one retry, then fail loudly.', 'presshub-ai-editor' ),
-                (int) ( $limits['max_drafting_rounds'] ?? 0 ),
-                (int) ( $limits['max_calls'] ?? 0 ),
-                (int) ( $limits['max_active_minutes'] ?? 0 ),
-                (int) ( $limits['max_human_questions'] ?? 0 ),
-                (int) ( $limits['human_answer_wait_min'] ?? 0 )
+                /* translators: 1: turns per article, 2: turns per round, 3: cost per article, 4: cost per day, 5: searches per round, 6: revision loops per round, 7: result retention days */
+                __( 'Research Orchestrator: at most %1$d turns per article and %2$d turns per approval round, estimated cost ceilings of $%3$.2f per article and $%4$.2f per day (0 disables a ceiling), %5$d searches and %6$d revision loops per approval round, and stored tool results kept for %7$d days before the daily clean-up prunes them. Limits are enforced by code, not left to the model; malformed plans get one repair retry then fail loudly. When the orchestrator is stuck, unsure or reaches a limit it stops and reports why to the human editors and approvers.', 'presshub-ai-editor' ),
+                PressHub_AI_Settings_Storage::get_research_orchestrator_max_turns_per_article(),
+                PressHub_AI_Settings_Storage::get_research_orchestrator_max_turns_per_round(),
+                PressHub_AI_Settings_Storage::get_research_max_cost_per_article(),
+                PressHub_AI_Settings_Storage::get_research_max_cost_per_day(),
+                PressHub_AI_Settings_Storage::get_research_round_max_searches(),
+                PressHub_AI_Settings_Storage::get_research_round_max_loops(),
+                PressHub_AI_Settings_Storage::get_research_orchestrator_result_retention_days()
             ),
             sprintf(
                 /* translators: 1: web source chars, 2: internal source chars, 3: memory source chars, 4: dossier cap, 5: press cap, 6: documents cap, 7: social cap, 8: trending cap, 9: memory cap, 10: archive cap, 11: ledger cap */
@@ -575,13 +552,16 @@ class PressHub_AI_Help_Admin {
                 class_exists( 'PressHub_AI_Memory_Bridge' ) ? PressHub_AI_Memory_Bridge::DOCUMENT_CHARS : 8000
             ),
             sprintf(
-                /* translators: 1: approval wait hours, 2: comment rounds, 3: spacing minutes */
-                __( 'Approval and publishing: approval wait is %1$d hours, comment rounds are capped at %2$d, and approved articles are spaced by %3$d minutes (0 publishes immediately). Approvals never backdate a slot and never skip a gate, a valid approver or a current token; timeouts leave the post Pending.', 'presshub-ai-editor' ),
+                /* translators: 1: approval wait hours, 2: revision loops per round, 3: searches per round, 4: spacing minutes, 5: human questions, 6: question wait minutes */
+                __( 'Approval and publishing: approval wait is %1$d hours, at most %2$d revision loops and %3$d searches per approval round, and approved articles are spaced by %4$d minutes (0 publishes immediately). Up to %5$d human questions with a %6$d-minute answer wait are allowed per article. Approvals never backdate a slot and never skip a gate, a valid approver or a current token; timeouts leave the post Pending.', 'presshub-ai-editor' ),
                 PressHub_AI_Settings_Storage::get_journalist_approval_wait_hours(),
-                PressHub_AI_Settings_Storage::get_journalist_max_comment_rounds(),
-                PressHub_AI_Settings_Storage::get_research_articles_stagger_min()
+                PressHub_AI_Settings_Storage::get_research_round_max_loops(),
+                PressHub_AI_Settings_Storage::get_research_round_max_searches(),
+                PressHub_AI_Settings_Storage::get_research_articles_stagger_min(),
+                PressHub_AI_Settings_Storage::get_journalist_max_human_questions(),
+                PressHub_AI_Settings_Storage::get_journalist_human_answer_wait_min()
             ),
-            __( 'Prompt and input limits: the article writer, topic chooser and team role prompts are the saved prompt versions; shared editorial guidance (agenda, people, policy fiches, fact checks, Corrections) follows the live budgets in the task table above. Every call records the model, provider, prompt version, inputs, cuts and response in the Generation records inspector.', 'presshub-ai-editor' ),
+            __( 'Prompt and input limits: the topic chooser and worker role prompts are the saved prompt versions; shared editorial guidance (agenda, people, policy fiches, fact checks, Corrections) follows the live budgets in the task table above. Every call records the model, provider, prompt version, inputs, cuts and response in the Generation records inspector. The retired old team and single-writer settings are deleted by the 2.143.0 settings clean-up release after a saved copy and report.', 'presshub-ai-editor' ),
         ] );
         return self::section( 'research-limits', $html );
     }

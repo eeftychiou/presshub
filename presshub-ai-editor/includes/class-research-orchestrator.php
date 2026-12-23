@@ -417,6 +417,87 @@ class PressHub_AI_Research_Orchestrator {
         }
     }
 
+    /**
+     * #476 S3: list stored tool result summaries for one article, grouped
+     * read-only for the Hub view (the full payload is never returned here).
+     *
+     * @return array<int,array{result_id:string,post_id:int,round:int,turn:int,tool:string,summary:string,created_at:string}>
+     */
+    public static function results_for_post( int $post_id ): array {
+        global $wpdb;
+        if ( $post_id <= 0 || ! isset( $wpdb ) || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_results' ) ) {
+            return [];
+        }
+        $table = self::table();
+        $rows  = $wpdb->get_results( $wpdb->prepare( "SELECT result_id, post_id, round, turn, tool, summary, created_at FROM {$table} WHERE post_id = %d", $post_id ), ARRAY_A );
+        $out   = [];
+        foreach ( (array) $rows as $row ) {
+            if ( ! is_array( $row ) ) {
+                continue;
+            }
+            $out[] = [
+                'result_id'  => (string) ( $row['result_id'] ?? '' ),
+                'post_id'    => (int) ( $row['post_id'] ?? 0 ),
+                'round'      => (int) ( $row['round'] ?? 0 ),
+                'turn'       => (int) ( $row['turn'] ?? 0 ),
+                'tool'       => (string) ( $row['tool'] ?? '' ),
+                'summary'    => (string) ( $row['summary'] ?? '' ),
+                'created_at' => (string) ( $row['created_at'] ?? '' ),
+            ];
+        }
+        usort( $out, static function ( $a, $b ) {
+            return [ (int) $a['round'], (int) $a['turn'], (string) $a['result_id'] ] <=> [ (int) $b['round'], (int) $b['turn'], (string) $b['result_id'] ];
+        } );
+        return $out;
+    }
+
+    /**
+     * #476 S3: prune stored tool results older than the retention setting
+     * (or the given number of days). Deletes only the expired rows and
+     * records the pruning in the audit log.
+     *
+     * @param int|null $days Days to keep; null uses the setting.
+     * @return int Number of rows pruned.
+     */
+    public static function prune_old_results( ?int $days = null ): int {
+        global $wpdb;
+        if ( null === $days ) {
+            $days = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_orchestrator_result_retention_days() : 30;
+        }
+        $days = max( 1, (int) $days );
+        if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_results' ) || ! method_exists( $wpdb, 'delete' ) ) {
+            return 0;
+        }
+        $table  = self::table();
+        $cutoff = gmdate( 'Y-m-d H:i:s', time() - $days * 86400 );
+        $rows   = $wpdb->get_results( "SELECT result_id, created_at FROM {$table}", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- internal table name.
+        $pruned = 0;
+        foreach ( (array) $rows as $row ) {
+            if ( ! is_array( $row ) ) {
+                continue;
+            }
+            $created = (string) ( $row['created_at'] ?? '' );
+            if ( '' !== $created && $created < $cutoff && '' !== (string) ( $row['result_id'] ?? '' ) ) {
+                if ( false !== $wpdb->delete( $table, [ 'result_id' => (string) $row['result_id'] ] ) ) {
+                    $pruned++;
+                }
+            }
+        }
+        if ( $pruned > 0 ) {
+            if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+                PressHub_AI_Audit_Logger::log( 'research_orchestrator_results_pruned', 'research_orchestrator', '', [
+                    'days' => $days, 'cutoff' => $cutoff, 'pruned' => $pruned,
+                ] );
+            }
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::info( 'Research Orchestrator pruned stored tool results older than the retention window.', [
+                    'action' => self::ACTION, 'days' => $days, 'cutoff' => $cutoff, 'pruned' => $pruned,
+                ] );
+            }
+        }
+        return $pruned;
+    }
+
     public static function clear_all_results(): void {
         global $wpdb;
         if ( isset( $wpdb ) && is_object( $wpdb ) && method_exists( $wpdb, 'query' ) ) {
@@ -1569,50 +1650,81 @@ class PressHub_AI_Research_Orchestrator {
         $summaries      = is_array( $run_out ) ? (array) ( $run_out['summaries'] ?? [] ) : [];
         $searches_tried = [];
         $sources_added  = [];
+        $search_failures = 0;
+        $search_limited  = false;
         foreach ( $summaries as $sum ) {
             $tool = (string) ( $sum['tool'] ?? '' );
             if ( in_array( $tool, [ 'web_search', 'academic_search', 'fetch_source', 'memory_recall', 'archive_search' ], true ) ) {
                 $searches_tried[] = $tool . ( ! empty( $sum['ok'] ) ? ' (ok)' : ' (failed)' );
-                if ( ! empty( $sum['ok'] ) && false === strpos( (string) ( $sum['summary'] ?? '' ), 'sources=0' ) ) {
+                if ( empty( $sum['ok'] ) ) {
+                    $search_failures++;
+                    if ( false !== stripos( (string) ( $sum['error'] ?? '' ), 'limit' ) ) {
+                        $search_limited = true;
+                    }
+                } elseif ( false === strpos( (string) ( $sum['summary'] ?? '' ), 'sources=0' ) ) {
                     $sources_added[] = (string) ( $sum['result_id'] ?? '' );
                 }
             }
         }
+        $draft_out = is_array( $run_out ) && isset( $run_out['draft'] ) && is_array( $run_out['draft'] ) ? $run_out['draft'] : null;
+        $max_searches = (int) ( $limits['round_max_searches'] ?? 2 );
 
         $report = [];
         foreach ( $sorted as $c ) {
-            $kind = (string) $c['kind'];
+            $kind  = (string) $c['kind'];
+            $entry = [
+                'comment_id'     => $c['comment_id'],
+                'approvers'      => $c['approvers'],
+                'text'           => (string) ( $c['text'] ?? '' ),
+                'kind'           => $kind,
+                'status'         => 'done',
+                'reason'         => '',
+                'sources_used'   => [],
+                'searches_tried' => [],
+            ];
             if ( 'cannot_do' === $kind ) {
-                $report[] = [
-                    'comment_id'     => $c['comment_id'],
-                    'approvers'      => $c['approvers'],
-                    'kind'           => $kind,
-                    'status'         => 'not_done',
-                    'reason'         => $c['reason'],
-                    'sources_used'   => [],
-                    'searches_tried' => [],
-                ];
-            } elseif ( 'research' === $kind && empty( $sources_added ) ) {
-                $report[] = [
-                    'comment_id'     => $c['comment_id'],
-                    'approvers'      => $c['approvers'],
-                    'kind'           => $kind,
-                    'status'         => 'not_done',
-                    'reason'         => __( 'No citable public sources were found; article sent without this element.', 'presshub-ai-editor' ),
-                    'sources_used'   => [],
-                    'searches_tried' => $searches_tried,
-                ];
+                $entry['status'] = 'not_done';
+                $entry['reason'] = $c['reason'];
+            } elseif ( 'research' === $kind ) {
+                $entry['searches_tried'] = $searches_tried;
+                if ( empty( $sources_added ) ) {
+                    $entry['status'] = 'not_done';
+                    if ( 0 === $max_searches ) {
+                        $entry['reason'] = __( 'Searches are disabled for approval rounds (max searches is 0); the article was sent without this element.', 'presshub-ai-editor' );
+                    } elseif ( $search_failures > 0 || $search_limited ) {
+                        $entry['reason'] = __( 'No citable public sources were found (some searches failed or were skipped); the article was sent without this element.', 'presshub-ai-editor' );
+                    } else {
+                        $entry['reason'] = __( 'No citable public sources were found; the article was sent without this element.', 'presshub-ai-editor' );
+                    }
+                } elseif ( $search_failures > 0 || $search_limited ) {
+                    $entry['status'] = 'done_in_part';
+                    $entry['reason'] = __( 'Some searches failed or were skipped; the sources that were found were used.', 'presshub-ai-editor' );
+                    $entry['sources_used'] = $sources_added;
+                } else {
+                    $entry['reason'] = __( 'Search found citable sources and the article was revised.', 'presshub-ai-editor' );
+                    $entry['sources_used'] = $sources_added;
+                }
             } else {
-                $report[] = [
-                    'comment_id'     => $c['comment_id'],
-                    'approvers'      => $c['approvers'],
-                    'kind'           => $kind,
-                    'status'         => 'done',
-                    'reason'         => __( 'Handled in approval round.', 'presshub-ai-editor' ),
-                    'sources_used'   => $sources_added,
-                    'searches_tried' => $searches_tried,
-                ];
+                if ( null === $draft_out ) {
+                    $entry['status'] = 'not_done';
+                    $entry['reason'] = __( 'No revised draft was produced; the article was sent without this change.', 'presshub-ai-editor' );
+                } else {
+                    $entry['reason'] = __( 'Handled in the new version.', 'presshub-ai-editor' );
+                }
             }
+            $report[] = $entry;
+        }
+        if ( $post_id > 0 ) {
+            self::log_and_audit( 'info', 'Research Orchestrator approval round report built', [
+                'action'   => self::ACTION,
+                'post_id'  => $post_id,
+                'date'     => (string) ( $context['date'] ?? '' ),
+                'round'    => $round,
+                'turn'     => 0,
+                'event'    => 'round_reported',
+                'statuses' => array_count_values( array_column( $report, 'status' ) ),
+                'searches_tried' => count( $searches_tried ),
+            ] );
         }
 
         if ( $post_id > 0 ) {
