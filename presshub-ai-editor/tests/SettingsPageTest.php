@@ -292,6 +292,9 @@ class SettingsPageTest
             'presshub_ai_qa_check_editors',
             'presshub_ai_qa_include_podcasts',
             'presshub_ai_qa_include_trending',
+            // #490 — gate release sweep retry limit and backoff
+            'presshub_ai_gate_release_sweep_max_attempts',
+            'presshub_ai_gate_release_sweep_backoff_min',
             // #236 — Editorial QA's own model (empty: same as Co-author)
             'presshub_ai_qa_provider',
             'presshub_ai_qa_model',
@@ -496,6 +499,8 @@ class SettingsPageTest
             'presshub_ai_qa_check_editors',
             'presshub_ai_qa_include_podcasts',
             'presshub_ai_qa_include_trending',
+            'presshub_ai_gate_release_sweep_max_attempts',
+            'presshub_ai_gate_release_sweep_backoff_min',
         ] as $qa_field ) {
             if ( false === strpos( $html, 'name="' . $qa_field . '"' ) ) {
                 $failures[] = "render_settings_page() should output {$qa_field} input.";

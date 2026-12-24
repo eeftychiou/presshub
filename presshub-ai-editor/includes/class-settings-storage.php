@@ -664,6 +664,17 @@ class PressHub_AI_Settings_Storage {
             'sanitize_callback' => [ __CLASS__, 'sanitize_qa_min_score' ],
             'type'              => 'integer',
         ] );
+        // #490: bounded retries with backoff for the QA gate release sweep.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_gate_release_sweep_max_attempts', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_gate_release_sweep_max_attempts' ],
+            'type'              => 'integer',
+            'default'           => self::GATE_RELEASE_SWEEP_MAX_ATTEMPTS_DEFAULT,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_gate_release_sweep_backoff_min', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_gate_release_sweep_backoff_min' ],
+            'type'              => 'integer',
+            'default'           => self::GATE_RELEASE_SWEEP_BACKOFF_MIN_DEFAULT,
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_qa_notify_editor', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_checkbox' ],
             'type'              => 'integer',
@@ -2775,6 +2786,46 @@ class PressHub_AI_Settings_Storage {
             return 100;
         }
         return $val;
+    }
+
+    /** Gate release sweep retry settings (#490): defaults and safe bounds. */
+    const GATE_RELEASE_SWEEP_MAX_ATTEMPTS_DEFAULT = 3;
+    const GATE_RELEASE_SWEEP_MAX_ATTEMPTS_MIN     = 1;
+    const GATE_RELEASE_SWEEP_MAX_ATTEMPTS_MAX     = 10;
+    const GATE_RELEASE_SWEEP_BACKOFF_MIN_DEFAULT  = 15;
+    const GATE_RELEASE_SWEEP_BACKOFF_MIN_MIN      = 1;
+    const GATE_RELEASE_SWEEP_BACKOFF_MIN_MAX      = 120;
+
+    public static function default_gate_release_sweep_max_attempts(): int {
+        return self::GATE_RELEASE_SWEEP_MAX_ATTEMPTS_DEFAULT;
+    }
+
+    /** Maximum gate release attempts, clamped to 1 - 10. Default: 3. */
+    public static function sanitize_gate_release_sweep_max_attempts( $value ): int {
+        if ( null === $value || '' === $value || ! is_numeric( $value ) ) {
+            return self::GATE_RELEASE_SWEEP_MAX_ATTEMPTS_DEFAULT;
+        }
+        return max( self::GATE_RELEASE_SWEEP_MAX_ATTEMPTS_MIN, min( self::GATE_RELEASE_SWEEP_MAX_ATTEMPTS_MAX, (int) $value ) );
+    }
+
+    public static function get_gate_release_sweep_max_attempts(): int {
+        return self::sanitize_gate_release_sweep_max_attempts( get_option( 'presshub_ai_gate_release_sweep_max_attempts', self::default_gate_release_sweep_max_attempts() ) );
+    }
+
+    public static function default_gate_release_sweep_backoff_min(): int {
+        return self::GATE_RELEASE_SWEEP_BACKOFF_MIN_DEFAULT;
+    }
+
+    /** Minutes before retrying a failed gate release, clamped to 1 - 120. Default: 15. */
+    public static function sanitize_gate_release_sweep_backoff_min( $value ): int {
+        if ( null === $value || '' === $value || ! is_numeric( $value ) ) {
+            return self::GATE_RELEASE_SWEEP_BACKOFF_MIN_DEFAULT;
+        }
+        return max( self::GATE_RELEASE_SWEEP_BACKOFF_MIN_MIN, min( self::GATE_RELEASE_SWEEP_BACKOFF_MIN_MAX, (int) $value ) );
+    }
+
+    public static function get_gate_release_sweep_backoff_min(): int {
+        return self::sanitize_gate_release_sweep_backoff_min( get_option( 'presshub_ai_gate_release_sweep_backoff_min', self::default_gate_release_sweep_backoff_min() ) );
     }
 
     /**

@@ -518,6 +518,18 @@ class PressHub_AI_Settings_Render {
                                         <?php $this->render_qa_editor_email_field(); ?>
                                     </td>
                                 </tr>
+                                <tr>
+                                    <th scope="row"><label for="presshub_ai_gate_release_sweep_max_attempts"><?php echo esc_html__( 'Maximum gate release attempts', 'presshub-ai-editor' ); ?></label></th>
+                                    <td>
+                                        <?php $this->render_gate_release_sweep_max_attempts_field(); ?>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row"><label for="presshub_ai_gate_release_sweep_backoff_min"><?php echo esc_html__( 'Wait between gate release attempts', 'presshub-ai-editor' ); ?></label></th>
+                                    <td>
+                                        <?php $this->render_gate_release_sweep_backoff_min_field(); ?>
+                                    </td>
+                                </tr>
                             </tbody>
                         </table>
                         <details class="presshub-settings-advanced" id="qa-gate-advanced">
@@ -6063,6 +6075,26 @@ class PressHub_AI_Settings_Render {
         <p class="description">
             <?php echo esc_html__( 'Minimum editorial score (50-100) required for publication. Articles scoring below this threshold are held in Pending Review. Default: 80.', 'presshub-ai-editor' ); ?>
         </p>
+        <?php
+    }
+
+    /** Render "Maximum gate release attempts". */
+    public function render_gate_release_sweep_max_attempts_field() {
+        $option = 'presshub_ai_gate_release_sweep_max_attempts';
+        $value  = PressHub_AI_Settings_Storage::get_gate_release_sweep_max_attempts();
+        ?>
+        <input type="number" min="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GATE_RELEASE_SWEEP_MAX_ATTEMPTS_MIN ); ?>" max="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GATE_RELEASE_SWEEP_MAX_ATTEMPTS_MAX ); ?>" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'How many times the QA gate release sweep tries a Daily Briefing or podcast post whose release did not finish (1 - 10). Default: 3. After the last attempt the post stays in Pending Review, appears under Held by QA and the editor is alerted.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** Render "Wait between gate release attempts". */
+    public function render_gate_release_sweep_backoff_min_field() {
+        $option = 'presshub_ai_gate_release_sweep_backoff_min';
+        $value  = PressHub_AI_Settings_Storage::get_gate_release_sweep_backoff_min();
+        ?>
+        <input type="number" min="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GATE_RELEASE_SWEEP_BACKOFF_MIN_MIN ); ?>" max="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::GATE_RELEASE_SWEEP_BACKOFF_MIN_MAX ); ?>" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Minutes to wait after a failed gate release before the sweep tries again (1 - 120). Each retry waits twice as long (for example 15, then 30 minutes). Default: 15.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

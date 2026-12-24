@@ -70,6 +70,15 @@ class PressHub_AI_Publish_Gate {
     /** Default seconds after saving before release_sweep() picks up a post left with no review. */
     const RELEASE_SWEEP_DELAY_SEC = 900;
 
+    /** Post meta: how many times the sweep has tried to release this post (#490). */
+    const META_RELEASE_ATTEMPTS = '_presshub_gate_release_attempts';
+
+    /** Post meta: Unix time of the last release attempt (#490). */
+    const META_RELEASE_LAST_TRY = '_presshub_gate_release_last_try';
+
+    /** Safety margin added to the Flex/Batch wait for the per-post release lock (#490). */
+    const RELEASE_LOCK_MARGIN_SEC = 60;
+
     /** True while the gate itself changes a post's status, so the workflow gate does not review it again. */
     private static $releasing = false;
 
@@ -298,6 +307,41 @@ class PressHub_AI_Publish_Gate {
         return max( 60, $sec );
     }
 
+    /** Maximum release attempts per post (setting, #490). Default: 3. */
+    public static function release_sweep_max_attempts(): int {
+        return class_exists( 'PressHub_AI_Settings_Storage' )
+            ? PressHub_AI_Settings_Storage::get_gate_release_sweep_max_attempts()
+            : PressHub_AI_Settings_Storage::GATE_RELEASE_SWEEP_MAX_ATTEMPTS_DEFAULT;
+    }
+
+    /** Base seconds between failed release attempts (setting, #490). Default: 15 minutes. */
+    public static function release_sweep_backoff_sec(): int {
+        $minutes = class_exists( 'PressHub_AI_Settings_Storage' )
+            ? PressHub_AI_Settings_Storage::get_gate_release_sweep_backoff_min()
+            : PressHub_AI_Settings_Storage::GATE_RELEASE_SWEEP_BACKOFF_MIN_DEFAULT;
+        return max( 1, $minutes ) * 60;
+    }
+
+    /** Seconds to wait after a failed attempt before trying again; doubles each round. */
+    public static function release_retry_wait_sec( int $failed_attempts ): int {
+        $failed_attempts = max( 1, $failed_attempts );
+        return self::release_sweep_backoff_sec() * ( 2 ** min( 10, $failed_attempts - 1 ) );
+    }
+
+    /**
+     * How long a release attempt may still be running before the sweep may
+     * touch the post again: the configured Flex/Batch wait plus a safety
+     * margin. Filter: `presshub_ai_gate_release_lock_margin_sec`.
+     */
+    public static function release_lock_window_sec(): int {
+        $flex   = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_gemini_flex_wait() : 960;
+        $batch  = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_gemini_batch_wait() : 900;
+        $margin = function_exists( 'apply_filters' )
+            ? (int) apply_filters( 'presshub_ai_gate_release_lock_margin_sec', self::RELEASE_LOCK_MARGIN_SEC )
+            : self::RELEASE_LOCK_MARGIN_SEC;
+        return max( $flex, $batch ) + max( 0, $margin );
+    }
+
     /**
      * Release automated briefing or podcast posts that kept their target
      * status after saving, with no gate review at all (a curation request
@@ -305,19 +349,25 @@ class PressHub_AI_Publish_Gate {
      *
      * A post with a review is skipped: it was released (the target is gone)
      * or held by the gate (the editor sees it in Held by QA and may publish
-     * it anyway). The release runs with the post's normal context and trigger
-     * so its review is recorded like any other.
+     * it anyway). Each attempt is recorded before release() runs; later passes
+     * wait for the backoff and the per-post lock (Flex/Batch wait + margin), so
+     * two passes never overlap and a failing release is not called every two
+     * minutes. After the configured attempt cap the sweep stops, leaves the
+     * post Pending, records an error review so it shows in Held by QA, logs an
+     * ERROR and alerts the editor.
      *
      * @param int|null $now Reference time (tests).
-     * @return int Posts picked up (released or held with a new review).
+     * @return int Posts picked up (released, held or stopped with a final review).
      */
     public static function sweep_unreleased( ?int $now = null ): int {
         if ( ! function_exists( 'get_posts' ) || ! function_exists( 'get_post' ) ) {
             return 0;
         }
-        $now   = null === $now ? time() : (int) $now;
-        $delay = self::release_sweep_delay_sec();
-        $ids   = get_posts( [
+        $now          = null === $now ? time() : (int) $now;
+        $delay        = self::release_sweep_delay_sec();
+        $max_attempts = self::release_sweep_max_attempts();
+        $lock_window  = self::release_lock_window_sec();
+        $ids          = get_posts( [
             'post_type'      => 'post',
             'post_status'    => [ 'publish', 'pending', 'draft', 'future', 'private' ],
             'posts_per_page' => 50, // phpcs:ignore WordPress.WP.PostsPerPage.posts_per_page -- bounded sweep; the next pass picks up the rest.
@@ -362,21 +412,133 @@ class PressHub_AI_Publish_Gate {
             if ( is_array( $review ) && ! empty( $review ) ) {
                 continue;
             }
-            $saved = self::saved_timestamp( $post );
-            if ( $saved <= 0 || $now - $saved < $delay ) {
+            $attempts = (int) get_post_meta( $post_id, self::META_RELEASE_ATTEMPTS, true );
+            $last_try = (int) get_post_meta( $post_id, self::META_RELEASE_LAST_TRY, true );
+            $edition  = 'noon' === (string) get_post_meta( $post_id, '_presshub_briefing_edition', true ) ? 'noon' : 'morning';
+            $trigger  = ( 'podcast' === $context ? 'podcast_' : 'briefing_' ) . $edition;
+
+            if ( $attempts >= $max_attempts ) {
+                // The last attempt was recorded but no review was written (the
+                // request ended while release() ran). Wait out the lock so a
+                // still-running call is not marked failed, then stop.
+                if ( $last_try > 0 && $now - $last_try < $lock_window ) {
+                    continue;
+                }
+                self::finalize_failed_release( $post_id, $context, $trigger, $attempts );
+                $picked++;
                 continue;
             }
-            $edition = 'noon' === (string) get_post_meta( $post_id, '_presshub_briefing_edition', true ) ? 'noon' : 'morning';
-            $trigger = ( 'podcast' === $context ? 'podcast_' : 'briefing_' ) . $edition;
+
+            if ( $attempts <= 0 ) {
+                $saved = self::saved_timestamp( $post );
+                if ( $saved <= 0 || $now - $saved < $delay ) {
+                    continue;
+                }
+            } elseif ( $last_try > 0 ) {
+                $wait = max( $lock_window, self::release_retry_wait_sec( $attempts ) );
+                if ( $now - $last_try < $wait ) {
+                    continue;
+                }
+            } else {
+                // Attempts recorded without a time (old or damaged state): fall back to the save delay.
+                $saved = self::saved_timestamp( $post );
+                if ( $saved <= 0 || $now - $saved < $delay ) {
+                    continue;
+                }
+            }
+
+            // Record the attempt before release() runs: if the request is cut
+            // off while the QA call waits, the next sweep still sees it.
+            $attempt = $attempts + 1;
+            update_post_meta( $post_id, self::META_RELEASE_ATTEMPTS, $attempt );
+            update_post_meta( $post_id, self::META_RELEASE_LAST_TRY, $now );
             self::log(
                 'warning',
-                sprintf( 'QA gate release for %s post #%d did not run within %d minutes of saving; running it now.', $context, $post_id, (int) round( $delay / 60 ) ),
+                $attempts <= 0
+                    ? sprintf( 'QA gate release for %s post #%d did not run within %d minutes of saving; running it now.', $context, $post_id, (int) round( $delay / 60 ) )
+                    : sprintf( 'QA gate release for %s post #%d: retry %d of %d after a failed release.', $context, $post_id, $attempt, $max_attempts ),
                 $post_id
             );
-            self::release( $post_id, $context, $trigger );
+
+            try {
+                static::release( $post_id, $context, $trigger );
+            } catch ( \Throwable $t ) {
+                self::log( 'warning', sprintf( 'QA gate release for %s post #%d attempt %d failed with an exception: %s', $context, $post_id, $attempt, $t->getMessage() ), $post_id );
+            }
+
+            $review_after = get_post_meta( $post_id, self::META_REVIEW, true );
+            $target_after = (string) get_post_meta( $post_id, self::META_TARGET_STATUS, true );
+            if ( ! is_array( $review_after ) && '' !== $target_after && $attempt >= $max_attempts ) {
+                self::finalize_failed_release( $post_id, $context, $trigger, $attempt );
+            }
             $picked++;
         }
         return $picked;
+    }
+
+    /**
+     * Stop retrying a release that never finished: keep the post Pending with
+     * its target status, save an error gate review so it shows under Held by
+     * QA and can be published anyway, log an ERROR and alert the editor.
+     */
+    private static function finalize_failed_release( int $post_id, string $context, string $trigger, int $attempts ): void {
+        $post = get_post( $post_id );
+        if ( ! $post || '' === (string) get_post_meta( $post_id, self::META_TARGET_STATUS, true ) ) {
+            return;
+        }
+        $existing = get_post_meta( $post_id, self::META_REVIEW, true );
+        if ( is_array( $existing ) && ! empty( $existing ) ) {
+            return;
+        }
+        $context = self::context( $context );
+        $message = sprintf(
+            /* translators: %d: number of release attempts. */
+            _n( 'QA release failed %d time; publish or review by hand.', 'QA release failed %d times; publish or review by hand.', $attempts, 'presshub-ai-editor' ),
+            $attempts
+        );
+        self::log(
+            'error',
+            sprintf( 'QA gate release for %s post #%d stopped after %d attempts: %s', $context, $post_id, $attempts, $message ),
+            $post_id
+        );
+
+        $legal_action = PressHub_AI_Settings_Storage::get_qa_legal_action();
+        $seo_enabled  = PressHub_AI_Settings_Storage::get_seo_review_enabled();
+        $checks       = [
+            'editorial' => [
+                'result'    => 'error',
+                'score'     => null,
+                'threshold' => PressHub_AI_Settings_Storage::get_qa_min_score(),
+                'feedback'  => $message,
+                'error'     => 'release_failed',
+            ],
+            'legal'     => 'off' === $legal_action
+                ? [ 'result' => 'skip', 'action' => 'off' ]
+                : [
+                    'result'    => 'error',
+                    'action'    => $legal_action,
+                    'fail_risk' => PressHub_AI_Settings_Storage::get_qa_legal_fail_risk(),
+                ],
+            'seo'       => $seo_enabled
+                ? [ 'result' => 'error', 'action' => PressHub_AI_Settings_Storage::get_qa_seo_action() ]
+                : [ 'result' => 'skip' ],
+        ];
+        $content = 'podcast' === $context ? self::podcast_text( $post ) : (string) ( $post->post_content ?? '' );
+        $gate    = [
+            'verdict'        => 'error',
+            'context'        => $context,
+            'checks'         => $checks,
+            'error'          => 'release_failed',
+            'reviewed_at'    => gmdate( 'c' ),
+            'content_md5'    => md5( trim( $content ) ),
+            'score'          => 0,
+            'feedback'       => $message,
+            'libel_risk'     => 'Low',
+            'legal_concerns' => 'None identified',
+            'passed'         => false,
+        ];
+        $gate = self::save( $gate, $post_id, $trigger, self::input_hash_for_post( $post, $context ) );
+        self::notify( $post_id, $gate );
     }
 
     /** When the post was saved as a Unix timestamp (post_date_gmt or site-local post_date). */

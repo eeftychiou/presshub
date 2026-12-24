@@ -12,13 +12,13 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 |---|---|---|---|
 | Connections (`connections`) | 34 | 4 | 10 |
 | AI models (`ai-models`) | 71 | 0 | 0 |
-| Writing & QA (`writing-qa`) | 30 | 0 | 0 |
+| Writing & QA (`writing-qa`) | 32 | 0 | 0 |
 | Daily Briefing (`daily-briefing`) | 130 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 18 | 0 | 0 |
-| **Total** | **427** | | |
+| **Total** | **429** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 56 option(s); both lists are at the end.
 
@@ -137,7 +137,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_writer_max_tokens` | Research writer maximum output tokens | integer | tokens | ai / briefing |  |
 | `presshub_ai_research_writer_timeout` | Research writer timeout (s) | integer | s | ai / briefing |  |
 
-## Writing & QA (`writing-qa`, 30)
+## Writing & QA (`writing-qa`, 32)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -164,6 +164,8 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_include_podcasts` | Include Daily Briefing podcasts | integer |  | ai / coauthor | checkbox |
 | `presshub_ai_qa_include_trending` | Include the Trending roundup | integer |  | ai / coauthor | checkbox |
 | `presshub_ai_qa_min_score` | Minimum editorial score | integer | points | ai / coauthor | was: Minimum Passing Score; Minimum passing QA score |
+| `presshub_ai_gate_release_sweep_max_attempts` | Maximum gate release attempts | integer | attempts | ai / coauthor |  |
+| `presshub_ai_gate_release_sweep_backoff_min` | Wait between gate release attempts | integer | minutes | ai / coauthor |  |
 | `presshub_ai_qa_notify_editor` | Notify Editor on Failures | integer |  | ai / coauthor | checkbox |
 | `presshub_ai_qa_editor_email` | Editor Notification Email | string |  | ai / coauthor |  |
 | `presshub_ai_qa_article_prompt` | Article QA Review Prompt Template | string |  | ai / coauthor |  |
@@ -526,6 +528,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_fact_checks_budgets` | code only |
 | `presshub_ai_fact_checks_enabled` | code only |
 | `presshub_ai_fetch_source_urls` | `presshub_ai_fetch_urls` |
+| `presshub_ai_gate_release_lock_margin_sec` | code only |
 | `presshub_ai_gate_release_sweep_delay_sec` | code only |
 | `presshub_ai_harvest_max_links_per_source` | code only |
 | `presshub_ai_harvest_min_rss_words` | code only |
