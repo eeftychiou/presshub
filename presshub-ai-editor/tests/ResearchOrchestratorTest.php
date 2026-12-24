@@ -131,13 +131,55 @@ $p = PressHub_Setup_Check::problems();
 $hit = null;
 foreach ( $p as $item ) { if ( false !== stripos( (string) ( $item['text'] ?? '' ), 'Research Orchestrator' ) ) { $hit = $item; break; } }
 ro_check( 'Setup Check orchestrator problem links to its model row', is_array( $hit ) && false !== strpos( (string) ( $hit['url'] ?? '' ), 'model-research-orchestrator' ) && '' !== (string) ( $hit['link'] ?? '' ) );
-$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_provider'] = 'gemini-main';
-unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_model'] );
-ro_check( 'Setup Check reports missing orchestrator model', is_wp_error( $O::configuration() ) && 'research_orchestrator_model_missing' === $O::configuration()->get_error_code() );
+// #493: no model override -> the validated provider's default_model is used,
+// the same model the AI models row shows and the API client resolves.
+ro_reset( [ 'presshub_ai_research_orchestrator_model' => '' ] );
+$cfg          = $O::configuration();
+$resolved_row = PressHub_Model_Tasks::resolve( 'research_orchestrator' );
+$resolved_api = PressHub_AI_API_Client::resolve_module_config( 'research_orchestrator', true );
+ro_check( 'provider default model resolves for the orchestrator and clears Setup Check', is_array( $cfg ) && 'gemini-2.5-pro' === ( $cfg['model'] ?? '' ) && 'gemini-main' === ( $cfg['provider'] ?? '' ) && '' === $O::setup_problem() );
+ro_check( 'orchestrator row, configuration and API client agree on the provider default model', is_array( $cfg ) && 'gemini-2.5-pro' === ( $resolved_row['model'] ?? '' ) && ( $resolved_api['model'] ?? '' ) === ( $cfg['model'] ?? '' ) );
+
+// A "models/" prefix on the provider default is normalized like the row/API client.
+ro_reset( [ 'presshub_ai_research_orchestrator_model' => '' ] );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'][0]['default_model'] = 'models/gemini-2.5-pro';
+$cfg = $O::configuration();
+ro_check( 'provider default model with a models/ prefix resolves normalized', is_array( $cfg ) && 'gemini-2.5-pro' === ( $cfg['model'] ?? '' ) && '' === $O::setup_problem() );
+
+// An explicit orchestrator model still wins over the provider default.
+ro_reset( [ 'presshub_ai_research_orchestrator_model' => 'gemini-3.1-flash' ] );
+$cfg = $O::configuration();
+ro_check( 'explicit orchestrator model override wins over the provider default', is_array( $cfg ) && 'gemini-3.1-flash' === ( $cfg['model'] ?? '' ) && PressHub_Model_Tasks::resolve( 'research_orchestrator' )['model'] === ( $cfg['model'] ?? '' ) && '' === $O::setup_problem() );
+
+// A provider-specific model override (presshub_ai_model_<provider id>) matches the row/API client too.
+ro_reset( [ 'presshub_ai_research_orchestrator_model' => '' ] );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_model_gemini-main'] = 'gemini-3.1-flash';
+$cfg = $O::configuration();
+ro_check( 'provider-id model override matches the row and API client', is_array( $cfg ) && 'gemini-3.1-flash' === ( $cfg['model'] ?? '' ) && PressHub_Model_Tasks::resolve( 'research_orchestrator' )['model'] === ( $cfg['model'] ?? '' ) );
+
+// An unpriced resolved provider-default model still fails loudly.
+ro_reset( [ 'presshub_ai_research_orchestrator_model' => '' ] );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'][0]['default_model'] = 'gemini-unpriced-test';
+$cfg = $O::configuration();
+ro_check( 'unpriced orchestrator model fails loudly', is_wp_error( $cfg ) && 'research_orchestrator_model_unpriced' === $cfg->get_error_code() && false !== strpos( $cfg->get_error_message(), 'gemini-unpriced-test' ) );
+
+// Neither an override nor an effective provider default: still missing, and
+// no borrow from another task's model or the other enabled provider.
+ro_reset( [ 'presshub_ai_research_orchestrator_model' => '' ] );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'][0]['default_model'] = 'models/';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] = 'gemini-3.1-flash';
+$cfg   = $O::configuration();
+$setup = $O::setup_problem();
+ro_check( 'resolve_model returns empty with no override and an empty provider default', method_exists( $O, 'resolve_model' ) && '' === $O::resolve_model( [ 'id' => 'gemini-main', 'type' => 'gemini', 'default_model' => '' ] ) );
+ro_check( 'empty provider default still reports missing orchestrator model (no borrow)', is_wp_error( $cfg ) && 'research_orchestrator_model_missing' === $cfg->get_error_code() && false !== stripos( $setup, 'no model chosen' ) && false === strpos( $setup, 'gemini-3.1-flash' ) );
+ro_check( 'empty effective model keeps row and configuration in agreement', '' === (string) ( PressHub_Model_Tasks::resolve( 'research_orchestrator' )['model'] ?? '' ) );
+
+// Explicit override valid / unpriced / disabled provider guards remain.
+ro_reset();
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_model'] = 'gemini-2.5-pro';
 ro_check( 'valid own frontier model clears orchestrator Setup Check', '' === $O::setup_problem() && is_array( $O::configuration() ) );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_model'] = 'gemini-unpriced-test';
-ro_check( 'unpriced orchestrator model fails loudly', is_wp_error( $O::configuration() ) && 'research_orchestrator_model_unpriced' === $O::configuration()->get_error_code() );
+ro_check( 'unpriced explicit orchestrator model fails loudly', is_wp_error( $O::configuration() ) && 'research_orchestrator_model_unpriced' === $O::configuration()->get_error_code() );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_model'] = 'gemini-2.5-pro';
 $GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'][0]['enabled'] = false;
 ro_check( 'disabled orchestrator provider fails loudly (no fallback to other provider)', is_wp_error( $O::configuration() ) && 'research_orchestrator_provider_disabled' === $O::configuration()->get_error_code() );
