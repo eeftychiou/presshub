@@ -526,6 +526,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_fact_checks_budgets` | code only |
 | `presshub_ai_fact_checks_enabled` | code only |
 | `presshub_ai_fetch_source_urls` | `presshub_ai_fetch_urls` |
+| `presshub_ai_gate_release_sweep_delay_sec` | code only |
 | `presshub_ai_harvest_max_links_per_source` | code only |
 | `presshub_ai_harvest_min_rss_words` | code only |
 | `presshub_ai_harvest_min_title_words` | code only |

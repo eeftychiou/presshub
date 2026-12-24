@@ -1438,7 +1438,20 @@ class PressHub_AI_News_Curator {
 
         // QA gate on the finished post (editorial, legal and SEO), then the
         // configured status unless it is held. Saved in PressHub → QA reviews.
-        PressHub_AI_Publish_Gate::release( $post_id, 'briefing', 'noon' === $edition ? 'briefing_noon' : 'briefing_morning' );
+        // 2.143.1 (#483): the gate runs as its own cron step so a long curation
+        // request the host ends before release() cannot leave the brief Pending
+        // with its target status set. When the step cannot be queued (split
+        // steps off) it runs inline, as before; the gate sweep recovers a post
+        // whose step was never queued.
+        $gate_trigger = 'noon' === $edition ? 'briefing_noon' : 'briefing_morning';
+        $needs_gate   = '' !== (string) get_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, true )
+            || PressHub_AI_Publish_Gate::applies( 'briefing' );
+        $gate_queued  = $needs_gate
+            && function_exists( 'presshub_ai_schedule_briefing_step' )
+            && presshub_ai_schedule_briefing_step( $date, $edition, PressHub_AI_Publish_Gate::STEP_PREFIX . $post_id );
+        if ( $needs_gate && ! $gate_queued ) {
+            PressHub_AI_Publish_Gate::release( $post_id, 'briefing', $gate_trigger );
+        }
 
         // Issue #134: schedule daily memory digest construction
         if ( class_exists( 'PressHub_AI_Memory_Digest_Builder' ) ) {

@@ -64,6 +64,12 @@ class PressHub_AI_Publish_Gate {
     /** Statuses release() may move a post to. */
     const RELEASE_STATUSES = [ 'publish', 'future', 'pending', 'draft', 'private' ];
 
+    /** Prefix of the briefing step that runs release() in its own cron request (2.143.1, #483). */
+    const STEP_PREFIX = 'release:';
+
+    /** Default seconds after saving before release_sweep() picks up a post left with no review. */
+    const RELEASE_SWEEP_DELAY_SEC = 900;
+
     /** True while the gate itself changes a post's status, so the workflow gate does not review it again. */
     private static $releasing = false;
 
@@ -278,6 +284,126 @@ class PressHub_AI_Publish_Gate {
         }
         self::notify( $post_id, $gate );
         return $gate;
+    }
+
+    /**
+     * Seconds after an automated post was saved before the gate-release sweep
+     * runs release() on it when it still has a target status and no review.
+     * Filter: `presshub_ai_gate_release_sweep_delay_sec`. Default: 15 minutes.
+     */
+    public static function release_sweep_delay_sec(): int {
+        $sec = function_exists( 'apply_filters' )
+            ? (int) apply_filters( 'presshub_ai_gate_release_sweep_delay_sec', self::RELEASE_SWEEP_DELAY_SEC )
+            : self::RELEASE_SWEEP_DELAY_SEC;
+        return max( 60, $sec );
+    }
+
+    /**
+     * Release automated briefing or podcast posts that kept their target
+     * status after saving, with no gate review at all (a curation request
+     * ended before release() ran, or the queued release step was lost).
+     *
+     * A post with a review is skipped: it was released (the target is gone)
+     * or held by the gate (the editor sees it in Held by QA and may publish
+     * it anyway). The release runs with the post's normal context and trigger
+     * so its review is recorded like any other.
+     *
+     * @param int|null $now Reference time (tests).
+     * @return int Posts picked up (released or held with a new review).
+     */
+    public static function sweep_unreleased( ?int $now = null ): int {
+        if ( ! function_exists( 'get_posts' ) || ! function_exists( 'get_post' ) ) {
+            return 0;
+        }
+        $now   = null === $now ? time() : (int) $now;
+        $delay = self::release_sweep_delay_sec();
+        $ids   = get_posts( [
+            'post_type'      => 'post',
+            'post_status'    => [ 'publish', 'pending', 'draft', 'future', 'private' ],
+            'posts_per_page' => 50, // phpcs:ignore WordPress.WP.PostsPerPage.posts_per_page -- bounded sweep; the next pass picks up the rest.
+            'fields'         => 'ids',
+            'orderby'        => 'date',
+            'order'          => 'ASC',
+            'meta_query'     => [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded sweep for unreleased automated posts.
+                'relation' => 'AND',
+                [
+                    'key'     => self::META_TARGET_STATUS,
+                    'compare' => 'EXISTS',
+                ],
+                [
+                    'key'     => self::META_REVIEW,
+                    'compare' => 'NOT EXISTS',
+                ],
+                [
+                    'key'     => '_presshub_briefing_type',
+                    'value'   => [ 'text', 'podcast' ],
+                    'compare' => 'IN',
+                ],
+            ],
+        ] );
+        $picked = 0;
+        foreach ( (array) $ids as $raw ) {
+            $post_id = is_object( $raw ) ? (int) ( $raw->ID ?? 0 ) : (int) $raw;
+            if ( $post_id <= 0 ) {
+                continue;
+            }
+            $post = get_post( $post_id );
+            if ( ! $post ) {
+                continue;
+            }
+            $context = self::context_for_post( $post );
+            if ( ! in_array( $context, [ 'briefing', 'podcast' ], true ) ) {
+                continue;
+            }
+            if ( '' === (string) get_post_meta( $post_id, self::META_TARGET_STATUS, true ) ) {
+                continue;
+            }
+            $review = get_post_meta( $post_id, self::META_REVIEW, true );
+            if ( is_array( $review ) && ! empty( $review ) ) {
+                continue;
+            }
+            $saved = self::saved_timestamp( $post );
+            if ( $saved <= 0 || $now - $saved < $delay ) {
+                continue;
+            }
+            $edition = 'noon' === (string) get_post_meta( $post_id, '_presshub_briefing_edition', true ) ? 'noon' : 'morning';
+            $trigger = ( 'podcast' === $context ? 'podcast_' : 'briefing_' ) . $edition;
+            self::log(
+                'warning',
+                sprintf( 'QA gate release for %s post #%d did not run within %d minutes of saving; running it now.', $context, $post_id, (int) round( $delay / 60 ) ),
+                $post_id
+            );
+            self::release( $post_id, $context, $trigger );
+            $picked++;
+        }
+        return $picked;
+    }
+
+    /** When the post was saved as a Unix timestamp (post_date_gmt or site-local post_date). */
+    private static function saved_timestamp( $post ): int {
+        if ( function_exists( 'get_post_timestamp' ) ) {
+            $ts = get_post_timestamp( $post );
+            if ( is_int( $ts ) && $ts > 0 ) {
+                return $ts;
+            }
+        }
+        $gmt = trim( (string) ( $post->post_date_gmt ?? '' ) );
+        if ( '' !== $gmt && '0000-00-00 00:00:00' !== $gmt ) {
+            $ts = strtotime( $gmt . ' UTC' );
+            if ( false !== $ts ) {
+                return (int) $ts;
+            }
+        }
+        $local = trim( (string) ( $post->post_date ?? '' ) );
+        if ( '' === $local || '0000-00-00 00:00:00' === $local ) {
+            return 0;
+        }
+        $ts = strtotime( $local . ' UTC' );
+        if ( false === $ts ) {
+            return 0;
+        }
+        $offset = function_exists( 'get_option' ) ? (float) get_option( 'gmt_offset', 0 ) : 0;
+        return (int) $ts - (int) round( $offset * 3600 );
     }
 
     /**
