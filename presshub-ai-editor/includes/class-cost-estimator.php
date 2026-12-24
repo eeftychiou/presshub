@@ -26,9 +26,9 @@
  * - Gemini models: see the per-model comments in default_prices(). Gemini 3.8/3.6 Flash,
  *   3.8 Flash TTS, 3.8 Flash-Lite TTS and the robotics preview prices are promo rates
  *   through 2026-12-31 (the page lists their higher 2027 rates). Retired Gemini IDs with
- *   no current published price have no explicit entry here (gemini-3.1-flash,
- *   gemini-2.0-flash, gemini-2.0-flash-lite, gemini-3-pro, gemini-1.5-pro-latest,
- *   gemini-1.5-flash-latest).
+ *   no current published price are listed in UNPRICED_MODELS and stay unpriced even
+ *   though their names match a family fallback (gemini-3.1-flash, gemini-2.0-flash,
+ *   gemini-2.0-flash-lite, gemini-3-pro, gemini-1.5-pro-latest, gemini-1.5-flash-latest).
  * They are list prices: free-tier allowances, credits and taxes are not taken into
  * account, so the provider's billing page stays the real bill. Change or add prices
  * with the `presshub_ai_cost_prices` filter (same shape as default_prices()).
@@ -101,6 +101,19 @@ class PressHub_AI_Cost_Estimator {
         'pro'       => 'gemini-3.1-pro',
         'flash-lite' => 'gemini-3.5-flash-lite',
         'flash'     => 'gemini-3.8-flash',
+    ];
+
+    /**
+     * Known Gemini IDs with no current published price (retired or never listed).
+     * They are reported to the operator and stay unpriced: FAMILY_FALLBACK never prices them.
+     */
+    const UNPRICED_MODELS = [
+        'gemini-3.1-flash',
+        'gemini-2.0-flash',
+        'gemini-2.0-flash-lite',
+        'gemini-3-pro',
+        'gemini-1.5-pro-latest',
+        'gemini-1.5-flash-latest',
     ];
 
     /** Gemini TTS model assumed for a TTS row whose model field holds a voice name. */
@@ -553,10 +566,11 @@ class PressHub_AI_Cost_Estimator {
 
     /**
      * The listed model that prices an unlisted Gemini model of the same family, or null.
+     * Known no-price models stay null so they are never guessed through a family rate.
      */
     public static function family_model( string $model ): ?string {
         $model = self::normalize_model( $model );
-        if ( 0 !== strpos( $model, 'gemini' ) ) {
+        if ( 0 !== strpos( $model, 'gemini' ) || in_array( $model, self::UNPRICED_MODELS, true ) ) {
             return null;
         }
         $f = self::FAMILY_FALLBACK;
