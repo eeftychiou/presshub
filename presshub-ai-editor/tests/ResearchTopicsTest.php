@@ -40,6 +40,9 @@ if ( ! class_exists( 'WP_CLI' ) ) {
 require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
 require_once __DIR__ . '/settings-sections-helper.php';
 
+$rt_log = sys_get_temp_dir() . '/presshub-rt-log-' . uniqid() . '.log';
+PressHub_AI_Logger::set_log_file_path( $rt_log );
+
 $failures = 0;
 $checks   = 0;
 function rt_check( string $label, bool $ok ): void {
@@ -314,6 +317,73 @@ $GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_count'] = 1;
 $GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'one', 'one' ), $topic( 'two', 'two' ) ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
 rt_check( 'more topics than count are trimmed to the setting', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === count( $res['topics'] ) && 'one' === $res['topics'][0]['slug'] );
+
+// ---------------------------------------------------------------------
+// 2e. #485: a saved old topic prompt is upgraded or fails loudly.
+// ---------------------------------------------------------------------
+$old_prompt_pre460 = (string) file_get_contents( __DIR__ . '/fixtures/research-topic-prompt-pre-460.txt' );
+$old_prompt_460    = (string) file_get_contents( __DIR__ . '/fixtures/research-topic-prompt-460.txt' );
+rt_check( 'old topic prompt fixtures are readable', strlen( trim( $old_prompt_pre460 ) ) > 300 && strlen( trim( $old_prompt_460 ) ) > 300 );
+rt_check( 'pre-#460 fixture lacks story_summary and key_names', false === strpos( $old_prompt_pre460, 'story_summary' ) && false === strpos( $old_prompt_pre460, 'key_names' ) );
+
+// Resolver: an unedited old default is upgraded to the current asset and persisted.
+$GLOBALS['OPTIONS_STORE'] = [];
+$GLOBALS['OPTIONS_STORE'][ $prompt_key ] = $old_prompt_pre460;
+file_put_contents( $rt_log, '' );
+$resolved = $S::get_research_topic_prompt();
+rt_check( 'saved pre-#460 prompt resolves to the current default', trim( $resolved ) === trim( $asset ) && false !== strpos( $resolved, 'story_summary' ) && false !== strpos( $resolved, 'key_names' ) );
+rt_check( 'upgraded old prompt is persisted to the option', trim( (string) get_option( $prompt_key, '' ) ) === trim( $asset ) );
+rt_check( 'prompt upgrade is logged', false !== strpos( (string) file_get_contents( $rt_log ), 'upgraded' ) );
+$GLOBALS['OPTIONS_STORE'] = [];
+$GLOBALS['OPTIONS_STORE'][ $prompt_key ] = str_replace( "\n", "\r\n", $old_prompt_460 );
+rt_check( 'old #460 prompt with CRLF is upgraded to the current default', trim( $S::get_research_topic_prompt() ) === trim( $asset ) );
+
+// Seed path upgrades an unedited old default and keeps an edited one.
+$GLOBALS['OPTIONS_STORE'] = [];
+$GLOBALS['OPTIONS_STORE'][ $prompt_key ] = $old_prompt_pre460;
+$S::seed_default_research_topic_prompt();
+rt_check( 'seeding upgrades an unedited old prompt', trim( (string) get_option( $prompt_key, '' ) ) === trim( $asset ) );
+$edited_old = $old_prompt_pre460 . "\nΠρόσθεσα κάτι δικό μου.";
+$GLOBALS['OPTIONS_STORE'] = [];
+$GLOBALS['OPTIONS_STORE'][ $prompt_key ] = $edited_old;
+$S::seed_default_research_topic_prompt();
+rt_check( 'seeding keeps an edited old prompt', $edited_old === (string) get_option( $prompt_key, '' ) );
+
+// Empty option uses the built-in default, unchanged.
+$GLOBALS['OPTIONS_STORE'] = [];
+rt_check( 'empty option uses the built-in default', trim( $S::get_research_topic_prompt() ) === trim( $asset ) );
+
+// Topic step with a saved pre-#460 prompt asks for the new fields and accepts a valid answer.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['OPTIONS_STORE'][ $prompt_key ] = $old_prompt_pre460;
+file_put_contents( $rt_log, '' );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$req_body = json_decode( (string) ( $GLOBALS['JT_REQUESTS'][0]['body'] ?? '{}' ), true );
+$sys_prompt = (string) ( $req_body['systemInstruction']['parts'][0]['text'] ?? '' );
+rt_check( 'saved pre-#460 prompt: topic step asks for story_summary and key_names', false !== strpos( $sys_prompt, 'story_summary' ) && false !== strpos( $sys_prompt, 'key_names' ) );
+rt_check( 'saved pre-#460 prompt: valid answer accepted and option upgraded', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 'road-changes' === ( $res['topics'][0]['slug'] ?? '' ) && trim( (string) get_option( $prompt_key, '' ) ) === trim( $asset ) );
+
+// An edited old prompt is not overwritten; the run fails loudly before any model call.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['OPTIONS_STORE'][ $prompt_key ] = $edited_old;
+file_put_contents( $rt_log, '' );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$err_text = is_wp_error( $res ) ? $res->get_error_message() : '';
+rt_check( 'edited stale prompt fails loudly with a clear error and no model call', is_wp_error( $res ) && 'topic_prompt_outdated' === $res->get_error_code() && false !== strpos( $err_text, 'story_summary' ) && false !== strpos( $err_text, 'key_names' ) && false !== strpos( $err_text, 'Research articles' ) && 0 === count( $GLOBALS['JT_REQUESTS'] ) );
+rt_check( 'stale prompt failure is logged', false !== strpos( (string) file_get_contents( $rt_log ), 'missing required output fields' ) );
+rt_check( 'edited stale prompt is not overwritten', $edited_old === (string) get_option( $prompt_key, '' ) );
+
+// An edited #460-era prompt lacks the per-query language field too.
+$reset_world();
+$make_dossier( '2026-12-20' );
+$GLOBALS['OPTIONS_STORE'][ $prompt_key ] = $old_prompt_460 . "\nΔική μου προσθήκη.";
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'edited #460 prompt missing query language fails loudly', is_wp_error( $res ) && 'topic_prompt_outdated' === $res->get_error_code() && false !== stripos( $res->get_error_message(), 'language' ) && 0 === count( $GLOBALS['JT_REQUESTS'] ) );
 
 // ---------------------------------------------------------------------
 // 3. Repeat ledger and repeat rules.
@@ -638,6 +708,7 @@ $child_out = [];
 $child_rc  = 0;
 exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $child ) . ' 2>&1', $child_out, $child_rc );
 @unlink( $child );
+@unlink( $rt_log );
 $child_text = implode( "\n", $child_out );
 rt_check( 'uninstall removes the repeat ledger option', 0 === $child_rc && false !== strpos( $child_text, 'GONE|KEEP' ) );
 rt_check( 'uninstall test ran cleanly', '' !== $child_text );

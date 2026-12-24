@@ -6060,7 +6060,40 @@ class PressHub_AI_Settings_Storage {
         return is_scalar( $value ) ? (string) sanitize_textarea_field( wp_unslash( $value ) ) : '';
     }
 
-    /** Seed the topic chooser prompt from assets/prompts/research/topic_selector.txt when never saved. */
+    /**
+     * sha256 of earlier shipped topic chooser prompts (trimmed, LF line endings).
+     * A stored prompt that still equals one was never edited, so it is replaced
+     * by the current default; an edited prompt is kept (design principle 7.3).
+     */
+    private const LEGACY_RESEARCH_TOPIC_PROMPT_HASHES = [
+        'f6f3ad65082a350efff8ec7702bb84468697f5b36138ad66dc2ab369becf63d1', // #434: before #460 (no story_summary/key_names; string web queries).
+        'd95ef1f0db2d5ac6c4666f434594e0bc9e1089187be1f21af7225cd213de07a5', // #460/#462-pre: no per-query language objects (#462).
+    ];
+
+    public static function is_legacy_research_topic_prompt( string $prompt ): bool {
+        $normalized = trim( str_replace( [ "\r\n", "\r" ], "\n", $prompt ) );
+        return in_array( hash( 'sha256', $normalized ), self::LEGACY_RESEARCH_TOPIC_PROMPT_HASHES, true );
+    }
+
+    /** Replace an unedited old default with the current asset, persist it and log it (#485). */
+    private static function upgrade_legacy_research_topic_prompt( string $stored ): string {
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        $option  = 'presshub_ai_research_topic_prompt';
+        $default = PressHub_AI_Prompt_Loader::get_research_topic_selector_prompt();
+        update_option( $option, $default );
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( 'Saved topic chooser prompt was an unedited older built-in default; upgraded to the current default.', [
+                'option'       => $option,
+                'stored_hash'  => md5( trim( str_replace( [ "\r\n", "\r" ], "\n", $stored ) ) ),
+                'current_hash' => md5( trim( str_replace( [ "\r\n", "\r" ], "\n", $default ) ) ),
+            ] );
+        }
+        return $default;
+    }
+
+    /** Seed the topic chooser prompt from assets/prompts/research/topic_selector.txt when never saved, or upgrade an unedited old default. */
     public static function seed_default_research_topic_prompt( bool $force = false ): void {
         if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
             require_once __DIR__ . '/class-prompt-loader.php';
@@ -6073,12 +6106,23 @@ class PressHub_AI_Settings_Storage {
             } catch ( \Throwable $e ) {
                 // Missing asset: the getter fails loudly at call time.
             }
+            return;
+        }
+        if ( is_string( $current ) && self::is_legacy_research_topic_prompt( $current ) ) {
+            try {
+                self::upgrade_legacy_research_topic_prompt( $current );
+            } catch ( \Throwable $e ) {
+                // Missing asset: the getter fails loudly at call time.
+            }
         }
     }
 
     public static function get_research_topic_prompt(): string {
         $stored = get_option( 'presshub_ai_research_topic_prompt', '' );
         if ( is_string( $stored ) && '' !== trim( $stored ) ) {
+            if ( self::is_legacy_research_topic_prompt( $stored ) ) {
+                return self::upgrade_legacy_research_topic_prompt( $stored );
+            }
             return $stored;
         }
         if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
