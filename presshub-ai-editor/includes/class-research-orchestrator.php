@@ -155,7 +155,7 @@ class PressHub_AI_Research_Orchestrator {
                 __( 'The Research Orchestrator provider has no API key in Connections.', 'presshub-ai-editor' )
             );
         }
-        $model = trim( (string) get_option( 'presshub_ai_research_orchestrator_model', '' ) );
+        $model = self::resolve_model( $provider );
         if ( '' === $model ) {
             return new WP_Error(
                 'research_orchestrator_model_missing',
@@ -186,6 +186,35 @@ class PressHub_AI_Research_Orchestrator {
             'model'    => $model,
             'base_url' => (string) ( $provider['base_url'] ?? '' ),
         ];
+    }
+
+    /**
+     * The model the orchestrator uses from its validated provider record: its
+     * own explicit model override, then that provider's model override, then
+     * the provider's default_model (normalized) — the same order as the AI
+     * models row and API client (#493). Never another task's or provider's
+     * model; '' when none is set.
+     *
+     * @param array $provider Validated provider record.
+     */
+    public static function resolve_model( array $provider ): string {
+        $model = trim( (string) get_option( 'presshub_ai_research_orchestrator_model', '' ) );
+        if ( '' === $model ) {
+            $provider_id = (string) ( $provider['id'] ?? '' );
+            $type        = (string) ( $provider['type'] ?? '' );
+            if ( '' !== $provider_id && $provider_id !== $type ) {
+                $model = trim( (string) get_option( 'presshub_ai_model_' . $provider_id, '' ) );
+            }
+        }
+        if ( '' === $model ) {
+            $model = trim( (string) ( $provider['default_model'] ?? '' ) );
+        }
+        if ( '' === $model ) {
+            return '';
+        }
+        return class_exists( 'PressHub_Model_Catalog' )
+            ? PressHub_Model_Catalog::normalize( $model )
+            : (string) preg_replace( '#^models/#', '', $model );
     }
 
     /** Setup Check problem text when research articles are on and the orchestrator model is invalid. */
