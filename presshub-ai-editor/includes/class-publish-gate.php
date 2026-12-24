@@ -64,7 +64,7 @@ class PressHub_AI_Publish_Gate {
     /** Statuses release() may move a post to. */
     const RELEASE_STATUSES = [ 'publish', 'future', 'pending', 'draft', 'private' ];
 
-    /** Prefix of the briefing step that runs release() in its own cron request (2.143.1, #483). */
+    /** Prefix of the briefing step that runs release() in its own cron request (2.143.4, #483). */
     const STEP_PREFIX = 'release:';
 
     /** Default seconds after saving before release_sweep() picks up a post left with no review. */

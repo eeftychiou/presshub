@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.143.1
+ * Version: 2.143.4
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.143.1' );
+define( 'PRESSHUB_AI_VERSION', '2.143.4' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -1270,7 +1270,7 @@ function presshub_ai_execute_briefing_step( $date = '', $edition = 'morning', $s
     presshub_ai_mark_briefing_step_started( $date, $edition, (string) $step, (int) $part );
     presshub_ai_clear_pending_briefing_step( $date, $edition, (string) $step, (int) $part );
 
-    // QA gate release in its own request (2.143.1, #483).
+    // QA gate release in its own request (2.143.4, #483).
     if ( 0 === strpos( (string) $step, PressHub_AI_Publish_Gate::STEP_PREFIX ) ) {
         return presshub_ai_run_gate_release_step( (string) $date, $edition, (string) $step );
     }
@@ -1302,7 +1302,7 @@ function presshub_ai_execute_briefing_step( $date = '', $edition = 'morning', $s
 
 /**
  * Run a queued QA gate release step (`release:<post_id>`) for an automated
- * briefing or podcast post in its own cron request (2.143.1, #483).
+ * briefing or podcast post in its own cron request (2.143.4, #483).
  *
  * The post carries the target status prepare_insert() kept; release() reviews
  * it and moves it to that status, or holds it with the verdict saved.
@@ -1358,7 +1358,7 @@ function presshub_ai_gate_release_sweep_delay_sec() {
 }
 
 /**
- * Queued QA gate release sweep (2.143.1, #483): release a briefing or podcast
+ * Queued QA gate release sweep (2.143.4, #483): release a briefing or podcast
  * post that kept its target status with no review after saving.
  *
  * @param int|null $now Reference time (tests).

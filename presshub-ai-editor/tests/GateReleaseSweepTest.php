@@ -2,7 +2,7 @@
 /**
  * GateReleaseSweepTest — the QA gate release runs as its own cron step and a
  * sweep releases automated posts left pending with a target status and no
- * review (2.143.1, #483).
+ * review (2.143.4, #483).
  *
  * On 24/12/2026 the morning brief was saved as Pending with
  * _presshub_gate_target_status = publish, and the generation request ended

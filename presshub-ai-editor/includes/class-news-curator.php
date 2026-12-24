@@ -1438,7 +1438,7 @@ class PressHub_AI_News_Curator {
 
         // QA gate on the finished post (editorial, legal and SEO), then the
         // configured status unless it is held. Saved in PressHub → QA reviews.
-        // 2.143.1 (#483): the gate runs as its own cron step so a long curation
+        // 2.143.4 (#483): the gate runs as its own cron step so a long curation
         // request the host ends before release() cannot leave the brief Pending
         // with its target status set. When the step cannot be queued (split
         // steps off) it runs inline, as before; the gate sweep recovers a post
