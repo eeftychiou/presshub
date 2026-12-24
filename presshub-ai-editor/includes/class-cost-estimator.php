@@ -6,19 +6,29 @@
  * already stored, so every row logged before this class existed gets a cost too.
  * Nothing is stored and nothing is sent anywhere.
  *
- * Prices are the Gemini Developer API paid tier, Standard (not Batch or Flex), from
- * https://ai.google.dev/gemini-api/docs/pricing as last updated on 2026-06-02, the
- * Google Cloud Text-to-Speech per-character prices, and (since 2.121.0 / #436) the
- * research web search and DeepSeek prices checked on 2026-12-20:
+ * Prices are refreshed from the providers' official pages (checked 2026-12-24):
+ * the Gemini Developer API paid tier, Standard (not Batch or Flex), from
+ * https://aistudio.google.com/docs/pricing, with routed deprecated IDs from
+ * https://aistudio.google.com/docs/deprecations; Imagen and Lyria from
+ * https://cloud.google.com/model-garden/pricing; DeepSeek from
+ * https://api-docs.deepseek.com/quick_start/pricing/; and the Google Cloud
+ * Text-to-Speech per-character prices:
  * - Google Search grounding: $14 per 1,000 queries ($0.014 per query); the 5,000 free
  *   queries/month shared across the Gemini key are not deducted (list prices).
  * - DeepSeek Search API and Fetch API: $0.75 per 1,000 successful requests
  *   ($0.00075 each); failed requests are not billed.
- * - DeepSeek text models, peak list prices from https://api-docs.deepseek.com/quick_start/pricing/
- *   (accessed 2026-12-20): deepseek-flash $0.30 input / $1.20 output / $0.006 cache hit
- *   per 1M; deepseek-v4-pro $1.32 / $3.96 / $0.044 per 1M. Off-peak half-price hours
- *   are not applied. deepseek-chat and deepseek-reasoner are retired and the current
- *   page publishes no price for them, so they stay unpriced.
+ * - DeepSeek text models, peak list prices (accessed 2026-12-24): deepseek-flash
+ *   $0.30 input / $1.20 output / $0.006 cache hit per 1M; deepseek-v4-pro $1.32 / $3.96 /
+ *   $0.044 per 1M. The legacy deepseek-v4-flash and deepseek-v4-flash-vision-exp names
+ *   are accepted and billed at the Flash price. Off-peak half-price hours are not
+ *   applied. deepseek-chat and deepseek-reasoner are retired and the current page
+ *   publishes no price for them, so they stay unpriced.
+ * - Gemini models: see the per-model comments in default_prices(). Gemini 3.8/3.6 Flash,
+ *   3.8 Flash TTS, 3.8 Flash-Lite TTS and the robotics preview prices are promo rates
+ *   through 2026-12-31 (the page lists their higher 2027 rates). Retired Gemini IDs with
+ *   no current published price are listed in UNPRICED_MODELS and stay unpriced even
+ *   though their names match a family fallback (gemini-3.1-flash, gemini-2.0-flash,
+ *   gemini-2.0-flash-lite, gemini-3-pro, gemini-1.5-pro-latest, gemini-1.5-flash-latest).
  * They are list prices: free-tier allowances, credits and taxes are not taken into
  * account, so the provider's billing page stays the real bill. Change or add prices
  * with the `presshub_ai_cost_prices` filter (same shape as default_prices()).
@@ -63,8 +73,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class PressHub_AI_Cost_Estimator {
 
-    /** Date of the price list in default_prices() (DeepSeek and grounding prices checked 2026-12-20). */
-    const PRICES_AS_OF = '2026-12-20';
+    /** Date of the price list in default_prices() (all Gemini, DeepSeek, Imagen/Lyria and grounding prices checked 2026-12-24). */
+    const PRICES_AS_OF = '2026-12-24';
 
     /** Prompt size above which models with long-context prices cost more. */
     const LONG_CONTEXT_TOKENS = 200000;
@@ -89,8 +99,21 @@ class PressHub_AI_Cost_Estimator {
         'image'     => 'gemini-3.1-flash-image',
         'tts'       => 'gemini-3.1-flash-tts',
         'pro'       => 'gemini-3.1-pro',
-        'flash-lite' => 'gemini-3.1-flash-lite',
-        'flash'     => 'gemini-3.5-flash',
+        'flash-lite' => 'gemini-3.5-flash-lite',
+        'flash'     => 'gemini-3.8-flash',
+    ];
+
+    /**
+     * Known Gemini IDs with no current published price (retired or never listed).
+     * They are reported to the operator and stay unpriced: FAMILY_FALLBACK never prices them.
+     */
+    const UNPRICED_MODELS = [
+        'gemini-3.1-flash',
+        'gemini-2.0-flash',
+        'gemini-2.0-flash-lite',
+        'gemini-3-pro',
+        'gemini-1.5-pro-latest',
+        'gemini-1.5-flash-latest',
     ];
 
     /** Gemini TTS model assumed for a TTS row whose model field holds a voice name. */
@@ -108,6 +131,7 @@ class PressHub_AI_Cost_Estimator {
      * - text:  model prefix => [ in, out, cache, in_long?, out_long?, cache_long?, audio_in? ] per 1M tokens.
      * - tts:   model prefix => [ in (text), out (audio) ] per 1M tokens.
      * - image: model prefix => price per image.
+     * - music: model prefix => price per song/request.
      * - cloud_tts: voice type (matched in the voice name, in this order) => per 1M characters.
      *
      * The longest matching prefix wins, so `gemini-2.5-flash-lite` beats `gemini-2.5-flash`.
@@ -115,49 +139,107 @@ class PressHub_AI_Cost_Estimator {
     public static function default_prices(): array {
         return [
             'text'  => [
-                // DeepSeek text models (#436), peak list prices per 1M tokens from
-                // https://api-docs.deepseek.com/quick_start/pricing/ (accessed 2026-12-20).
-                // Off-peak half-price hours are not applied; deepseek-v4-flash is the
-                // compatibility name still routed to and billed at the Flash price.
-                // deepseek-chat and deepseek-reasoner are retired with no published
-                // current price and intentionally stay unpriced.
-                'deepseek-flash'        => [ 'in' => 0.30, 'out' => 1.20, 'cache' => 0.006 ],
-                'deepseek-v4-flash'     => [ 'in' => 0.30, 'out' => 1.20, 'cache' => 0.006 ],
-                'deepseek-v4-pro'       => [ 'in' => 1.32, 'out' => 3.96, 'cache' => 0.044 ],
-                'gemini-3.5-flash'      => [ 'in' => 1.50, 'out' => 9.00, 'cache' => 0.15 ],
-                'gemini-3.1-pro'        => [ 'in' => 2.00, 'out' => 12.00, 'cache' => 0.20, 'in_long' => 4.00, 'out_long' => 18.00, 'cache_long' => 0.40 ],
-                'gemini-3-pro'          => [ 'in' => 2.00, 'out' => 12.00, 'cache' => 0.20, 'in_long' => 4.00, 'out_long' => 18.00, 'cache_long' => 0.40 ],
-                'gemini-3.1-flash-lite' => [ 'in' => 0.25, 'out' => 1.50, 'cache' => 0.025, 'audio_in' => 0.50 ],
-                // Not on Google's list as a text model; priced like Gemini 3 Flash.
-                'gemini-3.1-flash'      => [ 'in' => 0.50, 'out' => 3.00, 'cache' => 0.05, 'audio_in' => 1.00 ],
-                'gemini-3-flash'        => [ 'in' => 0.50, 'out' => 3.00, 'cache' => 0.05, 'audio_in' => 1.00 ],
-                'gemini-2.5-pro'        => [ 'in' => 1.25, 'out' => 10.00, 'cache' => 0.125, 'in_long' => 2.50, 'out_long' => 15.00, 'cache_long' => 0.25 ],
-                'gemini-2.5-flash-lite' => [ 'in' => 0.10, 'out' => 0.40, 'cache' => 0.01, 'audio_in' => 0.30 ],
-                'gemini-2.5-flash'      => [ 'in' => 0.30, 'out' => 2.50, 'cache' => 0.03, 'audio_in' => 1.00 ],
-                'gemini-2.0-flash-lite' => [ 'in' => 0.075, 'out' => 0.30, 'cache' => 0.075 ],
-                'gemini-2.0-flash'      => [ 'in' => 0.10, 'out' => 0.40, 'cache' => 0.025, 'audio_in' => 0.70 ],
+                // DeepSeek text models (#436, #496), peak list prices per 1M tokens from
+                // https://api-docs.deepseek.com/quick_start/pricing/ (accessed 2026-12-24).
+                // Off-peak half-price hours are not applied. deepseek-v4-flash and
+                // deepseek-v4-flash-vision-exp are legacy names still accepted and billed
+                // at the Flash price. deepseek-chat and deepseek-reasoner are retired and
+                // the current page publishes no price for them, so they stay unpriced.
+                'deepseek-flash'                                => [ 'in' => 0.30, 'out' => 1.20, 'cache' => 0.006 ],
+                'deepseek-v4-flash'                             => [ 'in' => 0.30, 'out' => 1.20, 'cache' => 0.006 ],
+                'deepseek-v4-flash-vision-exp'                  => [ 'in' => 0.30, 'out' => 1.20, 'cache' => 0.006 ],
+                'deepseek-v4-pro'                               => [ 'in' => 1.32, 'out' => 3.96, 'cache' => 0.044 ],
+
+                // Gemini Developer API paid tier, Standard (not Batch or Flex), from
+                // https://aistudio.google.com/docs/pricing (accessed 2026-12-24).
+                // Routed deprecated IDs use the replacement model's rates from
+                // https://aistudio.google.com/docs/deprecations (accessed 2026-12-24).
+                // Gemini 4 Helium: Google lists the model code as gemini-helium; the
+                // operator's configured alias is gemini-4-helium.
+                'gemini-4-carbon'                               => [ 'in' => 4.00, 'out' => 20.00, 'cache' => 0.20 ],
+                'gemini-4-neon'                                 => [ 'in' => 3.00, 'out' => 15.00, 'cache' => 0.15 ],
+                'gemini-helium'                                 => [ 'in' => 1.50, 'out' => 7.50, 'cache' => 0.075 ],
+                'gemini-4-helium'                               => [ 'in' => 1.50, 'out' => 7.50, 'cache' => 0.075 ],
+                'gemini-4-hydrogen'                             => [ 'in' => 1.50, 'out' => 7.50, 'cache' => 0.075 ],
+                // gemini-4-argon is deprecated and routes to gemini-4-carbon at Carbon rates.
+                'gemini-4-argon'                                => [ 'in' => 4.00, 'out' => 20.00, 'cache' => 0.20 ],
+                // 3.8 Flash and 3.6 Flash: $0.75 / $3.75 / $0.075 through 2026-12-31;
+                // $1.50 / $7.50 / $0.15 from 2027-01-01.
+                'gemini-3.8-flash'                              => [ 'in' => 0.75, 'out' => 3.75, 'cache' => 0.075 ],
+                // gemini-3.7-flash routes to gemini-3.8-flash.
+                'gemini-3.7-flash'                              => [ 'in' => 0.75, 'out' => 3.75, 'cache' => 0.075 ],
+                'gemini-3.6-flash'                              => [ 'in' => 0.75, 'out' => 3.75, 'cache' => 0.075 ],
+                // gemini-3.5-flash routes to gemini-3.6-flash.
+                'gemini-3.5-flash'                              => [ 'in' => 0.75, 'out' => 3.75, 'cache' => 0.075 ],
+                'gemini-3.5-flash-lite'                         => [ 'in' => 0.30, 'out' => 2.50, 'cache' => 0.03 ],
+                'gemini-3.1-flash-lite'                         => [ 'in' => 0.25, 'out' => 1.50, 'cache' => 0.025, 'audio_in' => 0.50 ],
+                'gemini-3.1-pro'                                => [ 'in' => 2.00, 'out' => 12.00, 'cache' => 0.20, 'in_long' => 4.00, 'out_long' => 18.00, 'cache_long' => 0.40 ],
+                'gemini-3-flash'                                => [ 'in' => 0.50, 'out' => 3.00, 'cache' => 0.05, 'audio_in' => 1.00 ],
+                'gemini-2.5-flash-lite'                         => [ 'in' => 0.10, 'out' => 0.40, 'cache' => 0.01, 'audio_in' => 0.30 ],
+                // gemini-2.5-pro routes to gemini-3.8-flash at 3.8 Flash rates.
+                'gemini-2.5-pro'                                => [ 'in' => 0.75, 'out' => 3.75, 'cache' => 0.075 ],
+                // gemini-2.5-flash routes to gemini-3.5-flash-lite at its rates.
+                'gemini-2.5-flash'                              => [ 'in' => 0.30, 'out' => 2.50, 'cache' => 0.03 ],
+                // Discovered Gemini models whose text-token rates are published; PressHub
+                // tasks do not log them yet, and audio/video modalities can cost more.
+                'gemini-live-1'                                 => [ 'in' => 0.75, 'out' => 4.50, 'cache' => 0.0375 ],
+                'gemini-live-duplex-1'                          => [ 'in' => 1.50, 'out' => 7.50, 'cache' => 0.075 ],
+                'gemini-4-live'                                 => [ 'in' => 0.75, 'out' => 4.50 ],
+                'gemini-4-live-translate'                       => [ 'in' => 3.50, 'out' => 21.00 ],
+                'gemini-3.8-live'                               => [ 'in' => 0.75, 'out' => 4.50 ],
+                'gemini-3.1-flash-live-preview'                 => [ 'in' => 0.75, 'out' => 4.50 ],
+                'gemini-3.5-live-translate-preview'             => [ 'in' => 3.50, 'out' => 21.00 ],
+                'gemini-transcribe-1'                           => [ 'in' => 1.25, 'out' => 7.50 ],
+                'gemini-transcribe-live-1'                      => [ 'in' => 2.50, 'out' => 15.00 ],
+                'gemini-3.5-transcribe'                         => [ 'in' => 2.00, 'out' => 12.00 ],
+                'gemini-3.5-transcribe-live'                    => [ 'in' => 3.50, 'out' => 21.00 ],
+                'gemini-2.5-flash-native-audio-preview-12-2025' => [ 'in' => 0.50, 'out' => 2.00 ],
+                'gemini-omni-1.2-flash'                         => [ 'in' => 1.50, 'out' => 9.00 ],
+                'genie-4'                                       => [ 'in' => 1.50, 'out' => 9.00 ],
+                'gemini-decision-2'                             => [ 'in' => 0.10, 'out' => 0.00 ],
+                'gemini-decision-1'                             => [ 'in' => 0.10, 'out' => 0.00 ],
+                'gemini-embedding-2'                            => [ 'in' => 0.20, 'out' => 0.00 ],
+                'gemini-embedding-001'                          => [ 'in' => 0.15, 'out' => 0.00 ],
+                // Robotics ER 2 preview: $1.00 / $5.00 through 2026-12-31; $2.00 / $10.00 from 2027-01-01.
+                'gemini-robotics-er-2-preview'                  => [ 'in' => 1.00, 'out' => 5.00 ],
+                'gemini-robotics-er-2-streaming-preview'        => [ 'in' => 1.00, 'out' => 5.00 ],
             ],
             'tts'   => [
+                // https://aistudio.google.com/docs/pricing (accessed 2026-12-24).
+                // 3.8 Flash TTS and Flash-Lite TTS: $0.50 / $9.00 and $0.50 / $6.00
+                // through 2026-12-31; $1.00 / $18.00 and $1.00 / $12.00 from 2027-01-01.
+                'gemini-3.8-flash-tts'        => [ 'in' => 0.50, 'out' => 9.00 ],
+                'gemini-3.8-flash-lite-tts'   => [ 'in' => 0.50, 'out' => 6.00 ],
                 'gemini-3.1-flash-tts'        => [ 'in' => 1.00, 'out' => 20.00 ],
                 'gemini-2.5-flash-preview-tts' => [ 'in' => 0.50, 'out' => 10.00 ],
-                'gemini-2.5-flash-tts'        => [ 'in' => 0.50, 'out' => 10.00 ],
                 'gemini-2.5-pro-preview-tts'  => [ 'in' => 1.00, 'out' => 20.00 ],
-                'gemini-2.5-pro-tts'          => [ 'in' => 1.00, 'out' => 20.00 ],
             ],
             // Per single successful billable request/query, USD (#436):
             // DeepSeek Search/Fetch $0.75 per 1,000 successful requests
-            // (https://api-docs.deepseek.com/quick_start/pricing/, accessed 2026-12-20);
+            // (https://api-docs.deepseek.com/quick_start/pricing/, accessed 2026-12-24);
             // Google Search grounding $14 per 1,000 queries
-            // (https://ai.google.dev/gemini-api/docs/pricing, accessed 2026-12-20).
+            // (https://aistudio.google.com/docs/pricing, accessed 2026-12-24).
             'request' => [
                 'gemini_search_grounding' => 0.014,
                 'deepseek_search'         => 0.00075,
                 'deepseek_fetch'          => 0.00075,
             ],
+            // Per successful song/request, USD (Google AI Studio pricing, accessed 2026-12-24).
+            'music' => [
+                'lyria-4'              => 0.10,
+                'lyria-3.5'            => 0.08,
+                'lyria-3-clip-preview' => 0.04,
+                'lyria-3-pro-preview'  => 0.08,
+            ],
             'image' => [
-                'gemini-3.1-flash-image' => 0.067,
-                'gemini-3-pro-image'     => 0.134,
-                'gemini-2.5-flash-image' => 0.039,
+                // Google AI Studio pricing (accessed 2026-12-24): price of one 1K image.
+                'gemini-nano-banana-3'        => 0.0336,
+                'gemini-nano-banana-2.1'      => 0.0336,
+                'gemini-3.1-flash-image'      => 0.067,
+                'gemini-3.1-flash-lite-image' => 0.0336,
+                'gemini-3-pro-image'          => 0.134,
+                'gemini-2.5-flash-image'      => 0.039,
+                // Imagen prices from https://cloud.google.com/model-garden/pricing (accessed 2026-12-24).
                 'imagen-4.0-fast'        => 0.02,
                 'imagen-4.0-ultra'       => 0.06,
                 'imagen-4.0'             => 0.04,
@@ -203,7 +285,7 @@ class PressHub_AI_Cost_Estimator {
      *
      * @param array $row Row of the token-log table (metadata as JSON text or array).
      * @return array{usd: float, priced: bool, estimated: bool, basis: string, thoughts_tokens: int, tier: string, saved_usd: float}
-     *               basis: text | tts | cloud_tts | image | request | free | none (nothing billed) | unpriced.
+     *               basis: text | tts | cloud_tts | image | music | request | free | none (nothing billed) | unpriced.
      *               thoughts_tokens: Gemini thinking tokens billed on a text row (0 otherwise).
      *               tier: the Gemini serving tier with its own price ('flex'), '' for Standard.
      *               saved_usd: what the tier saved against the Standard price.
@@ -229,6 +311,18 @@ class PressHub_AI_Cost_Estimator {
         // Gemini grounding model tokens priced separately.
         if ( self::is_web_search_row( $action, $provider, $meta ) ) {
             return self::web_search( $provider, $model, $prompt, $output, $is_ok, $meta );
+        }
+
+        // Music: one price per successful song/request (Lyria).
+        if ( 0 === strpos( $model, 'lyria-' ) ) {
+            if ( ! $is_ok ) {
+                return self::result( 0.0, true, false, 'none' );
+            }
+            $price = self::match( self::prices()['music'] ?? [], $model );
+            if ( null === $price ) {
+                return self::result( 0.0, false, false, 'unpriced' );
+            }
+            return self::result( (float) $price, true, false, 'music' );
         }
 
         // Images: one price per image that came back.
@@ -472,10 +566,11 @@ class PressHub_AI_Cost_Estimator {
 
     /**
      * The listed model that prices an unlisted Gemini model of the same family, or null.
+     * Known no-price models stay null so they are never guessed through a family rate.
      */
     public static function family_model( string $model ): ?string {
         $model = self::normalize_model( $model );
-        if ( 0 !== strpos( $model, 'gemini' ) ) {
+        if ( 0 !== strpos( $model, 'gemini' ) || in_array( $model, self::UNPRICED_MODELS, true ) ) {
             return null;
         }
         $f = self::FAMILY_FALLBACK;
