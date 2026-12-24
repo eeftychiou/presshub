@@ -847,7 +847,7 @@ class PressHub_AI_Token_Logger {
             if ( $cost['estimated'] ) {
                 $cost_estimated_usd += $usd;
             }
-            if ( '' !== $action && in_array( $cost['basis'], [ 'text', 'tts', 'cloud_tts', 'image', 'request', 'unpriced' ], true ) ) {
+            if ( '' !== $action && in_array( $cost['basis'], [ 'text', 'tts', 'cloud_tts', 'image', 'music', 'request', 'unpriced' ], true ) ) {
                 if ( ! isset( $cost_by_action[ $action ] ) ) {
                     $cost_by_action[ $action ] = [ 'action' => $action, 'label' => self::action_label( $action ), 'usd' => 0.0, 'calls' => 0, 'unpriced' => 0, 'estimated' => 0 ];
                 }
