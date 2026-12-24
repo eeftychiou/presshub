@@ -345,6 +345,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
             'presshub_ai_backup_exposure',
             'presshub_ai_qa_held_count',
             'presshub_ai_step_sweep_lock',
+            'presshub_ai_gate_release_sweep_lock',
         ] as $presshub_ai_transient ) {
             delete_transient( $presshub_ai_transient );
         }

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.143.3
+ * Version: 2.143.4
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.143.3' );
+define( 'PRESSHUB_AI_VERSION', '2.143.4' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -896,6 +896,8 @@ add_action( 'presshub_ai_retry_podcast_synthesis', 'presshub_ai_execute_synthesi
 add_action( 'presshub_ai_run_briefing_step', 'presshub_ai_execute_briefing_step', 10, 4 );
 add_action( 'init', 'presshub_ai_maybe_sweep_lost_briefing_steps', 20 );
 add_action( 'admin_init', 'presshub_ai_maybe_sweep_lost_briefing_steps' );
+add_action( 'init', 'presshub_ai_maybe_sweep_unreleased_gates', 20 );
+add_action( 'admin_init', 'presshub_ai_maybe_sweep_unreleased_gates' );
 add_action( 'update_option_presshub_ai_briefing_schedule_enabled', 'presshub_ai_on_briefing_time_updated', 10, 3 );
 add_action( 'update_option_presshub_ai_briefing_harvest_time', 'presshub_ai_on_briefing_time_updated', 10, 3 );
 add_action( 'update_option_presshub_ai_briefing_generation_time', 'presshub_ai_on_briefing_time_updated', 10, 3 );
@@ -1203,7 +1205,7 @@ function presshub_ai_briefing_step_max_continuations() {
  *
  * @param string $date    Briefing date (Y-m-d).
  * @param string $edition morning | noon.
- * @param string $step    script | audio | translate:<lang> | voice:<lang>.
+ * @param string $step    script | audio | translate:<lang> | voice:<lang> | release:<post_id>.
  * @param int    $part    Audio continuation number (0 for the first run).
  * @param int    $delay   Seconds from now.
  * @return bool True when the event was queued; false means run it inline.
@@ -1250,7 +1252,7 @@ function presshub_ai_schedule_briefing_step( $date, $edition, $step, $part = 0, 
  *
  * @param string $date    Briefing date (Y-m-d).
  * @param string $edition morning | noon.
- * @param string $step    script | audio | translate:<lang> | voice:<lang>.
+ * @param string $step    script | audio | translate:<lang> | voice:<lang> | release:<post_id>.
  * @param int    $part    Audio continuation number.
  * @return mixed Step result.
  */
@@ -1267,6 +1269,11 @@ function presshub_ai_execute_briefing_step( $date = '', $edition = 'morning', $s
     // The event ran, so the lost-step sweep has nothing to watch for it.
     presshub_ai_mark_briefing_step_started( $date, $edition, (string) $step, (int) $part );
     presshub_ai_clear_pending_briefing_step( $date, $edition, (string) $step, (int) $part );
+
+    // QA gate release in its own request (2.143.4, #483).
+    if ( 0 === strpos( (string) $step, PressHub_AI_Publish_Gate::STEP_PREFIX ) ) {
+        return presshub_ai_run_gate_release_step( (string) $date, $edition, (string) $step );
+    }
 
     if ( 'audio' === $step ) {
         // A step run twice (a lost-step re-queue racing the original) must
@@ -1291,6 +1298,101 @@ function presshub_ai_execute_briefing_step( $date = '', $edition = 'morning', $s
         }
     }
     return presshub_ai_run_podcast_script_step( $date, $edition, true );
+}
+
+/**
+ * Run a queued QA gate release step (`release:<post_id>`) for an automated
+ * briefing or podcast post in its own cron request (2.143.4, #483).
+ *
+ * The post carries the target status prepare_insert() kept; release() reviews
+ * it and moves it to that status, or holds it with the verdict saved.
+ *
+ * @param string $date    Briefing date (Y-m-d), for logging/context.
+ * @param string $edition morning | noon.
+ * @param string $step    release:<post_id>.
+ * @return array|null Gate result, or null when the post is gone or not an automated post.
+ */
+function presshub_ai_run_gate_release_step( $date, $edition, $step ) {
+    $post_id = (int) substr( (string) $step, strlen( PressHub_AI_Publish_Gate::STEP_PREFIX ) );
+    if ( $post_id <= 0 ) {
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( 'Gate release step skipped: the step has no valid post ID.', [ 'step' => (string) $step ] );
+        }
+        return null;
+    }
+    $post = function_exists( 'get_post' ) ? get_post( $post_id ) : null;
+    if ( ! $post ) {
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( sprintf( 'Gate release step skipped: post #%d no longer exists.', $post_id ), [ 'post_id' => $post_id ] );
+        }
+        return null;
+    }
+    $context = PressHub_AI_Publish_Gate::context_for_post( $post );
+    if ( ! in_array( $context, [ 'briefing', 'podcast' ], true ) ) {
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( sprintf( 'Gate release step skipped: post #%d is not a briefing or podcast (%s).', $post_id, $context ), [ 'post_id' => $post_id ] );
+        }
+        return null;
+    }
+    $edition = 'noon' === (string) get_post_meta( $post_id, '_presshub_briefing_edition', true ) ? 'noon' : 'morning';
+    $trigger = ( 'podcast' === $context ? 'podcast_' : 'briefing_' ) . $edition;
+    if ( class_exists( 'PressHub_AI_Logger' ) ) {
+        PressHub_AI_Logger::info( sprintf( 'Gate release step started for %s post #%d (%s).', $context, $post_id, $trigger ), [
+            'post_id'  => $post_id,
+            'context'  => $context,
+            'trigger'  => $trigger,
+            'date'     => (string) $date,
+            'edition'  => (string) $edition,
+        ] );
+    }
+    return PressHub_AI_Publish_Gate::release( $post_id, $context, $trigger );
+}
+
+/**
+ * Seconds after saving before the gate release sweep picks up a post still
+ * waiting with its target status and no review. Filter:
+ * `presshub_ai_gate_release_sweep_delay_sec`. Default: 15 minutes.
+ */
+function presshub_ai_gate_release_sweep_delay_sec() {
+    return PressHub_AI_Publish_Gate::release_sweep_delay_sec();
+}
+
+/**
+ * Queued QA gate release sweep (2.143.4, #483): release a briefing or podcast
+ * post that kept its target status with no review after saving.
+ *
+ * @param int|null $now Reference time (tests).
+ * @return int Posts picked up.
+ */
+function presshub_ai_sweep_unreleased_gates( $now = null ) {
+    return PressHub_AI_Publish_Gate::sweep_unreleased( $now );
+}
+
+/**
+ * Run the gate release sweep at most every two minutes, in cron and admin
+ * requests only (reads one transient when nothing needs releasing).
+ */
+function presshub_ai_maybe_sweep_unreleased_gates() {
+    $doing_cron = function_exists( 'wp_doing_cron' ) && wp_doing_cron();
+    $is_admin   = function_exists( 'is_admin' ) && is_admin() && ! ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() );
+    if ( ! $doing_cron && ! $is_admin ) {
+        return 0;
+    }
+    if ( 'init' === ( function_exists( 'current_action' ) ? current_action() : '' ) && ! $doing_cron ) {
+        return 0; // Admin requests run it on admin_init.
+    }
+    if ( false !== get_transient( 'presshub_ai_gate_release_sweep_lock' ) ) {
+        return 0;
+    }
+    set_transient( 'presshub_ai_gate_release_sweep_lock', 1, 2 * MINUTE_IN_SECONDS );
+    try {
+        return presshub_ai_sweep_unreleased_gates();
+    } catch ( \Throwable $t ) {
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( 'Gate release sweep failed: ' . $t->getMessage() );
+        }
+        return 0;
+    }
 }
 
 /**
