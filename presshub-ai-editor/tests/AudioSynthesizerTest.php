@@ -763,6 +763,7 @@ $L::reset_lead_cache();
 $GLOBALS['GET_POSTS_RESULT'] = [];
 
 // Backfill (#484): podcast saved before the brief is published gains the lead paragraph once the brief goes live.
+as_check( 'lead backfill (#484): on_brief_published is hooked on transition_post_status', has_action( 'transition_post_status', [ $L, 'on_brief_published' ] ) );
 $late_brief_id = 5170;
 $late_brief    = (object) [
     'ID'           => $late_brief_id,
@@ -781,10 +782,10 @@ $late_pod_id = (int) $synthesizer->create_podcast_post( 'http://example.test/lat
 $late_pod    = get_post( $late_pod_id );
 as_check( 'lead backfill (#484): podcast initially has no lead paragraph when brief is missing', false === strpos( $late_pod->post_content, 'presshub-podcast-lead' ) );
 $GLOBALS['GET_POSTS_RESULT'] = [ $late_pod ];
-$L::on_brief_published( 'publish', 'pending', $late_brief );
+do_action( 'transition_post_status', 'publish', 'pending', $late_brief );
 $late_pod = get_post( $late_pod_id );
 as_check( 'lead backfill (#484): publishing the brief inserts the lead paragraph at the top', 0 === strpos( $late_pod->post_content, '<!-- wp:paragraph {"className":"presshub-podcast-lead"} -->' ) && false !== strpos( $late_pod->post_content, 'Πρώτη είδηση της ημέρας.' ) && strpos( $late_pod->post_content, 'presshub-podcast-lead' ) < strpos( $late_pod->post_content, 'wp:audio' ) && 'Πρώτη είδηση της ημέρας.' === get_post_meta( $late_pod_id, '_presshub_podcast_lead', true ) );
-$L::on_brief_published( 'publish', 'pending', $late_brief );
+do_action( 'transition_post_status', 'publish', 'pending', $late_brief );
 $late_pod = get_post( $late_pod_id );
 as_check( 'lead backfill (#484): running twice does not add a second paragraph', 1 === substr_count( $late_pod->post_content, 'class="presshub-podcast-lead"' ) );
 
@@ -806,7 +807,7 @@ $GLOBALS['POST_META_STORE'][ 5171 ] = [
 ];
 $GLOBALS['GET_POSTS_RESULT'] = [ $late_off_pod ];
 update_option( 'presshub_ai_podcast_lead_enabled', 0 );
-$L::on_brief_published( 'publish', 'pending', $late_off_brief );
+do_action( 'transition_post_status', 'publish', 'pending', $late_off_brief );
 $late_off_pod = get_post( $late_off_pod_id );
 as_check( 'lead backfill (#484): nothing changes when presshub_ai_podcast_lead_enabled is off', false === strpos( $late_off_pod->post_content, 'presshub-podcast-lead' ) );
 delete_option( 'presshub_ai_podcast_lead_enabled' );

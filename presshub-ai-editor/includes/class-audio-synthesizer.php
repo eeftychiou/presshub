@@ -367,10 +367,22 @@ class PressHub_AI_Audio_Synthesizer {
 
         $new_content = '' !== trim( $content ) ? $lead_html . "\n\n" . $content : $lead_html;
         if ( function_exists( 'wp_update_post' ) ) {
-            wp_update_post( [
+            $updated = wp_update_post( [
                 'ID'           => $podcast_id,
                 'post_content' => function_exists( 'wp_kses_post' ) ? wp_kses_post( $new_content ) : $new_content,
-            ] );
+            ], true );
+            if ( ( function_exists( 'is_wp_error' ) && is_wp_error( $updated ) ) || 0 === (int) $updated ) {
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Failed to backfill podcast lead paragraph after brief published.', [
+                        'podcast_post_id' => $podcast_id,
+                        'brief_post_id'   => $brief_id,
+                        'date'            => $date,
+                        'edition'         => $edition,
+                        'error'           => ( function_exists( 'is_wp_error' ) && is_wp_error( $updated ) ) ? $updated->get_error_message() : 'wp_update_post returned 0',
+                    ] );
+                }
+                return;
+            }
         }
         if ( function_exists( 'update_post_meta' ) ) {
             update_post_meta( $podcast_id, self::META_LEAD, $lead );
