@@ -478,6 +478,26 @@ foreach ( [ 'lyria-4' => 0.10, 'lyria-3.5' => 0.08, 'lyria-3-clip-preview' => 0.
 }
 $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'tiktok_music', 'model' => 'lyria-3.5', 'status' => 'error' ] ) );
 cost_check( $c['priced'] && 0.0 === $c['usd'] && 'none' === $c['basis'], 'failed Lyria song costs nothing' );
+
+// Six Gemini catalog/stale IDs with no published current price stay unpriced,
+// never guessed through FAMILY_FALLBACK (FAMILY_FALLBACK still serves new unlisted IDs).
+foreach ( [ 'gemini-3.1-flash', 'gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-3-pro', 'gemini-1.5-pro-latest', 'gemini-1.5-flash-latest' ] as $no_price_model ) {
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => $no_price_model, 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+    cost_check( ! $c['priced'] && ! $c['estimated'] && 0.0 === $c['usd'] && 'unpriced' === $c['basis'], $no_price_model . ' has no published price and stays unpriced, not family-guessed' );
+    cost_check( null === PressHub_AI_Cost_Estimator::family_model( $no_price_model ), $no_price_model . ' is excluded from family fallback' );
+}
+
+// The music basis reaches both summary breakdowns (cost_by_action and cost_by_model).
+$wpdb->tables = [];
+PressHub_AI_Token_Logger::create_table();
+PressHub_AI_Token_Logger::log_llm_request( 'tiktok_music', 'gemini', 'lyria-3.5', 0, 0, 100, 'success', null, [], 1 );
+$stats     = PressHub_AI_Token_Logger::get_summary_stats( 'all' );
+$by_action = array_column( $stats['cost_by_action'], null, 'action' );
+$by_model  = array_column( $stats['cost_by_model'], null, 'model' );
+cost_near( (float) $stats['cost_total'], 0.08, 'music row contributes its per-song price to the cost total' );
+cost_check( isset( $by_action['tiktok_music'] ) && abs( (float) $by_action['tiktok_music']['usd'] - 0.08 ) < 0.0001 && 1 === (int) $by_action['tiktok_music']['calls'] && 0 === (int) $by_action['tiktok_music']['unpriced'], 'cost_by_action includes a music row with its per-song price' );
+cost_check( isset( $by_model['lyria-3.5'] ) && 'gemini' === $by_model['lyria-3.5']['provider'] && abs( (float) $by_model['lyria-3.5']['usd'] - 0.08 ) < 0.0001, 'cost_by_model includes the Lyria model price' );
+cost_check( 0 === (int) $stats['cost_unpriced'], 'music row is not unpriced' );
 echo '  [12] All Gemini and DeepSeek prices (#496): OK' . PHP_EOL;
 
 echo 'CostEstimatorTest: ALL TESTS PASSED! OK' . PHP_EOL;

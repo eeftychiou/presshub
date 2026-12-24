@@ -147,15 +147,15 @@ $cfg = $O::configuration();
 ro_check( 'provider default model with a models/ prefix resolves normalized', is_array( $cfg ) && 'gemini-2.5-pro' === ( $cfg['model'] ?? '' ) && '' === $O::setup_problem() );
 
 // An explicit orchestrator model still wins over the provider default.
-ro_reset( [ 'presshub_ai_research_orchestrator_model' => 'gemini-3.1-flash' ] );
+ro_reset( [ 'presshub_ai_research_orchestrator_model' => 'gemini-3.1-flash-lite' ] );
 $cfg = $O::configuration();
-ro_check( 'explicit orchestrator model override wins over the provider default', is_array( $cfg ) && 'gemini-3.1-flash' === ( $cfg['model'] ?? '' ) && PressHub_Model_Tasks::resolve( 'research_orchestrator' )['model'] === ( $cfg['model'] ?? '' ) && '' === $O::setup_problem() );
+ro_check( 'explicit orchestrator model override wins over the provider default', is_array( $cfg ) && 'gemini-3.1-flash-lite' === ( $cfg['model'] ?? '' ) && PressHub_Model_Tasks::resolve( 'research_orchestrator' )['model'] === ( $cfg['model'] ?? '' ) && '' === $O::setup_problem() );
 
 // A provider-specific model override (presshub_ai_model_<provider id>) matches the row/API client too.
 ro_reset( [ 'presshub_ai_research_orchestrator_model' => '' ] );
-$GLOBALS['OPTIONS_STORE']['presshub_ai_model_gemini-main'] = 'gemini-3.1-flash';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_model_gemini-main'] = 'gemini-3.1-flash-lite';
 $cfg = $O::configuration();
-ro_check( 'provider-id model override matches the row and API client', is_array( $cfg ) && 'gemini-3.1-flash' === ( $cfg['model'] ?? '' ) && PressHub_Model_Tasks::resolve( 'research_orchestrator' )['model'] === ( $cfg['model'] ?? '' ) );
+ro_check( 'provider-id model override matches the row and API client', is_array( $cfg ) && 'gemini-3.1-flash-lite' === ( $cfg['model'] ?? '' ) && PressHub_Model_Tasks::resolve( 'research_orchestrator' )['model'] === ( $cfg['model'] ?? '' ) );
 
 // An unpriced resolved provider-default model still fails loudly.
 ro_reset( [ 'presshub_ai_research_orchestrator_model' => '' ] );
@@ -190,6 +190,13 @@ ro_reset( [ 'presshub_ai_research_orchestrator_model' => '' ] );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'][0]['default_model'] = 'gemini-4-helium';
 $cfg = $O::configuration();
 ro_check( 'gemini-4-helium is priced and clears orchestrator Setup Check', is_array( $cfg ) && 'gemini-4-helium' === ( $cfg['model'] ?? '' ) && '' === $O::setup_problem() );
+
+// A Gemini model with no published price fails Setup Check instead of borrowing a family guess.
+ro_reset( [ 'presshub_ai_research_orchestrator_model' => '' ] );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'][0]['default_model'] = 'gemini-3.1-flash';
+$cfg   = $O::configuration();
+$setup = $O::setup_problem();
+ro_check( 'known no-price Gemini model fails Setup Check instead of a family guess', is_wp_error( $cfg ) && 'research_orchestrator_model_unpriced' === $cfg->get_error_code() && false !== strpos( $setup, 'has no price' ) );
 
 // ---------------------------------------------------------------------
 // 3. Result store and loop: summary without payload, open_tool_result.
