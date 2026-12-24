@@ -105,9 +105,9 @@ $b = flex_bodies();
 flex_check( 1 === count( $b ) && 'flex' === ( $b[0][0]['serviceTier'] ?? '' ) && 240 === $b[0][1], 'Flex request with the Flex wait' );
 $stats = PressHub_AI_Token_Logger::get_summary_stats( 'all' );
 flex_check( 1 === $stats['flex_calls'] && 0 === $stats['flex_fallbacks'], 'one Flex call counted' );
-// 3.5 Flash: 1M in at $1.50 + 100k out at $9.00 = $2.40 Standard, $1.20 on Flex.
-flex_check( abs( $stats['cost_total'] - 1.20 ) < 0.0001, 'Flex call at half price (got ' . $stats['cost_total'] . ')' );
-flex_check( abs( $stats['flex_saved_usd'] - 1.20 ) < 0.0001, 'saving shown' );
+// 3.5 Flash routes to 3.6 Flash: 1M in at $0.75 + 100k out at $3.75 = $1.125 Standard, $0.5625 on Flex.
+flex_check( abs( $stats['cost_total'] - 0.5625 ) < 0.0001, 'Flex call at half price (got ' . $stats['cost_total'] . ')' );
+flex_check( abs( $stats['flex_saved_usd'] - 0.5625 ) < 0.0001, 'saving shown' );
 // A task that is not ticked stays on Standard.
 $GLOBALS['CAPTURED_REQUESTS'] = [];
 $other = flex_client();
@@ -130,7 +130,7 @@ foreach ( [ 'busy' => [ 'response' => [ 'code' => 503 ], 'body' => '{"error":{"c
     $stats = PressHub_AI_Token_Logger::get_summary_stats( 'all' );
     flex_check( 0 === $stats['flex_calls'] && 1 === $stats['flex_fallbacks'], "$label: fallback counted" );
     flex_check( ( 'timeout' === $label ? 1 : 0 ) === $stats['flex_timeouts'], "$label: timeouts counted apart (possible double charge)" );
-    flex_check( abs( $stats['cost_total'] - 2.40 ) < 0.0001, "$label: retry at the Standard price" );
+    flex_check( abs( $stats['cost_total'] - 1.125 ) < 0.0001, "$label: retry at the Standard price" );
     flex_check( false === get_transient( PressHub_AI_API_Client::GEMINI_FLEX_UNSUPPORTED ), "$label: Flex still tried next time" );
 }
 echo '  [4] Busy or slow Flex falls back to Standard: OK' . PHP_EOL;

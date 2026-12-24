@@ -60,9 +60,12 @@ cost_near( $c['usd'], ( 50000 * 2.00 + 50000 * 0.20 + 30000 * 12.00 ) / 1000000,
 $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => 'gemini-3.1-pro', 'prompt_tokens' => 300000, 'completion_tokens' => 1000 ] ) );
 cost_near( $c['usd'], ( 300000 * 4.00 + 1000 * 18.00 ) / 1000000, '3.1 Pro long-context prices' );
 
-// 5. Transcription prompts are audio.
+// 5. Transcription prompts use the audio input price where a model has a separate one.
+// gemini-2.5-flash now routes to 3.5 Flash-Lite, which lists one $0.30 input rate for audio too.
 $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'social_video_transcribe', 'prompt_tokens' => 1000000 ] ) );
-cost_near( $c['usd'], 1.00, 'transcription at the audio input price' );
+cost_near( $c['usd'], 0.30, 'transcription at the routed 3.5 Flash-Lite input price' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'social_video_transcribe', 'model' => 'gemini-3.1-flash-lite', 'prompt_tokens' => 1000000 ] ) );
+cost_near( $c['usd'], 0.50, '3.1 Flash-Lite transcription at its separate audio input price' );
 echo '  [2] Thinking, cache, long context, audio input: OK' . PHP_EOL;
 
 // 6. Unknown model: unpriced, $0.
@@ -206,19 +209,29 @@ $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'podc
 cost_near( $c['usd'], 30.0, 'Google Cloud voice rows are still priced' );
 // Flash-Lite is never priced as Flash.
 $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => 'gemini-3.5-flash-lite', 'prompt_tokens' => 1000000 ] ) );
-cost_near( $c['usd'], 0.25, '3.5 Flash-Lite priced like the listed Flash-Lite, not 3.5 Flash' );
-cost_check( $c['estimated'], 'unlisted model is an estimate' );
-// Unlisted models get their family's price.
+cost_near( $c['usd'], 0.30, '3.5 Flash-Lite priced at its listed $0.30, not 3.5 Flash' );
+cost_check( ! $c['estimated'], 'listed 3.5 Flash-Lite is exact' );
+// Unlisted models get their family's listed price.
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => 'gemini-9.9-flash', 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+cost_near( $c['usd'], 0.75 + 0.375, 'unlisted Flash priced like listed 3.8 Flash' );
+cost_check( $c['priced'] && $c['estimated'], 'unlisted Flash is priced, as an estimate' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => 'gemini-9.9-flash-lite', 'prompt_tokens' => 1000000 ] ) );
+cost_near( $c['usd'], 0.30, 'unlisted Flash-Lite priced like listed 3.5 Flash-Lite' );
+cost_check( $c['priced'] && $c['estimated'], 'unlisted Flash-Lite is priced, as an estimate' );
 $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => 'gemini-3.8-flash', 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
-cost_near( $c['usd'], 1.50 + 0.90, '3.8 Flash priced like 3.5 Flash' );
-cost_check( $c['priced'] && $c['estimated'], '3.8 Flash is priced, as an estimate' );
+cost_near( $c['usd'], 0.75 + 0.375, '3.8 Flash listed promo price $0.75 in / $3.75 out' );
+cost_check( $c['priced'] && ! $c['estimated'], 'listed 3.8 Flash is exact, not an estimate' );
 $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'generate_featured_image', 'model' => 'gemini-3.1-flash-lite-image' ] ) );
-cost_near( $c['usd'], 0.067, 'lite image model priced like Flash Image' );
-cost_check( $c['estimated'], 'lite image is an estimate' );
+cost_near( $c['usd'], 0.0336, 'lite image model listed at $0.0336 per 1K image' );
+cost_check( ! $c['estimated'], 'listed lite image is exact' );
 $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'generate_image_metadata', 'model' => 'gemini-3.8-flash', 'prompt_tokens' => 1000 ] ) );
 cost_check( $c['usd'] > 0, 'image SEO metadata call priced' );
 $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'podcast_audio', 'model' => 'gemini-3.8-flash-tts', 'metric_units' => 1000, 'metadata' => wp_json_encode( [ 'usage' => [ 'prompt_tokens' => 100, 'output_tokens' => 1000 ] ] ) ] ) );
+cost_near( $c['usd'], ( 100 * 0.50 + 1000 * 9.00 ) / 1000000, 'listed 3.8 Flash TTS promo price $0.50 in / $9.00 out' );
+cost_check( ! $c['estimated'], 'listed 3.8 Flash TTS is exact' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'podcast_audio', 'model' => 'gemini-9.9-flash-tts', 'metric_units' => 1000, 'metadata' => wp_json_encode( [ 'usage' => [ 'prompt_tokens' => 100, 'output_tokens' => 1000 ] ] ) ] ) );
 cost_near( $c['usd'], ( 100 * 1.00 + 1000 * 20.00 ) / 1000000, 'unlisted TTS model priced like 3.1 Flash TTS' );
+cost_check( $c['estimated'], 'unlisted TTS is an estimate' );
 cost_check( null === PressHub_AI_Cost_Estimator::family_model( 'gpt-9' ), 'no family for non-Gemini models' );
 // Listed models are not estimates.
 $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => 'gemini-3.1-flash-lite', 'prompt_tokens' => 1000000 ] ) );
@@ -227,16 +240,16 @@ cost_check( ! $c['estimated'], 'listed model is exact' );
 $wpdb->tables = [];
 PressHub_AI_Token_Logger::create_table();
 PressHub_AI_Token_Logger::log_tts_request( 'podcast_audio', 'gemini', 'Kore', 1000, 10, 'success', null, [], 1 );
-PressHub_AI_Token_Logger::log_llm_request( 'generate_image_metadata', 'gemini', 'gemini-3.8-flash', 1000, 100, 10, 'success', null, [], 1 );
+PressHub_AI_Token_Logger::log_llm_request( 'generate_image_metadata', 'gemini', 'gemini-9.9-flash', 1000, 100, 10, 'success', null, [], 1 );
 $stats = PressHub_AI_Token_Logger::get_summary_stats( 'all' );
-cost_check( [ 'gemini-3.8-flash' ] === array_column( $stats['cost_by_model'], 'model' ), 'voice row not listed as a model' );
+cost_check( [ 'gemini-9.9-flash' ] === array_column( $stats['cost_by_model'], 'model' ), 'voice row not listed as a model' );
 cost_check( 1 === (int) $stats['cost_by_model'][0]['estimated'], 'estimated count carried' );
 echo '  [10] Duplicates and unlisted models (2.91.1): OK' . PHP_EOL;
 
 // 17. #411 slice 5A (#436): web search per-request billing, DeepSeek text models
-// and readable research/team action labels. Prices as of 2026-12-20 from
+// and readable research/team action labels. Prices refreshed 2026-12-24 from
 // https://api-docs.deepseek.com/quick_start/pricing/ and
-// https://ai.google.dev/gemini-api/docs/pricing; PRICES_AS_OF is 2026-12-24 for Gemini 4 Helium.
+// https://aistudio.google.com/docs/pricing.
 PressHub_AI_Cost_Estimator::reset();
 $prices = PressHub_AI_Cost_Estimator::default_prices();
 cost_check( '2026-12-24' === PressHub_AI_Cost_Estimator::PRICES_AS_OF, 'PRICES_AS_OF names the price-list date' );
@@ -258,21 +271,21 @@ $c = PressHub_AI_Cost_Estimator::estimate( $ds_err );
 cost_check( 0.0 === $c['usd'] && 'none' === $c['basis'] && $c['priced'], 'failed DeepSeek request costs nothing' );
 
 // Gemini Search Grounding: $14 per 1,000 queries, model tokens separate.
-$gm_search = cost_row( [ 'action_trigger' => 'research_web_search', 'provider' => 'gemini', 'model' => 'gemini-3.1-flash', 'metadata' => wp_json_encode( [ 'operation' => 'grounding', 'queries' => [ 'q1' ], 'queries_run' => [ 'q1', 'q2', 'q3' ] ] ) ] );
+$gm_search = cost_row( [ 'action_trigger' => 'research_web_search', 'provider' => 'gemini', 'model' => 'gemini-3.6-flash', 'metadata' => wp_json_encode( [ 'operation' => 'grounding', 'queries' => [ 'q1' ], 'queries_run' => [ 'q1', 'q2', 'q3' ] ] ) ] );
 $c = PressHub_AI_Cost_Estimator::estimate( $gm_search );
 cost_near( $c['usd'], 0.042, 'Gemini grounding 3 queries at $14/1,000' );
 cost_check( $c['priced'] && ! $c['estimated'] && 'request' === $c['basis'], 'Gemini grounding row is priced per query' );
 $gm_tokens = cost_row( [
     'action_trigger'    => 'research_web_search',
     'provider'          => 'gemini',
-    'model'             => 'gemini-3.1-flash',
+    'model'             => 'gemini-3.6-flash',
     'prompt_tokens'     => 1000000,
     'completion_tokens' => 100000,
     'metadata'          => wp_json_encode( [ 'operation' => 'grounding', 'queries' => [ 'q1' ], 'queries_run' => [ 'q1', 'q2' ] ] ),
 ] );
 $c = PressHub_AI_Cost_Estimator::estimate( $gm_tokens );
-cost_near( $c['usd'], 0.50 + 0.30 + 0.028, 'Gemini grounding adds model tokens at the model price plus 2 queries' );
-$gm_err = cost_row( [ 'action_trigger' => 'research_web_search', 'provider' => 'gemini', 'model' => 'gemini-3.1-flash', 'status' => 'error', 'metadata' => wp_json_encode( [ 'operation' => 'grounding', 'queries_run' => [ 'q1', 'q2' ] ] ) ] );
+cost_near( $c['usd'], 0.75 + 0.375 + 0.028, 'Gemini grounding adds model tokens at the model price plus 2 queries' );
+$gm_err = cost_row( [ 'action_trigger' => 'research_web_search', 'provider' => 'gemini', 'model' => 'gemini-3.6-flash', 'status' => 'error', 'metadata' => wp_json_encode( [ 'operation' => 'grounding', 'queries_run' => [ 'q1', 'q2' ] ] ) ] );
 $c = PressHub_AI_Cost_Estimator::estimate( $gm_err );
 cost_check( 0.0 === $c['usd'] && 'none' === $c['basis'], 'failed grounding request costs nothing' );
 $gm_unlisted = cost_row( [ 'action_trigger' => 'research_web_search', 'provider' => 'gemini', 'model' => 'gemini-99-unlisted', 'prompt_tokens' => 1000, 'metadata' => wp_json_encode( [ 'operation' => 'grounding', 'queries_run' => [ 'q1' ] ] ) ] );
@@ -289,6 +302,8 @@ $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'provider' => 'deepseek',
 cost_near( $c['usd'], 0.006, 'DeepSeek Flash cache hit $0.006 per 1M' );
 $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'provider' => 'deepseek', 'model' => 'deepseek-v4-flash', 'prompt_tokens' => 1000000 ] ) );
 cost_near( $c['usd'], 0.30, 'legacy deepseek-v4-flash name is billed at the Flash list price' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'provider' => 'deepseek', 'model' => 'deepseek-v4-flash-vision-exp', 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+cost_near( $c['usd'], 0.42, 'legacy deepseek-v4-flash-vision-exp is billed at the Flash price' );
 // Retired catalogue aliases have no published current price: unpriced, never invented.
 foreach ( [ 'deepseek-chat', 'deepseek-reasoner', 'deepseek-v9-unlisted' ] as $unpriced_model ) {
     $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'provider' => 'deepseek', 'model' => $unpriced_model, 'prompt_tokens' => 1000, 'completion_tokens' => 100 ] ) );
@@ -309,8 +324,8 @@ foreach ( [
 $wpdb->tables = [];
 PressHub_AI_Token_Logger::create_table();
 PressHub_AI_Token_Logger::log_llm_request( 'research_web_search', 'deepseek', '', 0, 0, 10, 'success', null, [ 'operation' => 'search' ], 1 );
-PressHub_AI_Token_Logger::log_llm_request( 'research_topic_selection', 'gemini', 'gemini-3.1-flash', 1000000, 100000, 10, 'success', null, [], 1 );
-PressHub_AI_Token_Logger::log_llm_request( 'journalist_writer', 'gemini', 'gemini-3.1-flash', 1000, 100, 10, 'success', null, [], 1 );
+PressHub_AI_Token_Logger::log_llm_request( 'research_topic_selection', 'gemini', 'gemini-3.6-flash', 1000000, 100000, 10, 'success', null, [], 1 );
+PressHub_AI_Token_Logger::log_llm_request( 'journalist_writer', 'gemini', 'gemini-3.6-flash', 1000, 100, 10, 'success', null, [], 1 );
 PressHub_AI_Token_Logger::log_llm_request( 'research_article', 'deepseek', 'deepseek-flash', 1000000, 100000, 10, 'success', null, [], 1 );
 $stats = PressHub_AI_Token_Logger::get_summary_stats( 'all' );
 $by_action = array_column( $stats['cost_by_action'], null, 'action' );
@@ -320,25 +335,149 @@ foreach ( [ 'research_web_search', 'research_topic_selection', 'journalist_write
 cost_check( 'Research web search' === $by_action['research_web_search']['label'] && 'Journalist writer' === $by_action['journalist_writer']['label'] && 'Research article' === $by_action['research_article']['label'], 'cost_by_action labels are the readable action names' );
 cost_near( (float) $by_action['research_web_search']['usd'], 0.0008, 'cost_by_action adds the DeepSeek request cost (rounded to 4 places)' );
 $by_model = array_column( $stats['cost_by_model'], null, 'model' );
-cost_check( isset( $by_model['deepseek'], $by_model['deepseek-flash'], $by_model['gemini-3.1-flash'] ), 'cost_by_model shows DeepSeek request/model and the Gemini model' );
+cost_check( isset( $by_model['deepseek'], $by_model['deepseek-flash'], $by_model['gemini-3.6-flash'] ), 'cost_by_model shows DeepSeek request/model and the Gemini model' );
 cost_near( (float) $by_model['deepseek-flash']['usd'], 0.42, 'cost_by_model shows the DeepSeek Flash text cost' );
 cost_check( 0 === (int) $stats['cost_unpriced'], 'priced research rows are not counted as unpriced' );
 echo '  [11] Research web search, DeepSeek prices and labels (#436): OK' . PHP_EOL;
 
-// 18. #496: Gemini 4 Helium (gemini-4-helium) from Google's Developer API paid-tier
-// pricing (https://aistudio.google.com/docs/pricing, checked 2026-12-24):
-// $1.50 input, $7.50 output, $0.075 cached input per 1M tokens.
+// 18. #496: all Gemini (catalog and discovered) and DeepSeek prices from the official
+// pricing pages, checked 2026-12-24:
+// - https://aistudio.google.com/docs/pricing (Gemini Developer API paid tier, Standard)
+// - https://api-docs.deepseek.com/quick_start/pricing/ (DeepSeek peak list prices)
+// - https://cloud.google.com/model-garden/pricing (Imagen)
+// - https://aistudio.google.com/docs/deprecations (routed deprecated Gemini IDs)
 PressHub_AI_Cost_Estimator::reset();
 $prices = PressHub_AI_Cost_Estimator::default_prices();
-cost_check( isset( $prices['text']['gemini-4-helium'] ), 'gemini-4-helium price entry exists' );
-cost_near( (float) ( $prices['text']['gemini-4-helium']['in'] ?? -1 ), 1.50, 'gemini-4-helium input $1.50 per 1M' );
-cost_near( (float) ( $prices['text']['gemini-4-helium']['out'] ?? -1 ), 7.50, 'gemini-4-helium output $7.50 per 1M' );
-cost_near( (float) ( $prices['text']['gemini-4-helium']['cache'] ?? -1 ), 0.075, 'gemini-4-helium cached input $0.075 per 1M' );
-$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => 'gemini-4-helium', 'prompt_tokens' => 1000000, 'completion_tokens' => 1000000 ] ) );
-cost_near( $c['usd'], 1.50 + 7.50, 'gemini-4-helium: 1M in at $1.50 + 1M out at $7.50' );
-cost_check( $c['priced'] && ! $c['estimated'] && 'text' === $c['basis'], 'gemini-4-helium is priced exactly, not estimated' );
-$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => 'gemini-4-helium', 'prompt_tokens' => 1000000, 'metadata' => wp_json_encode( [ 'cached_tokens' => 1000000 ] ) ] ) );
-cost_near( $c['usd'], 0.075, 'gemini-4-helium cached input at $0.075 per 1M' );
-echo '  [12] Gemini 4 Helium price (#496): OK' . PHP_EOL;
+$want_text = [
+    'deepseek-flash'                            => [ 0.30, 1.20, 0.006 ],
+    'deepseek-v4-flash'                         => [ 0.30, 1.20, 0.006 ],
+    'deepseek-v4-flash-vision-exp'              => [ 0.30, 1.20, 0.006 ],
+    'deepseek-v4-pro'                           => [ 1.32, 3.96, 0.044 ],
+    'gemini-4-carbon'                           => [ 4.00, 20.00, 0.20 ],
+    'gemini-4-neon'                             => [ 3.00, 15.00, 0.15 ],
+    'gemini-helium'                             => [ 1.50, 7.50, 0.075 ],
+    'gemini-4-helium'                           => [ 1.50, 7.50, 0.075 ],
+    'gemini-4-hydrogen'                         => [ 1.50, 7.50, 0.075 ],
+    'gemini-4-argon'                            => [ 4.00, 20.00, 0.20 ],
+    'gemini-3.8-flash'                          => [ 0.75, 3.75, 0.075 ],
+    'gemini-3.7-flash'                          => [ 0.75, 3.75, 0.075 ],
+    'gemini-3.6-flash'                          => [ 0.75, 3.75, 0.075 ],
+    'gemini-3.5-flash'                          => [ 0.75, 3.75, 0.075 ],
+    'gemini-3.5-flash-lite'                     => [ 0.30, 2.50, 0.03 ],
+    'gemini-3.1-flash-lite'                     => [ 0.25, 1.50, 0.025 ],
+    'gemini-3.1-pro'                            => [ 2.00, 12.00, 0.20 ],
+    'gemini-3-flash'                            => [ 0.50, 3.00, 0.05 ],
+    'gemini-2.5-flash-lite'                     => [ 0.10, 0.40, 0.01 ],
+    'gemini-2.5-pro'                            => [ 0.75, 3.75, 0.075 ],
+    'gemini-2.5-flash'                          => [ 0.30, 2.50, 0.03 ],
+    'gemini-live-1'                             => [ 0.75, 4.50, 0.0375 ],
+    'gemini-live-duplex-1'                      => [ 1.50, 7.50, 0.075 ],
+    'gemini-4-live'                             => [ 0.75, 4.50 ],
+    'gemini-4-live-translate'                   => [ 3.50, 21.00 ],
+    'gemini-3.8-live'                           => [ 0.75, 4.50 ],
+    'gemini-3.1-flash-live-preview'             => [ 0.75, 4.50 ],
+    'gemini-3.5-live-translate-preview'         => [ 3.50, 21.00 ],
+    'gemini-transcribe-1'                       => [ 1.25, 7.50 ],
+    'gemini-transcribe-live-1'                  => [ 2.50, 15.00 ],
+    'gemini-3.5-transcribe'                     => [ 2.00, 12.00 ],
+    'gemini-3.5-transcribe-live'                => [ 3.50, 21.00 ],
+    'gemini-2.5-flash-native-audio-preview-12-2025' => [ 0.50, 2.00 ],
+    'gemini-omni-1.2-flash'                     => [ 1.50, 9.00 ],
+    'genie-4'                                   => [ 1.50, 9.00 ],
+    'gemini-decision-2'                         => [ 0.10, 0.00 ],
+    'gemini-decision-1'                         => [ 0.10, 0.00 ],
+    'gemini-embedding-2'                        => [ 0.20, 0.00 ],
+    'gemini-embedding-001'                      => [ 0.15, 0.00 ],
+    'gemini-robotics-er-2-preview'              => [ 1.00, 5.00 ],
+    'gemini-robotics-er-2-streaming-preview'    => [ 1.00, 5.00 ],
+];
+foreach ( $want_text as $model => $want ) {
+    cost_check( isset( $prices['text'][ $model ] ), $model . ' text price entry exists' );
+    cost_near( (float) ( $prices['text'][ $model ]['in'] ?? -1 ), $want[0], $model . ' input price' );
+    cost_near( (float) ( $prices['text'][ $model ]['out'] ?? -1 ), $want[1], $model . ' output price' );
+    if ( isset( $want[2] ) ) {
+        cost_near( (float) ( $prices['text'][ $model ]['cache'] ?? -1 ), $want[2], $model . ' cache price' );
+    }
+}
+$want_tts = [
+    'gemini-3.8-flash-tts'        => [ 0.50, 9.00 ],
+    'gemini-3.8-flash-lite-tts'   => [ 0.50, 6.00 ],
+    'gemini-3.1-flash-tts'        => [ 1.00, 20.00 ],
+    'gemini-2.5-flash-preview-tts' => [ 0.50, 10.00 ],
+    'gemini-2.5-pro-preview-tts'  => [ 1.00, 20.00 ],
+];
+foreach ( $want_tts as $model => $want ) {
+    cost_check( isset( $prices['tts'][ $model ] ), $model . ' TTS price entry exists' );
+    cost_near( (float) ( $prices['tts'][ $model ]['in'] ?? -1 ), $want[0], $model . ' TTS input price' );
+    cost_near( (float) ( $prices['tts'][ $model ]['out'] ?? -1 ), $want[1], $model . ' TTS output price' );
+}
+$want_image = [
+    'gemini-nano-banana-3'        => 0.0336,
+    'gemini-nano-banana-2.1'      => 0.0336,
+    'gemini-3.1-flash-image'      => 0.067,
+    'gemini-3.1-flash-lite-image' => 0.0336,
+    'gemini-3-pro-image'          => 0.134,
+    'gemini-2.5-flash-image'      => 0.039,
+    'imagen-4.0-fast'             => 0.02,
+    'imagen-4.0-ultra'            => 0.06,
+    'imagen-4.0'                  => 0.04,
+    'imagen-3.0'                  => 0.04,
+];
+foreach ( $want_image as $model => $want ) {
+    cost_check( isset( $prices['image'][ $model ] ), $model . ' image price entry exists' );
+    cost_near( (float) $prices['image'][ $model ], $want, $model . ' image price' );
+}
+$want_music = [
+    'lyria-4'              => 0.10,
+    'lyria-3.5'            => 0.08,
+    'lyria-3-clip-preview' => 0.04,
+    'lyria-3-pro-preview'  => 0.08,
+];
+foreach ( $want_music as $model => $want ) {
+    cost_check( isset( $prices['music'][ $model ] ), $model . ' music price entry exists' );
+    cost_near( (float) $prices['music'][ $model ], $want, $model . ' music price' );
+}
+
+// Gemini 4 Helium (the operator's alias gemini-4-helium and Google's gemini-helium).
+foreach ( [ 'gemini-helium', 'gemini-4-helium' ] as $helium_model ) {
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => $helium_model, 'prompt_tokens' => 1000000, 'completion_tokens' => 1000000 ] ) );
+    cost_near( $c['usd'], 1.50 + 7.50, $helium_model . ': 1M in at $1.50 + 1M out at $7.50' );
+    cost_check( $c['priced'] && ! $c['estimated'] && 'text' === $c['basis'], $helium_model . ' is priced exactly, not estimated' );
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => $helium_model, 'prompt_tokens' => 1000000, 'metadata' => wp_json_encode( [ 'cached_tokens' => 1000000 ] ) ] ) );
+    cost_near( $c['usd'], 0.075, $helium_model . ' cached input at $0.075 per 1M' );
+}
+
+// Routed deprecated Gemini IDs bill at the replacement model's current rates.
+foreach ( [
+    'gemini-4-argon'      => [ 4.00 + 2.00, 'gemini-4-carbon rates' ],
+    'gemini-3.7-flash'    => [ 0.75 + 0.375, 'gemini-3.8-flash rates' ],
+    'gemini-3.5-flash'    => [ 0.75 + 0.375, 'gemini-3.6-flash rates' ],
+    'gemini-2.5-pro'      => [ 0.75 + 0.375, 'gemini-3.8-flash rates' ],
+    'gemini-2.5-flash'    => [ 0.30 + 0.25, 'gemini-3.5-flash-lite rates' ],
+] as $routed_model => [ $want_usd, $why ] ) {
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => $routed_model, 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+    cost_near( $c['usd'], $want_usd, $routed_model . ' bills at ' . $why );
+    cost_check( $c['priced'] && ! $c['estimated'], $routed_model . ' routed price is exact' );
+}
+
+// New Gemini TTS/image/music entries and the DeepSeek legacy alias.
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'podcast_audio', 'model' => 'gemini-3.8-flash-lite-tts', 'metadata' => wp_json_encode( [ 'usage' => [ 'prompt_tokens' => 100, 'output_tokens' => 1000 ] ] ) ] ) );
+cost_near( $c['usd'], ( 100 * 0.50 + 1000 * 6.00 ) / 1000000, '3.8 Flash-Lite TTS promo price $0.50 in / $6.00 out' );
+cost_check( ! $c['estimated'], 'listed 3.8 Flash-Lite TTS is exact' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'generate_featured_image', 'model' => 'gemini-nano-banana-3' ] ) );
+cost_near( $c['usd'], 0.0336, 'Nano Banana 3 at $0.0336 per 1K image' );
+cost_check( $c['priced'] && ! $c['estimated'] && 'image' === $c['basis'], 'Nano Banana 3 image is exact' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'generate_featured_image', 'model' => 'gemini-nano-banana-2.1' ] ) );
+cost_near( $c['usd'], 0.0336, 'Nano Banana 2.1 at $0.0336 per 1K image' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'provider' => 'deepseek', 'model' => 'deepseek-v4-flash-vision-exp', 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+cost_near( $c['usd'], 0.30 + 0.12, 'deepseek-v4-flash-vision-exp billed at the Flash price' );
+foreach ( [ 'lyria-4' => 0.10, 'lyria-3.5' => 0.08, 'lyria-3-clip-preview' => 0.04, 'lyria-3-pro-preview' => 0.08 ] as $music_model => $want_usd ) {
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'tiktok_music', 'model' => $music_model, 'status' => 'success' ] ) );
+    cost_near( $c['usd'], $want_usd, $music_model . ' costs $' . $want_usd . ' per song' );
+    cost_check( $c['priced'] && ! $c['estimated'] && 'music' === $c['basis'], $music_model . ' is priced as music' );
+}
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'action_trigger' => 'tiktok_music', 'model' => 'lyria-3.5', 'status' => 'error' ] ) );
+cost_check( $c['priced'] && 0.0 === $c['usd'] && 'none' === $c['basis'], 'failed Lyria song costs nothing' );
+echo '  [12] All Gemini and DeepSeek prices (#496): OK' . PHP_EOL;
 
 echo 'CostEstimatorTest: ALL TESTS PASSED! OK' . PHP_EOL;
