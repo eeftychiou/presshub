@@ -7,7 +7,7 @@
  * Nothing is stored and nothing is sent anywhere.
  *
  * Prices are the Gemini Developer API paid tier, Standard (not Batch or Flex), from
- * https://ai.google.dev/gemini-api/docs/pricing as last updated on 2026-06-02, the
+ * https://aistudio.google.com/docs/pricing (Gemini 4 Helium checked 2026-12-24), the
  * Google Cloud Text-to-Speech per-character prices, and (since 2.121.0 / #436) the
  * research web search and DeepSeek prices checked on 2026-12-20:
  * - Google Search grounding: $14 per 1,000 queries ($0.014 per query); the 5,000 free
@@ -63,8 +63,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class PressHub_AI_Cost_Estimator {
 
-    /** Date of the price list in default_prices() (DeepSeek and grounding prices checked 2026-12-20). */
-    const PRICES_AS_OF = '2026-12-20';
+    /** Date of the price list in default_prices() (DeepSeek/grounding checked 2026-12-20; Gemini 4 Helium checked 2026-12-24). */
+    const PRICES_AS_OF = '2026-12-24';
 
     /** Prompt size above which models with long-context prices cost more. */
     const LONG_CONTEXT_TOKENS = 200000;
@@ -124,6 +124,10 @@ class PressHub_AI_Cost_Estimator {
                 'deepseek-flash'        => [ 'in' => 0.30, 'out' => 1.20, 'cache' => 0.006 ],
                 'deepseek-v4-flash'     => [ 'in' => 0.30, 'out' => 1.20, 'cache' => 0.006 ],
                 'deepseek-v4-pro'       => [ 'in' => 1.32, 'out' => 3.96, 'cache' => 0.044 ],
+                // Gemini 4 Helium (Google lists it as gemini-helium; gemini-4-helium is
+                // the alias the orchestrator uses), $1.50 in / $7.50 out / $0.075 cached
+                // input per 1M from https://aistudio.google.com/docs/pricing (checked 2026-12-24).
+                'gemini-4-helium'       => [ 'in' => 1.50, 'out' => 7.50, 'cache' => 0.075 ],
                 'gemini-3.5-flash'      => [ 'in' => 1.50, 'out' => 9.00, 'cache' => 0.15 ],
                 'gemini-3.1-pro'        => [ 'in' => 2.00, 'out' => 12.00, 'cache' => 0.20, 'in_long' => 4.00, 'out_long' => 18.00, 'cache_long' => 0.40 ],
                 'gemini-3-pro'          => [ 'in' => 2.00, 'out' => 12.00, 'cache' => 0.20, 'in_long' => 4.00, 'out_long' => 18.00, 'cache_long' => 0.40 ],
