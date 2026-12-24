@@ -37,6 +37,18 @@ class PressHub_AI_Research_Topic_Selector {
     /** Editable topic chooser prompt option. */
     const PROMPT_KEY = 'presshub_ai_research_topic_prompt';
 
+    /**
+     * Output fields the answer validator requires (#460, #462) mapped to the
+     * text a working prompt must contain. The model only returns fields the
+     * instructions name, so a saved prompt from an older schema is caught
+     * before the model call instead of every answer failing validation (#485).
+     */
+    const REQUIRED_PROMPT_FIELDS = [
+        'story_summary'        => 'story_summary',
+        'key_names'            => 'key_names',
+        'web query "language"' => '"language"',
+    ];
+
     /** Recent research-article ledger option (runtime state). */
     const LEDGER_OPTION = 'presshub_ai_research_articles_recent';
 
@@ -294,6 +306,21 @@ class PressHub_AI_Research_Topic_Selector {
     // ------------------------------------------------------------------
 
     /**
+     * Required output fields the given topic chooser prompt does not ask for.
+     *
+     * @return string[] Field labels, empty when the prompt names them all.
+     */
+    public static function missing_prompt_fields( string $prompt ): array {
+        $missing = [];
+        foreach ( self::REQUIRED_PROMPT_FIELDS as $label => $token ) {
+            if ( false === strpos( $prompt, $token ) ) {
+                $missing[] = $label;
+            }
+        }
+        return $missing;
+    }
+
+    /**
      * Propose topics for one date.
      *
      * @param array $args Optional: date (YYYY-MM-DD), count (overrides the setting, clamped 1-5).
@@ -313,6 +340,27 @@ class PressHub_AI_Research_Topic_Selector {
         }
         if ( '' === trim( $prompt_template ) ) {
             return new WP_Error( 'missing_topic_prompt', __( 'The topic chooser prompt is empty. Load or write it in Settings → Daily Briefing → Research articles.', 'presshub-ai-editor' ) );
+        }
+        // #485: an edited prompt left from an older output schema cannot ask the
+        // model for the fields the validator requires. Fail loudly before the
+        // call instead of silently falling back to a built-in prompt.
+        $missing_fields = self::missing_prompt_fields( $prompt_template );
+        if ( ! empty( $missing_fields ) ) {
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Topic chooser prompt is missing required output fields; run stopped before the model call.', [
+                    'action'         => self::ACTION,
+                    'date'           => $date,
+                    'missing_fields' => $missing_fields,
+                ] );
+            }
+            return new WP_Error(
+                'topic_prompt_outdated',
+                sprintf(
+                    /* translators: %s: comma-separated list of missing output fields */
+                    __( 'The Topic chooser instructions in Settings → Daily Briefing → Research articles do not ask for the required output fields (%s). Load the default template or add those fields; the topic step cannot run until then.', 'presshub-ai-editor' ),
+                    implode( ', ', $missing_fields )
+                )
+            );
         }
         $prompt_versions = [];
         if ( class_exists( 'PressHub_AI_Prompt_Versions' ) ) {
