@@ -20,6 +20,7 @@ function cost_near( float $actual, float $expected, string $what ): void {
 
 function cost_row( array $over ): array {
     return array_merge( [
+        'created_at'        => '2026-12-24 12:00:00',
         'action_trigger'    => 'briefing_curation',
         'provider'          => 'gemini',
         'model'             => 'gemini-2.5-flash',
@@ -251,7 +252,7 @@ echo '  [10] Duplicates and unlisted models (2.91.1): OK' . PHP_EOL;
 // https://api-docs.deepseek.com/quick_start/pricing/ and
 // https://aistudio.google.com/docs/pricing.
 PressHub_AI_Cost_Estimator::reset();
-$prices = PressHub_AI_Cost_Estimator::default_prices();
+$prices = PressHub_AI_Cost_Estimator::default_prices( '2026-12-31' );
 cost_check( '2026-12-24' === PressHub_AI_Cost_Estimator::PRICES_AS_OF, 'PRICES_AS_OF names the price-list date' );
 cost_check( isset( $prices['request']['gemini_search_grounding'], $prices['request']['deepseek_search'], $prices['request']['deepseek_fetch'] ), 'per-request prices table exists' );
 cost_near( (float) $prices['request']['gemini_search_grounding'], 0.014, 'Gemini Search Grounding $14 per 1,000 queries' );
@@ -347,7 +348,7 @@ echo '  [11] Research web search, DeepSeek prices and labels (#436): OK' . PHP_E
 // - https://cloud.google.com/model-garden/pricing (Imagen)
 // - https://aistudio.google.com/docs/deprecations (routed deprecated Gemini IDs)
 PressHub_AI_Cost_Estimator::reset();
-$prices = PressHub_AI_Cost_Estimator::default_prices();
+$prices = PressHub_AI_Cost_Estimator::default_prices( '2026-12-31' );
 $want_text = [
     'deepseek-flash'                            => [ 0.30, 1.20, 0.006 ],
     'deepseek-v4-flash'                         => [ 0.30, 1.20, 0.006 ],
@@ -499,5 +500,97 @@ cost_check( isset( $by_action['tiktok_music'] ) && abs( (float) $by_action['tikt
 cost_check( isset( $by_model['lyria-3.5'] ) && 'gemini' === $by_model['lyria-3.5']['provider'] && abs( (float) $by_model['lyria-3.5']['usd'] - 0.08 ) < 0.0001, 'cost_by_model includes the Lyria model price' );
 cost_check( 0 === (int) $stats['cost_unpriced'], 'music row is not unpriced' );
 echo '  [12] All Gemini and DeepSeek prices (#496): OK' . PHP_EOL;
+
+// 19. #498: Gemini promo rates apply through 2026-12-31; higher rates from 2027-01-01.
+PressHub_AI_Cost_Estimator::reset();
+cost_check( defined( 'PressHub_AI_Cost_Estimator::PRICES_2027_FROM' ) && '2027-01-01' === PressHub_AI_Cost_Estimator::PRICES_2027_FROM, 'PRICES_2027_FROM names the 2027 boundary' );
+$prices_2026 = PressHub_AI_Cost_Estimator::default_prices( '2026-12-31' );
+$prices_2027 = PressHub_AI_Cost_Estimator::default_prices( '2027-01-01' );
+$switching_text = [
+    'gemini-3.8-flash' => [ [ 0.75, 3.75, 0.075 ], [ 1.50, 7.50, 0.15 ] ],
+    'gemini-3.7-flash' => [ [ 0.75, 3.75, 0.075 ], [ 1.50, 7.50, 0.15 ] ],
+    'gemini-3.6-flash' => [ [ 0.75, 3.75, 0.075 ], [ 1.50, 7.50, 0.15 ] ],
+    'gemini-3.5-flash' => [ [ 0.75, 3.75, 0.075 ], [ 1.50, 7.50, 0.15 ] ],
+    'gemini-2.5-pro'   => [ [ 0.75, 3.75, 0.075 ], [ 1.50, 7.50, 0.15 ] ],
+];
+foreach ( $switching_text as $model => [ $before, $after ] ) {
+    cost_near( (float) $prices_2026['text'][ $model ]['in'], $before[0], $model . ' 2026 input rate' );
+    cost_near( (float) $prices_2026['text'][ $model ]['out'], $before[1], $model . ' 2026 output rate' );
+    cost_near( (float) $prices_2026['text'][ $model ]['cache'], $before[2], $model . ' 2026 cache rate' );
+    cost_near( (float) $prices_2027['text'][ $model ]['in'], $after[0], $model . ' 2027 input rate' );
+    cost_near( (float) $prices_2027['text'][ $model ]['out'], $after[1], $model . ' 2027 output rate' );
+    cost_near( (float) $prices_2027['text'][ $model ]['cache'], $after[2], $model . ' 2027 cache rate' );
+}
+foreach ( [
+    'gemini-robotics-er-2-preview'           => [ [ 1.00, 5.00 ], [ 2.00, 10.00 ] ],
+    'gemini-robotics-er-2-streaming-preview' => [ [ 1.00, 5.00 ], [ 2.00, 10.00 ] ],
+] as $model => [ $before, $after ] ) {
+    cost_near( (float) $prices_2026['text'][ $model ]['in'], $before[0], $model . ' 2026 input rate' );
+    cost_near( (float) $prices_2026['text'][ $model ]['out'], $before[1], $model . ' 2026 output rate' );
+    cost_near( (float) $prices_2027['text'][ $model ]['in'], $after[0], $model . ' 2027 input rate' );
+    cost_near( (float) $prices_2027['text'][ $model ]['out'], $after[1], $model . ' 2027 output rate' );
+}
+foreach ( [
+    'gemini-3.8-flash-tts'      => [ [ 0.50, 9.00 ], [ 1.00, 18.00 ] ],
+    'gemini-3.8-flash-lite-tts' => [ [ 0.50, 6.00 ], [ 1.00, 12.00 ] ],
+] as $model => [ $before, $after ] ) {
+    cost_near( (float) $prices_2026['tts'][ $model ]['in'], $before[0], $model . ' 2026 TTS input rate' );
+    cost_near( (float) $prices_2026['tts'][ $model ]['out'], $before[1], $model . ' 2026 TTS output rate' );
+    cost_near( (float) $prices_2027['tts'][ $model ]['in'], $after[0], $model . ' 2027 TTS input rate' );
+    cost_near( (float) $prices_2027['tts'][ $model ]['out'], $after[1], $model . ' 2027 TTS output rate' );
+}
+
+// The row's created_at chooses the rates, on both sides of the boundary.
+foreach ( [ 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-2.5-pro' ] as $model ) {
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'created_at' => '2026-12-31 23:59:59', 'model' => $model, 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+    cost_near( $c['usd'], 0.75 + 0.375, $model . ' on 2026-12-31 uses the promo rates' );
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'created_at' => '2027-01-01 00:00:00', 'model' => $model, 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+    cost_near( $c['usd'], 1.50 + 0.75, $model . ' on 2027-01-01 uses the higher rates' );
+    cost_check( $c['priced'] && ! $c['estimated'], $model . ' 2027 row is priced exactly' );
+}
+// An unlisted Flash model follows the family fallback into the 2027 rates too.
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'created_at' => '2026-12-31 23:59:59', 'model' => 'gemini-9.9-flash', 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+cost_near( $c['usd'], 0.75 + 0.375, 'unlisted Flash on 2026-12-31 uses the promo family rate' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'created_at' => '2027-01-01 00:00:00', 'model' => 'gemini-9.9-flash', 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+cost_near( $c['usd'], 1.50 + 0.75, 'unlisted Flash on 2027-01-01 uses the higher family rate' );
+cost_check( $c['priced'] && $c['estimated'], 'unlisted Flash stays marked as an estimate' );
+foreach ( [ 'gemini-robotics-er-2-preview', 'gemini-robotics-er-2-streaming-preview' ] as $model ) {
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'created_at' => '2026-12-31 23:59:59', 'model' => $model, 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+    cost_near( $c['usd'], 1.00 + 0.50, $model . ' on 2026-12-31 uses the promo rates' );
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'created_at' => '2027-01-01 00:00:00', 'model' => $model, 'prompt_tokens' => 1000000, 'completion_tokens' => 100000 ] ) );
+    cost_near( $c['usd'], 2.00 + 1.00, $model . ' on 2027-01-01 uses the higher rates' );
+}
+foreach ( [
+    'gemini-3.8-flash-tts'      => [ 0.50, 9.00, 1.00, 18.00 ],
+    'gemini-3.8-flash-lite-tts' => [ 0.50, 6.00, 1.00, 12.00 ],
+] as $model => [ $in26, $out26, $in27, $out27 ] ) {
+    $meta = wp_json_encode( [ 'usage' => [ 'prompt_tokens' => 100, 'output_tokens' => 1000 ] ] );
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'created_at' => '2026-12-31 23:59:59', 'action_trigger' => 'podcast_audio', 'model' => $model, 'metadata' => $meta ] ) );
+    cost_near( $c['usd'], ( 100 * $in26 + 1000 * $out26 ) / 1000000, $model . ' on 2026-12-31 uses the promo TTS rates' );
+    $c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'created_at' => '2027-01-01 00:00:00', 'action_trigger' => 'podcast_audio', 'model' => $model, 'metadata' => $meta ] ) );
+    cost_near( $c['usd'], ( 100 * $in27 + 1000 * $out27 ) / 1000000, $model . ' on 2027-01-01 uses the higher TTS rates' );
+}
+
+// Token-log rows carry created_at, so a log spanning New Year crosses the rates per row.
+$saved_test_time = $GLOBALS['CURRENT_TEST_TIME'] ?? null;
+$wpdb->tables = [];
+PressHub_AI_Token_Logger::create_table();
+$GLOBALS['CURRENT_TEST_TIME'] = '2026-12-31 23:59:59';
+PressHub_AI_Token_Logger::log_llm_request( 'briefing_curation', 'gemini', 'gemini-3.8-flash', 1000000, 100000, 10, 'success', null, [], 1 );
+$GLOBALS['CURRENT_TEST_TIME'] = '2027-01-01 00:00:00';
+PressHub_AI_Token_Logger::log_llm_request( 'briefing_curation', 'gemini', 'gemini-3.8-flash', 1000000, 100000, 10, 'success', null, [], 1 );
+if ( null === $saved_test_time ) {
+    unset( $GLOBALS['CURRENT_TEST_TIME'] );
+} else {
+    $GLOBALS['CURRENT_TEST_TIME'] = $saved_test_time;
+}
+$stats = PressHub_AI_Token_Logger::get_summary_stats( 'all' );
+cost_near( (float) $stats['cost_total'], 1.125 + 2.25, 'a token log spanning 2026-12-31 and 2027-01-01 prices each row by its own date' );
+$logs = PressHub_AI_Token_Logger::get_logs( [ 'action' => 'briefing_curation', 'per_page' => 10 ] );
+$costs = array_map( static function ( $item ) { return (float) $item['cost_usd']; }, $logs['items'] );
+sort( $costs );
+cost_near( $costs[0], 1.125, 'the 2026-12-31 log row costs the promo rate' );
+cost_near( $costs[1], 2.25, 'the 2027-01-01 log row costs the higher rate' );
+echo '  [13] Gemini promo rates switch on 2027-01-01 (#498): OK' . PHP_EOL;
 
 echo 'CostEstimatorTest: ALL TESTS PASSED! OK' . PHP_EOL;

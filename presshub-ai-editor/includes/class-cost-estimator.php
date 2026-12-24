@@ -25,13 +25,17 @@
  *   publishes no price for them, so they stay unpriced.
  * - Gemini models: see the per-model comments in default_prices(). Gemini 3.8/3.6 Flash,
  *   3.8 Flash TTS, 3.8 Flash-Lite TTS and the robotics preview prices are promo rates
- *   through 2026-12-31 (the page lists their higher 2027 rates). Retired Gemini IDs with
- *   no current published price are listed in UNPRICED_MODELS and stay unpriced even
- *   though their names match a family fallback (gemini-3.1-flash, gemini-2.0-flash,
- *   gemini-2.0-flash-lite, gemini-3-pro, gemini-1.5-pro-latest, gemini-1.5-flash-latest).
- * They are list prices: free-tier allowances, credits and taxes are not taken into
- * account, so the provider's billing page stays the real bill. Change or add prices
- * with the `presshub_ai_cost_prices` filter (same shape as default_prices()).
+ *   through 2026-12-31; the same pricing page (accessed 2026-12-24) lists their higher
+ *   2027 rates, which apply from 2027-01-01 (`PRICES_2027_FROM`, `PRICES_2027`). Each row
+ *   is priced by its own `created_at` date, so an old log keeps the promo rate and a
+ *   2027 call gets the new one. Retired Gemini IDs with no current published price are
+ *   listed in UNPRICED_MODELS and stay unpriced even though their names match a family
+ *   fallback (gemini-3.1-flash, gemini-2.0-flash, gemini-2.0-flash-lite, gemini-3-pro,
+ *   gemini-1.5-pro-latest, gemini-1.5-flash-latest). They are list prices: free-tier
+ *   allowances, credits and taxes are not taken into account, so the provider's billing
+ *   page stays the real bill. Change or add prices with the `presshub_ai_cost_prices`
+ *   filter (same shape as default_prices(); it receives the effective price-list date as
+ *   its second argument).
  *
  * What is counted:
  * - Text calls: prompt tokens at the input price, cached prompt tokens
@@ -75,6 +79,30 @@ class PressHub_AI_Cost_Estimator {
 
     /** Date of the price list in default_prices() (all Gemini, DeepSeek, Imagen/Lyria and grounding prices checked 2026-12-24). */
     const PRICES_AS_OF = '2026-12-24';
+
+    /** First row date that uses the higher Gemini rates after the 2026 promotions (#498). */
+    const PRICES_2027_FROM = '2027-01-01';
+
+    /**
+     * Rates in effect from 2027-01-01 for the Gemini models whose promotional
+     * prices end on 2026-12-31 (#498), from the same pricing page (accessed
+     * 2026-12-24). Everything else keeps its default_prices() rate.
+     */
+    const PRICES_2027 = [
+        'text' => [
+            'gemini-3.8-flash'                         => [ 'in' => 1.50, 'out' => 7.50, 'cache' => 0.15 ],
+            'gemini-3.7-flash'                         => [ 'in' => 1.50, 'out' => 7.50, 'cache' => 0.15 ],
+            'gemini-3.6-flash'                         => [ 'in' => 1.50, 'out' => 7.50, 'cache' => 0.15 ],
+            'gemini-3.5-flash'                         => [ 'in' => 1.50, 'out' => 7.50, 'cache' => 0.15 ],
+            'gemini-2.5-pro'                           => [ 'in' => 1.50, 'out' => 7.50, 'cache' => 0.15 ],
+            'gemini-robotics-er-2-preview'             => [ 'in' => 2.00, 'out' => 10.00 ],
+            'gemini-robotics-er-2-streaming-preview'   => [ 'in' => 2.00, 'out' => 10.00 ],
+        ],
+        'tts'  => [
+            'gemini-3.8-flash-tts'      => [ 'in' => 1.00, 'out' => 18.00 ],
+            'gemini-3.8-flash-lite-tts' => [ 'in' => 1.00, 'out' => 12.00 ],
+        ],
+    ];
 
     /** Prompt size above which models with long-context prices cost more. */
     const LONG_CONTEXT_TOKENS = 200000;
@@ -122,8 +150,8 @@ class PressHub_AI_Cost_Estimator {
     /** Google Cloud TTS price for a voice whose type is not recognised (Neural2/WaveNet). */
     const DEFAULT_CLOUD_TTS_PER_M_CHARS = 16.0;
 
-    /** @var array|null Cached price table. */
-    private static $prices = null;
+    /** @var array<string,array> Cached price tables by effective price-list date. */
+    private static $prices = [];
 
     /**
      * The price table, in USD.
@@ -136,8 +164,8 @@ class PressHub_AI_Cost_Estimator {
      *
      * The longest matching prefix wins, so `gemini-2.5-flash-lite` beats `gemini-2.5-flash`.
      */
-    public static function default_prices(): array {
-        return [
+    public static function default_prices( ?string $date = null ): array {
+        $prices = [
             'text'  => [
                 // DeepSeek text models (#436, #496), peak list prices per 1M tokens from
                 // https://api-docs.deepseek.com/quick_start/pricing/ (accessed 2026-12-24).
@@ -164,7 +192,7 @@ class PressHub_AI_Cost_Estimator {
                 // gemini-4-argon is deprecated and routes to gemini-4-carbon at Carbon rates.
                 'gemini-4-argon'                                => [ 'in' => 4.00, 'out' => 20.00, 'cache' => 0.20 ],
                 // 3.8 Flash and 3.6 Flash: $0.75 / $3.75 / $0.075 through 2026-12-31;
-                // $1.50 / $7.50 / $0.15 from 2027-01-01.
+                // $1.50 / $7.50 / $0.15 from 2027-01-01 (PRICES_2027).
                 'gemini-3.8-flash'                              => [ 'in' => 0.75, 'out' => 3.75, 'cache' => 0.075 ],
                 // gemini-3.7-flash routes to gemini-3.8-flash.
                 'gemini-3.7-flash'                              => [ 'in' => 0.75, 'out' => 3.75, 'cache' => 0.075 ],
@@ -200,14 +228,14 @@ class PressHub_AI_Cost_Estimator {
                 'gemini-decision-1'                             => [ 'in' => 0.10, 'out' => 0.00 ],
                 'gemini-embedding-2'                            => [ 'in' => 0.20, 'out' => 0.00 ],
                 'gemini-embedding-001'                          => [ 'in' => 0.15, 'out' => 0.00 ],
-                // Robotics ER 2 preview: $1.00 / $5.00 through 2026-12-31; $2.00 / $10.00 from 2027-01-01.
+                // Robotics ER 2 preview: $1.00 / $5.00 through 2026-12-31; $2.00 / $10.00 from 2027-01-01 (PRICES_2027).
                 'gemini-robotics-er-2-preview'                  => [ 'in' => 1.00, 'out' => 5.00 ],
                 'gemini-robotics-er-2-streaming-preview'        => [ 'in' => 1.00, 'out' => 5.00 ],
             ],
             'tts'   => [
                 // https://aistudio.google.com/docs/pricing (accessed 2026-12-24).
                 // 3.8 Flash TTS and Flash-Lite TTS: $0.50 / $9.00 and $0.50 / $6.00
-                // through 2026-12-31; $1.00 / $18.00 and $1.00 / $12.00 from 2027-01-01.
+                // through 2026-12-31; $1.00 / $18.00 and $1.00 / $12.00 from 2027-01-01 (PRICES_2027).
                 'gemini-3.8-flash-tts'        => [ 'in' => 0.50, 'out' => 9.00 ],
                 'gemini-3.8-flash-lite-tts'   => [ 'in' => 0.50, 'out' => 6.00 ],
                 'gemini-3.1-flash-tts'        => [ 'in' => 1.00, 'out' => 20.00 ],
@@ -256,28 +284,74 @@ class PressHub_AI_Cost_Estimator {
                 'standard'  => 4.0,
             ],
         ];
+        if ( self::PRICES_2027_FROM === self::rate_period( $date ) ) {
+            foreach ( self::PRICES_2027 as $kind => $rates ) {
+                foreach ( $rates as $model => $rate ) {
+                    $prices[ $kind ][ $model ] = $rate;
+                }
+            }
+        }
+        return $prices;
+    }
+
+    /** Effective price-list date for a calendar date or row date: PRICES_AS_OF or PRICES_2027_FROM. */
+    private static function rate_period( ?string $date = null ): string {
+        $date = trim( (string) ( null === $date ? self::today_date() : $date ) );
+        if ( preg_match( '/^(\d{4}-\d{2}-\d{2})/', $date, $m ) ) {
+            $date = $m[1];
+        }
+        if ( '' === $date ) {
+            $date = self::today_date();
+        }
+        return $date >= self::PRICES_2027_FROM ? self::PRICES_2027_FROM : self::PRICES_AS_OF;
+    }
+
+    /** Site-local date of a token-log row (created_at), or today when the row has no date. */
+    private static function row_date( array $row ): string {
+        $raw = $row['created_at'] ?? '';
+        if ( is_numeric( $raw ) && (int) $raw > 0 ) {
+            return gmdate( 'Y-m-d', (int) $raw );
+        }
+        $raw = trim( (string) $raw );
+        if ( preg_match( '/^(\d{4}-\d{2}-\d{2})/', $raw, $m ) ) {
+            return $m[1];
+        }
+        return self::today_date();
+    }
+
+    private static function today_date(): string {
+        if ( function_exists( 'current_time' ) ) {
+            $now = current_time( 'mysql' );
+            if ( is_string( $now ) && preg_match( '/^(\d{4}-\d{2}-\d{2})/', $now, $m ) ) {
+                return $m[1];
+            }
+        }
+        return gmdate( 'Y-m-d' );
     }
 
     /**
-     * The price table after the `presshub_ai_cost_prices` filter.
+     * The price table after the `presshub_ai_cost_prices` filter, for the
+     * row date (or today when omitted). The filter receives the effective
+     * price-list date (PRICES_AS_OF or PRICES_2027_FROM) as its second argument.
      */
-    public static function prices(): array {
-        if ( null === self::$prices ) {
-            $prices = self::default_prices();
+    public static function prices( ?string $date = null ): array {
+        $period = self::rate_period( $date );
+        if ( ! isset( self::$prices[ $period ] ) ) {
+            $prices = self::default_prices( $period );
             if ( function_exists( 'apply_filters' ) ) {
-                $filtered = apply_filters( 'presshub_ai_cost_prices', $prices );
+                $filtered = apply_filters( 'presshub_ai_cost_prices', $prices, $period );
                 if ( is_array( $filtered ) ) {
                     $prices = $filtered;
                 }
             }
-            self::$prices = $prices;
+            self::$prices[ $period ] = $prices;
         }
-        return self::$prices;
+        return self::$prices[ $period ];
     }
 
-    /** Forget the cached price table (tests). */
+    /** Forget the cached price tables (tests). */
     public static function reset(): void {
-        self::$prices = null;
+        self::$prices = [];
     }
 
     /**
@@ -300,6 +374,7 @@ class PressHub_AI_Cost_Estimator {
         $is_ok     = 'error' !== strtolower( (string) ( $row['status'] ?? 'success' ) );
         $note      = (string) ( $row['error_message'] ?? '' );
         $meta      = self::metadata( $row['metadata'] ?? null );
+        $rate_date = self::row_date( $row );
 
         // Free work and summary rows whose cost is already on other rows.
         if ( 'scraper' === $provider || 'run' === $model || '_run' === substr( $action, -4 )
@@ -310,7 +385,7 @@ class PressHub_AI_Cost_Estimator {
         // Research web search (#436): per successful request/query billing, with
         // Gemini grounding model tokens priced separately.
         if ( self::is_web_search_row( $action, $provider, $meta ) ) {
-            return self::web_search( $provider, $model, $prompt, $output, $is_ok, $meta );
+            return self::web_search( $provider, $model, $prompt, $output, $is_ok, $meta, $rate_date );
         }
 
         // Music: one price per successful song/request (Lyria).
@@ -318,7 +393,7 @@ class PressHub_AI_Cost_Estimator {
             if ( ! $is_ok ) {
                 return self::result( 0.0, true, false, 'none' );
             }
-            $price = self::match( self::prices()['music'] ?? [], $model );
+            $price = self::match( self::prices( $rate_date )['music'] ?? [], $model );
             if ( null === $price ) {
                 return self::result( 0.0, false, false, 'unpriced' );
             }
@@ -330,10 +405,10 @@ class PressHub_AI_Cost_Estimator {
             if ( ! $is_ok ) {
                 return self::result( 0.0, true, false, 'none' );
             }
-            $price = self::match( self::prices()['image'] ?? [], $model );
+            $price = self::match( self::prices( $rate_date )['image'] ?? [], $model );
             $guess = false;
             if ( null === $price && null !== ( $family = self::family_model( $model ) ) ) {
-                $price = self::match( self::prices()['image'] ?? [], $family );
+                $price = self::match( self::prices( $rate_date )['image'] ?? [], $family );
                 $guess = null !== $price;
             }
             if ( null === $price ) {
@@ -358,10 +433,10 @@ class PressHub_AI_Cost_Estimator {
                 return self::result( 0.0, true, false, 'duplicate' );
             }
             if ( in_array( $provider, [ 'google_cloud', 'google_cloud_tts' ], true ) ) {
-                return self::cloud_tts( $model, $units );
+                return self::cloud_tts( $model, $units, $rate_date );
             }
             if ( in_array( $provider, [ '', 'gemini', 'gemini_tts' ], true ) ) {
-                return self::tiered( self::gemini_tts( $model, $units, $meta ), $provider, $meta );
+                return self::tiered( self::gemini_tts( $model, $units, $meta, $rate_date ), $provider, $meta );
             }
             // TTS from another provider (e.g. OpenAI tts-1): no price known.
             return self::result( 0.0, false, false, 'unpriced' );
@@ -371,10 +446,10 @@ class PressHub_AI_Cost_Estimator {
             return self::result( 0.0, true, false, 'none' );
         }
 
-        $price = self::match( self::prices()['text'] ?? [], $model );
+        $price = self::match( self::prices( $rate_date )['text'] ?? [], $model );
         $guess = false;
         if ( null === $price && null !== ( $family = self::family_model( $model ) ) ) {
-            $price = self::match( self::prices()['text'] ?? [], $family );
+            $price = self::match( self::prices( $rate_date )['text'] ?? [], $family );
             $guess = null !== $price;
         }
         if ( null === $price ) {
@@ -428,7 +503,7 @@ class PressHub_AI_Cost_Estimator {
      * model's own token price when the grounded response logged tokens. The shared
      * 5,000 free grounding queries a month are not deducted here.
      */
-    private static function web_search( string $provider, string $model, int $prompt, int $output, bool $is_ok, array $meta ): array {
+    private static function web_search( string $provider, string $model, int $prompt, int $output, bool $is_ok, array $meta, ?string $date = null ): array {
         if ( ! $is_ok ) {
             return self::result( 0.0, true, false, 'none' );
         }
@@ -437,14 +512,14 @@ class PressHub_AI_Cost_Estimator {
             if ( 'fetch' !== $operation ) {
                 $operation = 'search';
             }
-            $price = self::prices()['request'][ 'deepseek_' . $operation ] ?? null;
+            $price = self::prices( $date )['request'][ 'deepseek_' . $operation ] ?? null;
             if ( null === $price ) {
                 return self::result( 0.0, false, false, 'unpriced' );
             }
             return self::result( (float) $price, true, false, 'request' );
         }
 
-        $rate = self::prices()['request']['gemini_search_grounding'] ?? null;
+        $rate = self::prices( $date )['request']['gemini_search_grounding'] ?? null;
         if ( null === $rate ) {
             return self::result( 0.0, false, false, 'unpriced' );
         }
@@ -458,9 +533,9 @@ class PressHub_AI_Cost_Estimator {
         $thoughts = 0;
         $guess    = false;
         if ( $prompt > 0 || $output > 0 ) {
-            $price = self::match( self::prices()['text'] ?? [], $model );
+            $price = self::match( self::prices( $date )['text'] ?? [], $model );
             if ( null === $price && null !== ( $family = self::family_model( $model ) ) ) {
-                $price = self::match( self::prices()['text'] ?? [], $family );
+                $price = self::match( self::prices( $date )['text'] ?? [], $family );
                 $guess = null !== $price;
             }
             if ( null === $price ) {
@@ -494,8 +569,8 @@ class PressHub_AI_Cost_Estimator {
     /**
      * Gemini TTS: the response's token counts when logged, else an estimate from characters.
      */
-    private static function gemini_tts( string $model, int $chars, array $meta ): array {
-        $table = self::prices()['tts'] ?? [];
+    private static function gemini_tts( string $model, int $chars, array $meta, ?string $date = null ): array {
+        $table = self::prices( $date )['tts'] ?? [];
         $price = self::match( $table, $model );
         $guess = false;
         if ( null === $price ) {
@@ -522,9 +597,9 @@ class PressHub_AI_Cost_Estimator {
     /**
      * Google Cloud TTS: characters at the voice type's price.
      */
-    private static function cloud_tts( string $voice, int $chars ): array {
+    private static function cloud_tts( string $voice, int $chars, ?string $date = null ): array {
         $rate  = null;
-        foreach ( (array) ( self::prices()['cloud_tts'] ?? [] ) as $type => $per_m ) {
+        foreach ( (array) ( self::prices( $date )['cloud_tts'] ?? [] ) as $type => $per_m ) {
             if ( '' !== (string) $type && false !== stripos( $voice, (string) $type ) ) {
                 $rate = (float) $per_m;
                 break;
