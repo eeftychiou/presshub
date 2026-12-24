@@ -762,6 +762,57 @@ remove_filter( 'presshub_ai_podcast_lead_enabled', '__return_false' );
 $L::reset_lead_cache();
 $GLOBALS['GET_POSTS_RESULT'] = [];
 
+// Backfill (#484): podcast saved before the brief is published gains the lead paragraph once the brief goes live.
+$late_brief_id = 5170;
+$late_brief    = (object) [
+    'ID'           => $late_brief_id,
+    'post_type'    => 'post',
+    'post_status'  => 'publish',
+    'post_title'   => 'Πρωινή Ενημέρωση 24/12',
+    'post_excerpt' => '',
+    'post_content' => '<p>Πρώτη είδηση της ημέρας.</p><h2>Πολιτική</h2><p>Άλλο θέμα.</p>',
+];
+$GLOBALS['POST_META_STORE'][ $late_brief_id ] = [
+    '_presshub_briefing_type'    => 'text',
+    '_presshub_briefing_date'    => '2026-12-24',
+    '_presshub_briefing_edition' => 'morning',
+];
+$late_pod_id = (int) $synthesizer->create_podcast_post( 'http://example.test/late.mp3', 4324, $sn_script, '2026-12-24', 'Late Podcast', 'morning' );
+$late_pod    = get_post( $late_pod_id );
+as_check( 'lead backfill (#484): podcast initially has no lead paragraph when brief is missing', false === strpos( $late_pod->post_content, 'presshub-podcast-lead' ) );
+$GLOBALS['GET_POSTS_RESULT'] = [ $late_pod ];
+$L::on_brief_published( 'publish', 'pending', $late_brief );
+$late_pod = get_post( $late_pod_id );
+as_check( 'lead backfill (#484): publishing the brief inserts the lead paragraph at the top', 0 === strpos( $late_pod->post_content, '<!-- wp:paragraph {"className":"presshub-podcast-lead"} -->' ) && false !== strpos( $late_pod->post_content, 'Πρώτη είδηση της ημέρας.' ) && strpos( $late_pod->post_content, 'presshub-podcast-lead' ) < strpos( $late_pod->post_content, 'wp:audio' ) && 'Πρώτη είδηση της ημέρας.' === get_post_meta( $late_pod_id, '_presshub_podcast_lead', true ) );
+$L::on_brief_published( 'publish', 'pending', $late_brief );
+$late_pod = get_post( $late_pod_id );
+as_check( 'lead backfill (#484): running twice does not add a second paragraph', 1 === substr_count( $late_pod->post_content, 'class="presshub-podcast-lead"' ) );
+
+// Off: nothing changes when presshub_ai_podcast_lead_enabled is 0.
+$late_off_pod_id = (int) $synthesizer->create_podcast_post( 'http://example.test/late-off.mp3', 4325, $sn_script, '2026-12-25', 'Late Off', 'morning' );
+$late_off_pod    = get_post( $late_off_pod_id );
+$late_off_brief  = (object) [
+    'ID'           => 5171,
+    'post_type'    => 'post',
+    'post_status'  => 'publish',
+    'post_title'   => 'Πρωινή Ενημέρωση 25/12',
+    'post_excerpt' => '',
+    'post_content' => '<p>Είδηση με κλειστό lead.</p>',
+];
+$GLOBALS['POST_META_STORE'][ 5171 ] = [
+    '_presshub_briefing_type'    => 'text',
+    '_presshub_briefing_date'    => '2026-12-25',
+    '_presshub_briefing_edition' => 'morning',
+];
+$GLOBALS['GET_POSTS_RESULT'] = [ $late_off_pod ];
+update_option( 'presshub_ai_podcast_lead_enabled', 0 );
+$L::on_brief_published( 'publish', 'pending', $late_off_brief );
+$late_off_pod = get_post( $late_off_pod_id );
+as_check( 'lead backfill (#484): nothing changes when presshub_ai_podcast_lead_enabled is off', false === strpos( $late_off_pod->post_content, 'presshub-podcast-lead' ) );
+delete_option( 'presshub_ai_podcast_lead_enabled' );
+$L::reset_lead_cache();
+$GLOBALS['GET_POSTS_RESULT'] = [];
+
 
 // =========================================================================
 // 12. Topic SFX Stitching — Zero Transition SFX between Intro/Outro and Topics

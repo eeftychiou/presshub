@@ -182,6 +182,7 @@ class PressHub_AI_Audio_Synthesizer {
         }
         if ( function_exists( 'add_action' ) ) {
             add_action( 'save_post', [ __CLASS__, 'forget_brief_lead' ], 10, 1 );
+            add_action( 'transition_post_status', [ __CLASS__, 'on_brief_published' ], 20, 3 );
         }
     }
 
@@ -310,6 +311,80 @@ class PressHub_AI_Audio_Synthesizer {
         }
     }
 
+    /**
+     * When a written brief is published after its podcast post was already
+     * saved without a lead paragraph, insert the lead paragraph at the top
+     * of the podcast post body once (idempotent).
+     */
+    public static function on_brief_published( $new_status, $old_status, $post ): void {
+        if ( 'publish' !== $new_status || ! is_object( $post ) || empty( $post->ID ) ) {
+            return;
+        }
+        if ( 'post' !== ( $post->post_type ?? 'post' ) ) {
+            return;
+        }
+        if ( function_exists( 'wp_is_post_revision' ) && wp_is_post_revision( $post->ID ) ) {
+            return;
+        }
+        $brief_id = (int) $post->ID;
+        if ( ! function_exists( 'get_post_meta' ) || 'text' !== get_post_meta( $brief_id, '_presshub_briefing_type', true ) ) {
+            return;
+        }
+        $date = (string) get_post_meta( $brief_id, '_presshub_briefing_date', true );
+        if ( '' === $date ) {
+            return;
+        }
+        $edition = 'noon' === get_post_meta( $brief_id, '_presshub_briefing_edition', true ) ? 'noon' : 'morning';
+        if ( ! self::lead_enabled( $date, $edition ) ) {
+            return;
+        }
+
+        $podcast_id = function_exists( 'presshub_ai_find_podcast_post_id' )
+            ? (int) presshub_ai_find_podcast_post_id( $date, $edition )
+            : 0;
+        if ( $podcast_id <= 0 || $podcast_id === $brief_id ) {
+            return;
+        }
+        $podcast = function_exists( 'get_post' ) ? get_post( $podcast_id ) : null;
+        if ( ! is_object( $podcast ) ) {
+            return;
+        }
+        $content = (string) ( $podcast->post_content ?? '' );
+        if ( false !== strpos( $content, 'presshub-podcast-lead' ) ) {
+            return;
+        }
+
+        self::forget_brief_lead( $brief_id );
+        $lead = self::lead_text_from_brief( $post, $date, $edition );
+        if ( '' === $lead ) {
+            return;
+        }
+        $synth     = new self();
+        $lead_html = $synth->lead_story_html( $lead );
+        if ( '' === $lead_html ) {
+            return;
+        }
+
+        $new_content = '' !== trim( $content ) ? $lead_html . "\n\n" . $content : $lead_html;
+        if ( function_exists( 'wp_update_post' ) ) {
+            wp_update_post( [
+                'ID'           => $podcast_id,
+                'post_content' => function_exists( 'wp_kses_post' ) ? wp_kses_post( $new_content ) : $new_content,
+            ] );
+        }
+        if ( function_exists( 'update_post_meta' ) ) {
+            update_post_meta( $podcast_id, self::META_LEAD, $lead );
+        }
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::info( 'Backfilled podcast lead paragraph after brief published.', [
+                'podcast_post_id' => $podcast_id,
+                'brief_post_id'   => $brief_id,
+                'date'            => $date,
+                'edition'         => $edition,
+            ] );
+        }
+    }
+
     /** Forget the leads looked up in this request (tests). */
     public static function reset_lead_cache(): void {
         self::$lead_cache = [];
@@ -330,6 +405,11 @@ class PressHub_AI_Audio_Synthesizer {
         if ( ! $brief || 'publish' !== (string) ( $brief->post_status ?? '' ) ) {
             return '';
         }
+        return self::lead_text_from_brief( $brief, $date, $edition );
+    }
+
+    /** Extract, cut and filter the lead story text from a published brief post. */
+    private static function lead_text_from_brief( $brief, string $date, string $edition ): string {
         $content = (string) ( $brief->post_content ?? '' );
         $parts   = preg_split( '/<h[1-6][\s>]/i', $content, 2 );
         $text    = self::plain_text( is_array( $parts ) ? (string) ( $parts[0] ?? '' ) : '' );
