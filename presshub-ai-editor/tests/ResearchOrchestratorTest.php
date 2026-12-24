@@ -184,6 +184,13 @@ $GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_model'] = 'gemini-2
 $GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'][0]['enabled'] = false;
 ro_check( 'disabled orchestrator provider fails loudly (no fallback to other provider)', is_wp_error( $O::configuration() ) && 'research_orchestrator_provider_disabled' === $O::configuration()->get_error_code() );
 
+// #496: a provider default of gemini-4-helium carries Google's published list price,
+// so Setup Check clears for the administrator's provider-default setup.
+ro_reset( [ 'presshub_ai_research_orchestrator_model' => '' ] );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_configured_providers'][0]['default_model'] = 'gemini-4-helium';
+$cfg = $O::configuration();
+ro_check( 'gemini-4-helium is priced and clears orchestrator Setup Check', is_array( $cfg ) && 'gemini-4-helium' === ( $cfg['model'] ?? '' ) && '' === $O::setup_problem() );
+
 // ---------------------------------------------------------------------
 // 3. Result store and loop: summary without payload, open_tool_result.
 // ---------------------------------------------------------------------

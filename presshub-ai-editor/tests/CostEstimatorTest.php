@@ -236,10 +236,10 @@ echo '  [10] Duplicates and unlisted models (2.91.1): OK' . PHP_EOL;
 // 17. #411 slice 5A (#436): web search per-request billing, DeepSeek text models
 // and readable research/team action labels. Prices as of 2026-12-20 from
 // https://api-docs.deepseek.com/quick_start/pricing/ and
-// https://ai.google.dev/gemini-api/docs/pricing (see CostEstimatorTest PR notes).
+// https://ai.google.dev/gemini-api/docs/pricing; PRICES_AS_OF is 2026-12-24 for Gemini 4 Helium.
 PressHub_AI_Cost_Estimator::reset();
 $prices = PressHub_AI_Cost_Estimator::default_prices();
-cost_check( '2026-12-20' === PressHub_AI_Cost_Estimator::PRICES_AS_OF, 'PRICES_AS_OF names the price-list date' );
+cost_check( '2026-12-24' === PressHub_AI_Cost_Estimator::PRICES_AS_OF, 'PRICES_AS_OF names the price-list date' );
 cost_check( isset( $prices['request']['gemini_search_grounding'], $prices['request']['deepseek_search'], $prices['request']['deepseek_fetch'] ), 'per-request prices table exists' );
 cost_near( (float) $prices['request']['gemini_search_grounding'], 0.014, 'Gemini Search Grounding $14 per 1,000 queries' );
 cost_near( (float) $prices['request']['deepseek_search'], 0.00075, 'DeepSeek Search $0.75 per 1,000 successful requests' );
@@ -324,5 +324,21 @@ cost_check( isset( $by_model['deepseek'], $by_model['deepseek-flash'], $by_model
 cost_near( (float) $by_model['deepseek-flash']['usd'], 0.42, 'cost_by_model shows the DeepSeek Flash text cost' );
 cost_check( 0 === (int) $stats['cost_unpriced'], 'priced research rows are not counted as unpriced' );
 echo '  [11] Research web search, DeepSeek prices and labels (#436): OK' . PHP_EOL;
+
+// 18. #496: Gemini 4 Helium (gemini-4-helium) from Google's Developer API paid-tier
+// pricing (https://aistudio.google.com/docs/pricing, checked 2026-12-24):
+// $1.50 input, $7.50 output, $0.075 cached input per 1M tokens.
+PressHub_AI_Cost_Estimator::reset();
+$prices = PressHub_AI_Cost_Estimator::default_prices();
+cost_check( isset( $prices['text']['gemini-4-helium'] ), 'gemini-4-helium price entry exists' );
+cost_near( (float) ( $prices['text']['gemini-4-helium']['in'] ?? -1 ), 1.50, 'gemini-4-helium input $1.50 per 1M' );
+cost_near( (float) ( $prices['text']['gemini-4-helium']['out'] ?? -1 ), 7.50, 'gemini-4-helium output $7.50 per 1M' );
+cost_near( (float) ( $prices['text']['gemini-4-helium']['cache'] ?? -1 ), 0.075, 'gemini-4-helium cached input $0.075 per 1M' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => 'gemini-4-helium', 'prompt_tokens' => 1000000, 'completion_tokens' => 1000000 ] ) );
+cost_near( $c['usd'], 1.50 + 7.50, 'gemini-4-helium: 1M in at $1.50 + 1M out at $7.50' );
+cost_check( $c['priced'] && ! $c['estimated'] && 'text' === $c['basis'], 'gemini-4-helium is priced exactly, not estimated' );
+$c = PressHub_AI_Cost_Estimator::estimate( cost_row( [ 'model' => 'gemini-4-helium', 'prompt_tokens' => 1000000, 'metadata' => wp_json_encode( [ 'cached_tokens' => 1000000 ] ) ] ) );
+cost_near( $c['usd'], 0.075, 'gemini-4-helium cached input at $0.075 per 1M' );
+echo '  [12] Gemini 4 Helium price (#496): OK' . PHP_EOL;
 
 echo 'CostEstimatorTest: ALL TESTS PASSED! OK' . PHP_EOL;
