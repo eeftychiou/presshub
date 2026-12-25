@@ -892,7 +892,7 @@ $atomic_ok = ep_post( '/worker/export', ep_req( '/worker/export', $success_body,
 $GLOBALS['wpdb'] = $real_wpdb;
 $atomic_q = implode( "\n", $fake_stale->queries );
 ep_check( 'Atomic stale-lock takeover uses conditional UPDATE and DELETE release', is_array( json_decode( $out_atomic, true ) ) && false !== stripos( $atomic_q, 'INSERT IGNORE' ) && false !== stripos( $atomic_q, 'UPDATE `wp_options`' ) && false !== stripos( $atomic_q, 'DELETE FROM `wp_options`' ) && ! isset( $fake_stale->rows['presshub_export_pull_lock'] ) );
-// A's conditional release after B's stale-takeover must leave B's lock in place.
+// A claims, A's claim becomes stale, B takes over, A releases -> B's lock stays held and a third export gets 429.
 ep_reset();
 ep_set_token( $EP_TOKEN );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_export_pull_rate_limit_per_hour'] = 20;
@@ -901,19 +901,34 @@ $fake_owner = $make_fake_lock_wpdb( '' );
 $GLOBALS['wpdb'] = $fake_owner;
 $out_owner = '';
 $seen_claims = [];
-ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $H ), static function ( $chunk ) use ( &$out_owner, &$seen_claims, $fake_owner ) {
+$claim_b = '';
+$b_takeover_ok = false;
+$owner_res = ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $H ), static function ( $chunk ) use ( &$out_owner, &$seen_claims, &$claim_b, &$b_takeover_ok, $fake_owner ) {
     $out_owner .= $chunk;
     if ( empty( $seen_claims ) ) {
         $claim_a = (string) ( $fake_owner->rows['presshub_export_pull_lock'] ?? '' );
-        $claim_b = ( time() + 600 ) . '|b_owner_token';
-        $seen_claims = [ $claim_a, $claim_b ];
-        $fake_owner->rows['presshub_export_pull_lock'] = $claim_b;
-        set_transient( 'presshub_export_pull_lock', $claim_b, 600 );
+        $transient_a = get_transient( 'presshub_export_pull_lock' );
+        // Age A's claim past the 10-minute TTL and let its transient expire (as in production).
+        if ( preg_match( '/^\d+\|([a-f0-9]+)$/', $claim_a, $m ) ) {
+            $fake_owner->rows['presshub_export_pull_lock'] = ( time() - 700 ) . '|' . $m[1];
+        }
+        delete_transient( 'presshub_export_pull_lock' );
+        // B's real acquire_lock() code takes over the stale lock with a new unique owner token.
+        $rm = new ReflectionMethod( 'PressHub_AI_Export_Pull_Controller', 'acquire_lock' );
+        $rm->setAccessible( true );
+        $claim_b = $rm->invoke( null );
+        $b_takeover_ok = is_string( $claim_b ) && false !== strpos( $claim_b, '|' ) && ( $fake_owner->rows['presshub_export_pull_lock'] ?? null ) === $claim_b && get_transient( 'presshub_export_pull_lock' ) === $claim_b;
+        $seen_claims = [ $claim_a, $transient_a, $claim_b ];
     }
 } );
+// A's finally has now run release_lock($claim_a); restore the real wpdb and verify B still owns the lock.
 $GLOBALS['wpdb'] = $real_wpdb;
 $owner_q = implode( "\n", $fake_owner->queries );
-ep_check( 'Release deletes the lock only when this export still owns it (option and transient)', is_array( json_decode( $out_owner, true ) ) && 2 === count( $seen_claims ) && '' !== $seen_claims[0] && $seen_claims[0] !== $seen_claims[1] && false !== strpos( $owner_q, "AND `option_value` = '" . $seen_claims[0] . "'" ) && ( $fake_owner->rows['presshub_export_pull_lock'] ?? null ) === $seen_claims[1] && get_transient( 'presshub_export_pull_lock' ) === $seen_claims[1] );
+ep_check( 'Slow export release leaves the newer holder claim in place (option and transient)', is_array( json_decode( $out_owner, true ) ) && $b_takeover_ok && 3 === count( $seen_claims ) && preg_match( '/^\d+\|[a-f0-9]+$/', (string) $seen_claims[0] ) && $seen_claims[0] === $seen_claims[1] && $seen_claims[0] !== $seen_claims[2] && false !== strpos( $owner_q, "AND `option_value` = '" . $seen_claims[0] . "'" ) && ( $fake_owner->rows['presshub_export_pull_lock'] ?? null ) === $seen_claims[2] && get_transient( 'presshub_export_pull_lock' ) === $seen_claims[2] );
+$GLOBALS['wpdb'] = $fake_owner;
+$third_blocked = ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $H ) );
+$GLOBALS['wpdb'] = $real_wpdb;
+ep_check( 'Third export while B still holds the takeover lock gets 429 export_in_progress', ep_err( $third_blocked, 'export_in_progress', 429 ) && ( $fake_owner->rows['presshub_export_pull_lock'] ?? null ) === $seen_claims[2] && get_transient( 'presshub_export_pull_lock' ) === $seen_claims[2] );
 delete_transient( 'presshub_export_pull_lock' );
 
 // Read-only: options/posts/tables unchanged, no per-user last export notice.
