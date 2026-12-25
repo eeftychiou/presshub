@@ -104,7 +104,7 @@ scp -r presshub@192.168.77.199:/home/presshub/presshub-exports/EXPORT_ID exports
 chmod -R go-rwx exports/EXPORT_ID
 ```
 
-### 3. Pull a short `standard` export (includes the four heavier research parts)
+### 3. Pull a short `standard` export (adds the four heavier research parts)
 
 ```bash
 ssh presshub@192.168.77.199 \
@@ -115,10 +115,12 @@ scp -r presshub@192.168.77.199:/home/presshub/presshub-exports/EXPORT_ID exports
 chmod -R go-rwx exports/EXPORT_ID
 ```
 
-`standard` adds `generation_records`, `qa_reviews`, `post_details`, `settings`,
-`environment`, `research_tool_results`, `research_approval_rounds`,
-`research_comment_reports`, `journalist_history` and `journalist_questions` to the
-minimal parts. Six research parts exist in total; `full` includes all parts and
+`minimal` includes `app_log`, `token_log`, `audit_log`, `journalist_questions` and
+`research_costs`. `standard` adds `generation_records`, `qa_reviews`, `post_details`,
+`settings`, `environment`, `research_tool_results`, `research_approval_rounds`,
+`research_comment_reports` and `journalist_history` (so `journalist_questions` and
+`research_costs` are already included from minimal). Six research parts exist in
+total; `full` includes all parts and
 `--research-date YYYY-MM-DD` expands to the day's research parts. Use `--parts p1,p2`
 (which selects `custom` automatically when no `--preset` is given) for a custom list,
 `--post ID[,ID]` / `--posts-in-range` / `--post-type` / `--meta-key` for post
@@ -147,8 +149,11 @@ export IDs, settings and pass/fail findings.
 1. **Pull a short `minimal` export** (for example `--since 24h --json`) and note its
    `export_id`, `status`, `bytes`, `sha256`, `counts`, `cuts` and `problems`.
 2. **Pull a short `standard` export** (same period, `--preset standard --json`) and note
-   its summary. Confirm the research parts are present/listed in `manifest.parts` and
-   that any retention limits are reported in `availability`.
+   its summary. Confirm the research parts are present/listed in `manifest.parts`. For
+   the time-limited research parts, check `availability`: `research_tool_results` and
+   `journalist_history` report oldest/newest row dates and their retention days (with a
+   note when the range predates retention), and `research_costs` reports
+   `ledger_days: 30`; the other research parts carry no retention availability note.
 3. **Compare with a browser export with the same settings.** In WordPress open
    **PressHub → Usage & logs → Export logs & diagnostics**, choose the same preset,
    period, post selection, `include_content`, meta keys and max MB, and download the
@@ -291,9 +296,13 @@ The local sweep uses the same `expires_at` / folder-mtime rule and reports `remo
 - **Source retention limits what an export can contain:** stored Research Orchestrator
   tool results default to 30 days
   (`presshub_ai_research_orchestrator_result_retention_days`), journalist history keeps
-  7 days, and the research day-cost ledger keeps 30 days. Each research part records the
-  oldest/newest available data and its retention setting in `availability`; an export
-  never pretends a range older than retention is complete.
+  7 days, and the research day-cost ledger keeps 30 days. Only the time-limited research
+  parts report availability: `research_tool_results` and `journalist_history` include
+  oldest/newest row dates, their retention days and a note when the requested range
+  predates retention; `research_costs` includes `ledger_days: 30`. The other research
+  parts (`research_approval_rounds`, `research_comment_reports`, `journalist_questions`)
+  carry no retention availability note. An export never pretends a range older than
+  retention is complete.
 - **Size/span caps:** `presshub_ai_log_export_max_span_days` (default 31) and
   `presshub_ai_log_export_max_size_mb` (default 25, or a lower `--max-mb`) bound each
   response. A size cut stops at a whole record, sets `status: partial` and lists every
