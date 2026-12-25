@@ -444,6 +444,19 @@ $rc = $mc->poll();
 $stc = $A::get_state( $pc );
 $newmailc = $extract_code();
 am_check( 'COMMENTS reply runs the orchestrator revision and sends a fresh round; token consumed once', 1 === (int) ( $rc['accepted'] ?? 0 ) && 1 === (int) ( $stc['comment_round'] ?? 0 ) && 'awaiting_approval' === ( $stc['approval_state'] ?? '' ) && 3 === count( $GLOBALS['AM_REQUESTS'] ) && '' !== $newmailc['code'] && $newmailc['code'] !== $infc['code'] && 1 === count( $GLOBALS['SENT_EMAILS'] ) );
+// #502 B: approval replies ignore question-style marker lines inside approval content.
+$enable_mailbox();
+$pmark = $make_post();
+$start( $pmark );
+$infmark = $extract_code();
+$GLOBALS['SENT_EMAILS'] = [];
+$queue_openai( [ $orch_ready, $article_json, $good_qa ] );
+$client_mark = new AM_Fake_Imap_Client();
+$client_mark->add( $reply_raw( [ 'subject' => 'Re: ' . $infmark['subject'], 'text' => "COMMENTS:\r\nKeep the lead.\r\nSTOP\r\nCONTINUE\r\nWRITE NOW\r\nANSWER: not approval", 'in_reply_to' => $infmark['message_id'] ] ) );
+$mmark = new $M( $client_mark, $mailbox_cfg );
+$rmark = $mmark->poll();
+$stmark = $A::get_state( $pmark );
+am_check( '#502 B approval reply ignores question-style marker lines in COMMENTS content', 1 === (int) ( $rmark['accepted'] ?? 0 ) && 0 === (int) ( $rmark['rejected'] ?? 0 ) && 'comments' === ( $rmark['messages'][0]['action'] ?? '' ) && 1 === (int) ( $stmark['comment_round'] ?? 0 ) && 'awaiting_approval' === ( $stmark['approval_state'] ?? '' ) );
 $enable_mailbox();
 $pcor = $make_post();
 $start( $pcor );
@@ -480,6 +493,256 @@ $client_qa->add( $reply_raw( [ 'subject' => 'Re: ' . $infqa['subject'], 'text' =
 $mqa = new $M( $client_qa, $mailbox_cfg );
 $rqa = $mqa->poll();
 am_check( 'CORRECTED VERSION reply held by QA stays Pending/Held and notifies', 'pending' === ( $GLOBALS['POSTS_STORE'][ $pqa ]['post_status'] ?? '' ) && 'held' === get_post_meta( $pqa, '_presshub_journalist_team_state', true ) && 'held_qa' === ( $A::get_state( $pqa )['approval_state'] ?? '' ) && ! empty( $GLOBALS['SENT_EMAILS'] ) );
+
+// ---------------------------------------------------------------------
+// 7b. #502 slice B: question/escalation replies through the same mailbox.
+// ---------------------------------------------------------------------
+$Q  = 'PressHub_AI_Journalist_Questions';
+$RA = 'PressHub_AI_Research_Articles';
+$extract_qmail = static function (): array {
+    foreach ( array_reverse( $GLOBALS['SENT_EMAILS'] ) as $mail ) {
+        if ( preg_match( '/^Reply code:\s*([A-F0-9]{12})$/m', (string) ( $mail['message'] ?? '' ), $m ) ) {
+            $headers = [];
+            foreach ( (array) ( $mail['headers'] ?? [] ) as $h ) {
+                if ( 0 === stripos( (string) $h, 'Message-ID:' ) ) { $headers['message-id'] = trim( preg_replace( '/^Message-ID:\s*/i', '', (string) $h ), " \t<>" ); }
+                if ( 0 === stripos( (string) $h, 'Reply-To:' ) ) { $headers['reply-to'] = trim( preg_replace( '/^Reply-To:\s*/i', '', (string) $h ) ); }
+            }
+            return [ 'code' => $m[1], 'message_id' => (string) ( $headers['message-id'] ?? '' ), 'reply_to' => (string) ( $headers['reply-to'] ?? '' ), 'subject' => (string) ( $mail['subject'] ?? '' ), 'message' => (string) ( $mail['message'] ?? '' ), 'headers' => (array) ( $mail['headers'] ?? [] ) ];
+        }
+    }
+    return [ 'code' => '', 'message_id' => '', 'reply_to' => '', 'subject' => '', 'message' => '', 'headers' => [] ];
+};
+$seed_q_run = static function ( string $date, int $post_id, array $question, string $status = 'waiting_question' ) use ( $RA, $topic ): void {
+    $t = array_merge( $topic, [
+        'slug' => (string) ( $question['topic_key'] ?? 'roads' ),
+        'topic_key' => (string) ( $question['topic_key'] ?? 'roads' ),
+        'status' => $status,
+        'post_id' => $post_id,
+        'question_id' => (int) ( $question['id'] ?? 0 ),
+        'path' => 'orchestrator',
+        'round' => 1,
+        'attempts' => 0,
+        'error' => '',
+        'next_at' => 0,
+    ] );
+    $RA::save_run_state( $date, [ 'date' => $date, 'status' => 'running', 'step' => 'draft', 'topics' => [ $t ], 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
+};
+$audit_events = static function (): string {
+    global $wpdb;
+    $out = '';
+    foreach ( (array) ( $wpdb->tables ?? [] ) as $tname => $trows ) {
+        if ( false !== strpos( (string) $tname, 'audit' ) ) {
+            $out .= wp_json_encode( $trows, JSON_UNESCAPED_UNICODE );
+        }
+    }
+    return $out;
+};
+$q_answer_ok = $static = null;
+
+// Valid answer reply: accepted, confirmation to recipient only, audit without raw code.
+$enable_mailbox();
+$Q::set_now( null );
+$qdate = '2026-12-21';
+$q_post = 810;
+$GLOBALS['POSTS_STORE'][ $q_post ] = [ 'ID' => $q_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα ερώτησης email', 'post_content' => '' ];
+$qrow = $Q::ask( [ 'post_id' => $q_post, 'work_key' => $qdate . ':q1', 'date' => $qdate, 'topic_key' => 'q1', 'question' => 'Ισχύει η αλλαγή;', 'reason' => 'Χρειάζεται επιβεβαίωση.', 'blocking' => true ] );
+$seed_q_run( $qdate, $q_post, $qrow );
+$qmail = $extract_qmail();
+$GLOBALS['SENT_EMAILS'] = [];
+$c_ok = new AM_Fake_Imap_Client();
+$c_ok->add( $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => 'approver@example.test', 'subject' => 'Re: ' . $qmail['subject'], 'text' => 'ANSWER: Ισχύει από τη Δευτέρα.', 'in_reply_to' => $qmail['message_id'] ] ) );
+$m_ok = new $M( $c_ok, $mailbox_cfg );
+$r_ok = $m_ok->poll();
+$q_after = $Q::get_question( (int) $qrow['id'] );
+$q_run = $RA::get_run_state( $qdate );
+$q_audit = $audit_events();
+$conf = $GLOBALS['SENT_EMAILS'][0] ?? [];
+am_check( '#502 B valid question reply records the answer once, resumes the topic, confirms the recipient and moves the mail', 1 === (int) ( $r_ok['accepted'] ?? 0 ) && 'answered' === ( $q_after['status'] ?? '' ) && false !== strpos( (string) ( $q_after['answer'] ?? '' ), 'Δευτέρα' ) && 'email' === ( $q_after['answered_via'] ?? '' ) && 'answer' === ( $q_after['run_action'] ?? '' ) && 0 < (int) ( $q_after['reply_used_at'] ?? 0 ) && 'pending' === ( $q_run['topics'][0]['status'] ?? '' ) && 'answer' === ( $q_run['topics'][0]['resume_action'] ?? '' ) && 'approver@example.test' === ( $conf['to'] ?? '' ) && false !== stripos( (string) ( $conf['subject'] ?? '' ), 'Question reply accepted' ) && false !== strpos( (string) ( $conf['message'] ?? '' ), 'answer recorded' ) && false === strpos( (string) ( $conf['message'] ?? '' ), 'Δευτέρα' ) && ! empty( $c_ok->moved ) && false !== strpos( $q_audit, 'journalist_question_reply_accepted' ) && false === strpos( $q_audit, $qmail['code'] ) );
+// Replay after acceptance is rejected as used and does not change the answer.
+$GLOBALS['SENT_EMAILS'] = [];
+$c_rep2 = new AM_Fake_Imap_Client();
+$c_rep2->add( $reply_raw( [ 'subject' => 'Re: ' . $qmail['subject'], 'text' => 'ANSWER: Άλλη απάντηση.', 'in_reply_to' => $qmail['message_id'] ] ) );
+$m_rep2 = new $M( $c_rep2, $mailbox_cfg );
+$r_rep2 = $m_rep2->poll();
+$q_after2 = $Q::get_question( (int) $qrow['id'] );
+$rep_notice = $GLOBALS['SENT_EMAILS'][0] ?? [];
+am_check( '#502 B replayed question reply is rejected as used, keeps the first answer, notices the recipient only', 1 === (int) ( $r_rep2['rejected'] ?? 0 ) && 'question_reply_used' === ( $r_rep2['messages'][0]['reason'] ?? '' ) && false !== strpos( (string) ( $q_after2['answer'] ?? '' ), 'Δευτέρα' ) && 'approver@example.test' === ( $rep_notice['to'] ?? '' ) && false !== stripos( (string) ( $rep_notice['subject'] ?? '' ), 'Question reply not accepted' ) && false !== strpos( (string) ( $rep_notice['message'] ?? '' ), 'WordPress link' ) );
+
+// Rejection cases for resolved question replies: no state change, question audit/notice, never From.
+$q_rejects = [
+    'other sender'       => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'from' => 'other@example.test', 'reply_to' => 'other@example.test', 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'] ] ); },
+    'reply-to mismatch'  => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => 'other@example.test', 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'] ] ); },
+    'missing reply-to'   => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => '', 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'] ] ); },
+    'wrong thread'       => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => 'other-message@example.test' ] ); },
+    'auth fail'          => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'], 'auth' => 'mx.example; spf=fail; dkim=pass; dmarc=pass' ] ); },
+    'html only'          => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'text' => '<p>ANSWER: x</p>', 'ctype' => 'text/html; charset=UTF-8', 'in_reply_to' => $q['message_id'] ] ); },
+    'attachment'         => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'ctype' => 'multipart/mixed; boundary="b1"', 'in_reply_to' => $q['message_id'], 'text' => "--b1\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nANSWER: x\r\n--b1\r\nContent-Type: application/octet-stream; name=\"x.bin\"\r\nContent-Disposition: attachment; filename=\"x.bin\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n--b1--" ] ); },
+    'forwarded'          => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Fwd: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'] ] ); },
+    'missing marker'     => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'text' => 'just a note', 'in_reply_to' => $q['message_id'] ] ); },
+    'several markers'    => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'text' => "ANSWER: x\r\nSTOP", 'in_reply_to' => $q['message_id'] ] ); },
+    'approval marker'    => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'text' => 'APPROVE', 'in_reply_to' => $q['message_id'] ] ); },
+    'wrong marker kind'  => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'text' => 'CONTINUE', 'in_reply_to' => $q['message_id'] ] ); },
+    'empty answer'       => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER:', 'in_reply_to' => $q['message_id'] ] ); },
+];
+$qp = 820;
+foreach ( $q_rejects as $label => $builder ) {
+    $enable_mailbox();
+    $Q::set_now( null );
+    $qdate2 = '2026-12-22';
+    $GLOBALS['POSTS_STORE'][ $qp ] = [ 'ID' => $qp, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα ' . $label, 'post_content' => '' ];
+    $qr = $Q::ask( [ 'post_id' => $qp, 'work_key' => $qdate2 . ':r' . $qp, 'date' => $qdate2, 'topic_key' => 'r' . $qp, 'question' => 'Ερώτηση;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+    $seed_q_run( $qdate2, $qp, $qr );
+    $qm = $extract_qmail();
+    $GLOBALS['SENT_EMAILS'] = [];
+    $client_bad_q = new AM_Fake_Imap_Client();
+    $client_bad_q->add( $builder( $qm, $reply_raw ) );
+    $mbad_q = new $M( $client_bad_q, $mailbox_cfg );
+    $rbad_q = $mbad_q->poll();
+    $qa = $Q::get_question( (int) $qr['id'] );
+    $notice_q = $GLOBALS['SENT_EMAILS'][0] ?? [];
+    $events_q = $audit_events();
+    am_check( "#502 B reject ({$label}): no state, pending/unused, question audit+notice to recipient, moved", 1 === (int) ( $rbad_q['rejected'] ?? 0 ) && empty( $rbad_q['accepted'] ) && 'pending' === ( $qa['status'] ?? '' ) && 0 === (int) ( $qa['reply_used_at'] ?? 0 ) && 'approver@example.test' === ( $notice_q['to'] ?? '' ) && false !== stripos( (string) ( $notice_q['subject'] ?? '' ), 'Question reply not accepted' ) && false !== strpos( $events_q, 'journalist_question_reply_rejected' ) && false === strpos( $events_q, $qm['code'] ) && ! empty( $client_bad_q->moved ) );
+    $qp++;
+}
+// Unresolved question-like mail (question subject, no code) routes to question audit/notice, not approval.
+$enable_mailbox();
+$GLOBALS['SENT_EMAILS'] = [];
+$client_unres = new AM_Fake_Imap_Client();
+$client_unres->add( $reply_raw( [ 'subject' => 'Re: [PressHub] Question on research article: Κάτι', 'text' => 'ANSWER: χωρίς κωδικό' ] ) );
+$m_unres = new $M( $client_unres, $mailbox_cfg );
+$r_unres = $m_unres->poll();
+$unres_notice = $GLOBALS['SENT_EMAILS'][0] ?? [];
+$unres_audit = $audit_events();
+am_check( '#502 B unresolved question-like mail is audited as question rejection and noticed via internal fallback, never From', 1 === (int) ( $r_unres['rejected'] ?? 0 ) && 'reply_code_missing' === ( $r_unres['messages'][0]['reason'] ?? '' ) && 'approver@example.test' === ( $unres_notice['to'] ?? '' ) && false !== stripos( (string) ( $unres_notice['subject'] ?? '' ), 'Question reply not accepted' ) && false !== strpos( $unres_audit, 'journalist_question_reply_rejected' ) );
+// Both-type code: unresolved question-like notice goes to internal fallback, never stored recipient or From.
+$enable_mailbox();
+$Q::set_now( null );
+$bt_date = '2026-12-26';
+$bt_post = 853;
+$GLOBALS['POSTS_STORE'][ $bt_post ] = [ 'ID' => $bt_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα διπλού τύπου', 'post_content' => '' ];
+$bt_q = $Q::ask( [ 'post_id' => $bt_post, 'work_key' => $bt_date . ':bt', 'date' => $bt_date, 'topic_key' => 'bt', 'question' => 'Διπλός τύπος;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+$seed_q_run( $bt_date, $bt_post, $bt_q );
+$bt_mail = $extract_qmail();
+$Q::update_question( (int) $bt_q['id'], [ 'reply_user_id' => 10, 'reply_user_is_approver' => 0 ] );
+$bt_app_post = $make_post();
+$start( $bt_app_post );
+$bt_tokens = $A::get_tokens( $bt_app_post );
+global $wpdb;
+if ( ! empty( $bt_tokens[0]['id'] ) ) {
+    $wpdb->update( $A::table(), [ 'reply_code_hash' => hash( 'sha256', $bt_mail['code'] ) ], [ 'id' => (int) $bt_tokens[0]['id'] ] );
+}
+$GLOBALS['SENT_EMAILS'] = [];
+$cbt = new AM_Fake_Imap_Client();
+$cbt->add( $reply_raw( [ 'from' => 'other@example.test', 'reply_to' => 'other@example.test', 'subject' => 'Re: ' . $bt_mail['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $bt_mail['message_id'] ] ) );
+$rbt = ( new $M( $cbt, $mailbox_cfg ) )->poll();
+$bt_notice = $GLOBALS['SENT_EMAILS'][0] ?? [];
+$bt_audit = $audit_events();
+$bt_after = $Q::get_question( (int) $bt_q['id'] );
+am_check( '#502 B both-type code rejects ambiguous type and notices internal fallback, never stored recipient or From', 1 === (int) ( $rbt['rejected'] ?? 0 ) && 'reply_code_ambiguous_type' === ( $rbt['messages'][0]['reason'] ?? '' ) && 'approver@example.test' === ( $bt_notice['to'] ?? '' ) && 'other@example.test' !== ( $bt_notice['to'] ?? '' ) && 'pending' === ( $bt_after['status'] ?? '' ) && 0 === (int) ( $bt_after['reply_used_at'] ?? 0 ) && 0 === (int) ( $rbt['messages'][0]['question_id'] ?? -1 ) && false !== strpos( $bt_audit, 'journalist_question_reply_rejected' ) && false === strpos( $bt_audit, $bt_mail['code'] ) );
+$GLOBALS['SENT_EMAILS'] = [];
+$cbt2 = new AM_Fake_Imap_Client();
+$cbt2->add( $reply_raw( [ 'from' => 'other@example.test', 'reply_to' => 'other@example.test', 'subject' => 'Re: ' . $bt_mail['subject'], 'text' => '<p>ANSWER: x</p>', 'ctype' => 'text/html; charset=UTF-8', 'in_reply_to' => $bt_mail['message_id'] ] ) );
+$rbt2 = ( new $M( $cbt2, $mailbox_cfg ) )->poll();
+$bt_notice2 = $GLOBALS['SENT_EMAILS'][0] ?? [];
+$bt_audit2 = $audit_events();
+am_check( '#502 B structural-error reply matching both types notices internal fallback, not stored recipient', 1 === (int) ( $rbt2['rejected'] ?? 0 ) && 'html_only' === ( $rbt2['messages'][0]['reason'] ?? '' ) && 'approver@example.test' === ( $bt_notice2['to'] ?? '' ) && 'other@example.test' !== ( $bt_notice2['to'] ?? '' ) && 0 === (int) ( $rbt2['messages'][0]['question_id'] ?? -1 ) && false !== strpos( $bt_audit2, 'journalist_question_reply_rejected' ) );
+// Expired and stale questions reject without claiming.
+$enable_mailbox();
+$Q::set_now( null );
+$qdate3 = '2026-12-23';
+$exp_post = 850;
+$GLOBALS['POSTS_STORE'][ $exp_post ] = [ 'ID' => $exp_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα λήξης email', 'post_content' => '' ];
+$exp_q = $Q::ask( [ 'post_id' => $exp_post, 'work_key' => $qdate3 . ':exp', 'date' => $qdate3, 'topic_key' => 'exp', 'question' => 'Λήξη;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+$seed_q_run( $qdate3, $exp_post, $exp_q );
+$exp_mail = $extract_qmail();
+$Q::set_now( (int) $exp_q['expires_at'] + 10 );
+$GLOBALS['SENT_EMAILS'] = [];
+$cexp = new AM_Fake_Imap_Client();
+$cexp->add( $reply_raw( [ 'subject' => 'Re: ' . $exp_mail['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $exp_mail['message_id'] ] ) );
+$mexpq = new $M( $cexp, $mailbox_cfg );
+$rexpq = $mexpq->poll();
+$Q::set_now( null );
+$exp_after_q = $Q::get_question( (int) $exp_q['id'] );
+am_check( '#502 B expired question reply is rejected with no late answer/state change', 1 === (int) ( $rexpq['rejected'] ?? 0 ) && 'question_reply_expired' === ( $rexpq['messages'][0]['reason'] ?? '' ) && 'pending' === ( $exp_after_q['status'] ?? '' ) && 0 === (int) ( $exp_after_q['reply_used_at'] ?? 0 ) && '' === (string) ( $exp_after_q['late_answer'] ?? '' ) );
+$stale_post = 851;
+$GLOBALS['POSTS_STORE'][ $stale_post ] = [ 'ID' => $stale_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα stale email', 'post_content' => '' ];
+$stale_q = $Q::ask( [ 'post_id' => $stale_post, 'work_key' => $qdate3 . ':stale', 'date' => $qdate3, 'topic_key' => 'stale', 'question' => 'Stale;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+$seed_q_run( $qdate3, $stale_post, $stale_q, 'failed' );
+$stale_mail = $extract_qmail();
+$GLOBALS['SENT_EMAILS'] = [];
+$cstale = new AM_Fake_Imap_Client();
+$cstale->add( $reply_raw( [ 'subject' => 'Re: ' . $stale_mail['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $stale_mail['message_id'] ] ) );
+$mstale = new $M( $cstale, $mailbox_cfg );
+$rstale = $mstale->poll();
+$stale_after_q = $Q::get_question( (int) $stale_q['id'] );
+am_check( '#502 B stale topic rejects before claiming and leaves reply_used_at at 0', 1 === (int) ( $rstale['rejected'] ?? 0 ) && 'question_stale' === ( $rstale['messages'][0]['reason'] ?? '' ) && 'pending' === ( $stale_after_q['status'] ?? '' ) && 0 === (int) ( $stale_after_q['reply_used_at'] ?? 0 ) );
+// Inactive recipient (removed from approvers) is rejected.
+$enable_mailbox( [ 'presshub_ai_research_approvers' => [ 10 ] ] );
+// Recipient for ask is approver 10, but stored recipient will be 10; to test removal, seed with 9 then change approvers after ask.
+$inact_post = 852;
+$GLOBALS['POSTS_STORE'][ $inact_post ] = [ 'ID' => $inact_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα ανενεργού', 'post_content' => '' ];
+$Q::set_now( null );
+$inact_q = $Q::ask( [ 'post_id' => $inact_post, 'work_key' => $qdate3 . ':inact', 'date' => $qdate3, 'topic_key' => 'inact', 'question' => 'Inactive;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+$seed_q_run( $qdate3, $inact_post, $inact_q );
+$inact_mail = $extract_qmail();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
+$GLOBALS['SENT_EMAILS'] = [];
+$cinact = new AM_Fake_Imap_Client();
+$cinact->add( $reply_raw( [ 'from' => 'other@example.test', 'reply_to' => 'other@example.test', 'subject' => 'Re: ' . $inact_mail['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $inact_mail['message_id'] ] ) );
+$minact = new $M( $cinact, $mailbox_cfg );
+$rinact = $minact->poll();
+$inact_after = $Q::get_question( (int) $inact_q['id'] );
+am_check( '#502 B removed approver is rejected as recipient_inactive with no claim', 1 === (int) ( $rinact['rejected'] ?? 0 ) && 'recipient_inactive' === ( $rinact['messages'][0]['reason'] ?? '' ) && 'pending' === ( $inact_after['status'] ?? '' ) && 0 === (int) ( $inact_after['reply_used_at'] ?? 0 ) );
+// Email markers drive run actions: CONTINUE, WRITE NOW, STOP.
+$act_date = '2026-12-24';
+$action_mail = static function ( string $date, int $post_id, string $reason, string $code_state, string $text, string $action ) use ( $enable_mailbox, $Q, $RA, $seed_q_run, $extract_qmail, $reply_raw, $M, $mailbox_cfg, $topic ): array {
+    $enable_mailbox();
+    $Q::set_now( null );
+    $GLOBALS['POSTS_STORE'][ $post_id ] = [ 'ID' => $post_id, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα ' . $action, 'post_content' => '' ];
+    $notice = [ 'code' => $code_state, 'message' => 'Stopped.', 'details' => [], 'post_id' => $post_id, 'date' => $date, 'round' => 1, 'article_turns' => 2, 'round_turns' => 2, 'cost_article_usd' => 0.1, 'cost_day_usd' => 0.1, 'limits' => [ 'max_turns_per_article' => 20, 'max_turns_per_round' => 8, 'round_max_searches' => 2 ], 'created_at' => gmdate( 'Y-m-d H:i:s' ) ];
+    $q = $Q::ask( [ 'post_id' => $post_id, 'work_key' => $date . ':' . $action . $post_id, 'date' => $date, 'topic_key' => $action . $post_id, 'question' => 'Action?', 'reason' => $reason, 'blocking' => false, 'state' => [ 'orchestrator_notice' => $notice ] ] );
+    $seed_q_run( $date, $post_id, $q );
+    $qm = $extract_qmail();
+    $GLOBALS['SENT_EMAILS'] = [];
+    $client = new AM_Fake_Imap_Client();
+    $client->add( $reply_raw( [ 'subject' => 'Re: ' . $qm['subject'], 'text' => $text, 'in_reply_to' => $qm['message_id'] ] ) );
+    $mailbox = new $M( $client, $mailbox_cfg );
+    $res = $mailbox->poll();
+    return [ 'res' => $res, 'q' => $Q::get_question( (int) $q['id'] ), 'run' => $RA::get_run_state( $date ), 'mails' => $GLOBALS['SENT_EMAILS'] ];
+};
+$c_cont = $action_mail( $act_date, 860, 'max_turns_per_round', 'max_turns_per_round', 'CONTINUE', 'continue' );
+am_check( '#502 B CONTINUE reply records answer and sets topic next-round action', 1 === (int) ( $c_cont['res']['accepted'] ?? 0 ) && 'CONTINUE' === ( $c_cont['q']['answer'] ?? '' ) && 'continue' === ( $c_cont['q']['run_action'] ?? '' ) && 'pending' === ( $c_cont['run']['topics'][0]['status'] ?? '' ) && 'continue' === ( $c_cont['run']['topics'][0]['resume_action'] ?? '' ) && 2 === (int) ( $c_cont['run']['topics'][0]['round'] ?? 0 ) && false !== stripos( (string) ( $c_cont['mails'][0]['message'] ?? '' ), 'CONTINUE' ) );
+$c_write = $action_mail( $act_date, 861, 'stuck_or_unsure', 'stuck_or_unsure', 'WRITE NOW', 'write_now' );
+am_check( '#502 B WRITE NOW reply records answer and sets topic resume write_now', 1 === (int) ( $c_write['res']['accepted'] ?? 0 ) && 'WRITE NOW' === ( $c_write['q']['answer'] ?? '' ) && 'write_now' === ( $c_write['q']['run_action'] ?? '' ) && 'pending' === ( $c_write['run']['topics'][0]['status'] ?? '' ) && 'write_now' === ( $c_write['run']['topics'][0]['resume_action'] ?? '' ) );
+$c_stop = $action_mail( $act_date, 862, 'stuck_or_unsure', 'stuck_or_unsure', 'STOP', 'stop' );
+am_check( '#502 B STOP reply drops the topic/run with no step event', 1 === (int) ( $c_stop['res']['accepted'] ?? 0 ) && 'declined' === ( $c_stop['q']['status'] ?? '' ) && 'stop' === ( $c_stop['q']['run_action'] ?? '' ) && 'dropped' === ( $c_stop['run']['topics'][0]['status'] ?? '' ) && 'done' === ( $c_stop['run']['status'] ?? '' ) && false !== stripos( (string) ( $c_stop['mails'][0]['message'] ?? '' ), 'STOP' ) );
+$c_cost_stop = $action_mail( '2026-12-25', 863, 'max_cost_per_article', 'max_cost_per_article', 'STOP', 'stop' );
+am_check( '#502 B cost-limit STOP reply is accepted and drops the topic', 1 === (int) ( $c_cost_stop['res']['accepted'] ?? 0 ) && 'dropped' === ( $c_cost_stop['run']['topics'][0]['status'] ?? '' ) );
+// Cost-limit CONTINUE is rejected with no claim.
+$enable_mailbox();
+$Q::set_now( null );
+$ccq_date = '2026-12-25';
+$ccq_post = 864;
+$GLOBALS['POSTS_STORE'][ $ccq_post ] = [ 'ID' => $ccq_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα κόστους', 'post_content' => '' ];
+$ccq_notice = [ 'code' => 'max_cost_per_day', 'message' => 'Cost.', 'details' => [], 'post_id' => $ccq_post, 'date' => $ccq_date, 'round' => 1, 'article_turns' => 2, 'round_turns' => 2, 'cost_article_usd' => 9, 'cost_day_usd' => 9, 'limits' => [ 'max_turns_per_article' => 20, 'max_turns_per_round' => 8, 'max_cost_per_article' => 10, 'max_cost_per_day' => 10 ], 'created_at' => gmdate( 'Y-m-d H:i:s' ) ];
+$ccq = $Q::ask( [ 'post_id' => $ccq_post, 'work_key' => $ccq_date . ':ccq', 'date' => $ccq_date, 'topic_key' => 'ccq', 'question' => 'Cost?', 'reason' => 'max_cost_per_day', 'blocking' => false, 'state' => [ 'orchestrator_notice' => $ccq_notice ] ] );
+$seed_q_run( $ccq_date, $ccq_post, $ccq );
+$ccq_mail = $extract_qmail();
+$GLOBALS['SENT_EMAILS'] = [];
+$ccq_c = new AM_Fake_Imap_Client();
+$ccq_c->add( $reply_raw( [ 'subject' => 'Re: ' . $ccq_mail['subject'], 'text' => 'CONTINUE', 'in_reply_to' => $ccq_mail['message_id'] ] ) );
+$ccq_m = new $M( $ccq_c, $mailbox_cfg );
+$ccq_r = $ccq_m->poll();
+$ccq_after = $Q::get_question( (int) $ccq['id'] );
+$ccq_notice = $GLOBALS['SENT_EMAILS'][0] ?? [];
+am_check( '#502 B cost-limit CONTINUE reply rejects with cost-cap reason, no claim', 1 === (int) ( $ccq_r['rejected'] ?? 0 ) && 'question_marker_cost_limit' === ( $ccq_r['messages'][0]['reason'] ?? '' ) && 'pending' === ( $ccq_after['status'] ?? '' ) && 0 === (int) ( $ccq_after['reply_used_at'] ?? 0 ) && false !== stripos( (string) ( $ccq_notice['message'] ?? '' ), 'cost caps are not raised by email' ) && false !== stripos( (string) ( $ccq_notice['message'] ?? '' ), 'Settings' ) && false !== stripos( (string) ( $ccq_notice['message'] ?? '' ), 'STOP' ) );
+$GLOBALS['SENT_EMAILS'] = [];
+$ccw_c = new AM_Fake_Imap_Client();
+$ccw_c->add( $reply_raw( [ 'subject' => 'Re: ' . $ccq_mail['subject'], 'text' => 'WRITE NOW', 'in_reply_to' => $ccq_mail['message_id'] ] ) );
+$ccw_r = ( new $M( $ccw_c, $mailbox_cfg ) )->poll();
+$ccw_after = $Q::get_question( (int) $ccq['id'] );
+$ccw_notice = $GLOBALS['SENT_EMAILS'][0] ?? [];
+am_check( '#502 B cost-limit WRITE NOW reply rejects with cost-cap reason, no claim', 1 === (int) ( $ccw_r['rejected'] ?? 0 ) && 'question_marker_cost_limit' === ( $ccw_r['messages'][0]['reason'] ?? '' ) && 'pending' === ( $ccw_after['status'] ?? '' ) && 0 === (int) ( $ccw_after['reply_used_at'] ?? 0 ) && false !== stripos( (string) ( $ccw_notice['message'] ?? '' ), 'cost caps are not raised by email' ) );
 
 // ---------------------------------------------------------------------
 // 8. Mailbox read failure logs warning and never blocks links.

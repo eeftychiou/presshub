@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class PressHub_AI_Journalist_Questions {
 
-    const DB_VERSION    = '1.0.0';
+    const DB_VERSION    = '1.1.0';
     const DB_OPTION     = 'presshub_ai_journalist_team_questions_db_version';
     const TABLE_SUFFIX  = 'presshub_journalist_team_questions';
     const ANSWER_ACTION = 'presshub_ai_journalist_team_question_answer';
@@ -81,12 +81,20 @@ class PressHub_AI_Journalist_Questions {
             late_at bigint(20) unsigned NOT NULL DEFAULT 0,
             email_sent tinyint(1) NOT NULL DEFAULT 0,
             email_error varchar(255) NOT NULL DEFAULT '',
+            reply_code_hash varchar(64) NOT NULL DEFAULT '',
+            message_id varchar(191) NOT NULL DEFAULT '',
+            reply_user_id bigint(20) unsigned NOT NULL DEFAULT 0,
+            reply_user_is_approver tinyint(1) NOT NULL DEFAULT 0,
+            reply_used_at bigint(20) unsigned NOT NULL DEFAULT 0,
+            answered_via varchar(20) NOT NULL DEFAULT '',
+            run_action varchar(20) NOT NULL DEFAULT '',
             created_at bigint(20) unsigned NOT NULL DEFAULT 0,
             updated_at bigint(20) unsigned NOT NULL DEFAULT 0,
             PRIMARY KEY  (id),
             KEY post_id (post_id),
             KEY work_key (work_key),
-            KEY status (status)
+            KEY status (status),
+            KEY reply_code_hash (reply_code_hash)
         ) {$charset};";
         if ( function_exists( 'dbDelta' ) ) {
             dbDelta( $sql );
@@ -158,6 +166,13 @@ class PressHub_AI_Journalist_Questions {
         $row['late_by']       = (int) ( $row['late_by'] ?? 0 );
         $row['late_at']       = (int) ( $row['late_at'] ?? 0 );
         $row['email_sent']    = (int) ( $row['email_sent'] ?? 0 );
+        $row['reply_code_hash']        = (string) ( $row['reply_code_hash'] ?? '' );
+        $row['message_id']             = (string) ( $row['message_id'] ?? '' );
+        $row['reply_user_id']          = (int) ( $row['reply_user_id'] ?? 0 );
+        $row['reply_user_is_approver'] = (int) ( $row['reply_user_is_approver'] ?? 0 );
+        $row['reply_used_at']          = (int) ( $row['reply_used_at'] ?? 0 );
+        $row['answered_via']           = (string) ( $row['answered_via'] ?? '' );
+        $row['run_action']             = (string) ( $row['run_action'] ?? '' );
         $row['created_at']    = (int) ( $row['created_at'] ?? 0 );
         $row['updated_at']    = (int) ( $row['updated_at'] ?? 0 );
         return $row;
@@ -374,8 +389,13 @@ class PressHub_AI_Journalist_Questions {
     // Email alert.
     // ------------------------------------------------------------------
 
-    /** Recipient: first valid Research approver, else Editor Notification Email, else site admin email. */
-    public static function alert_recipient(): string {
+    /**
+     * Recipient email plus whether that address maps to an eligible WordPress
+     * user (used to decide whether reply-by-email can be offered).
+     *
+     * @return array{email:string,user_id:int,is_approver:int}
+     */
+    public static function alert_recipient_info(): array {
         $approvers = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_approvers() : [];
         foreach ( $approvers as $approver ) {
             $approver = (int) $approver;
@@ -386,17 +406,75 @@ class PressHub_AI_Journalist_Questions {
                     $valid = function_exists( 'is_email' ) ? (bool) is_email( $email ) : ( false !== strpos( $email, '@' ) );
                     $can   = function_exists( 'user_can' ) ? user_can( $approver, PressHub_Capabilities::briefing() ) : true;
                     if ( $valid && $can ) {
-                        return $email;
+                        return [ 'email' => $email, 'user_id' => $approver, 'is_approver' => 1 ];
                     }
                 }
             }
         }
         $email = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_qa_editor_email() : '';
-        if ( '' !== $email ) {
-            return $email;
+        if ( '' === $email ) {
+            $email = sanitize_email( (string) get_option( 'admin_email', '' ) );
         }
-        $admin = sanitize_email( (string) get_option( 'admin_email', '' ) );
-        return ( function_exists( 'is_email' ) ? is_email( $admin ) : ( false !== strpos( $admin, '@' ) ) ) ? $admin : '';
+        $email = trim( (string) $email );
+        $valid = '' !== $email && ( function_exists( 'is_email' ) ? (bool) is_email( $email ) : ( false !== strpos( $email, '@' ) ) );
+        if ( ! $valid ) {
+            return [ 'email' => '', 'user_id' => 0, 'is_approver' => 0 ];
+        }
+        $user_id = 0;
+        if ( function_exists( 'get_user_by' ) ) {
+            $user = get_user_by( 'email', $email );
+            if ( $user && ! empty( $user->ID ) ) {
+                $uid = (int) $user->ID;
+                $can = function_exists( 'user_can' ) ? user_can( $uid, PressHub_Capabilities::briefing() ) : true;
+                if ( $can ) {
+                    $user_id = $uid;
+                }
+            }
+        }
+        return [ 'email' => $email, 'user_id' => $user_id, 'is_approver' => 0 ];
+    }
+
+    /** Recipient: first valid Research approver, else Editor Notification Email, else site admin email. */
+    public static function alert_recipient(): string {
+        $info = self::alert_recipient_info();
+        return (string) ( $info['email'] ?? '' );
+    }
+
+    /** Find question rows bound to a raw reply code (hash comparison, constant time). */
+    public static function find_by_reply_code( string $raw_code ): array {
+        $raw_code = trim( $raw_code );
+        if ( '' === $raw_code ) {
+            return [];
+        }
+        $hash = hash( 'sha256', $raw_code );
+        $out  = [];
+        foreach ( self::all_rows() as $row ) {
+            $stored = (string) ( $row['reply_code_hash'] ?? '' );
+            if ( '' !== $stored && hash_equals( $stored, $hash ) ) {
+                $out[] = $row;
+            }
+        }
+        return $out;
+    }
+
+    /** Question kind for reply validation and email copy: question|escalation|turn_limit|cost_limit. */
+    public static function question_kind( array $row ): string {
+        $state  = self::decoded_row_state( $row );
+        $notice = is_array( $state['orchestrator_notice'] ?? null ) ? $state['orchestrator_notice'] : [];
+        $code   = trim( (string) ( $row['reason'] ?? '' ) );
+        if ( '' === $code && $notice ) {
+            $code = trim( (string) ( $notice['code'] ?? '' ) );
+        }
+        if ( in_array( $code, [ 'max_turns_per_article', 'max_turns_per_round' ], true ) ) {
+            return 'turn_limit';
+        }
+        if ( in_array( $code, [ 'max_cost_per_article', 'max_cost_per_day' ], true ) ) {
+            return 'cost_limit';
+        }
+        if ( self::is_escalation( $row, $state ) ) {
+            return 'escalation';
+        }
+        return 'question';
     }
 
     /** @return array{0:bool,1:string} Whether reply-by-email is usable and the approval mailbox address. */
@@ -439,6 +517,14 @@ class PressHub_AI_Journalist_Questions {
         return in_array( $code, [ 'max_turns_per_article', 'max_turns_per_round', 'max_cost_per_article', 'max_cost_per_day' ], true );
     }
 
+    private static function is_turn_limit_escalation( string $code ): bool {
+        return in_array( $code, [ 'max_turns_per_article', 'max_turns_per_round' ], true );
+    }
+
+    private static function is_cost_limit_escalation( string $code ): bool {
+        return in_array( $code, [ 'max_cost_per_article', 'max_cost_per_day' ], true );
+    }
+
     /** Plain-language reason for the email (never the raw escalation code). */
     private static function reason_text( array $row, array $state, bool $is_escalation ): string {
         $reason = trim( (string) ( $row['reason'] ?? '' ) );
@@ -459,7 +545,11 @@ class PressHub_AI_Journalist_Questions {
             'code_checks_failed'    => __( 'The draft did not pass the team code checks and needs your decision.', 'presshub-ai-editor' ),
         ];
         if ( isset( $map[ $code ] ) ) {
-            return $map[ $code ];
+            $text = $map[ $code ];
+            if ( self::is_cost_limit_escalation( $code ) ) {
+                $text .= ' ' . __( 'Cost limits are not raised by email; raise the limit in Settings to continue later.', 'presshub-ai-editor' );
+            }
+            return $text;
         }
         $human = trim( str_replace( '_', ' ', $code ) );
         if ( '' === $human ) {
@@ -471,9 +561,17 @@ class PressHub_AI_Journalist_Questions {
     /** @return array<string,string> Marker/choice => what happens on it. */
     private static function escalation_actions( string $code, bool $is_escalation ): array {
         if ( ! $is_escalation ) {
-            return [];
+            return [
+                'ANSWER: <your answer>'   => __( 'store your answer as the human guidance and resume the team with it', 'presshub-ai-editor' ),
+                'COMMENTS: <your guidance>' => __( 'send guidance and resume the team with it', 'presshub-ai-editor' ),
+            ];
         }
-        if ( self::is_limit_escalation( $code ) ) {
+        if ( self::is_cost_limit_escalation( $code ) ) {
+            return [
+                'STOP' => __( 'drop this topic for today; cost limits are not raised by email — raise the limit in Settings to continue later', 'presshub-ai-editor' ),
+            ];
+        }
+        if ( self::is_turn_limit_escalation( $code ) ) {
             return [
                 'CONTINUE'  => __( 'authorize another round so the team keeps researching', 'presshub-ai-editor' ),
                 'WRITE NOW' => __( 'have the writer draft with the evidence gathered so far', 'presshub-ai-editor' ),
@@ -481,9 +579,10 @@ class PressHub_AI_Journalist_Questions {
             ];
         }
         return [
-            'ANSWER: <your guidance>' => __( 'tell the team the fact or decision it needs so it can continue', 'presshub-ai-editor' ),
-            'WRITE NOW'               => __( 'have the writer draft with the evidence gathered so far', 'presshub-ai-editor' ),
-            'STOP'                    => __( 'drop this topic for today', 'presshub-ai-editor' ),
+            'ANSWER: <your guidance>'   => __( 'tell the team the fact or decision it needs so it can continue', 'presshub-ai-editor' ),
+            'COMMENTS: <your guidance>' => __( 'send guidance and resume the team with it', 'presshub-ai-editor' ),
+            'WRITE NOW'                 => __( 'have the writer draft with the evidence gathered so far', 'presshub-ai-editor' ),
+            'STOP'                      => __( 'drop this topic for today', 'presshub-ai-editor' ),
         ];
     }
 
@@ -656,18 +755,41 @@ class PressHub_AI_Journalist_Questions {
     }
 
     /** Send the one question-alert / escalation email; no approval token and no working answer form. */
-    public static function notify_email( int $id ): bool {
+    public static function notify_email( int $id, bool $resend = false ): bool {
         $row = self::get_question( $id );
         if ( null === $row ) {
             return false;
         }
-        $to = self::alert_recipient();
+        $recipient = self::alert_recipient_info();
+        $to        = (string) ( $recipient['email'] ?? '' );
         if ( '' === $to ) {
+            self::clear_reply_credentials( $id );
             self::update_question( $id, [ 'email_sent' => 0, 'email_error' => 'no_recipient' ] );
             if ( class_exists( 'PressHub_AI_Logger' ) ) {
                 PressHub_AI_Logger::warning( 'Team question email has no recipient; the question is shown in WordPress.', [ 'question_id' => $id, 'post_id' => (int) $row['post_id'] ] );
             }
             return false;
+        }
+        list( $reply_on, $reply_address ) = self::reply_email_config();
+        $usable = $reply_on && 'pending' === (string) $row['status'] && (int) ( $recipient['user_id'] ?? 0 ) > 0;
+        $code   = '';
+        if ( $usable && class_exists( 'PressHub_AI_Approval_Mailbox' ) ) {
+            $code     = PressHub_AI_Approval_Mailbox::generate_reply_code();
+            $mid      = PressHub_AI_Approval_Mailbox::generate_question_message_id( (int) $row['id'], (int) $row['post_id'] );
+            $data     = [
+                'reply_code_hash'        => hash( 'sha256', $code ),
+                'message_id'             => $mid,
+                'reply_user_id'          => (int) $recipient['user_id'],
+                'reply_user_is_approver' => ! empty( $recipient['is_approver'] ) ? 1 : 0,
+                'reply_used_at'          => 0,
+                'answered_via'           => '',
+                'run_action'             => '',
+            ];
+            self::update_question( $id, $data );
+            $row = self::get_question( $id ) ?? $row;
+        } else {
+            self::clear_reply_credentials( $id );
+            $row = self::get_question( $id ) ?? $row;
         }
         $context   = self::email_context( $row );
         $site      = function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'name' ) : (string) get_option( 'blogname', '' );
@@ -677,6 +799,9 @@ class PressHub_AI_Journalist_Questions {
             $subject = sprintf( /* translators: 1: site, 2: article title */ __( '[%1$s] Decision needed: %2$s', 'presshub-ai-editor' ), $site, $title_bit );
         } else {
             $subject = sprintf( /* translators: 1: site, 2: article title */ __( '[%1$s] Question on research article: %2$s', 'presshub-ai-editor' ), $site, $title_bit );
+        }
+        if ( '' !== $code ) {
+            $subject .= ' [reply-code: ' . $code . ']';
         }
         $deadline  = function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d H:i', (int) $row['expires_at'] ) : gmdate( 'Y-m-d H:i', (int) $row['expires_at'] );
         $edit_link = $row['post_id'] > 0 ? admin_url( 'post.php?post=' . (int) $row['post_id'] . '&action=edit#presshub-team-question' ) : '';
@@ -709,6 +834,10 @@ class PressHub_AI_Journalist_Questions {
         $lines[] = $context['is_escalation']
             ? __( 'What we need from you: one of the choices below (or your own guidance).', 'presshub-ai-editor' )
             : __( 'What we need from you: an answer or decision the team can use as guidance (never treated as a source).', 'presshub-ai-editor' );
+        if ( '' !== $code ) {
+            $lines[] = __( 'Reply code:', 'presshub-ai-editor' ) . ' ' . $code;
+            $lines[] = __( 'Reply to this email (plain text; keep the reply code) with one of the lines below.', 'presshub-ai-editor' );
+        }
         $choices = json_decode( (string) $row['choices'], true );
         if ( is_array( $choices ) && $choices ) {
             $lines[] = __( 'Choices:', 'presshub-ai-editor' ) . ' ' . implode( ', ', array_map( 'strval', $choices ) );
@@ -747,12 +876,9 @@ class PressHub_AI_Journalist_Questions {
         $lines[] = __( 'This is a question-alert email, not an approval email; it contains no approval token.', 'presshub-ai-editor' );
         $message = implode( "\n", $lines );
         $headers = [ 'Content-Type: text/plain; charset=UTF-8' ];
-        list( $reply_on, $reply_address ) = self::reply_email_config();
-        if ( $reply_on ) {
+        if ( '' !== $code ) {
             $headers[] = 'Reply-To: ' . $reply_address;
-            if ( class_exists( 'PressHub_AI_Approval_Mailbox' ) && method_exists( 'PressHub_AI_Approval_Mailbox', 'generate_question_message_id' ) ) {
-                $headers[] = 'Message-ID: <' . PressHub_AI_Approval_Mailbox::generate_question_message_id( (int) $row['id'], (int) $row['post_id'] ) . '>';
-            }
+            $headers[] = 'Message-ID: <' . (string) $row['message_id'] . '>';
         }
         try {
             $sent = wp_mail( $to, $subject, $message, $headers );
@@ -762,6 +888,7 @@ class PressHub_AI_Journalist_Questions {
         }
         if ( ! $sent ) {
             $err = isset( $error ) ? (string) $error : 'wp_mail_failed';
+            self::clear_reply_credentials( $id );
             self::update_question( $id, [ 'email_sent' => 0, 'email_error' => substr( $err, 0, 255 ) ] );
             if ( class_exists( 'PressHub_AI_Logger' ) ) {
                 PressHub_AI_Logger::warning( 'Team question email could not be sent; the question is shown in WordPress.', [ 'question_id' => $id, 'post_id' => (int) $row['post_id'], 'error' => $err ] );
@@ -770,6 +897,19 @@ class PressHub_AI_Journalist_Questions {
         }
         self::update_question( $id, [ 'email_sent' => 1, 'email_error' => '' ] );
         return true;
+    }
+
+    /** Clear stored reply credentials (no usable code/message id without a delivered email). */
+    private static function clear_reply_credentials( int $id ): void {
+        self::update_question( $id, [
+            'reply_code_hash'        => '',
+            'message_id'             => '',
+            'reply_user_id'          => 0,
+            'reply_user_is_approver' => 0,
+            'reply_used_at'          => 0,
+            'answered_via'           => '',
+            'run_action'             => '',
+        ] );
     }
 
     // ------------------------------------------------------------------
@@ -801,6 +941,77 @@ class PressHub_AI_Journalist_Questions {
             }
         }
         return $user_id > 0 ? 'user_' . $user_id : 'system';
+    }
+
+    /** Allowed reply markers for one question kind. */
+    public static function allowed_reply_actions( array $row ): array {
+        switch ( self::question_kind( $row ) ) {
+            case 'cost_limit':
+                return [ 'stop' ];
+            case 'turn_limit':
+                return [ 'continue', 'write_now', 'stop' ];
+            case 'escalation':
+                return [ 'answer', 'comments', 'write_now', 'stop' ];
+            default:
+                return [ 'answer', 'comments' ];
+        }
+    }
+
+    /** Find the run topic waiting for this exact question id, or [] when stale/not waiting. */
+    public static function waiting_topic_for( array $row ): array {
+        if ( ! class_exists( 'PressHub_AI_Research_Articles' ) || ! method_exists( 'PressHub_AI_Research_Articles', 'get_run_state' ) ) {
+            return [];
+        }
+        $date = (string) ( $row['date'] ?? '' );
+        if ( '' === $date ) {
+            return [];
+        }
+        $run = PressHub_AI_Research_Articles::get_run_state( $date );
+        if ( ! is_array( $run ) ) {
+            return [];
+        }
+        if ( in_array( (string) ( $run['status'] ?? '' ), [ 'failed', 'partial', 'done' ], true ) ) {
+            return [];
+        }
+        $id       = (int) ( $row['id'] ?? 0 );
+        $post_id  = (int) ( $row['post_id'] ?? 0 );
+        $slug     = sanitize_title( (string) ( $row['topic_key'] ?? '' ) );
+        foreach ( (array) ( $run['topics'] ?? [] ) as $idx => $topic ) {
+            if ( ! is_array( $topic ) ) {
+                continue;
+            }
+            $pid  = (int) ( $topic['post_id'] ?? 0 );
+            $tslug = sanitize_title( (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) );
+            if ( ( $post_id > 0 && $pid === $post_id ) || ( '' !== $slug && $tslug === $slug ) ) {
+                $resume_id = (int) ( $topic['resume_question_id'] ?? 0 );
+                if ( 'waiting_question' === (string) ( $topic['status'] ?? '' ) && (int) ( $topic['question_id'] ?? 0 ) === $id && ( 0 === $resume_id || $id === $resume_id ) ) {
+                    return [ 'run' => $run, 'topic' => $topic, 'index' => (int) $idx ];
+                }
+            }
+        }
+        return [];
+    }
+
+    /** Strict active-state error code for a reply, or null when it may be claimed. */
+    public static function reply_active_error( array $row, ?int $now = null ): ?string {
+        $now = null === $now ? self::now() : (int) $now;
+        $status = (string) ( $row['status'] ?? '' );
+        if ( (int) ( $row['reply_used_at'] ?? 0 ) > 0 ) {
+            return 'question_reply_used';
+        }
+        if ( 'expired' === $status ) {
+            return 'question_reply_expired';
+        }
+        if ( 'pending' !== $status ) {
+            return 'question_closed';
+        }
+        if ( (int) ( $row['expires_at'] ?? 0 ) > 0 && (int) $row['expires_at'] <= $now ) {
+            return 'question_reply_expired';
+        }
+        if ( ! self::waiting_topic_for( $row ) ) {
+            return 'question_stale';
+        }
+        return null;
     }
 
     /** Contribution saved with every answer/decline/late answer. */
@@ -842,11 +1053,13 @@ class PressHub_AI_Journalist_Questions {
     /**
      * Save an answer or decline for one question. Active pending questions
      * schedule the next step; expired/finished questions store a late answer
-     * without restarting the run.
+     * without restarting the run. Email replies pass strict=true and an action
+     * so the claim is atomic and the run applies CONTINUE/WRITE NOW/STOP.
      *
      * @return array|WP_Error Result with outcome active|late and row.
      */
-    public static function respond( int $id, string $answer, bool $decline = false, string $reason = '', int $user_id = 0 ) {
+    public static function respond( int $id, string $answer, bool $decline = false, string $reason = '', int $user_id = 0, array $opts = [] ) {
+        global $wpdb;
         $row = self::get_question( $id );
         if ( null === $row ) {
             return new WP_Error( 'question_missing', __( 'That team question does not exist.', 'presshub-ai-editor' ) );
@@ -856,7 +1069,28 @@ class PressHub_AI_Journalist_Questions {
         if ( ! $decline && '' === $answer ) {
             return new WP_Error( 'empty_answer', __( 'Write an answer or choose Continue without an answer.', 'presshub-ai-editor' ) );
         }
-        $now      = self::now();
+        $now    = isset( $opts['now'] ) && is_numeric( $opts['now'] ) ? (int) $opts['now'] : self::now();
+        $strict = ! empty( $opts['strict'] );
+        $via    = sanitize_key( (string) ( $opts['via'] ?? 'screen' ) );
+        if ( '' === $via ) {
+            $via = 'screen';
+        }
+        $action = sanitize_key( (string) ( $opts['action'] ?? '' ) );
+        if ( $strict ) {
+            $active_err = self::reply_active_error( $row, $now );
+            if ( null !== $active_err ) {
+                $messages = [
+                    'question_reply_used'    => __( 'This question reply code has already been used.', 'presshub-ai-editor' ),
+                    'question_reply_expired' => __( 'This question reply code has expired.', 'presshub-ai-editor' ),
+                    'question_closed'        => __( 'This question is already closed.', 'presshub-ai-editor' ),
+                    'question_stale'         => __( 'The research run is no longer waiting for this question.', 'presshub-ai-editor' ),
+                ];
+                return new WP_Error( $active_err, $messages[ $active_err ] ?? __( 'This question can no longer be answered.', 'presshub-ai-editor' ) );
+            }
+            if ( '' !== $action && ! in_array( $action, self::allowed_reply_actions( $row ), true ) ) {
+                return new WP_Error( 'question_marker_invalid', __( 'That reply marker is not valid for this question.', 'presshub-ai-editor' ) );
+            }
+        }
         $expired  = (int) $row['expires_at'] > 0 && (int) $row['expires_at'] <= $now;
         $team_on  = true;
         $run      = class_exists( 'PressHub_AI_Research_Articles' ) ? PressHub_AI_Research_Articles::get_run_state( (string) $row['date'] ) : null;
@@ -881,9 +1115,11 @@ class PressHub_AI_Journalist_Questions {
                 $run_active = true; // direct store use without an outer run record (tests/other profiles)
             }
         }
-        if ( ! $run_active ) {
+        if ( ! $strict && ! $run_active ) {
             $type    = $decline ? 'question_declined' : 'question_answer';
             $contrib = self::contribution( $row, $user_id, 'late_' . $type, $answer, $reason, true );
+            $contrib['via']    = $via;
+            $contrib['action'] = $action;
             $list    = self::append_contribution( $row, $contrib );
             $data    = [
                 'contributions' => wp_json_encode( $list, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ),
@@ -909,32 +1145,118 @@ class PressHub_AI_Journalist_Questions {
 
         $type    = $decline ? 'question_declined' : 'question_answer';
         $contrib = self::contribution( $row, $user_id, $type, $decline ? '' : $answer, $decline ? $reason : '', false );
-        $list    = self::append_contribution( $row, $contrib );
-        $data    = [
+        $contrib['via']    = $via;
+        $contrib['action'] = $action;
+        $list = self::append_contribution( $row, $contrib );
+        $data = [
             'status'        => $decline ? 'declined' : 'answered',
             'answer'        => $decline ? '' : $answer,
             'decline_reason'=> $decline ? $reason : '',
             'answered_by'   => $user_id,
             'answered_at'   => $now,
             'contributions' => wp_json_encode( $list, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ),
+            'answered_via'  => $via,
+            'updated_at'    => $now,
         ];
-        self::update_question( $id, $data );
-        $saved = self::get_question( $id ) ?? $row;
+        if ( '' !== $action ) {
+            $data['run_action'] = $action;
+        }
+        if ( $strict ) {
+            $data['reply_used_at'] = $now;
+            $table = self::table();
+            $sql   = $wpdb->prepare(
+                "UPDATE {$table} SET status = %s, answer = %s, decline_reason = %s, answered_by = %d, answered_at = %d, contributions = %s, reply_used_at = %d, answered_via = %s, run_action = %s, updated_at = %d WHERE id = %d AND status = 'pending' AND reply_used_at = 0 AND expires_at > %d",
+                (string) $data['status'],
+                (string) $data['answer'],
+                (string) $data['decline_reason'],
+                (int) $user_id,
+                (int) $now,
+                (string) $data['contributions'],
+                (int) $now,
+                (string) $via,
+                (string) ( $data['run_action'] ?? '' ),
+                (int) $now,
+                (int) $id,
+                (int) $now
+            );
+            $affected = (int) $wpdb->query( $sql );
+            if ( 1 !== $affected ) {
+                $fresh = self::get_question( $id ) ?? $row;
+                if ( 'expired' === (string) $fresh['status'] || ( 'pending' === (string) $fresh['status'] && (int) $fresh['expires_at'] > 0 && (int) $fresh['expires_at'] <= $now ) ) {
+                    return new WP_Error( 'question_reply_expired', __( 'This question reply code has expired.', 'presshub-ai-editor' ) );
+                }
+                if ( (int) ( $fresh['reply_used_at'] ?? 0 ) > 0 ) {
+                    return new WP_Error( 'question_reply_used', __( 'This question reply code has already been used.', 'presshub-ai-editor' ) );
+                }
+                return new WP_Error( 'question_closed', __( 'This question is already closed.', 'presshub-ai-editor' ) );
+            }
+            $saved = self::get_question( $id ) ?? $row;
+        } else {
+            self::update_question( $id, $data );
+            $saved = self::get_question( $id ) ?? $row;
+        }
 
+        $run_saved = true;
         if ( is_array( $run ) && $topic_i >= 0 ) {
-            $topic['status']             = 'pending';
-            $topic['resume_question_id'] = $id;
-            $topic['error']              = '';
             $topic['human_contributions'] = (array) ( $topic['human_contributions'] ?? [] );
             $topic['human_contributions'][] = $contrib;
+            if ( 'stop' === $action ) {
+                $topic['status']             = 'dropped';
+                $topic['dropped_reason']     = '' !== $reason ? $reason : __( 'STOP: drop this topic', 'presshub-ai-editor' );
+                $topic['resume_question_id'] = 0;
+                $topic['resume_action']      = '';
+                $topic['error']              = '';
+            } else {
+                $topic['status']             = 'pending';
+                $topic['resume_question_id'] = $id;
+                $topic['resume_action']      = in_array( $action, [ 'answer', 'comments', 'continue', 'write_now' ], true ) ? $action : '';
+                $topic['error']              = '';
+                if ( 'continue' === $action ) {
+                    $new_round         = max( 1, (int) ( $topic['round'] ?? 1 ) ) + 1;
+                    $topic['round']    = $new_round;
+                    if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'grant_extra_turns' ) ) {
+                        $limits = PressHub_AI_Research_Orchestrator::limits();
+                        $grant  = max( 0, (int) ( $limits['max_turns_per_round'] ?? 0 ) );
+                        PressHub_AI_Research_Orchestrator::grant_extra_turns( (int) $row['post_id'], (string) $row['date'], $grant, $new_round );
+                    }
+                }
+            }
             $run['topics'][ $topic_i ] = $topic;
-            PressHub_AI_Research_Articles::save_run_state( (string) $row['date'], $run );
+            if ( 'stop' === $action && method_exists( 'PressHub_AI_Research_Articles', 'finalise_run_state' ) ) {
+                $run = PressHub_AI_Research_Articles::finalise_run_state( $run );
+            }
+            $run_saved = (bool) PressHub_AI_Research_Articles::save_run_state( (string) $row['date'], $run );
+            if ( ! $run_saved ) {
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::error( 'Team question reply was claimed but the research run state could not be saved.', [
+                        'question_id' => $id,
+                        'post_id'     => (int) $row['post_id'],
+                        'date'        => (string) $row['date'],
+                        'action'      => $action,
+                        'user_id'     => $user_id,
+                    ] );
+                }
+                if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+                    PressHub_AI_Audit_Logger::log( 'journalist_question_run_save_failed', 'journalist_team_question', (string) $id, [
+                        'question_id' => $id,
+                        'post_id'     => (int) $row['post_id'],
+                        'action'      => $action,
+                        'user_id'     => $user_id,
+                        'reason'      => 'run_state_save_failed',
+                    ] );
+                }
+            }
         }
-        self::audit( $decline ? 'journalist_question_declined' : 'journalist_question_answered', $saved, [ 'user_id' => $user_id, 'reason' => $decline ? $reason : '' ] );
-        if ( function_exists( 'wp_schedule_single_event' ) && class_exists( 'PressHub_AI_Research_Articles' ) ) {
+        self::audit( $decline ? 'journalist_question_declined' : 'journalist_question_answered', $saved, [
+            'user_id' => $user_id,
+            'reason'  => $decline ? $reason : '',
+            'via'     => $via,
+            'action'  => $action,
+        ] );
+        if ( 'stop' !== $action && function_exists( 'wp_schedule_single_event' ) && class_exists( 'PressHub_AI_Research_Articles' ) ) {
             wp_schedule_single_event( time() + 1, PressHub_AI_Research_Articles::STEP_HOOK, [ (string) $row['date'] ] );
         }
-        return [ 'outcome' => 'active', 'row' => $saved, 'contribution' => $contrib ];
+        return [ 'outcome' => 'active', 'row' => $saved, 'contribution' => $contrib, 'run_saved' => $run_saved ];
     }
 
     public static function handle_answer(): void {
@@ -970,13 +1292,23 @@ class PressHub_AI_Journalist_Questions {
 
     /** Process one timed-out question: blocking -> fail team/fallback; non-blocking -> open and continue. */
     public static function handle_timeout( $id ): bool {
+        global $wpdb;
         $id  = (int) $id;
         $row = self::get_question( $id );
         if ( null === $row || 'pending' !== (string) $row['status'] ) {
             return false;
         }
         $blocking = ! empty( $row['blocking'] );
-        self::update_question( $id, [ 'status' => $blocking ? 'expired' : 'open' ] );
+        $table    = self::table();
+        $sql      = $wpdb->prepare(
+            "UPDATE {$table} SET status = %s, updated_at = %d WHERE id = %d AND status = 'pending'",
+            $blocking ? 'expired' : 'open',
+            self::now(),
+            $id
+        );
+        if ( 1 !== (int) $wpdb->query( $sql ) ) {
+            return false;
+        }
         $row = self::get_question( $id ) ?? $row;
         self::audit( $blocking ? 'journalist_question_timeout_blocking' : 'journalist_question_timeout_open', $row );
         if ( class_exists( 'PressHub_AI_Research_Articles' ) ) {

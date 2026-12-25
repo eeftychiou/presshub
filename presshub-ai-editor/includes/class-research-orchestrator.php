@@ -277,6 +277,7 @@ class PressHub_AI_Research_Orchestrator {
             'round'            => max( 1, $round ),
             'round_turns'      => 0,
             'round_searches'   => 0,
+            'extra_turns'      => 0,
             'cost_article_usd' => 0.0,
             'cost_day_date'    => $date,
             'cost_day_usd'     => 0.0,
@@ -288,6 +289,7 @@ class PressHub_AI_Research_Orchestrator {
                 $usage['round']            = max( 1, (int) ( $meta['round'] ?? $round ) );
                 $usage['round_turns']      = max( 0, (int) ( $meta['round_turns'] ?? 0 ) );
                 $usage['round_searches']   = max( 0, (int) ( $meta['round_searches'] ?? 0 ) );
+                $usage['extra_turns']      = max( 0, (int) ( $meta['extra_turns'] ?? 0 ) );
                 $usage['cost_article_usd'] = max( 0.0, (float) ( $meta['cost_article_usd'] ?? 0.0 ) );
             }
         }
@@ -310,6 +312,7 @@ class PressHub_AI_Research_Orchestrator {
                 'round'            => max( 1, (int) $usage['round'] ),
                 'round_turns'      => max( 0, (int) $usage['round_turns'] ),
                 'round_searches'   => max( 0, (int) ( $usage['round_searches'] ?? 0 ) ),
+                'extra_turns'      => max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ),
                 'cost_article_usd' => round( max( 0.0, (float) $usage['cost_article_usd'] ), 6 ),
             ] );
         }
@@ -339,6 +342,29 @@ class PressHub_AI_Research_Orchestrator {
         $usage = self::usage( $post_id, $date, $round );
         $usage['cost_article_usd'] += $usd;
         $usage['cost_day_usd']     += $usd;
+        self::save_usage( $post_id, $date, $usage );
+        return $usage;
+    }
+
+    /** Grant a bounded extra-turn allowance for a human CONTINUE reply. */
+    public static function grant_extra_turns( int $post_id, string $date, int $turns, int $round = 0 ): array {
+        if ( $round <= 0 ) {
+            $meta  = $post_id > 0 ? get_post_meta( $post_id, self::USAGE_META, true ) : [];
+            $round = is_array( $meta ) && ! empty( $meta['round'] ) ? max( 1, (int) $meta['round'] ) : 1;
+        }
+        $usage = self::usage( $post_id, $date, $round );
+        $usage['extra_turns'] = max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ) + max( 0, $turns );
+        self::save_usage( $post_id, $date, $usage );
+        return $usage;
+    }
+
+    /** Manual retry / new round: clear extra turns and round counters, keep article/cost totals. */
+    public static function reset_round_budget( int $post_id, string $date ): array {
+        $usage = self::usage( $post_id, $date, 1 );
+        $usage['round']          = 1;
+        $usage['round_turns']    = 0;
+        $usage['round_searches'] = 0;
+        $usage['extra_turns']    = 0;
         self::save_usage( $post_id, $date, $usage );
         return $usage;
     }
@@ -841,9 +867,27 @@ class PressHub_AI_Research_Orchestrator {
                 'description' => 'Create a human question/escalation. Args: question, reason, date, topic_key, post_id, blocking.',
                 'cost_class'  => 'deterministic',
                 'required'    => [ 'question' ],
-                'call'        => static function ( array $args ) {
+                'call'        => static function ( array $args, array $context = [] ) {
                     if ( ! class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
                         return new WP_Error( 'tool_unavailable', __( 'Human questions are unavailable.', 'presshub-ai-editor' ) );
+                    }
+                    $post_id = max( 0, (int) ( $args['post_id'] ?? ( $context['post_id'] ?? 0 ) ) );
+                    $date    = (string) ( $args['date'] ?? ( $context['date'] ?? '' ) );
+                    $topic   = sanitize_title( (string) ( $args['topic_key'] ?? ( $context['topic_key'] ?? '' ) ) );
+                    if ( $post_id > 0 ) {
+                        $args['post_id'] = $post_id;
+                    }
+                    if ( '' !== $date ) {
+                        $args['date'] = $date;
+                    }
+                    if ( '' !== $topic ) {
+                        $args['topic_key'] = $topic;
+                    }
+                    if ( empty( $args['work_key'] ) && '' !== $date && '' !== $topic ) {
+                        $args['work_key'] = $date . ':' . $topic;
+                    }
+                    if ( ! array_key_exists( 'blocking', $args ) ) {
+                        $args['blocking'] = true;
                     }
                     return PressHub_AI_Journalist_Questions::ask( $args );
                 },
@@ -1038,9 +1082,12 @@ class PressHub_AI_Research_Orchestrator {
             }
         };
 
-        $pre = self::limit_stop( $usage, $limits );
-        if ( null !== $pre ) {
-            return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
+        $force_draft = ! empty( $context['force_draft'] );
+        if ( ! $force_draft ) {
+            $pre = self::limit_stop( $usage, $limits );
+            if ( null !== $pre ) {
+                return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
+            }
         }
 
         $repair_used  = false;
@@ -1050,6 +1097,60 @@ class PressHub_AI_Research_Orchestrator {
         $prompt_refs  = [];
         $blocked_calls = 0;
         $last_blocked_error = '';
+        if ( $force_draft ) {
+            $cost_stop = self::cost_limit_stop( $usage, $limits );
+            if ( null !== $cost_stop ) {
+                return self::escalate( $context, $usage, $limits, $cost_stop['code'], $cost_stop['message'], $cost_stop['details'], $summaries, $events, $records );
+            }
+            $events[] = [
+                'turn'       => (int) $usage['article_turns'],
+                'decision'   => 'forced_draft',
+                'reason'     => __( 'Human editor chose WRITE NOW; drafting with the current evidence.', 'presshub-ai-editor' ),
+                'assignment' => null,
+                'forced'     => true,
+            ];
+            $written = self::writer_round_draft( $context, is_array( $context['draft'] ?? null ) ? $context['draft'] : null, $records, $prompt_refs );
+            if ( empty( $written['ok'] ) ) {
+                return self::escalate(
+                    $context,
+                    $usage,
+                    $limits,
+                    (string) ( $written['code'] ?? 'writer_failed' ),
+                    (string) ( $written['reason'] ?? __( 'The writer role could not produce a valid draft.', 'presshub-ai-editor' ) ),
+                    (array) ( $written['details'] ?? [] ),
+                    $summaries,
+                    $events,
+                    $records
+                );
+            }
+            self::log_and_audit( 'info', 'Research Orchestrator stopped: ready', [
+                'action'       => self::ACTION,
+                'post_id'      => $post_id,
+                'date'         => $date,
+                'round'        => $round,
+                'turn'         => (int) $usage['article_turns'],
+                'status'       => 'ready',
+                'event'        => 'stopped',
+                'forced_draft' => true,
+                'write_now'    => true,
+            ] );
+            return [
+                'status'        => 'ready',
+                'reason_code'   => 'ready',
+                'reason'        => __( 'Human editor chose WRITE NOW; drafted with the current evidence.', 'presshub-ai-editor' ),
+                'draft'         => $written['draft'],
+                'issues'        => [],
+                'open_doubts'   => [],
+                'context'       => $context,
+                'usage'         => $usage,
+                'limits'        => $limits,
+                'summaries'     => $summaries,
+                'opened'        => array_keys( $opened ),
+                'events'        => $events,
+                'generation_record_ids' => $records,
+                'prompt_version_refs'   => $prompt_refs,
+            ];
+        }
         while ( true ) {
             $pre = self::limit_stop( $usage, $limits );
             if ( null !== $pre ) {
@@ -1315,6 +1416,42 @@ class PressHub_AI_Research_Orchestrator {
                 self::save_usage( $post_id, $date, $usage );
             }
 
+            if ( 'ask_human' === $tool && ! $blocked && is_array( $execution['payload'] ?? null ) && ! empty( $execution['payload']['id'] ) ) {
+                $question = $execution['payload'];
+                $qtext    = (string) ( $question['question'] ?? __( 'The Research Orchestrator asked for human editors.', 'presshub-ai-editor' ) );
+                $events[] = [
+                    'turn'       => $turn,
+                    'decision'   => 'ask_human',
+                    'reason'     => $qtext,
+                    'assignment' => $assignment,
+                ];
+                self::log_and_audit( 'info', 'Research Orchestrator waiting for human editors: ' . $qtext, [
+                    'action'      => self::ACTION,
+                    'post_id'     => $post_id,
+                    'date'        => $date,
+                    'round'       => $round,
+                    'turn'        => $turn,
+                    'question_id' => (int) $question['id'],
+                    'event'       => 'waiting_question',
+                ] );
+                return [
+                    'status'        => 'needs_editors',
+                    'escalated'     => true,
+                    'reason_code'   => 'human_question',
+                    'reason'        => $qtext,
+                    'question_id'   => (int) $question['id'],
+                    'question'      => $question,
+                    'draft'         => $latest_draft,
+                    'context'       => $context,
+                    'usage'         => $usage,
+                    'limits'        => $limits,
+                    'summaries'     => $summaries,
+                    'events'        => $events,
+                    'generation_record_ids' => $records,
+                    'prompt_version_refs'   => $prompt_refs,
+                ];
+            }
+
             $post = self::limit_stop( $usage, $limits );
             if ( null !== $post ) {
                 if ( 'max_turns_per_round' === (string) ( $post['code'] ?? '' ) && self::can_draft_round_one( $context, $round ) ) {
@@ -1466,11 +1603,12 @@ class PressHub_AI_Research_Orchestrator {
 
     /** Check turn and cost limits; return stop info or null. */
     private static function limit_stop( array $usage, array $limits ): ?array {
-        if ( $usage['article_turns'] >= $limits['max_turns_per_article'] ) {
+        $article_limit = max( 0, (int) $limits['max_turns_per_article'] ) + max( 0, (int) ( $usage['extra_turns'] ?? 0 ) );
+        if ( $usage['article_turns'] >= $article_limit ) {
             return [
                 'code'    => 'max_turns_per_article',
-                'message' => sprintf( /* translators: 1: used turns, 2: limit */ __( 'The Research Orchestrator reached its per-article turn limit (%1$d/%2$d) and stopped for the human editors.', 'presshub-ai-editor' ), $usage['article_turns'], $limits['max_turns_per_article'] ),
-                'details' => [ 'turn_limit' => 'article', 'used' => $usage['article_turns'], 'limit' => $limits['max_turns_per_article'] ],
+                'message' => sprintf( /* translators: 1: used turns, 2: limit */ __( 'The Research Orchestrator reached its per-article turn limit (%1$d/%2$d) and stopped for the human editors.', 'presshub-ai-editor' ), $usage['article_turns'], $article_limit ),
+                'details' => [ 'turn_limit' => 'article', 'used' => $usage['article_turns'], 'limit' => $article_limit, 'extra_turns' => max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ) ],
             ];
         }
         if ( $usage['round_turns'] >= $limits['max_turns_per_round'] ) {
@@ -1497,6 +1635,25 @@ class PressHub_AI_Research_Orchestrator {
         return null;
     }
 
+    /** Cost ceilings only (used by WRITE NOW, which bypasses turn limits but never cost caps). */
+    private static function cost_limit_stop( array $usage, array $limits ): ?array {
+        if ( $limits['max_cost_per_article'] > 0 && $usage['cost_article_usd'] >= $limits['max_cost_per_article'] ) {
+            return [
+                'code'    => 'max_cost_per_article',
+                'message' => sprintf( /* translators: 1: used USD, 2: limit USD */ __( 'The Research Orchestrator reached its per-article estimated cost limit ($%1$.2f/$%2$.2f) and stopped for the human editors.', 'presshub-ai-editor' ), $usage['cost_article_usd'], $limits['max_cost_per_article'] ),
+                'details' => [ 'cost_limit' => 'article', 'used_usd' => round( $usage['cost_article_usd'], 4 ), 'limit_usd' => $limits['max_cost_per_article'] ],
+            ];
+        }
+        if ( $limits['max_cost_per_day'] > 0 && $usage['cost_day_usd'] >= $limits['max_cost_per_day'] ) {
+            return [
+                'code'    => 'max_cost_per_day',
+                'message' => sprintf( /* translators: 1: used USD, 2: limit USD */ __( 'The Research Orchestrator reached its per-day estimated cost limit ($%1$.2f/$%2$.2f) and stopped for the human editors.', 'presshub-ai-editor' ), $usage['cost_day_usd'], $limits['max_cost_per_day'] ),
+                'details' => [ 'cost_limit' => 'day', 'used_usd' => round( $usage['cost_day_usd'], 4 ), 'limit_usd' => $limits['max_cost_per_day'] ],
+            ];
+        }
+        return null;
+    }
+
     private static function build_view( array $context, array $usage, array $limits, array $summaries, array $opened ): array {
         $view = [
             'goal'            => (string) ( $context['goal'] ?? '' ),
@@ -1506,11 +1663,13 @@ class PressHub_AI_Research_Orchestrator {
             'topic_key'       => (string) ( $context['topic_key'] ?? '' ),
             'state'           => is_array( $context['state'] ?? null ) ? $context['state'] : [],
             'summaries'       => $summaries,
+            'human_answers'   => array_values( (array) ( $context['human_answers'] ?? [] ) ),
             'opened_payloads' => $opened,
             'tools'           => self::tool_catalog(),
             'limits'          => [
                 'turns_article_used'   => $usage['article_turns'],
-                'turns_article_limit'  => $limits['max_turns_per_article'],
+                'turns_article_limit'  => max( 0, (int) $limits['max_turns_per_article'] ) + max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ),
+                'extra_turns'          => max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ),
                 'turns_round_used'     => $usage['round_turns'],
                 'turns_round_limit'    => $limits['max_turns_per_round'],
                 'round_searches_used'  => (int) ( $usage['round_searches'] ?? 0 ),

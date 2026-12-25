@@ -322,6 +322,7 @@ jh_check( 'latest current version equals the post content after the team run', $
 
 // Orchestrator failure stops cleanly with no fallback; direct system_fallback version still records and moves the pointer.
 $post_fb = 51;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_max_human_questions'] = 0;
 $GLOBALS['POSTS_STORE'][ $post_fb ] = [ 'ID' => $post_fb, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα fallback', 'post_content' => '', 'post_excerpt' => '' ];
 $GLOBALS['POST_META_STORE'][ $post_fb ] = [ '_presshub_research_article_date' => '2026-12-20', '_presshub_research_article_topic_key' => 'fb', '_presshub_research_article_story_key' => 'fb', '_presshub_journalist_team_state' => 'draft' ];
 $GLOBALS['GET_POSTS_RESULT'] = [ $post_fb ];

@@ -262,7 +262,7 @@ $B::set_now( strtotime( '2026-12-20 16:00:00 UTC' ) );
 // ---------------------------------------------------------------------
 // 2. D1: Orchestrator failure fails loudly with zero fallback to old flows.
 // ---------------------------------------------------------------------
-$reset_world();
+$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 0 ] );
 $A::set_now( $t0 );
 $queue_openai( [ $topic_ans, 'bad one', 'bad two' ] );
 $result = $RA::run_now( $date );

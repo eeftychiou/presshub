@@ -100,6 +100,23 @@ if ( ! function_exists( 'get_userdata' ) ) {
     }
 }
 
+if ( ! function_exists( 'get_user_by' ) ) {
+    function get_user_by( $field, $value ) {
+        foreach ( (array) ( $GLOBALS['MOCK_USERS'] ?? [] ) as $u ) {
+            if ( 'email' === $field && strtolower( (string) ( $u->user_email ?? '' ) ) === strtolower( trim( (string) $value ) ) ) {
+                return $u;
+            }
+            if ( 'id' === $field && (int) ( $u->ID ?? 0 ) === (int) $value ) {
+                return $u;
+            }
+            if ( 'login' === $field && (string) ( $u->user_login ?? '' ) === (string) $value ) {
+                return $u;
+            }
+        }
+        return false;
+    }
+}
+
 if ( ! function_exists( 'admin_url' ) ) {
     function admin_url( $path = '' ) {
         return 'https://example.com/wp-admin/' . ltrim( $path, '/' );
@@ -135,6 +152,9 @@ if ( ! function_exists( 'update_option' ) ) {
      */
     function update_option( $key, $value, $autoload = null ) {
         $old_value = $GLOBALS['OPTIONS_STORE'][ $key ] ?? false;
+        if ( ! empty( $GLOBALS['UPDATE_OPTION_FAIL_KEYS'] ) && in_array( $key, (array) $GLOBALS['UPDATE_OPTION_FAIL_KEYS'], true ) ) {
+            return false;
+        }
         // As in WordPress: "pre_update_option_{$key}" can change or refuse the new value.
         if ( function_exists( 'apply_filters' ) ) {
             $value = apply_filters( 'pre_update_option_' . $key, $value, $old_value, $key );
@@ -1381,6 +1401,82 @@ if ( ! class_exists( 'PressHub_Test_WPDB' ) ) {
                     $this->auto_increments[ $tbl ] = 0;
                 }
                 return true;
+            }
+            if ( preg_match( '/^\s*UPDATE `?([a-zA-Z0-9_]+)`?\s+SET\s+(.*?)\s+WHERE\s+(.*?)\s*$/is', $sql, $m ) ) {
+                $tbl = $m[1];
+                $set = $m[2];
+                $where = $m[3];
+                if ( ! isset( $this->tables[ $tbl ] ) ) {
+                    return 0;
+                }
+                $assign = [];
+                if ( preg_match_all( "/`?([a-zA-Z0-9_]+)`?\s*=\s*(NULL|'(?:[^'\\\\]|\\\\.)*'|-?\d+(?:\.\d+)?)/i", $set, $am, PREG_SET_ORDER ) ) {
+                    foreach ( $am as $a ) {
+                        $val = $a[2];
+                        if ( 'NULL' === strtoupper( $val ) ) {
+                            $val = null;
+                        } elseif ( strlen( $val ) >= 2 && "'" === $val[0] ) {
+                            $val = stripcslashes( substr( $val, 1, -1 ) );
+                        } elseif ( is_numeric( $val ) ) {
+                            $val = false === strpos( $val, '.' ) ? (int) $val : (float) $val;
+                        }
+                        $assign[ $a[1] ] = $val;
+                    }
+                }
+                $conds = [];
+                $parts = preg_split( '/\s+AND\s+/i', $where );
+                foreach ( (array) $parts as $part ) {
+                    if ( ! preg_match( "/^\s*`?([a-zA-Z0-9_]+)`?\s*(=|!=|<>|>=|<=|>|<)\s*(NULL|'(?:[^'\\\\]|\\\\.)*'|-?\d+(?:\.\d+)?)\s*$/i", $part, $cm ) ) {
+                        return 0;
+                    }
+                    $val = $cm[3];
+                    if ( 'NULL' === strtoupper( $val ) ) {
+                        $val = null;
+                    } elseif ( strlen( $val ) >= 2 && "'" === $val[0] ) {
+                        $val = stripcslashes( substr( $val, 1, -1 ) );
+                    } elseif ( is_numeric( $val ) ) {
+                        $val = false === strpos( $val, '.' ) ? (int) $val : (float) $val;
+                    }
+                    $conds[] = [ $cm[1], $cm[2], $val ];
+                }
+                $updated = 0;
+                foreach ( $this->tables[ $tbl ] as &$row ) {
+                    $match = true;
+                    foreach ( $conds as $c ) {
+                        list( $col, $op, $val ) = $c;
+                        $cur = $row[ $col ] ?? '';
+                        if ( is_int( $val ) || is_float( $val ) ) {
+                            $left = is_numeric( $cur ) ? ( 0 + $cur ) : 0;
+                            $right = 0 + $val;
+                            if ( '=' === $op ) { $ok = $left == $right; }
+                            elseif ( '!=' === $op || '<>' === $op ) { $ok = $left != $right; }
+                            elseif ( '>' === $op ) { $ok = $left > $right; }
+                            elseif ( '>=' === $op ) { $ok = $left >= $right; }
+                            elseif ( '<' === $op ) { $ok = $left < $right; }
+                            else { $ok = $left <= $right; }
+                        } else {
+                            $left = (string) $cur;
+                            $right = (string) $val;
+                            if ( '=' === $op ) { $ok = $left === $right; }
+                            elseif ( '!=' === $op || '<>' === $op ) { $ok = $left !== $right; }
+                            elseif ( '>' === $op ) { $ok = $left > $right; }
+                            elseif ( '>=' === $op ) { $ok = $left >= $right; }
+                            elseif ( '<' === $op ) { $ok = $left < $right; }
+                            else { $ok = $left <= $right; }
+                        }
+                        if ( ! $ok ) {
+                            $match = false;
+                            break;
+                        }
+                    }
+                    if ( $match ) {
+                        foreach ( $assign as $ak => $av ) {
+                            $row[ $ak ] = $av;
+                        }
+                        $updated++;
+                    }
+                }
+                return $updated;
             }
             if ( preg_match( '/TRUNCATE (?:TABLE )?`?([a-zA-Z0-9_]+)`?/i', $sql, $m ) ) {
                 $tbl = $m[1];
