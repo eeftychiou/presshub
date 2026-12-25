@@ -413,7 +413,19 @@ class PressHub_AI_Journalist_Questions {
 
     private static function decoded_row_state( array $row ): array {
         $state = json_decode( (string) ( $row['state'] ?? '' ), true );
-        return is_array( $state ) ? $state : [];
+        if ( ! is_array( $state ) ) {
+            return [];
+        }
+        // Pipeline questions wrap the engine state under "state" (pause_for_question);
+        // escalation questions store orchestrator_notice at the top level.
+        $inner = is_array( $state['state'] ?? null ) ? $state['state'] : [];
+        if ( $inner ) {
+            if ( ! array_key_exists( 'orchestrator_notice', $inner ) && array_key_exists( 'orchestrator_notice', $state ) ) {
+                $inner['orchestrator_notice'] = $state['orchestrator_notice'];
+            }
+            return $inner;
+        }
+        return $state;
     }
 
     private static function is_escalation( array $row, array $state ): bool {

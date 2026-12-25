@@ -287,12 +287,16 @@ $GLOBALS['POSTS_STORE'][ $ctx_post ] = [
     'post_content' => '<p>Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.</p><p>Δεύτερη παράγραφος για τη σύνοψη.</p>',
 ];
 $ctx_state = [
-    'req' => [
-        'date' => $date, 'topic_key' => 'roads',
-        'brief' => [ 'title' => 'Αλλαγές στους δρόμους της πόλης', 'angle' => 'Τι αλλάζει από τη Δευτέρα και πώς αντιδρούν οι κάτοικοι' ],
-        'story_summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.',
+    'state' => [
+        'req' => [
+            'date' => $date, 'topic_key' => 'roads',
+            'brief' => [ 'title' => 'Αλλαγές στους δρόμους της πόλης', 'angle' => 'Τι αλλάζει από τη Δευτέρα και πώς αντιδρούν οι κάτοικοι' ],
+            'story_summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.',
+        ],
+        'calls' => 4, 'rounds' => 1,
     ],
-    'calls' => 4, 'rounds' => 1,
+    'resume' => [ 'point' => 'decision', 'round' => 0, 'instructions' => '', 'refusal_text' => '' ],
+    'paused_elapsed' => 0,
 ];
 $q_ctx = $Q::ask( [
     'post_id' => $ctx_post, 'work_key' => $date . ':roads', 'date' => $date, 'topic_key' => 'roads',
@@ -322,6 +326,19 @@ $GLOBALS['OPTIONS_STORE'] = array_merge( $GLOBALS['OPTIONS_STORE'], [
 $Q::notify_email( (int) $q_ctx['id'] );
 $on_headers = $mail_headers( $GLOBALS['SENT_EMAILS'][2] ?? [] );
 rq_check( '#502 A mailbox on: question email has Reply-To approval mailbox and a Message-ID', 'approvals@example.test' === ( $on_headers['reply-to'] ?? '' ) && 1 === preg_match( '/^<question-201-' . (int) ( $q_ctx['id'] ?? 0 ) . '-[a-f0-9]+@/', (string) ( $on_headers['message-id'] ?? '' ) ) );
+
+// The real pause path writes the engine state under $row['state']['state'].
+$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 1, 'presshub_ai_qa_editor_email' => 'qa-editor@example.test' ] );
+$pause_post = 220;
+$GLOBALS['POSTS_STORE'][ $pause_post ] = [ 'ID' => $pause_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα δρόμων', 'post_content' => '' ];
+$queue_openai( [ $plan_ans, $research_ans, $invest_ans, $ask_ans( 'Ποια είναι η πηγή;', true ) ] );
+$pause_req = $R::sample_work_request();
+$pause_req['mode'] = 'team';
+$pause_req['post_id'] = $pause_post;
+$pause_out = $P::run( $pause_req );
+$pause_q = $Q::get_question( (int) ( $pause_out['requests'][0]['question_id'] ?? 0 ) );
+$pause_msg = (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' );
+rq_check( '#502 A real pipeline pause email unwraps state.state context and team counters', 'handback' === ( $pause_out['status'] ?? '' ) && is_array( $pause_q ) && ! empty( $pause_q['id'] ) && false !== strpos( $pause_msg, 'Article: Θέμα δρόμων' ) && false !== strpos( $pause_msg, 'Angle: ' . (string) ( $pause_req['brief']['angle'] ?? '' ) ) && false !== strpos( $pause_msg, 'Story: ' . (string) ( $pause_req['story_summary'] ?? '' ) ) && false !== strpos( $pause_msg, 'Team work: ' ) && false !== strpos( $pause_msg, 'team AI calls' ) && false !== strpos( $pause_msg, 'Why it matters: Μόνο ο εκδότης γνωρίζει. — Χρειάζεται ανθρώπινη επιβεβαίωση.' ) );
 
 $mbx_on = [
     'presshub_ai_approval_mailbox_enabled' => 1,
