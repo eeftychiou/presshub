@@ -65,6 +65,15 @@ PRESSHUB_HINDSIGHT_URL=http://127.0.0.1:9178
 PRESSHUB_MEMORY_DISABLED=false
 ```
 
+### Export Pull CLI (on-demand logs and diagnostics)
+The worker can pull PressHub exports on demand over HTTPS (`npm run export -- ...`) using the dedicated export pull token from Settings -> Connections -> Automation worker. Add to `.env`:
+```env
+PRESSHUB_EXPORT_PULL_TOKEN=ph_exp_...
+PRESSHUB_EXPORT_DIR=/home/presshub/presshub-exports
+PRESSHUB_EXPORT_TTL_HOURS=24
+```
+There is no `--token` flag; the token is read only from the environment file and never appears in output, errors, logs or `pull.json`. Commands: `preflight`, `pull`, `delete EXPORT_ID`, `cleanup`, and `cleanup --local <dir>` (local sweep needs no token or WordPress URL). Pulls land in `$PRESSHUB_EXPORT_DIR/EXPORT_ID/` (mode `0700`) as `export.json` (0600), `pull.json` (0600) and optional `preflight.json` (0600); the export ID from `X-PressHub-Export-Id` is validated before any folder is created and paths are contained in `PRESSHUB_EXPORT_DIR`. Flags map to the pull request body: `--preset`, `--parts`, `--since`, `--from`, `--to`, `--research-date`, `--post`, `--posts-in-range`, `--post-type`, `--meta-key`, `--include-content`, `--max-mb`, `--out-dir`, `--ttl-hours`, `--preflight`, `--json`, `--fail-on-partial`. See `docs/linux-server.md` for examples and the daily cleanup timer.
+
 ### Build & Run
 ```bash
 # Build TypeScript

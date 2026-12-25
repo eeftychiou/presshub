@@ -94,3 +94,95 @@ The PC's session files are older than the server's, so copy `sessions/` and
 whisper.cpp is built in `~/whisper.cpp` with the `ggml-large-v3-turbo-q5_0`
 model, but the server's CPU (Xeon E3-1265L v2, no AVX2) takes about 8 times the
 length of the audio, so it is turned off. Long videos keep only their caption.
+
+## Export pull CLI (on-demand logs and diagnostics)
+
+The worker can pull PressHub logs/diagnostics exports on demand over HTTPS without
+copying files through WordPress. Add these keys to the worker's `~/presshub-social-worker/.env`
+(keep the file mode `600`):
+
+```env
+PRESSHUB_EXPORT_PULL_TOKEN=ph_exp_...   # from PressHub -> Settings -> Connections -> Automation worker -> Export Pull Token
+PRESSHUB_EXPORT_DIR=/home/presshub/presshub-exports
+PRESSHUB_EXPORT_TTL_HOURS=24            # 1-168 hours
+```
+
+`PRESSHUB_EXPORT_PULL_TOKEN` is a dedicated read-only token, not `PRESSHUB_WORKER_SECRET`.
+It is read from the environment file only; there is no `--token` CLI flag, so it never
+appears in process lists, shell history, output or `pull.json`.
+
+Build and run commands from `~/presshub-social-worker`:
+
+```bash
+npm run build
+
+# Read-only dry run (counts, warnings, limits, availability notes)
+npm run export -- preflight --preset minimal --since 24h --json
+
+# Pull an export by preset / convenience period
+npm run export -- pull --preset minimal --since 24h --json
+
+# Pull a period with the research debugging parts (standard includes them)
+npm run export -- pull --preset standard --from 2026-12-22T00:00:00Z --to 2026-12-22T23:59:59Z --post 3303
+
+# Custom parts
+npm run export -- pull --preset custom --parts research_tool_results,research_approval_rounds \
+  --from 2026-12-22T00:00:00Z --to 2026-12-22T23:59:59Z
+
+# Full export for a research day, with prompt/response text and a lower size cap
+npm run export -- pull --preset full --research-date 2026-12-22 --include-content --max-mb 40
+
+# Delete one export or sweep expired exports
+npm run export -- delete EXPORT_ID
+npm run export -- cleanup
+
+# Sweep a local copy on the operator machine (no token or WordPress URL needed)
+npm run export -- cleanup --local exports
+```
+
+Each pull lands in `$PRESSHUB_EXPORT_DIR/EXPORT_ID/` (mode `0700`) with:
+
+- `export.json` (mode `0600`) — the exact streamed export JSON.
+- `pull.json` (mode `0600`) — the request body (no token), timestamps, HTTP status, byte count, SHA-256, export status, counts/cuts/problems and `expires_at`.
+- `preflight.json` (mode `0600`, optional) — the preflight summary when `--preflight` was used.
+
+The export ID comes from the `X-PressHub-Export-Id` response header and is validated before
+any folder is created; path containment inside `PRESSHUB_EXPORT_DIR` is checked before
+writing, deleting and cleaning. On any failure (non-200, redirect, invalid JSON, bad export
+ID or write error) the partial folder is removed and the CLI exits non-zero. `--fail-on-partial`
+makes a partial export exit non-zero. Pulls and preflights sweep expired folders first; a
+folder expires at `expires_at` in `pull.json` (or, when metadata is missing/invalid, after
+`PRESSHUB_EXPORT_TTL_HOURS` from its modification time). Treat every export as confidential.
+
+### Daily cleanup timer
+
+Install a daily systemd timer so exports expire even when no one runs a pull:
+
+```ini
+# /etc/systemd/system/presshub-export-cleanup.service
+[Unit]
+Description=PressHub export cleanup
+[Service]
+Type=oneshot
+User=presshub
+WorkingDirectory=/home/presshub/presshub-social-worker
+ExecStart=/usr/bin/npm run export -- cleanup
+```
+
+```ini
+# /etc/systemd/system/presshub-export-cleanup.timer
+[Unit]
+Description=Daily PressHub export cleanup
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now presshub-export-cleanup.timer
+systemctl list-timers presshub-export-cleanup.timer
+```
