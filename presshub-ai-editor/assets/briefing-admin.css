@@ -855,3 +855,20 @@
     margin: 4px 0 0 0;
     font-size: 12px;
 }
+
+/* Research articles card: each failed topic's retry control (#501). */
+.presshub-research-retry-topic {
+    margin: 6px 0 4px;
+}
+.presshub-research-retry-topic .button {
+    display: inline-block;
+    white-space: normal;
+    height: auto;
+    min-height: 30px;
+    padding: 4px 10px;
+    line-height: 1.4;
+    text-align: left;
+}
+.presshub-research-retry-exhausted {
+    margin: 6px 0 4px;
+}
