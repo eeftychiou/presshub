@@ -778,6 +778,20 @@ $aborted = ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $
     throw new RuntimeException( 'emit failed' );
 } );
 ep_check( 'Aborted stream releases the single-flight lock in finally', $aborted instanceof RuntimeException && false === get_transient( 'presshub_export_pull_lock' ) );
+// A real second claim attempt during the first stream is refused and cannot stream.
+ep_reset();
+ep_set_token( $EP_TOKEN );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_export_pull_rate_limit_per_hour'] = 20;
+$GLOBALS['EP_HEADERS'] = [];
+$out_during = '';
+$second_during = null;
+ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $H ), static function ( $chunk ) use ( &$out_during, &$second_during, $success_body, $H ) {
+    $out_during .= $chunk;
+    if ( null === $second_during ) {
+        $second_during = ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $H ) );
+    }
+} );
+ep_check( 'Second claim attempt during a stream fails with 429 export_in_progress and streams nothing', ep_err( $second_during, 'export_in_progress', 429 ) && is_array( json_decode( $out_during, true ) ) && false === get_option( 'presshub_export_pull_lock', false ) && false === get_transient( 'presshub_export_pull_lock' ) );
 
 // Option-backed lock: stale lock takeover and atomic failure path.
 ep_reset();
@@ -1139,100 +1153,122 @@ foreach ( $control_checks as $label => $ok ) {
 }
 
 // Parity: same fixtures through the browser card handler and the pull controller.
-$upload = ep_seed_full();
-ep_set_token( $EP_TOKEN );
-$GLOBALS['EP_HEADERS'] = [];
-$wpdb->tables['wp_presshub_ai_audit_logs'] = [];
-$browser_raw = [
-    'from_local' => '2026-12-22T18:00',
-    'to_local' => '2026-12-22T19:00',
-    'preset' => 'standard',
-    'include_content' => '0',
-    'post_id' => '3303',
-    'include_posts_in_range' => '0',
-    'post_types' => [ 'post' ],
-    'meta_keys' => "_ep_extra\n_secret_not_presshub",
-    'max_mb' => '5',
-    'research_date' => '',
-    'confirm' => '1',
-];
-$pull_body = [
-    'from' => '2026-12-22T16:00:00Z',
-    'to' => '2026-12-22T17:00:00Z',
-    'preset' => 'standard',
-    'include_content' => false,
-    'post_ids' => [ 3303 ],
-    'include_posts_in_range' => false,
-    'post_types' => [ 'post' ],
-    'meta_keys' => [ '_ep_extra', '_secret_not_presshub' ],
-    'max_mb' => 5,
-];
-$browser_req = PressHub_AI_Diagnostics_Export::parse_request( $browser_raw, false, 'browser' );
-$pull_req = PressHub_AI_Diagnostics_Export::parse_request( $pull_body, true, 'pull' );
-ep_check( 'Browser form normalises to the same request as the pull body', is_array( $browser_req ) && is_array( $pull_req ) && ( $browser_req['preset'] ?? '' ) === 'standard' && ( $browser_req['post_ids'] ?? [] ) === [ 3303 ] && ( $browser_req['meta_keys'] ?? [] ) === [ '_ep_extra', '_secret_not_presshub' ] && ( $browser_req['include_content'] ?? null ) === false && ( $browser_req['from_utc'] ?? '' ) === ( $pull_req['from_utc'] ?? 'x' ) && ( $browser_req['to_utc'] ?? '' ) === ( $pull_req['to_utc'] ?? 'x' ) && ( $browser_req['max_size_mb'] ?? 0 ) === ( $pull_req['max_size_mb'] ?? -1 ) && ( $browser_req['parts'] ?? [] ) === ( $pull_req['parts'] ?? [] ) && ( $browser_req['via'] ?? '' ) === 'browser' );
-if ( is_array( $browser_req ) ) {
-    $browser_req['export_id'] = 'exp-parity-browser';
-}
-if ( is_array( $pull_req ) ) {
-    $pull_req['export_id'] = 'exp-parity-pull';
-}
-$browser_plan = is_array( $browser_req ) ? PressHub_AI_Diagnostics_Export::preflight( $browser_req, false ) : [];
-$browser_summary = is_array( $browser_req ) && method_exists( 'PressHub_AI_Diagnostics_Export', 'preflight_summary' ) ? PressHub_AI_Diagnostics_Export::preflight_summary( $browser_req, $browser_plan ) : [];
-$pull_pre = ep_post( '/worker/export/preflight', ep_req( '/worker/export/preflight', $pull_body, $H ) );
-$norm_pre = static function ( $row ) {
-    if ( ! is_array( $row ) ) {
+$run_parity_case = static function ( string $label, array $browser_raw, array $pull_body, $EP_TOKEN, array $H ) {
+    global $wpdb;
+    $upload = ep_seed_full();
+    ep_set_token( $EP_TOKEN );
+    $GLOBALS['EP_HEADERS'] = [];
+    $wpdb->tables['wp_presshub_ai_audit_logs'] = [];
+    $browser_raw = array_merge( [ 'from_local' => '2026-12-22T18:00', 'to_local' => '2026-12-22T19:00', 'research_date' => '', 'post_id' => '', 'include_posts_in_range' => '0', 'post_types' => [ 'post' ], 'meta_keys' => '', 'max_mb' => '', 'confirm' => '1' ], $browser_raw );
+    $pull_body = array_merge( [ 'from' => '2026-12-22T16:00:00Z', 'to' => '2026-12-22T17:00:00Z' ], $pull_body );
+    $browser_req = PressHub_AI_Diagnostics_Export::parse_request( $browser_raw, false, 'browser' );
+    $pull_req = PressHub_AI_Diagnostics_Export::parse_request( $pull_body, true, 'pull' );
+    $req_ok = is_array( $browser_req ) && is_array( $pull_req );
+    $same_req = false;
+    if ( $req_ok ) {
+        $rb = $browser_req;
+        $rp = $pull_req;
+        $rb['export_id'] = $rp['export_id'] = 'x';
+        $rb['via'] = $rp['via'] = 'x';
+        unset( $rb['confirm'], $rp['confirm'] );
+        $same_req = $rb === $rp;
+    }
+    $browser_plan = $req_ok ? PressHub_AI_Diagnostics_Export::preflight( $browser_req, false ) : [];
+    $browser_summary = $req_ok && method_exists( 'PressHub_AI_Diagnostics_Export', 'preflight_summary' ) ? PressHub_AI_Diagnostics_Export::preflight_summary( $browser_req, $browser_plan ) : [];
+    $pull_pre = ep_post( '/worker/export/preflight', ep_req( '/worker/export/preflight', $pull_body, $H ) );
+    $norm_pre = static function ( $row ) {
+        if ( ! is_array( $row ) ) {
+            return $row;
+        }
+        foreach ( [ 'export_id', 'via' ] as $k ) {
+            if ( array_key_exists( $k, $row ) ) {
+                $row[ $k ] = 'NORMALISED';
+            }
+        }
         return $row;
+    };
+    $pre_ok = is_array( $pull_pre ) && $norm_pre( $browser_summary ) === $norm_pre( $pull_pre );
+    $out_pull = '';
+    ep_post( '/worker/export', ep_req( '/worker/export', $pull_body, $H ), static function ( $chunk ) use ( &$out_pull ) { $out_pull .= $chunk; } );
+    $out_browser = '';
+    $has_emit_seam = method_exists( 'PressHub_AI_Diagnostics_Export', 'set_emit_override' );
+    if ( $has_emit_seam ) {
+        PressHub_AI_Diagnostics_Export::set_emit_override( static function ( $chunk ) use ( &$out_browser ) { $out_browser .= $chunk; } );
     }
-    foreach ( [ 'export_id', 'via' ] as $k ) {
-        if ( array_key_exists( $k, $row ) ) {
-            $row[ $k ] = 'NORMALISED';
+    $GLOBALS['NONCE_VALID'] = true;
+    $_POST = array_merge( $browser_raw, [ 'action' => PressHub_AI_Diagnostics_Export::ACTION, '_wpnonce' => 'valid' ] );
+    $_REQUEST = $_POST;
+    try {
+        PressHub_AI_Diagnostics_Export::handle_export();
+    } catch ( Throwable $t ) {
+        $out_browser .= '';
+    }
+    $_POST = [];
+    $_REQUEST = [];
+    if ( $has_emit_seam ) {
+        PressHub_AI_Diagnostics_Export::set_emit_override( null );
+    }
+    $data_pull = json_decode( $out_pull, true );
+    $data_browser = json_decode( $out_browser, true );
+    $norm_stream = static function ( $value ) use ( &$norm_stream ) {
+        if ( ! is_array( $value ) ) {
+            return $value;
         }
-    }
-    return $row;
-};
-ep_check( 'Browser and pull preflight results match after normalising export_id/via', is_array( $pull_pre ) && $norm_pre( $browser_summary ) === $norm_pre( $pull_pre ) );
-// Streamed JSON through both entry points.
-$out_pull = '';
-$res_pull_stream = ep_post( '/worker/export', ep_req( '/worker/export', $pull_body, $H ), static function ( $chunk ) use ( &$out_pull ) { $out_pull .= $chunk; } );
-$out_browser = '';
-$has_emit_seam = method_exists( 'PressHub_AI_Diagnostics_Export', 'set_emit_override' );
-if ( $has_emit_seam ) {
-    PressHub_AI_Diagnostics_Export::set_emit_override( static function ( $chunk ) use ( &$out_browser ) { $out_browser .= $chunk; } );
-}
-$GLOBALS['NONCE_VALID'] = true;
-$_POST = array_merge( $browser_raw, [ 'action' => PressHub_AI_Diagnostics_Export::ACTION, '_wpnonce' => 'valid' ] );
-$_REQUEST = $_POST;
-try {
-    PressHub_AI_Diagnostics_Export::handle_export();
-} catch ( Throwable $t ) {
-    $out_browser .= '';
-}
-$_POST = [];
-$_REQUEST = [];
-if ( $has_emit_seam ) {
-    PressHub_AI_Diagnostics_Export::set_emit_override( null );
-}
-$data_pull = json_decode( $out_pull, true );
-$data_browser = json_decode( $out_browser, true );
-$norm_stream = static function ( $value ) use ( &$norm_stream ) {
-    if ( ! is_array( $value ) ) {
-        return $value;
-    }
-    $out = [];
-    foreach ( $value as $k => $v ) {
-        if ( in_array( (string) $k, [ 'generated_at', 'export_id', 'via' ], true ) ) {
-            $out[ $k ] = 'NORMALISED';
-        } else {
-            $out[ $k ] = $norm_stream( $v );
+        $out = [];
+        foreach ( $value as $k => $v ) {
+            if ( in_array( (string) $k, [ 'generated_at', 'export_id', 'via' ], true ) ) {
+                $out[ $k ] = 'NORMALISED';
+            } else {
+                $out[ $k ] = $norm_stream( $v );
+            }
         }
-    }
-    return $out;
+        return $out;
+    };
+    $stream_ok = is_array( $data_browser ) && is_array( $data_pull ) && $norm_stream( $data_browser ) === $norm_stream( $data_pull );
+    ep_cleanup( $upload );
+    return [ 'req' => $browser_req, 'data_browser' => $data_browser, 'data_pull' => $data_pull, 'same_req' => $same_req, 'pre_ok' => $pre_ok, 'stream_ok' => $stream_ok ];
 };
-$nb = $norm_stream( $data_browser );
-$np = $norm_stream( $data_pull );
-ep_check( 'Browser and pull streamed JSON are identical after normalising generated_at/export_id/via', is_array( $data_browser ) && is_array( $data_pull ) && $nb === $np );
-ep_check( 'Browser export manifest carries export_id, via browser, preset and include_content', is_array( $data_browser ) && is_array( $data_pull ) && 1 === preg_match( '/^[a-z0-9-]+$/', (string) ( $data_browser['manifest']['export_id'] ?? '' ) ) && 'browser' === ( $data_browser['manifest']['via'] ?? '' ) && 'standard' === ( $data_browser['manifest']['preset'] ?? '' ) && false === ( $data_browser['manifest']['include_content'] ?? null ) && [] === array_values( array_diff( array_keys( $data_browser['parts'] ?? [] ), array_keys( $data_pull['parts'] ?? [] ) ) ) );
-ep_cleanup( $upload );
+$minimal_parts_map = [];
+foreach ( PressHub_AI_Diagnostics_Export::preset_parts( 'minimal' ) as $mp ) {
+    $minimal_parts_map[ $mp ] = '1';
+}
+$parity_cases = [
+    'minimal untouched default controls' => [
+        [ 'preset' => 'minimal', 'include_content' => '0', 'include_content_override' => '0', 'parts' => $minimal_parts_map ],
+        [ 'preset' => 'minimal' ],
+    ],
+    'standard untouched default controls' => [
+        [ 'preset' => 'standard', 'include_content' => '0', 'include_content_override' => '0', 'parts' => $minimal_parts_map ],
+        [ 'preset' => 'standard' ],
+    ],
+    'full untouched default controls' => [
+        [ 'preset' => 'full', 'include_content' => '0', 'include_content_override' => '0', 'parts' => $minimal_parts_map ],
+        [ 'preset' => 'full' ],
+    ],
+    'standard with explicit post/meta/max controls' => [
+        [ 'preset' => 'standard', 'include_content' => '0', 'post_id' => '3303', 'meta_keys' => "_ep_extra\n_secret_not_presshub", 'max_mb' => '5' ],
+        [ 'preset' => 'standard', 'include_content' => false, 'post_ids' => [ 3303 ], 'meta_keys' => [ '_ep_extra', '_secret_not_presshub' ], 'max_mb' => 5 ],
+    ],
+    'full with explicit include_content false override' => [
+        [ 'preset' => 'full', 'include_content' => '0', 'include_content_override' => '1', 'parts' => PressHub_AI_Diagnostics_Export::preset_parts( 'full' ) ],
+        [ 'preset' => 'full', 'include_content' => false ],
+    ],
+];
+foreach ( $parity_cases as $case_label => $case ) {
+    $par = $run_parity_case( $case_label, $case[0], $case[1], $EP_TOKEN, $H );
+    ep_check( "Browser form normalises to the same request as the pull body ({$case_label})", $par['same_req'] );
+    ep_check( "Browser and pull preflight results match after normalising export_id/via ({$case_label})", $par['pre_ok'] );
+    ep_check( "Browser and pull streamed JSON are identical after normalising generated_at/export_id/via ({$case_label})", $par['stream_ok'] );
+    $expected_ic = 'full untouched default controls' === $case_label;
+    if ( 'full with explicit include_content false override' === $case_label ) {
+        $expected_ic = false;
+    }
+    ep_check( "Browser and pull manifest include_content agrees for {$case_label}", is_array( $par['data_browser'] ) && $expected_ic === (bool) ( $par['data_browser']['manifest']['include_content'] ?? ! $expected_ic ) && ( $par['data_browser']['manifest']['include_content'] ?? null ) === ( $par['data_pull']['manifest']['include_content'] ?? null ) );
+    if ( 'standard with explicit post/meta/max controls' === $case_label ) {
+        ep_check( 'Browser export manifest carries export_id, via browser, preset and include_content', is_array( $par['data_browser'] ) && is_array( $par['data_pull'] ) && 1 === preg_match( '/^[a-z0-9-]+$/', (string) ( $par['data_browser']['manifest']['export_id'] ?? '' ) ) && 'browser' === ( $par['data_browser']['manifest']['via'] ?? '' ) && 'standard' === ( $par['data_browser']['manifest']['preset'] ?? '' ) && false === ( $par['data_browser']['manifest']['include_content'] ?? null ) && [] === array_values( array_diff( array_keys( $par['data_browser']['parts'] ?? [] ), array_keys( $par['data_pull']['parts'] ?? [] ) ) ) );
+        ep_check( 'Browser explicit post/meta/max controls reach the normalised request', is_array( $par['req'] ) && ( $par['req']['post_ids'] ?? [] ) === [ 3303 ] && ( $par['req']['meta_keys'] ?? [] ) === [ '_ep_extra', '_secret_not_presshub' ] && ( $par['req']['max_size_mb'] ?? 0 ) === 5 && ( $par['req']['via'] ?? '' ) === 'browser' );
+    }
+}
 
 echo "\nExportPullTest: " . ( 0 === $ep_failures ? "OK ({$ep_checks} checks)" : "FAIL ({$ep_failures} of {$ep_checks} checks failed)" ) . "\n";
 exit( 0 === $ep_failures ? 0 : 1 );

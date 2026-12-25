@@ -234,6 +234,12 @@ class PressHub_AI_Diagnostics_Export {
         $infos = [ 'prompt_templates', 'settings', 'environment', 'cron', 'social_state', 'wp_debug_log', 'post_details' ];
         $research = self::RESEARCH_PARTS;
         $labels = self::part_labels();
+        $part_preset_map = [];
+        foreach ( [ 'minimal', 'standard', 'full' ] as $preset_key ) {
+            foreach ( self::preset_parts( $preset_key ) as $part_key ) {
+                $part_preset_map[ $part_key ][] = $preset_key;
+            }
+        }
         ?>
         <div class="presshub-token-dashboard presshub-diagnostics-export" id="presshub-export-logs">
             <h2><?php echo esc_html__( 'Export logs & diagnostics', 'presshub-ai-editor' ); ?></h2>
@@ -275,6 +281,7 @@ class PressHub_AI_Diagnostics_Export {
                 </div>
                 <p class="ph-margin-top-10px">
                     <input type="hidden" name="include_content" value="0" />
+                    <input type="hidden" id="presshub-export-include-content-override" name="include_content_override" value="0" />
                     <label for="presshub-export-include-content"><strong><?php echo esc_html__( 'Include prompt and response text', 'presshub-ai-editor' ); ?></strong></label>
                     <input type="checkbox" id="presshub-export-include-content" name="include_content" value="1" />
                     <span class="description"><?php echo esc_html__( 'Off in Minimal and Standard (generation records keep metadata only); on in Full.', 'presshub-ai-editor' ); ?></span>
@@ -305,7 +312,7 @@ class PressHub_AI_Diagnostics_Export {
                     <?php foreach ( $logs as $part ) : ?>
                         <input type="hidden" name="parts[<?php echo esc_attr( $part ); ?>]" value="0" />
                         <label for="presshub-export-part-<?php echo esc_attr( $part ); ?>" class="ph-margin-right-12px">
-                            <input type="checkbox" id="presshub-export-part-<?php echo esc_attr( $part ); ?>" name="parts[<?php echo esc_attr( $part ); ?>]" value="1" <?php echo in_array( $part, self::preset_parts( 'minimal' ), true ) ? 'checked="checked"' : ''; ?> />
+                            <input type="checkbox" id="presshub-export-part-<?php echo esc_attr( $part ); ?>" name="parts[<?php echo esc_attr( $part ); ?>]" data-presets="<?php echo esc_attr( implode( ' ', $part_preset_map[ $part ] ?? [ 'full' ] ) ); ?>" value="1" <?php echo in_array( $part, self::preset_parts( 'minimal' ), true ) ? 'checked="checked"' : ''; ?> />
                             <?php echo esc_html( $labels[ $part ] ); ?>
                         </label>
                     <?php endforeach; ?>
@@ -315,7 +322,7 @@ class PressHub_AI_Diagnostics_Export {
                     <?php foreach ( $infos as $part ) : ?>
                         <input type="hidden" name="parts[<?php echo esc_attr( $part ); ?>]" value="0" />
                         <label for="presshub-export-part-<?php echo esc_attr( $part ); ?>" class="ph-margin-right-12px">
-                            <input type="checkbox" id="presshub-export-part-<?php echo esc_attr( $part ); ?>" name="parts[<?php echo esc_attr( $part ); ?>]" value="1" <?php echo in_array( $part, self::preset_parts( 'minimal' ), true ) ? 'checked="checked"' : ''; ?> />
+                            <input type="checkbox" id="presshub-export-part-<?php echo esc_attr( $part ); ?>" name="parts[<?php echo esc_attr( $part ); ?>]" data-presets="<?php echo esc_attr( implode( ' ', $part_preset_map[ $part ] ?? [ 'full' ] ) ); ?>" value="1" <?php echo in_array( $part, self::preset_parts( 'minimal' ), true ) ? 'checked="checked"' : ''; ?> />
                             <?php echo esc_html( $labels[ $part ] ); ?>
                         </label>
                     <?php endforeach; ?>
@@ -325,7 +332,7 @@ class PressHub_AI_Diagnostics_Export {
                     <?php foreach ( $research as $part ) : ?>
                         <input type="hidden" name="parts[<?php echo esc_attr( $part ); ?>]" value="0" />
                         <label for="presshub-export-part-<?php echo esc_attr( $part ); ?>" class="ph-margin-right-12px">
-                            <input type="checkbox" id="presshub-export-part-<?php echo esc_attr( $part ); ?>" name="parts[<?php echo esc_attr( $part ); ?>]" value="1" <?php echo in_array( $part, self::preset_parts( 'minimal' ), true ) ? 'checked="checked"' : ''; ?> />
+                            <input type="checkbox" id="presshub-export-part-<?php echo esc_attr( $part ); ?>" name="parts[<?php echo esc_attr( $part ); ?>]" data-presets="<?php echo esc_attr( implode( ' ', $part_preset_map[ $part ] ?? [ 'full' ] ) ); ?>" value="1" <?php echo in_array( $part, self::preset_parts( 'minimal' ), true ) ? 'checked="checked"' : ''; ?> />
                             <?php echo esc_html( $labels[ $part ] ); ?>
                         </label>
                     <?php endforeach; ?>
@@ -601,7 +608,13 @@ class PressHub_AI_Diagnostics_Export {
             $pull['parts'] = $list;
         }
         if ( array_key_exists( 'include_content', $raw ) && '' !== $raw['include_content'] ) {
-            $pull['include_content'] = self::form_bool( $raw['include_content'] );
+            $include_checked = self::form_bool( $raw['include_content'] );
+            $explicit_override = is_bool( $raw['include_content'] ) || ( ! empty( $raw['include_content_override'] ) && '0' !== (string) $raw['include_content_override'] );
+            if ( ! $include_checked && 'full' === $preset && ! $explicit_override ) {
+                // Untouched checkbox on Full: let the shared preset default (true) apply, as the pull does.
+            } else {
+                $pull['include_content'] = $include_checked;
+            }
         }
         $post_ids = [];
         if ( array_key_exists( 'post_ids', $raw ) ) {
