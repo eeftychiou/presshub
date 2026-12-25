@@ -593,12 +593,14 @@ class PressHub_AI_Approval_Mailbox {
                 return $this->reject_question( $parsed_error, $parsed, $questions[0] );
             }
             if ( ! empty( $questions ) || ( null === $token && $question_like ) ) {
-                return $this->reject_question( $parsed_error, $parsed, $questions[0] ?? null );
+                // Both-type or multiple/unresolved question-like mail has no single
+                // stored recipient to trust: notice goes to the internal fallback.
+                return $this->reject_question( $parsed_error, $parsed, null );
             }
             return $this->reject( $parsed_error, $parsed, 0 );
         }
         if ( null !== $token && ! empty( $questions ) ) {
-            return $this->reject_question( 'reply_code_ambiguous_type', $parsed, $questions[0] );
+            return $this->reject_question( 'reply_code_ambiguous_type', $parsed, null );
         }
         if ( null === $token && empty( $questions ) ) {
             if ( $question_like ) {
@@ -607,7 +609,7 @@ class PressHub_AI_Approval_Mailbox {
             return $this->reject( 'invalid_reply_code', $parsed, 0 );
         }
         if ( count( $questions ) > 1 ) {
-            return $this->reject_question( 'reply_code_ambiguous_type', $parsed, $questions[0] );
+            return $this->reject_question( 'reply_code_ambiguous_type', $parsed, null );
         }
         if ( null !== $token ) {
             return $this->process_approval_reply( $parsed, $token, $meta );
@@ -631,14 +633,11 @@ class PressHub_AI_Approval_Mailbox {
         $approval    = array_values( array_filter( $all_markers, static function ( $m ) {
             return in_array( (string) ( $m['action'] ?? '' ), [ 'approve', 'comments', 'corrected' ], true );
         } ) );
-        $question_markers = array_values( array_filter( $all_markers, static function ( $m ) {
-            return in_array( (string) ( $m['action'] ?? '' ), [ 'answer', 'continue', 'write_now', 'stop' ], true );
-        } ) );
         $post_id = (int) $token['post_id'];
         if ( empty( $approval ) ) {
             return $this->reject( 'marker_missing', $parsed, $post_id );
         }
-        if ( count( $approval ) > 1 || ! empty( $question_markers ) ) {
+        if ( count( $approval ) > 1 ) {
             return $this->reject( 'marker_multiple', $parsed, $post_id );
         }
         $marker = $approval[0];
@@ -712,7 +711,9 @@ class PressHub_AI_Approval_Mailbox {
         }
         $allowed = class_exists( 'PressHub_AI_Journalist_Questions' ) ? PressHub_AI_Journalist_Questions::allowed_reply_actions( $row ) : [];
         if ( ! in_array( $action, $allowed, true ) ) {
-            return $this->reject_question( 'question_marker_invalid', $parsed, $row );
+            $kind = class_exists( 'PressHub_AI_Journalist_Questions' ) ? PressHub_AI_Journalist_Questions::question_kind( $row ) : '';
+            $reason = ( 'cost_limit' === $kind && in_array( $action, [ 'continue', 'write_now' ], true ) ) ? 'question_marker_cost_limit' : 'question_marker_invalid';
+            return $this->reject_question( $reason, $parsed, $row );
         }
         $content = trim( (string) ( $marker['content'] ?? '' ) );
         if ( in_array( $action, [ 'answer', 'comments' ], true ) ) {
@@ -876,6 +877,7 @@ class PressHub_AI_Approval_Mailbox {
             'question_marker_missing'  => __( 'the reply needs exactly one marker for this question kind', 'presshub-ai-editor' ),
             'question_marker_multiple' => __( 'the reply has more than one reply marker', 'presshub-ai-editor' ),
             'question_marker_invalid'  => __( 'that marker is not valid for this question kind', 'presshub-ai-editor' ),
+            'question_marker_cost_limit' => __( 'cost caps are not raised by email — raise the limit in Settings or reply STOP', 'presshub-ai-editor' ),
             'question_answer_empty'    => __( 'the ANSWER:/COMMENTS: marker has no text', 'presshub-ai-editor' ),
             'auth_fail'                => __( 'the email authentication results (SPF/DKIM/DMARC) failed', 'presshub-ai-editor' ),
             'html_only'                => __( 'only a plain-text reply is accepted (not HTML-only)', 'presshub-ai-editor' ),

@@ -983,7 +983,8 @@ class PressHub_AI_Journalist_Questions {
             $pid  = (int) ( $topic['post_id'] ?? 0 );
             $tslug = sanitize_title( (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) );
             if ( ( $post_id > 0 && $pid === $post_id ) || ( '' !== $slug && $tslug === $slug ) ) {
-                if ( 'waiting_question' === (string) ( $topic['status'] ?? '' ) && (int) ( $topic['question_id'] ?? 0 ) === $id ) {
+                $resume_id = (int) ( $topic['resume_question_id'] ?? 0 );
+                if ( 'waiting_question' === (string) ( $topic['status'] ?? '' ) && (int) ( $topic['question_id'] ?? 0 ) === $id && ( 0 === $resume_id || $id === $resume_id ) ) {
                     return [ 'run' => $run, 'topic' => $topic, 'index' => (int) $idx ];
                 }
             }
@@ -1195,6 +1196,7 @@ class PressHub_AI_Journalist_Questions {
             $saved = self::get_question( $id ) ?? $row;
         }
 
+        $run_saved = true;
         if ( is_array( $run ) && $topic_i >= 0 ) {
             $topic['human_contributions'] = (array) ( $topic['human_contributions'] ?? [] );
             $topic['human_contributions'][] = $contrib;
@@ -1223,7 +1225,27 @@ class PressHub_AI_Journalist_Questions {
             if ( 'stop' === $action && method_exists( 'PressHub_AI_Research_Articles', 'finalise_run_state' ) ) {
                 $run = PressHub_AI_Research_Articles::finalise_run_state( $run );
             }
-            PressHub_AI_Research_Articles::save_run_state( (string) $row['date'], $run );
+            $run_saved = (bool) PressHub_AI_Research_Articles::save_run_state( (string) $row['date'], $run );
+            if ( ! $run_saved ) {
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::error( 'Team question reply was claimed but the research run state could not be saved.', [
+                        'question_id' => $id,
+                        'post_id'     => (int) $row['post_id'],
+                        'date'        => (string) $row['date'],
+                        'action'      => $action,
+                        'user_id'     => $user_id,
+                    ] );
+                }
+                if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+                    PressHub_AI_Audit_Logger::log( 'journalist_question_run_save_failed', 'journalist_team_question', (string) $id, [
+                        'question_id' => $id,
+                        'post_id'     => (int) $row['post_id'],
+                        'action'      => $action,
+                        'user_id'     => $user_id,
+                        'reason'      => 'run_state_save_failed',
+                    ] );
+                }
+            }
         }
         self::audit( $decline ? 'journalist_question_declined' : 'journalist_question_answered', $saved, [
             'user_id' => $user_id,
@@ -1234,7 +1256,7 @@ class PressHub_AI_Journalist_Questions {
         if ( 'stop' !== $action && function_exists( 'wp_schedule_single_event' ) && class_exists( 'PressHub_AI_Research_Articles' ) ) {
             wp_schedule_single_event( time() + 1, PressHub_AI_Research_Articles::STEP_HOOK, [ (string) $row['date'] ] );
         }
-        return [ 'outcome' => 'active', 'row' => $saved, 'contribution' => $contrib ];
+        return [ 'outcome' => 'active', 'row' => $saved, 'contribution' => $contrib, 'run_saved' => $run_saved ];
     }
 
     public static function handle_answer(): void {

@@ -608,17 +608,18 @@ $ans_step = $RA::step( $ans_date );
 $ans_bodies = '';
 foreach ( $GLOBALS['RT_REQUESTS'] as $rq ) { $ans_bodies .= wp_json_encode( $rq['args'], JSON_UNESCAPED_UNICODE ); }
 ri_check( '#502 B answered free-text guidance is passed into the resumed orchestrator view and the run finishes', ! is_wp_error( $ans_mark ) && ! is_wp_error( $ans_step ) && 'done' === ( $ans_step['topics'][0]['status'] ?? '' ) && false !== strpos( $ans_bodies, 'Use the official table value 42.' ) && false !== strpos( $ans_bodies, 'human_answers' ) );
-// WRITE NOW forces exactly one writer call and no orchestrator decision call.
-$reset_world();
+// WRITE NOW forces exactly one writer call and no orchestrator decision call, even at/above the turn limit.
+$reset_world( [ 'presshub_ai_research_orchestrator_max_turns_per_article' => 8, 'presshub_ai_research_orchestrator_max_turns_per_round' => 8 ] );
 $wn_date = '2026-12-22';
 $wn_post = $RA::ensure_working_post( $wn_date, $topic );
 $sync_posts();
+update_post_meta( (int) $wn_post, $QO::USAGE_META, [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 2, 'extra_turns' => 0, 'cost_article_usd' => 0.1 ] );
 $wn_q = $seed_waiting_question( $wn_date, (int) $wn_post, 'stuck_or_unsure', 'stuck_or_unsure', [ 'topic_key' => 'roads' ] );
 $wn_mark = $Q::respond( (int) $wn_q['id'], 'WRITE NOW', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'write_now' ] );
 $queue_openai( [ $article_json( 'Write now article' ) ] );
 $wn_step = $RA::step( $wn_date );
 $wn_usage = $QO::usage( (int) $wn_post, $wn_date, 1 );
-ri_check( '#502 B WRITE NOW runs one writer call without an orchestrator decision and finishes', ! is_wp_error( $wn_mark ) && ! is_wp_error( $wn_step ) && 'done' === ( $wn_step['topics'][0]['status'] ?? '' ) && 1 === count( $GLOBALS['RT_REQUESTS'] ) && 'Write now article' === ( $GLOBALS['POSTS_STORE'][ (int) $wn_post ]['post_title'] ?? '' ) && 0 === (int) ( $wn_usage['round_turns'] ?? -1 ) );
+ri_check( '#502 B WRITE NOW at/above the turn limit runs one writer call with no orchestrator decision and finishes', ! is_wp_error( $wn_mark ) && ! is_wp_error( $wn_step ) && 'done' === ( $wn_step['topics'][0]['status'] ?? '' ) && 1 === count( $GLOBALS['RT_REQUESTS'] ) && 'Write now article' === ( $GLOBALS['POSTS_STORE'][ (int) $wn_post ]['post_title'] ?? '' ) && 8 === (int) ( $wn_usage['article_turns'] ?? -1 ) && 8 === (int) ( $wn_usage['round_turns'] ?? -1 ) );
 // WRITE NOW still respects cost ceilings and makes no writer call.
 $reset_world( [ 'presshub_ai_research_max_cost_per_article' => 0.1, 'presshub_ai_journalist_team_max_human_questions' => 1 ] );
 $wcost_date = '2026-12-23';
@@ -630,7 +631,7 @@ $RA::save_run_state( $wcost_date, [ 'date' => $wcost_date, 'status' => 'running'
 $wcost_step = $RA::step( $wcost_date );
 ri_check( '#502 B WRITE NOW respects cost ceilings (no writer call, topic stops/disables question)', is_array( $wcost_step ) && 0 === count( $GLOBALS['RT_REQUESTS'] ) && 'done' !== ( $wcost_step['topics'][0]['status'] ?? '' ) );
 // CONTINUE runs the next round at the raised article allowance with round counters reset.
-$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 2 ] );
+$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 2, 'presshub_ai_research_orchestrator_max_turns_per_article' => 8, 'presshub_ai_research_orchestrator_max_turns_per_round' => 8 ] );
 $cont_date = '2026-12-24';
 $cont_post = $RA::ensure_working_post( $cont_date, $topic );
 $sync_posts();
@@ -645,6 +646,8 @@ $cont_after = $QO::usage( (int) $cont_post, $cont_date, 2 );
 $cont_hist = $H2::history( (int) $cont_post );
 $rounds_seen = array_column( array_filter( $cont_hist, static function ( $h ) { return 'decision' === ( $h['kind'] ?? '' ); } ), 'round' );
 ri_check( '#502 B CONTINUE raises the article allowance, resets round counters, uses topic round and finishes', ! is_wp_error( $cont_mark ) && ! is_wp_error( $cont_step ) && 'done' === ( $cont_step['topics'][0]['status'] ?? '' ) && 8 === (int) $cont_before['extra_turns'] && 8 === (int) $cont_after['extra_turns'] && 2 === (int) $cont_after['round'] && 9 === (int) $cont_after['article_turns'] && 1 === (int) $cont_after['round_turns'] && in_array( 2, array_map( 'intval', $rounds_seen ), true ) );
+$cont_hub = $RA::render_orchestrator_rounds( (int) $cont_post, $cont_date );
+ri_check( '#502 B Hub usage lines after CONTINUE show the persisted round and effective article limit', false !== strpos( $cont_hub, 'turns 9/16 on this article, 1/8 in the round' ) );
 // STOP drops the run with no further orchestrator/writer calls.
 $reset_world();
 $stop_date = '2026-12-25';
@@ -685,6 +688,29 @@ $late_q2_pending = $Q::get_pending( (int) $late_post );
 $late_q2 = (int) ( $late_q2_pending[0]['id'] ?? 0 );
 ri_check( '#502 B later turn-limit escalation asks again (new question) while under max_human_questions', ! is_wp_error( $late_cont ) && is_array( $late_step2 ) && 'waiting_question' === ( $late_step2['topics'][0]['status'] ?? '' ) && $late_q2 > 0 && $late_q2 !== $late_q1 && 0 === count( $GLOBALS['RT_REQUESTS'] ) );
 $late_stop = $Q::respond( $late_q2, '', true, 'STOP: drop this topic', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'stop' ] );
+// At max_human_questions the next turn-limit escalation stops/fails loudly without a new question.
+$reset_world( [
+    'presshub_ai_journalist_team_max_human_questions' => 1,
+    'presshub_ai_research_orchestrator_max_turns_per_article' => 8,
+    'presshub_ai_research_orchestrator_max_turns_per_round' => 8,
+] );
+$cap_date = '2026-12-28';
+$seed_state( $cap_date );
+$cap_post = $RA::ensure_working_post( $cap_date, $topic );
+$sync_posts();
+update_post_meta( (int) $cap_post, $QO::USAGE_META, [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 2, 'extra_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$GLOBALS['RT_REQUESTS'] = [];
+$cap_step1 = $RA::step( $cap_date );
+$cap_pending = $Q::get_pending( (int) $cap_post );
+$cap_q1 = (int) ( $cap_pending[0]['id'] ?? 0 );
+ri_check( '#502 B at max_human_questions=1 the first turn-limit escalation asks one question', is_array( $cap_step1 ) && 'waiting_question' === ( $cap_step1['topics'][0]['status'] ?? '' ) && $cap_q1 > 0 && 0 === count( $GLOBALS['RT_REQUESTS'] ) );
+$cap_cont = $Q::respond( $cap_q1, 'CONTINUE', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'continue' ] );
+update_post_meta( (int) $cap_post, $QO::USAGE_META, [ 'article_turns' => 16, 'round' => 2, 'round_turns' => 8, 'round_searches' => 2, 'extra_turns' => 8, 'cost_article_usd' => 0.1 ] );
+$GLOBALS['RT_REQUESTS'] = [];
+$cap_step2 = $RA::step( $cap_date );
+$cap_pending2 = $Q::get_pending( (int) $cap_post );
+$cap_rows = $Q::get_for_post( (int) $cap_post );
+ri_check( '#502 B max-questions cap stops without a new question', ! is_wp_error( $cap_cont ) && is_array( $cap_step2 ) && 'failed' === ( $cap_step2['topics'][0]['status'] ?? '' ) && 0 === count( $cap_pending2 ) && 1 === count( $cap_rows ) && 0 === count( $GLOBALS['RT_REQUESTS'] ) && false !== stripos( (string) ( $cap_step2['topics'][0]['error'] ?? '' ), 'turn limit' ) );
 
 // ---------------------------------------------------------------------
 // 10. Pruning: active approval marker keeps run state; terminal state pruned.

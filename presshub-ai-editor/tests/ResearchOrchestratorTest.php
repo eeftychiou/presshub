@@ -118,6 +118,7 @@ ro_check( 'orchestrator model row exists with own provider/model and no same_as'
 ro_check( 'orchestrator model option registered', isset( PressHub_Model_Tasks::MODEL_OPTIONS['presshub_ai_research_orchestrator_model'] ) && 'text' === PressHub_Model_Tasks::MODEL_OPTIONS['presshub_ai_research_orchestrator_model'] );
 ro_check( 'orchestrator is not a same_as child in the API client', ! isset( PressHub_AI_API_Client::MODULE_SAME_AS['research_orchestrator'] ) );
 ro_check( 'orchestrator prompt asset exists and demands summary/open_tool_result/ask_editors', is_readable( dirname( __DIR__ ) . '/assets/prompts/research/orchestrator.txt' ) && false !== strpos( $O::system_prompt(), 'open_tool_result' ) && false !== strpos( $O::system_prompt(), 'ask_editors' ) );
+ro_check( '#502 B orchestrator prompt says human_answers guidance is not a citable source', false !== strpos( $O::system_prompt(), 'human_answers' ) && false !== stripos( $O::system_prompt(), 'never a citable source' ) );
 ro_check( 'orchestrator generation kind registered/labelled', in_array( 'research_orchestrator', PressHub_AI_Generation_Recorder::KINDS, true ) && 'Research orchestrator' === PressHub_AI_Generation_Inspector::kind_label( 'research_orchestrator' ) );
 
 // ---------------------------------------------------------------------
@@ -275,6 +276,35 @@ $run = $O::run(
     } ]
 );
 ro_check( 'per-round turn limit stops separately from per-article', 'needs_editors' === ( $run['status'] ?? '' ) && 'max_turns_per_round' === ( $run['reason_code'] ?? '' ) && 2 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 2 === (int) ( $run['usage']['article_turns'] ?? 0 ) );
+// #502 B: extra_turns from CONTINUE raises the article limit by exactly max_turns_per_round; without it the run stops.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 2;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 2;
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+update_post_meta( 77, $O::USAGE_META, [ 'article_turns' => 2, 'round' => 2, 'round_turns' => 0, 'round_searches' => 0, 'extra_turns' => 2, 'cost_article_usd' => 0.1 ] );
+$extra_calls = 0;
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 2, 'goal' => 'Extra turns', 'topic_key' => 'roads' ],
+    [ 'decide' => static function () use ( &$extra_calls ) {
+        $extra_calls++;
+        return [ 'decision' => 'continue', 'reason' => 'extra turn', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'again', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+ro_check( '#502 B extra_turns allows exactly max_turns_per_round more productive turns before stopping', 'needs_editors' === ( $run['status'] ?? '' ) && 'max_turns_per_article' === ( $run['reason_code'] ?? '' ) && 2 === $extra_calls && 4 === (int) ( $run['usage']['article_turns'] ?? 0 ) && 2 === (int) ( $run['usage']['round_turns'] ?? 0 ) );
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 2;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 2;
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+update_post_meta( 77, $O::USAGE_META, [ 'article_turns' => 2, 'round' => 2, 'round_turns' => 0, 'round_searches' => 0, 'extra_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$no_extra_calls = 0;
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 2, 'goal' => 'No extra turns', 'topic_key' => 'roads' ],
+    [ 'decide' => static function () use ( &$no_extra_calls ) {
+        $no_extra_calls++;
+        return [ 'decision' => 'continue', 'reason' => 'should not run', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'again', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+ro_check( '#502 B without CONTINUE extra_turns the run stops at the article limit with no more turns', 'needs_editors' === ( $run['status'] ?? '' ) && 'max_turns_per_article' === ( $run['reason_code'] ?? '' ) && 0 === $no_extra_calls && 2 === (int) ( $run['usage']['article_turns'] ?? 0 ) );
 
 // ---------------------------------------------------------------------
 // 4b. #503: refused tool calls don't exhaust the round; round 1 drafts.

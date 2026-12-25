@@ -547,6 +547,14 @@ $Q::set_now( null );
 // 7b. #502 slice B: reply code/Message-ID, strict claim, actions and races.
 // ---------------------------------------------------------------------
 $O = 'PressHub_AI_Research_Orchestrator';
+$rq_audit_text = static function (): string {
+    global $wpdb;
+    $out = '';
+    foreach ( (array) ( $wpdb->tables ?? [] ) as $tname => $trows ) {
+        if ( false !== strpos( (string) $tname, 'audit' ) ) { $out .= wp_json_encode( $trows, JSON_UNESCAPED_UNICODE ); }
+    }
+    return $out;
+};
 $reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3 ], $mbx_on ) );
 $Q::create_table();
 $schema_sql = '';
@@ -574,6 +582,44 @@ preg_match( '/Reply code:\s*([A-F0-9]{12})\b/', (string) ( $b_mail2['message'] ?
 $b_code2 = (string) ( $bm2[1] ?? '' );
 $b_row2 = $Q::get_question( $b_id );
 rq_check( '#502 B resend generates a fresh code/Message-ID and invalidates the old ones', '' !== $b_code2 && $b_code2 !== $b_code && $b_row2['message_id'] !== $b_old_mid && hash( 'sha256', $b_code2 ) === $b_row2['reply_code_hash'] && 0 === count( $Q::find_by_reply_code( $b_code ) ) && 1 === count( $Q::find_by_reply_code( $b_code2 ) ) && 0 === (int) $b_row2['reply_used_at'] );
+// wp_mail failure clears stored reply credentials; a later resend starts fresh.
+$reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3 ], $mbx_on ) );
+$mf_post = 234;
+$GLOBALS['POSTS_STORE'][ $mf_post ] = [ 'ID' => $mf_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Αποτυχία αποστολής', 'post_content' => '' ];
+$mf_q = $Q::ask( [ 'post_id' => $mf_post, 'work_key' => $date . ':mf', 'date' => $date, 'topic_key' => 'mf', 'question' => 'Αποστολή;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+$mf_id = (int) ( $mf_q['id'] ?? 0 );
+$mf_first_row = $Q::get_question( $mf_id );
+preg_match( '/Reply code:\s*([A-F0-9]{12})\b/', (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' ), $mfm );
+$mf_first_code = (string) ( $mfm[1] ?? '' );
+$GLOBALS['MOCK_WP_MAIL_CB'] = static function () { return false; };
+$mf_resend = $Q::notify_email( $mf_id );
+$GLOBALS['MOCK_WP_MAIL_CB'] = null;
+$mf_fail_row = $Q::get_question( $mf_id );
+$mf_fail_ok = '' !== $mf_first_code && false === $mf_resend && '' === $mf_fail_row['reply_code_hash'] && '' === $mf_fail_row['message_id'] && 0 === count( $Q::find_by_reply_code( $mf_first_code ) );
+$mf_old_mid = (string) $mf_first_row['message_id'];
+$mf_ok = $Q::notify_email( $mf_id );
+$mf_mails = (array) $GLOBALS['SENT_EMAILS'];
+$mf_last_mail = end( $mf_mails );
+preg_match( '/Reply code:\s*([A-F0-9]{12})\b/', (string) ( $mf_last_mail['message'] ?? '' ), $mfm2 );
+$mf_new_code = (string) ( $mfm2[1] ?? '' );
+$mf_new_row = $Q::get_question( $mf_id );
+rq_check( '#502 B wp_mail failure clears stored code/message id; a later resend starts fresh', $mf_fail_ok && $mf_ok && '' !== $mf_new_code && $mf_new_code !== $mf_first_code && hash( 'sha256', $mf_new_code ) === $mf_new_row['reply_code_hash'] && '' !== $mf_new_row['message_id'] && $mf_new_row['message_id'] !== $mf_old_mid && 1 === count( $Q::find_by_reply_code( $mf_new_code ) ) && 0 === count( $Q::find_by_reply_code( $mf_first_code ) ) );
+// Resend on a closed question has no code/headers and clears stored credentials.
+$reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3 ], $mbx_on ) );
+$cl_post = 235;
+$GLOBALS['POSTS_STORE'][ $cl_post ] = [ 'ID' => $cl_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Κλειστή ερώτηση', 'post_content' => '' ];
+$cl_q = $Q::ask( [ 'post_id' => $cl_post, 'work_key' => $date . ':cl', 'date' => $date, 'topic_key' => 'cl', 'question' => 'Κλειστή;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+$cl_id = (int) ( $cl_q['id'] ?? 0 );
+preg_match( '/Reply code:\s*([A-F0-9]{12})\b/', (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' ), $clm );
+$cl_code = (string) ( $clm[1] ?? '' );
+$cl_close = $Q::respond( $cl_id, 'Κλείνει.', false, '', 9 );
+$cl_closed = $Q::get_question( $cl_id );
+$GLOBALS['SENT_EMAILS'] = [];
+$cl_resend = $Q::notify_email( $cl_id );
+$cl_mail = $GLOBALS['SENT_EMAILS'][0] ?? [];
+$cl_headers = $mail_headers( $cl_mail );
+$cl_after = $Q::get_question( $cl_id );
+rq_check( '#502 B resend on a closed question sends no code, Reply-To or Message-ID and clears stored credentials', ! is_wp_error( $cl_close ) && 'answered' === ( $cl_closed['status'] ?? '' ) && $cl_resend && ! isset( $cl_headers['reply-to'] ) && ! isset( $cl_headers['message-id'] ) && false === strpos( (string) ( $cl_mail['message'] ?? '' ), 'Reply code:' ) && '' === $cl_after['reply_code_hash'] && '' === $cl_after['message_id'] && 0 === count( $Q::find_by_reply_code( $cl_code ) ) );
 // Non-user fallback gets no code/headers; WordPress link only.
 $reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3, 'presshub_ai_qa_editor_email' => 'qa-editor@example.test' ], $mbx_on ) );
 $GLOBALS['MOCK_USERS'] = [];
@@ -614,6 +660,10 @@ $seed_state( $date, [ 'post_id' => $email_post, 'status' => 'failed', 'question_
 $stale_res = $Q::respond( $email_id, 'Απάντηση', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'answer' ] );
 $stale_after = $Q::get_question( $email_id );
 rq_check( '#502 B stale topic rejects before claiming and leaves reply_used_at at 0', is_wp_error( $stale_res ) && 'question_stale' === $stale_res->get_error_code() && 'pending' === $stale_after['status'] && 0 === (int) $stale_after['reply_used_at'] );
+$seed_state( $date, [ 'post_id' => $email_post, 'status' => 'waiting_question', 'question_id' => $email_id, 'resume_question_id' => $email_id + 50, 'path' => 'orchestrator' ] );
+$resume_res = $Q::respond( $email_id, 'Απάντηση', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'answer' ] );
+$resume_after = $Q::get_question( $email_id );
+rq_check( '#502 B waiting topic with another resume_question_id rejects as stale before claim', is_wp_error( $resume_res ) && 'question_stale' === $resume_res->get_error_code() && 'pending' === $resume_after['status'] && 0 === (int) $resume_after['reply_used_at'] );
 $seed_state( $date, [ 'post_id' => $email_post, 'status' => 'waiting_question', 'question_id' => $email_id, 'path' => 'orchestrator' ] );
 $GLOBALS['SCHEDULED_EVENTS'] = [];
 $ok_res = $Q::respond( $email_id, 'Ισχύει.', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'answer' ] );
@@ -636,6 +686,26 @@ $race_res = $Q::respond( $race_id, 'Άργησε', false, '', 9, [ 'strict' => t
 $Q::set_now( null );
 $race_after = $Q::get_question( $race_id );
 rq_check( '#502 B timeout-wins race rejects the reply as expired with no late answer', is_wp_error( $race_res ) && 'question_reply_expired' === $race_res->get_error_code() && 'expired' === $race_after['status'] && '' === (string) $race_after['late_answer'] && 0 === (int) $race_after['reply_used_at'] );
+// Save failure after strict claim: log/audit ERROR, keep the code consumed (no replay).
+$reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3 ], $mbx_on ) );
+$sf_post = 242;
+$GLOBALS['POSTS_STORE'][ $sf_post ] = [ 'ID' => $sf_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα αποτυχίας αποθήκευσης', 'post_content' => '' ];
+$sf_q = $Q::ask( [ 'post_id' => $sf_post, 'work_key' => $date . ':sf', 'date' => $date, 'topic_key' => 'sf', 'question' => 'Αποθήκευση;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+$sf_id = (int) ( $sf_q['id'] ?? 0 );
+$seed_state( $date, [ 'post_id' => $sf_post, 'status' => 'waiting_question', 'question_id' => $sf_id, 'path' => 'orchestrator' ] );
+$sf_log = sys_get_temp_dir() . '/presshub-rq-save-' . uniqid() . '.log';
+PressHub_AI_Logger::set_log_file_path( $sf_log );
+$GLOBALS['UPDATE_OPTION_FAIL_KEYS'] = [ $RA::RUN_PREFIX . $date ];
+$sf_res = $Q::respond( $sf_id, 'Απάντηση με αποτυχία αποθήκευσης', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'answer' ] );
+unset( $GLOBALS['UPDATE_OPTION_FAIL_KEYS'] );
+PressHub_AI_Logger::set_log_file_path( null );
+$sf_row = $Q::get_question( $sf_id );
+$sf_run = $RA::get_run_state( $date );
+$sf_audit = $rq_audit_text();
+$sf_log_text = is_readable( $sf_log ) ? (string) file_get_contents( $sf_log ) : '';
+@unlink( $sf_log );
+$sf_replay = $Q::respond( $sf_id, 'Δεύτερη απάντηση', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'answer' ] );
+rq_check( '#502 B run-save failure after strict claim logs/audits ERROR and leaves the code consumed (no replay)', ! is_wp_error( $sf_res ) && 'answered' === $sf_row['status'] && 0 < (int) $sf_row['reply_used_at'] && 'waiting_question' === ( $sf_run['topics'][0]['status'] ?? '' ) && false !== strpos( $sf_audit, 'journalist_question_run_save_failed' ) && false !== strpos( $sf_log_text, '[ERROR]' ) && is_wp_error( $sf_replay ) && 'question_reply_used' === $sf_replay->get_error_code() );
 // CONTINUE grants one bounded extra round and persists extra_turns.
 $cont_post = 250;
 $GLOBALS['POSTS_STORE'][ $cont_post ] = [ 'ID' => $cont_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα CONTINUE', 'post_content' => '' ];
@@ -697,7 +767,7 @@ $legacy_row = [
     'id' => 1, 'post_id' => 5, 'work_key' => $date . ':legacy', 'date' => $date, 'topic_key' => 'legacy',
     'question' => 'Legacy question', 'reason' => 'Legacy reason', 'blocking' => 1, 'choices' => '[]',
     'evidence_summary' => '', 'source_links' => '[]', 'draft_version' => 0, 'status' => 'pending',
-    'answer' => '', 'decline_reason' => '', 'answered_by' => 0, 'answered_at' => 0, 'expires_at' => 0,
+    'answer' => '', 'decline_reason' => '', 'answered_by' => 0, 'answered_at' => 0, 'expires_at' => time() + 3600,
     'state' => '', 'contributions' => '[]', 'late_answer' => '', 'late_by' => 0, 'late_at' => 0,
     'email_sent' => 0, 'email_error' => '', 'created_at' => 1, 'updated_at' => 1,
 ];
@@ -706,6 +776,19 @@ $wpdb->tables['posts'] = [];
 update_option( $Q::DB_OPTION, '1.0.0', false );
 $legacy_after = $Q::get_question( 1 );
 rq_check( '#502 B 1.0 row survives the 1.1 schema upgrade with empty/zero new reply fields', '1.1.0' === (string) get_option( $Q::DB_OPTION, '' ) && is_array( $legacy_after ) && 'Legacy question' === ( $legacy_after['question'] ?? '' ) && '' === (string) ( $legacy_after['reply_code_hash'] ?? 'x' ) && '' === (string) ( $legacy_after['message_id'] ?? 'x' ) && 0 === (int) ( $legacy_after['reply_user_id'] ?? -1 ) && 0 === (int) ( $legacy_after['reply_user_is_approver'] ?? -1 ) && 0 === (int) ( $legacy_after['reply_used_at'] ?? -1 ) && '' === (string) ( $legacy_after['answered_via'] ?? 'x' ) && '' === (string) ( $legacy_after['run_action'] ?? 'x' ) );
+// The migrated 1.0 row supports reply-code lookup and a strict claim.
+$GLOBALS['POSTS_STORE'][5] = [ 'ID' => 5, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Legacy article', 'post_content' => '' ];
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
+$seed_state( $date, [ 'post_id' => 5, 'status' => 'waiting_question', 'question_id' => 1, 'topic_key' => 'legacy', 'slug' => 'legacy', 'path' => 'orchestrator' ] );
+$GLOBALS['SENT_EMAILS'] = [];
+$legacy_mail_sent = $Q::notify_email( 1 );
+$legacy_mail = $GLOBALS['SENT_EMAILS'][0] ?? [];
+preg_match( '/Reply code:\s*([A-F0-9]{12})\b/', (string) ( $legacy_mail['message'] ?? '' ), $lm );
+$legacy_code = (string) ( $lm[1] ?? '' );
+$legacy_lookup = $Q::find_by_reply_code( $legacy_code );
+$legacy_claim = $Q::respond( 1, 'Legacy answered', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'answer' ] );
+$legacy_claimed = $Q::get_question( 1 );
+rq_check( '#502 B migrated 1.0 row supports reply-code lookup and strict claim after upgrade', $legacy_mail_sent && '' !== $legacy_code && 1 === count( $legacy_lookup ) && 1 === (int) ( $legacy_lookup[0]['id'] ?? 0 ) && ! is_wp_error( $legacy_claim ) && 'answered' === ( $legacy_claimed['status'] ?? '' ) && 'Legacy answered' === ( $legacy_claimed['answer'] ?? '' ) && 0 < (int) ( $legacy_claimed['reply_used_at'] ?? 0 ) && 'email' === ( $legacy_claimed['answered_via'] ?? '' ) );
 unset( $wpdb->tables['posts'] );
 
 // ---------------------------------------------------------------------

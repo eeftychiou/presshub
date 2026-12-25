@@ -152,6 +152,9 @@ if ( ! function_exists( 'update_option' ) ) {
      */
     function update_option( $key, $value, $autoload = null ) {
         $old_value = $GLOBALS['OPTIONS_STORE'][ $key ] ?? false;
+        if ( ! empty( $GLOBALS['UPDATE_OPTION_FAIL_KEYS'] ) && in_array( $key, (array) $GLOBALS['UPDATE_OPTION_FAIL_KEYS'], true ) ) {
+            return false;
+        }
         // As in WordPress: "pre_update_option_{$key}" can change or refuse the new value.
         if ( function_exists( 'apply_filters' ) ) {
             $value = apply_filters( 'pre_update_option_' . $key, $value, $old_value, $key );

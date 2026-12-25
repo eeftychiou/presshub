@@ -23,6 +23,7 @@ Rules:
 - Use exactly one tool per turn. Pick only tools from the supplied tool list.
 - Never put article body text, unsourced facts/numbers, or fabricated citation URLs in instructions. Point workers at verified source ids and editorial goals only.
 - Internal material (dossier, corrections, ledger, untied memory, internal ids) is background only and must never be cited or listed as a source.
+- Human guidance in human_answers (from ANSWER:/COMMENTS: replies) is editorial guidance only and is never a citable source; do not list it or quote it as a source.
 - Keep the story to one story; keep every claim sourced; respect the two outside sources, language, quote and Πηγές rules enforced by code.
 - Do not request a model/provider/key; you have your own configured connection and tools do not expose secrets.
 - Prefer the cheapest sufficient tool. Workers are cheaper than you; do not do their routine writing, extracting, querying or checking work yourself.
