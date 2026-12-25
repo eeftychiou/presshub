@@ -243,6 +243,40 @@
             });
         });
 
+        // #513: make a new export pull token. Shown once, so it can be copied
+        // into PRESSHUB_EXPORT_PULL_TOKEN in the worker's .env file.
+        $(document).on('click', '#presshub-social-generate-export-token', function (e) {
+            e.preventDefault();
+            var $btn = $(this);
+            var $wrap = $btn.closest('.presshub-worker-regenerate');
+            var $spinner = $wrap.find('.spinner');
+            var $out = $wrap.find('.presshub-worker-new-secret');
+            $btn.prop('disabled', true);
+            $spinner.addClass('is-active');
+            $out.empty();
+            $.post(ajaxurl, {
+                action: 'presshub_social_regenerate_export_pull_token',
+                nonce: nonce
+            }).done(function (res) {
+                if (res && res.success && res.data && res.data.token) {
+                    $out.append($('<span></span>').text(res.data.message + ' '), $('<code></code>').text(res.data.token));
+                    var $box = $('.presshub-secret[data-secret-for="presshub_social_export_pull_token"]');
+                    $box.find('.presshub-secret-current').addClass('code').text(res.data.masked || '••••••••');
+                    $box.find('.presshub-secret-edit input').val('').trigger('input');
+                    $box.find('.presshub-secret-edit').addClass('presshub-is-hidden');
+                    $box.find('.presshub-secret-replace').prop('hidden', false).attr('aria-expanded', 'false');
+                } else {
+                    $out.text((res && res.data && res.data.message) ? res.data.message : 'Could not make a new token.');
+                }
+            }).fail(function (xhr) {
+                var msg = (xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message) ? xhr.responseJSON.data.message : 'Could not make a new token.';
+                $out.text(msg);
+            }).always(function () {
+                $btn.prop('disabled', false);
+                $spinner.removeClass('is-active');
+            });
+        });
+
         // Handle Test Connection Buttons
         $(document).on('click', '.presshub-social-test-btn, .presshub-btn-test-connection, [data-test-platform]', function (e) {
             e.preventDefault();

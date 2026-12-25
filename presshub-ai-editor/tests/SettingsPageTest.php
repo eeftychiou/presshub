@@ -78,6 +78,7 @@ class SettingsPageTest
             'presshub_ai_audit_log_retention_days',
             'presshub_ai_log_export_max_span_days',
             'presshub_ai_log_export_max_size_mb',
+            'presshub_ai_export_pull_rate_limit_per_hour',
             'presshub_ai_backup_keep',
             'presshub_ai_social_meta_enabled',
             'presshub_ai_social_meta_all_posts',

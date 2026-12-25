@@ -45,6 +45,7 @@ $body_of = static function ( string $file, string $method ): string {
 // 1. Source guard.
 $writers = [
     [ 'class-social-ajax-handlers.php', 'handle_regenerate_worker_secret', 'worker_secret_regenerated' ],
+    [ 'class-social-ajax-handlers.php', 'handle_regenerate_export_pull_token', 'export_pull_token_regenerated' ],
     [ 'class-social-settings.php', 'handle_reset_prompts_action', 'social_prompts_reset' ],
     [ 'class-preset-store.php', 'save_plugin_defaults', 'presets_saved' ],
     [ 'class-preset-store.php', 'save_taxonomy_presets', 'presets_saved' ],

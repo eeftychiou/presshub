@@ -111,6 +111,7 @@ $GLOBALS['OPTIONS_STORE'] = [
     'presshub_social_twitter_bearer_token' => 'bearer-secret-67890',
     'presshub_social_tiktok_access_token'  => 'tiktok-secret-abcde',
     'presshub_social_worker_secret'        => 'worker-secret-fghij-0000',
+    'presshub_social_export_pull_token'    => hash( 'sha256', 'export-pull-connection-secret-123456' ),
     'presshub_social_worker_mode'          => 'push',
     'presshub_social_worker_url'           => 'http://127.0.0.1:3456',
     'presshub_ai_github_token'             => 'ghp_secretgithubtoken999',
@@ -175,10 +176,10 @@ foreach ( [ 'GOCSPX-youtube-secret-777', '1//youtube-refresh-888' ] as $raw ) {
 // ---------------------------------------------------------------------
 // 5. Replace key: no saved value on the page, one pattern everywhere.
 // ---------------------------------------------------------------------
-foreach ( [ 'EAAB-secret-meta-token-12345', 'bearer-secret-67890', 'tiktok-secret-abcde', 'worker-secret-fghij-0000', 'ghp_secretgithubtoken999', 'AIza-secret-google-cloud', 'AIza-secret-speech-key', 'SuperSecretMailbox1', 'AIza-secret-provider-key' ] as $raw ) {
+foreach ( [ 'EAAB-secret-meta-token-12345', 'bearer-secret-67890', 'tiktok-secret-abcde', 'worker-secret-fghij-0000', 'ghp_secretgithubtoken999', 'AIza-secret-google-cloud', 'AIza-secret-speech-key', 'SuperSecretMailbox1', 'AIza-secret-provider-key', hash( 'sha256', 'export-pull-connection-secret-123456' ) ] as $raw ) {
     $check( false === strpos( $html, $raw ), "Connections should never print a saved secret ({$raw})." );
 }
-foreach ( [ 'presshub_social_meta_access_token', 'presshub_social_twitter_bearer_token', 'presshub_social_tiktok_access_token', 'presshub_social_worker_secret', 'presshub_ai_github_token', 'presshub_ai_press_inbox_password' ] as $name ) {
+foreach ( [ 'presshub_social_meta_access_token', 'presshub_social_twitter_bearer_token', 'presshub_social_tiktok_access_token', 'presshub_social_worker_secret', 'presshub_social_export_pull_token', 'presshub_ai_github_token', 'presshub_ai_press_inbox_password' ] as $name ) {
     $check( false !== strpos( $html, 'data-secret-for="' . $name . '"' ), "{$name} should use the Replace key field." );
     $check( false !== strpos( $html, 'name="' . $name . '" id="' . $name . '" value=""' ), "{$name} should post empty unless a new value is typed." );
 }

@@ -192,6 +192,12 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 25,
         ] );
+        // #513: rate limit for the on-demand export pull API.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_export_pull_rate_limit_per_hour', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_export_pull_rate_limit_per_hour' ],
+            'type'              => 'integer',
+            'default'           => 20,
+        ] );
         // #296: how many pre-update backups PressHub → Backups keeps.
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_backup_keep', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_backup_keep' ],
@@ -1391,6 +1397,32 @@ class PressHub_AI_Settings_Storage {
      */
     public static function get_log_export_max_size_mb(): int {
         return self::sanitize_log_export_max_size_mb( get_option( 'presshub_ai_log_export_max_size_mb', 25 ) );
+    }
+
+    /**
+     * Sanitize the export pull rate limit (#513): requests per hour for the
+     * on-demand pull token. Clamped to 1-240, default 20.
+     *
+     * @param mixed $value Raw value.
+     * @return int
+     */
+    public static function sanitize_export_pull_rate_limit_per_hour( $value ): int {
+        if ( is_string( $value ) ) {
+            $value = wp_unslash( $value );
+        }
+        if ( ! is_numeric( $value ) ) {
+            return 20;
+        }
+        return max( 1, min( 240, (int) $value ) );
+    }
+
+    /**
+     * Export pull rate limit in requests per hour (#513), default 20, clamped 1-240.
+     *
+     * @return int
+     */
+    public static function get_export_pull_rate_limit_per_hour(): int {
+        return self::sanitize_export_pull_rate_limit_per_hour( get_option( 'presshub_ai_export_pull_rate_limit_per_hour', 20 ) );
     }
 
     /**

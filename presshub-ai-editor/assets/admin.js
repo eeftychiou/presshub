@@ -5473,5 +5473,30 @@ jQuery(document).ready(function($) {
         $manager.find('.presshub-image-pool-grid').empty();
         syncImagePoolManager($manager);
     });
+
+    // #513: keep the Export logs & diagnostics preset selector in sync with
+    // include_content (tri-state: '' = preset default) and the part checkboxes.
+    function syncExportPresetCard() {
+        var $form = $('#presshub-export-form');
+        if (!$form.length) {
+            return;
+        }
+        var preset = String($form.find('#presshub-export-preset').val() || 'minimal');
+        $form.find('#presshub-export-include-content').val('');
+        if ('custom' !== preset) {
+            $form.find('input[type="checkbox"][name^="parts["]').each(function() {
+                var $cb = $(this);
+                var allowed = String($cb.attr('data-presets') || '').split(/\s+/);
+                $cb.prop('checked', allowed.indexOf(preset) !== -1);
+            });
+        }
+    }
+    $(document).on('change', '#presshub-export-preset', syncExportPresetCard);
+    $(document).on('change', '#presshub-export-form input[type="checkbox"][name^="parts["]', function() {
+        var $preset = $('#presshub-export-preset');
+        if ($preset.length && 'custom' !== String($preset.val())) {
+            $preset.val('custom');
+        }
+    });
 });
 

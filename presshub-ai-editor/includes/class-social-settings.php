@@ -529,6 +529,14 @@ class PressHub_Social_Settings {
         );
 
         add_settings_field(
+            'presshub_social_export_pull_token',
+            __( 'Export Pull Token', 'presshub-ai-editor' ),
+            [ $render, 'render_export_pull_token_field' ],
+            'presshub_social_worker',
+            'presshub_social_worker_sec'
+        );
+
+        add_settings_field(
             'presshub_social_worker_timeout',
             __( 'Worker Timeout', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],

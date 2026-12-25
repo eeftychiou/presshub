@@ -1852,6 +1852,7 @@ class PressHub_AI_Settings_Render {
         $rows = [
             'presshub_ai_log_export_max_span_days' => [ __( 'Log export max time span (days)', 'presshub-ai-editor' ), 'render_log_export_max_span_days_field' ],
             'presshub_ai_log_export_max_size_mb'   => [ __( 'Log export max download size (MB)', 'presshub-ai-editor' ), 'render_log_export_max_size_mb_field' ],
+            'presshub_ai_export_pull_rate_limit_per_hour' => [ __( 'Export pull rate limit', 'presshub-ai-editor' ), 'render_export_pull_rate_limit_field' ],
         ];
         ?>
         <table class="form-table presshub-retention-table" role="presentation" id="presshub-log-export-limits">
@@ -1884,6 +1885,16 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="1" max="200" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( $value ); ?>" class="small-text" />
         <span class="description"><?php echo esc_html__( 'MB', 'presshub-ai-editor' ); ?></span>
+        <?php self::registry_help( $option ); ?>
+        <?php
+    }
+
+    public function render_export_pull_rate_limit_field(): void {
+        $option = 'presshub_ai_export_pull_rate_limit_per_hour';
+        $value  = PressHub_AI_Settings_Storage::get_export_pull_rate_limit_per_hour();
+        ?>
+        <input type="number" min="1" max="240" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( $value ); ?>" class="small-text" />
+        <span class="description"><?php echo esc_html__( 'requests per hour', 'presshub-ai-editor' ); ?></span>
         <?php self::registry_help( $option ); ?>
         <?php
     }

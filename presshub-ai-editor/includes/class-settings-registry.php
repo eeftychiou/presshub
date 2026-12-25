@@ -612,7 +612,13 @@ class PressHub_Settings_Registry {
                         if ( '' !== $raw && false === strpos( $raw, '••••' ) ) {
                             $clean = call_user_func( $sanitizer, $raw );
                             if ( $social ) {
-                                update_option( $option, $clean );
+                                // #513: the export pull token sanitizer hashes the value; store the hash
+                                // without letting update_option's sanitize_option pass hash it again.
+                                if ( 'presshub_social_export_pull_token' === $option && class_exists( 'PressHub_Social_Settings_Storage' ) && method_exists( 'PressHub_Social_Settings_Storage', 'store_export_pull_token_hash' ) ) {
+                                    PressHub_Social_Settings_Storage::store_export_pull_token_hash( (string) $clean );
+                                } else {
+                                    update_option( $option, $clean );
+                                }
                             }
                             $saved_keys[] = $option;
                         }
