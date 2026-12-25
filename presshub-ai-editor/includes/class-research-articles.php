@@ -1720,7 +1720,42 @@ class PressHub_AI_Research_Articles {
         return $html;
     }
 
-    /** Hub card: today's research run, team status, Run now and Retry failed topic. */
+    /**
+     * #501: one failed topic's retry form inside its own topic row, naming
+     * the topic and the next attempt, or "No attempts left today" at the cap.
+     */
+    private static function render_topic_retry( string $date, array $topic ): string {
+        if ( 'failed' !== (string) ( $topic['status'] ?? '' ) ) {
+            return '';
+        }
+        $attempts = (int) ( $topic['attempts'] ?? 0 );
+        if ( $attempts >= self::MAX_ATTEMPTS ) {
+            return '<p class="presshub-research-no-attempts description">' . esc_html__( 'No attempts left today', 'presshub-ai-editor' ) . '</p>';
+        }
+        $slug  = (string) ( $topic['slug'] ?? '' );
+        $title = trim( (string) ( $topic['title'] ?? '' ) );
+        if ( '' === $title ) {
+            $title = '' !== $slug ? $slug : __( 'this topic', 'presshub-ai-editor' );
+        }
+        $next  = min( self::MAX_ATTEMPTS, $attempts + 1 );
+        $label = sprintf(
+            /* translators: 1: topic title, 2: next attempt number, 3: maximum attempts. */
+            __( 'Retry "%1$s" (attempt %2$d of %3$d)', 'presshub-ai-editor' ),
+            $title,
+            $next,
+            (int) self::MAX_ATTEMPTS
+        );
+        $html  = '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-retry">';
+        $html .= '<input type="hidden" name="action" value="' . esc_attr( self::RETRY_ACTION ) . '" />';
+        $html .= '<input type="hidden" name="date" value="' . esc_attr( $date ) . '" />';
+        $html .= '<input type="hidden" name="slug" value="' . esc_attr( $slug ) . '" />';
+        $html .= wp_nonce_field( self::RETRY_ACTION, '_wpnonce', false, false );
+        $html .= '<button type="submit" class="button button-secondary">' . esc_html( $label ) . '</button>';
+        $html .= '</form>';
+        return $html;
+    }
+
+    /** Hub card: today's research run, team status, Run now and per-topic retry. */
     public static function render_hub_card( string $date = '' ): string {
         if ( function_exists( 'current_user_can' ) && ! current_user_can( PressHub_Capabilities::briefing() ) ) {
             return '';
@@ -1763,6 +1798,7 @@ class PressHub_AI_Research_Articles {
             }
         }
 
+        $has_failed_topic = false;
         if ( $state && ! empty( $state['topics'] ) ) {
             $html .= '<ul class="presshub-research-topics">';
             foreach ( (array) $state['topics'] as $topic ) {
@@ -1798,6 +1834,11 @@ class PressHub_AI_Research_Articles {
                     $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit#presshub-team-history' ) ) . '">' . esc_html__( 'Team history', 'presshub-ai-editor' ) . '</a>';
                     $html .= self::render_orchestrator_rounds( $pid, $date );
                 }
+                $retry_html = self::render_topic_retry( $date, $topic );
+                if ( '' !== $retry_html ) {
+                    $has_failed_topic = true;
+                    $html .= $retry_html;
+                }
                 $html .= '</li>';
             }
             $html .= '</ul>';
@@ -1825,24 +1866,9 @@ class PressHub_AI_Research_Articles {
         $html .= '<button type="submit" class="button button-primary">' . esc_html__( 'Run now', 'presshub-ai-editor' ) . '</button>';
         $html .= '</form>';
 
-        // Retry failed topic (one form per failed topic; a disabled hint when none failed).
-        $failed = [];
-        foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
-            if ( 'failed' === (string) ( $topic['status'] ?? '' ) ) {
-                $failed[] = $topic;
-            }
-        }
-        if ( $failed ) {
-            foreach ( $failed as $topic ) {
-                $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-retry">';
-                $html .= '<input type="hidden" name="action" value="' . esc_attr( self::RETRY_ACTION ) . '" />';
-                $html .= '<input type="hidden" name="date" value="' . esc_attr( $date ) . '" />';
-                $html .= '<input type="hidden" name="slug" value="' . esc_attr( (string) ( $topic['slug'] ?? '' ) ) . '" />';
-                $html .= wp_nonce_field( self::RETRY_ACTION, '_wpnonce', false, false );
-                $html .= '<button type="submit" class="button button-secondary">' . esc_html__( 'Retry failed topic', 'presshub-ai-editor' ) . '</button>';
-                $html .= '</form>';
-            }
-        } else {
+        // #501: retry forms live inside their failed topic rows; the disabled
+        // hint is shown only when no topic failed at all.
+        if ( ! $has_failed_topic ) {
             $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-retry">';
             $html .= '<input type="hidden" name="action" value="' . esc_attr( self::RETRY_ACTION ) . '" />';
             $html .= wp_nonce_field( self::RETRY_ACTION, '_wpnonce', false, false );

@@ -855,3 +855,21 @@
     margin: 4px 0 0 0;
     font-size: 12px;
 }
+
+
+/* #501: failed research topic retry form inside its topic row. */
+.presshub-research-retry {
+    margin: 8px 0 0;
+}
+
+.presshub-research-retry .button {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    text-align: left;
+    line-height: 1.4;
+}
+
+.presshub-research-no-attempts {
+    margin: 6px 0 0;
+}
