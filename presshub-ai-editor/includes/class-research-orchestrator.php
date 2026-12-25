@@ -46,6 +46,12 @@ class PressHub_AI_Research_Orchestrator {
     /** Maximum stored payload JSON bytes before a visible cut (large results are clipped, never silently). */
     const PAYLOAD_MAX_BYTES = 2097152;
 
+    /** Round turns kept at the end of round 1 for the first draft (#503). */
+    const DRAFT_RESERVE_TURNS = 2;
+
+    /** Hard cap on consecutive blocked/refused tool calls per run, so refunded turns cannot loop forever (#503). */
+    const MAX_BLOCKED_TOOL_CALLS = 20;
+
     private static bool $hooks_registered = false;
 
     public static function table(): string {
@@ -1042,10 +1048,40 @@ class PressHub_AI_Research_Orchestrator {
         $latest_draft = is_array( $context['draft'] ?? null ) ? $context['draft'] : null;
         $draft_dirty  = false;
         $prompt_refs  = [];
+        $blocked_calls = 0;
+        $last_blocked_error = '';
         while ( true ) {
             $pre = self::limit_stop( $usage, $limits );
             if ( null !== $pre ) {
+                if ( 'max_turns_per_round' === (string) ( $pre['code'] ?? '' ) && self::can_draft_round_one( $context, $round ) ) {
+                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened );
+                }
                 return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
+            }
+            if ( $blocked_calls >= self::MAX_BLOCKED_TOOL_CALLS ) {
+                if ( self::can_draft_round_one( $context, $round ) ) {
+                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened );
+                }
+                return self::escalate(
+                    $context,
+                    $usage,
+                    $limits,
+                    'tool_calls_refused',
+                    sprintf(
+                        /* translators: 1: refused calls count, 2: last error */
+                        __( 'The Research Orchestrator had %1$d tool calls refused in a row and stopped for the human editors. Last error: %2$s', 'presshub-ai-editor' ),
+                        $blocked_calls,
+                        '' !== $last_blocked_error ? $last_blocked_error : __( 'a tool call was refused.', 'presshub-ai-editor' )
+                    ),
+                    [ 'refused_calls' => $blocked_calls, 'last_error' => $last_blocked_error ],
+                    $summaries,
+                    $events,
+                    $records
+                );
+            }
+            // #503: reserve the last turns of round 1 for the first draft.
+            if ( self::can_draft_round_one( $context, $round ) && ! $draft_dirty && (int) $usage['round_turns'] >= max( 1, (int) $limits['max_turns_per_round'] - self::DRAFT_RESERVE_TURNS ) ) {
+                return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened );
             }
 
             $usage['article_turns']++;
@@ -1070,6 +1106,10 @@ class PressHub_AI_Research_Orchestrator {
             $validation = self::validate_plan( $plan );
             if ( ! $validation['ok'] && ! $repair_used ) {
                 $repair_used = true;
+                // #503: an invalid plan is a refused tool call, not a productive turn.
+                $usage['article_turns'] = max( 0, (int) $usage['article_turns'] - 1 );
+                $usage['round_turns']   = max( 0, (int) $usage['round_turns'] - 1 );
+                self::save_usage( $post_id, $date, $usage );
                 $pre = self::limit_stop( $usage, $limits );
                 if ( null !== $pre ) {
                     return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
@@ -1089,6 +1129,10 @@ class PressHub_AI_Research_Orchestrator {
                 $validation = self::validate_plan( $plan );
             }
             if ( ! $validation['ok'] ) {
+                // #503: the repair retry was not productive either; do not charge a turn.
+                $usage['article_turns'] = max( 0, (int) $usage['article_turns'] - 1 );
+                $usage['round_turns']   = max( 0, (int) $usage['round_turns'] - 1 );
+                self::save_usage( $post_id, $date, $usage );
                 $msg = sprintf( /* translators: %s: validation error */ __( 'The Research Orchestrator returned an invalid plan: %s', 'presshub-ai-editor' ), $validation['error'] );
                 return self::escalate( $context, $usage, $limits, 'invalid_plan', $msg, [ 'validation_error' => $validation['error'] ], $summaries, $events, $records );
             }
@@ -1103,68 +1147,21 @@ class PressHub_AI_Research_Orchestrator {
 
             if ( 'ready' === $decision || 'report' === $decision ) {
                 if ( 'ready' === $decision && ! $draft_dirty && ! empty( $context['request'] ) && is_array( $context['request'] ) && class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
-                    $w_instr = '';
-                    if ( ! empty( $context['sorted_comments'] ) && is_array( $context['sorted_comments'] ) ) {
-                        $lines = [];
-                        foreach ( $context['sorted_comments'] as $sc ) {
-                            if ( 'cannot_do' !== (string) ( $sc['kind'] ?? '' ) ) {
-                                $lines[] = '- ' . (string) ( $sc['text'] ?? '' );
-                            }
-                        }
-                        $w_instr = implode( "\n", $lines );
-                    }
-                    $w_res = PressHub_AI_Journalist_Pipeline::run_single_role( 'writer', $context['request'], [
-                        'round'        => $round,
-                        'draft'        => $latest_draft,
-                        'instructions' => $w_instr,
-                    ] );
-                    if ( is_wp_error( $w_res ) ) {
-                        return self::escalate( $context, $usage, $limits, $w_res->get_error_code(), $w_res->get_error_message(), [], $summaries, $events, $records );
-                    }
-                    if ( ! empty( $w_res['generation_record_id'] ) ) {
-                        $records[] = (int) $w_res['generation_record_id'];
-                    }
-                    if ( ! empty( $w_res['prompt_version_ref'] ) ) {
-                        $prompt_refs[] = $w_res['prompt_version_ref'];
-                    }
-                    if ( empty( $w_res['ok'] ) || ! is_array( $w_res['parsed'] ?? null ) ) {
+                    $written = self::writer_round_draft( $context, $latest_draft, $records, $prompt_refs );
+                    if ( empty( $written['ok'] ) ) {
                         return self::escalate(
                             $context,
                             $usage,
                             $limits,
-                            (string) ( $w_res['code'] ?? 'writer_failed' ),
-                            (string) ( $w_res['reason'] ?? __( 'The writer role could not produce a valid draft.', 'presshub-ai-editor' ) ),
-                            [],
+                            (string) ( $written['code'] ?? 'writer_failed' ),
+                            (string) ( $written['reason'] ?? __( 'The writer role could not produce a valid draft.', 'presshub-ai-editor' ) ),
+                            (array) ( $written['details'] ?? [] ),
                             $summaries,
                             $events,
                             $records
                         );
                     }
-                    $w_draft = $w_res['parsed'];
-                    if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
-                        $w_draft['source_ids'] = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( (array) ( $w_draft['source_ids'] ?? [] ), $context['request'], 'writer' );
-                    }
-                    $checks = PressHub_AI_Journalist_Pipeline::run_final_checks( $w_draft, $context['request'] );
-                    $failed = array_values( array_filter( $checks, static function ( $c ) {
-                        return empty( $c['passed'] );
-                    } ) );
-                    if ( ! empty( $failed ) ) {
-                        $reasons = implode( '; ', array_filter( array_map( static function ( $c ) {
-                            return trim( (string) ( $c['name'] ?? '' ) . ': ' . (string) ( $c['reason'] ?? '' ) );
-                        }, $failed ) ) );
-                        return self::escalate(
-                            $context,
-                            $usage,
-                            $limits,
-                            'code_checks_failed',
-                            $reasons ?: __( 'The draft failed code checks.', 'presshub-ai-editor' ),
-                            [ 'checks' => $checks ],
-                            $summaries,
-                            $events,
-                            $records
-                        );
-                    }
-                    $latest_draft = PressHub_AI_Journalist_Pipeline::finalize_draft( $w_draft );
+                    $latest_draft = $written['draft'];
                 }
                 self::log_and_audit( 'info', 'Research Orchestrator stopped: ' . $decision, [
                     'action'  => self::ACTION,
@@ -1232,7 +1229,8 @@ class PressHub_AI_Research_Orchestrator {
             } else {
                 $execution = self::execute_tool( $tool, $args, $context, $result_id );
             }
-            if ( ! empty( $execution['ok'] ) && is_array( $execution['payload'] ?? null ) ) {
+            $blocked = empty( $execution['ok'] );
+            if ( ! $blocked && is_array( $execution['payload'] ?? null ) ) {
                 if ( 'worker_role' === $tool && is_array( $execution['payload']['parsed'] ?? null ) && isset( $execution['payload']['parsed']['body'] ) ) {
                     $latest_draft = $execution['payload']['parsed'];
                     $draft_dirty  = true;
@@ -1297,16 +1295,173 @@ class PressHub_AI_Research_Orchestrator {
                 'turn'      => $turn,
                 'tool'      => $tool,
                 'result_id' => $result_id,
-                'ok'        => ! empty( $execution['ok'] ),
+                'ok'        => ! $blocked,
+                'blocked'   => $blocked,
                 'cost_usd'  => $cost_delta,
                 'event'     => 'tool_call',
             ] );
 
+            if ( $blocked ) {
+                // #503: a refused or failed tool call is not a productive turn.
+                $last_event = count( $events ) - 1;
+                if ( $last_event >= 0 ) {
+                    $events[ $last_event ]['blocked'] = true;
+                    $events[ $last_event ]['error']   = (string) ( $execution['error'] ?? '' );
+                }
+                $blocked_calls++;
+                $last_blocked_error = (string) ( $execution['error'] ?? '' );
+                $usage['article_turns'] = max( 0, (int) $usage['article_turns'] - 1 );
+                $usage['round_turns']   = max( 0, (int) $usage['round_turns'] - 1 );
+                self::save_usage( $post_id, $date, $usage );
+            }
+
             $post = self::limit_stop( $usage, $limits );
             if ( null !== $post ) {
+                if ( 'max_turns_per_round' === (string) ( $post['code'] ?? '' ) && self::can_draft_round_one( $context, $round ) ) {
+                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened );
+                }
                 return self::escalate( $context, $usage, $limits, $post['code'], $post['message'], $post['details'], $summaries, $events, $records );
             }
         }
+    }
+
+    /** Whether round 1 has a work request and the writer role available to draft from current evidence (#503). */
+    private static function can_draft_round_one( array $context, int $round ): bool {
+        return 1 === $round
+            && class_exists( 'PressHub_AI_Journalist_Pipeline' )
+            && ! empty( $context['request'] )
+            && is_array( $context['request'] );
+    }
+
+    /**
+     * Run the writer role from the context work request and run the final
+     * code checks on its draft (#503, shared by ready and the round-1 reserve).
+     *
+     * @return array{ok:bool,draft?:array,code?:string,reason?:string,details?:array}
+     */
+    private static function writer_round_draft( array $context, ?array $latest_draft, array &$records, array &$prompt_refs ): array {
+        if ( ! class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
+            return [ 'ok' => false, 'code' => 'writer_unavailable', 'reason' => __( 'The writer role is unavailable.', 'presshub-ai-editor' ), 'details' => [] ];
+        }
+        $request = is_array( $context['request'] ?? null ) ? $context['request'] : [];
+        if ( empty( $request ) ) {
+            return [ 'ok' => false, 'code' => 'missing_request', 'reason' => __( 'No work request is available to draft from.', 'presshub-ai-editor' ), 'details' => [] ];
+        }
+        $w_instr = '';
+        if ( ! empty( $context['sorted_comments'] ) && is_array( $context['sorted_comments'] ) ) {
+            $lines = [];
+            foreach ( $context['sorted_comments'] as $sc ) {
+                if ( 'cannot_do' !== (string) ( $sc['kind'] ?? '' ) ) {
+                    $lines[] = '- ' . (string) ( $sc['text'] ?? '' );
+                }
+            }
+            $w_instr = implode( "\n", $lines );
+        }
+        $w_res = PressHub_AI_Journalist_Pipeline::run_single_role( 'writer', $request, [
+            'round'        => max( 1, (int) ( $context['round'] ?? 1 ) ),
+            'draft'        => $latest_draft,
+            'instructions' => $w_instr,
+        ] );
+        if ( is_wp_error( $w_res ) ) {
+            return [ 'ok' => false, 'code' => $w_res->get_error_code(), 'reason' => $w_res->get_error_message(), 'details' => [] ];
+        }
+        if ( ! empty( $w_res['generation_record_id'] ) ) {
+            $records[] = (int) $w_res['generation_record_id'];
+        }
+        if ( ! empty( $w_res['prompt_version_ref'] ) ) {
+            $prompt_refs[] = $w_res['prompt_version_ref'];
+        }
+        if ( empty( $w_res['ok'] ) || ! is_array( $w_res['parsed'] ?? null ) ) {
+            return [
+                'ok'      => false,
+                'code'    => (string) ( $w_res['code'] ?? 'writer_failed' ),
+                'reason'  => (string) ( $w_res['reason'] ?? __( 'The writer role could not produce a valid draft.', 'presshub-ai-editor' ) ),
+                'details' => [],
+            ];
+        }
+        $w_draft = $w_res['parsed'];
+        if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
+            $w_draft['source_ids'] = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( (array) ( $w_draft['source_ids'] ?? [] ), $request, 'writer' );
+        }
+        $checks = PressHub_AI_Journalist_Pipeline::run_final_checks( $w_draft, $request );
+        $failed = array_values( array_filter( $checks, static function ( $c ) {
+            return empty( $c['passed'] );
+        } ) );
+        if ( ! empty( $failed ) ) {
+            $reasons = implode( '; ', array_filter( array_map( static function ( $c ) {
+                return trim( (string) ( $c['name'] ?? '' ) . ': ' . (string) ( $c['reason'] ?? '' ) );
+            }, $failed ) ) );
+            return [
+                'ok'      => false,
+                'code'    => 'code_checks_failed',
+                'reason'  => $reasons ?: __( 'The draft failed code checks.', 'presshub-ai-editor' ),
+                'details' => [ 'checks' => $checks ],
+            ];
+        }
+        return [ 'ok' => true, 'draft' => PressHub_AI_Journalist_Pipeline::finalize_draft( $w_draft ) ];
+    }
+
+    /**
+     * Finish round 1 with a draft produced with the current evidence, before
+     * the per-round turn limit can escalate without one (#503).
+     */
+    private static function round_one_draft_result( array $context, array $usage, array $limits, array $summaries, array $events, array $records, array $prompt_refs, ?array $latest_draft, bool $draft_dirty, array $opened ): array {
+        $post_id = max( 0, (int) ( $context['post_id'] ?? 0 ) );
+        $date    = (string) ( $context['date'] ?? '' );
+        $round   = max( 1, (int) ( $context['round'] ?? 1 ) );
+        $turn    = (int) $usage['article_turns'];
+        $reason  = __( 'Round 1 reserved its last turns for the draft; drafting now with the current evidence.', 'presshub-ai-editor' );
+        $events[] = [
+            'turn'       => $turn,
+            'decision'   => 'forced_draft',
+            'reason'     => $reason,
+            'assignment' => null,
+            'forced'     => true,
+        ];
+        $draft = is_array( $latest_draft ) ? $latest_draft : null;
+        if ( ! $draft_dirty || ! is_array( $draft ) ) {
+            $written = self::writer_round_draft( $context, $latest_draft, $records, $prompt_refs );
+            if ( empty( $written['ok'] ) ) {
+                return self::escalate(
+                    $context,
+                    $usage,
+                    $limits,
+                    (string) ( $written['code'] ?? 'writer_failed' ),
+                    (string) ( $written['reason'] ?? __( 'The writer role could not produce a valid draft.', 'presshub-ai-editor' ) ),
+                    (array) ( $written['details'] ?? [] ),
+                    $summaries,
+                    $events,
+                    $records
+                );
+            }
+            $draft = $written['draft'];
+        }
+        self::log_and_audit( 'info', 'Research Orchestrator stopped: ready', [
+            'action'       => self::ACTION,
+            'post_id'      => $post_id,
+            'date'         => $date,
+            'round'        => $round,
+            'turn'         => $turn,
+            'status'       => 'ready',
+            'event'        => 'stopped',
+            'forced_draft' => true,
+        ] );
+        return [
+            'status'        => 'ready',
+            'reason_code'   => 'ready',
+            'reason'        => $reason,
+            'draft'         => $draft,
+            'issues'        => [],
+            'open_doubts'   => [],
+            'context'       => $context,
+            'usage'         => $usage,
+            'limits'        => $limits,
+            'summaries'     => $summaries,
+            'opened'        => array_keys( $opened ),
+            'events'        => $events,
+            'generation_record_ids' => $records,
+            'prompt_version_refs'   => $prompt_refs,
+        ];
     }
 
     /** Check turn and cost limits; return stop info or null. */
