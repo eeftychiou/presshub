@@ -528,6 +528,8 @@ if ( class_exists( 'PressHub_Social_Settings_Render' ) && method_exists( 'PressH
 } else {
     ep_check( 'Token field renderer exists', false );
 }
+$masked_ep_token = PressHub_AI_Secret_Masker::mask_text( 'leaked ' . $EP_TOKEN . ' in text' );
+ep_check( 'Secret masker masks ph_exp_ tokens in text', class_exists( 'PressHub_AI_Secret_Masker' ) && false === strpos( $masked_ep_token, $EP_TOKEN ) && false !== strpos( $masked_ep_token, '••••' ) && false !== strpos( $masked_ep_token, 'leaked ' ) && false !== strpos( $masked_ep_token, ' in text' ) );
 $help_src = (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-help-admin.php' );
 $readme_src = (string) file_get_contents( dirname( __DIR__, 2 ) . '/README.md' );
 $arch_src = (string) file_get_contents( dirname( __DIR__, 2 ) . '/architecture.md' );
@@ -673,7 +675,7 @@ ep_check( 'More than 50 meta_keys refused', ep_err( $pre( array_merge( $EP_BODY_
 $conv = PressHub_AI_Diagnostics_Export::parse_request( [
     'from' => '2026-12-22T16:00:00Z',
     'to' => '2026-12-22T17:30:45Z',
-], true );
+], true, 'pull' );
 ep_check(
     'UTC period converts to site timezone with seconds preserved',
     is_array( $conv ) && ( $conv['from_utc'] ?? '' ) === '2026-12-22 16:00:00' && ( $conv['to_utc'] ?? '' ) === '2026-12-22 17:30:45'
@@ -697,8 +699,8 @@ ep_check( 'Explicit include_content false overrides full', is_array( $full_nocon
 $rd = $pre( array_merge( [ 'research_date' => '2026-12-22', 'preset' => 'minimal' ] ) );
 ep_check(
     'research_date covers whole day in site timezone and expands its four parts',
-    is_array( $rd ) && '2026-12-22 00:00:00' === ( PressHub_AI_Diagnostics_Export::parse_request( [ 'research_date' => '2026-12-22' ], true )['from_local_sql'] ?? '' )
-        && '2026-12-22 23:59:59' === ( PressHub_AI_Diagnostics_Export::parse_request( [ 'research_date' => '2026-12-22' ], true )['to_local_sql'] ?? '' )
+    is_array( $rd ) && '2026-12-22 00:00:00' === ( PressHub_AI_Diagnostics_Export::parse_request( [ 'research_date' => '2026-12-22' ], true, 'pull' )['from_local_sql'] ?? '' )
+        && '2026-12-22 23:59:59' === ( PressHub_AI_Diagnostics_Export::parse_request( [ 'research_date' => '2026-12-22' ], true, 'pull' )['to_local_sql'] ?? '' )
         && [] === array_diff( [ 'generation_records', 'post_details', 'qa_reviews', 'research_day', 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history', 'journalist_questions', 'research_costs' ], $rd['parts'] ?? [] )
         && in_array( 'app_log', $rd['parts'] ?? [], true )
 );
@@ -710,11 +712,11 @@ ep_check( 'Preflight returns effective limits and availability fields', is_array
 ep_reset();
 $GLOBALS['POSTS_STORE'][3303] = [ 'ID' => 3303, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'EP', 'post_content' => 'x', 'post_excerpt' => '', 'post_date' => '2026-12-22 18:40:00', 'post_date_gmt' => '2026-12-22 16:40:00', 'post_modified' => '2026-12-22 18:50:00', 'post_modified_gmt' => '2026-12-22 16:50:00', 'post_author' => 1, 'post_password' => '' ];
 $GLOBALS['CURRENT_USER_CAPS'] = [ 'read' ];
-$untrusted_direct = PressHub_AI_Diagnostics_Export::parse_request( array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'post_details' ], 'post_ids' => [ 3303 ] ] ), false );
+$untrusted_direct = PressHub_AI_Diagnostics_Export::parse_request( array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'post_details' ], 'post_ids' => [ 3303 ] ] ), false, 'pull' );
 ep_check( 'Untrusted post selection still requires edit_post', is_wp_error( $untrusted_direct ) && 'export_post_forbidden' === $untrusted_direct->get_error_code() );
-$untrusted_flags = PressHub_AI_Diagnostics_Export::parse_request( array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'post_details' ], 'post_ids' => [ 3303 ], 'trusted_pull' => true, 'via' => 'export_pull' ] ), false );
+$untrusted_flags = PressHub_AI_Diagnostics_Export::parse_request( array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'post_details' ], 'post_ids' => [ 3303 ], 'trusted_pull' => true, 'via' => 'export_pull' ] ), false, 'pull' );
 ep_check( 'Body trusted_pull/via flags cannot bypass untrusted capability check', is_wp_error( $untrusted_flags ) && 'export_post_forbidden' !== $untrusted_flags->get_error_code() );
-$trusted = PressHub_AI_Diagnostics_Export::parse_request( array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'post_details' ], 'post_ids' => [ 3303 ] ] ), true );
+$trusted = PressHub_AI_Diagnostics_Export::parse_request( array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'post_details' ], 'post_ids' => [ 3303 ] ] ), true, 'pull' );
 ep_check( 'Trusted pull skips user edit_post capability check without a trusted key in request', is_array( $trusted ) && empty( $trusted['trusted_pull'] ) && empty( $trusted['via'] ) === false && ( $trusted['via'] ?? '' ) === 'export_pull' );
 $preflight_trusted = is_array( $trusted ) ? PressHub_AI_Diagnostics_Export::preflight( $trusted, true ) : new WP_Error( 'not_array','not array' );
 ep_check( 'preflight accepts explicit trusted_pull parameter', is_array( $preflight_trusted ) && isset( $preflight_trusted['counts'] ) );
@@ -776,6 +778,97 @@ $aborted = ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $
     throw new RuntimeException( 'emit failed' );
 } );
 ep_check( 'Aborted stream releases the single-flight lock in finally', $aborted instanceof RuntimeException && false === get_transient( 'presshub_export_pull_lock' ) );
+
+// Option-backed lock: stale lock takeover and atomic failure path.
+ep_reset();
+ep_set_token( $EP_TOKEN );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_export_pull_rate_limit_per_hour'] = 20;
+$GLOBALS['EP_HEADERS'] = [];
+update_option( 'presshub_export_pull_lock', time() + 600, false );
+$opt_locked = ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $H ) );
+ep_check( 'Option lock refuses while fresh without overwriting it', ep_err( $opt_locked, 'export_in_progress', 429 ) && (int) get_option( 'presshub_export_pull_lock', 0 ) > time() );
+ep_reset();
+ep_set_token( $EP_TOKEN );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_export_pull_rate_limit_per_hour'] = 20;
+$GLOBALS['EP_HEADERS'] = [];
+update_option( 'presshub_export_pull_lock', time() - ( 700 ), false );
+$out_stale = '';
+$stale_res = ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $H ), static function ( $chunk ) use ( &$out_stale ) { $out_stale .= $chunk; } );
+ep_check( 'Stale option lock is taken over once and released', is_array( json_decode( $out_stale, true ) ) && false === get_option( 'presshub_export_pull_lock', false ) );
+// Atomic database path: INSERT IGNORE claim, conditional UPDATE takeover, DELETE release.
+$real_wpdb = $GLOBALS['wpdb'];
+$make_fake_lock_wpdb = static function ( string $held_value ) {
+    return new class( $held_value ) {
+        public $options = 'wp_options';
+        public $insert_id = 0;
+        public $queries = [];
+        public $rows = [];
+        public function __construct( string $held_value ) {
+            $this->rows['presshub_export_pull_lock'] = $held_value;
+        }
+        public function prepare( $query, ...$args ) {
+            $i = 0;
+            return preg_replace_callback( '/%[sd]/', function ( $m ) use ( $args, &$i ) {
+                $v = $args[ $i++ ] ?? '';
+                return '%s' === $m[0] ? "'" . addslashes( (string) $v ) . "'" : (string) (int) $v;
+            }, (string) $query );
+        }
+        public function query( $sql ) {
+            $this->queries[] = (string) $sql;
+            if ( false !== stripos( $sql, 'INSERT IGNORE INTO `wp_options`' ) ) {
+                if ( isset( $this->rows['presshub_export_pull_lock'] ) ) {
+                    return 0;
+                }
+                if ( preg_match( "/VALUES \('([^']*)', '([^']*)'/", $sql, $m ) ) {
+                    $this->rows[ $m[1] ] = $m[2];
+                }
+                return 1;
+            }
+            if ( 0 === stripos( $sql, 'UPDATE `wp_options`' ) ) {
+                if ( preg_match( "/SET `option_value` = '([^']*)' WHERE `option_name` = '([^']*)' AND `option_value` = '([^']*)'/", $sql, $m ) ) {
+                    if ( ( $this->rows[ $m[2] ] ?? null ) === $m[3] ) {
+                        $this->rows[ $m[2] ] = $m[1];
+                        return 1;
+                    }
+                }
+                return 0;
+            }
+            if ( 0 === stripos( $sql, 'DELETE FROM `wp_options`' ) ) {
+                if ( preg_match( "/WHERE `option_name` = '([^']*)'/", $sql, $m ) && isset( $this->rows[ $m[1] ] ) ) {
+                    unset( $this->rows[ $m[1] ] );
+                    return 1;
+                }
+                return 0;
+            }
+            return 1;
+        }
+        public function get_var( $sql ) {
+            $this->queries[] = (string) $sql;
+            if ( preg_match( "/SELECT `option_value` FROM `wp_options` WHERE `option_name` = '([^']*)'/", $sql, $m ) ) {
+                return $this->rows[ $m[1] ] ?? null;
+            }
+            return null;
+        }
+        public function insert( $table, $data, $format = null ) {
+            $this->insert_id = 1;
+            return 1;
+        }
+    };
+};
+$fake_fresh = $make_fake_lock_wpdb( (string) time() );
+$GLOBALS['wpdb'] = $fake_fresh;
+$GLOBALS['EP_HEADERS'] = [];
+$atomic_refused = ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $H ) );
+$GLOBALS['wpdb'] = $real_wpdb;
+$atomic_refused_q = implode( "\n", $fake_fresh->queries );
+ep_check( 'Atomic claim failure returns 429 export_in_progress without touching the held lock', ep_err( $atomic_refused, 'export_in_progress', 429 ) && false !== stripos( $atomic_refused_q, 'INSERT IGNORE' ) && false === stripos( $atomic_refused_q, 'UPDATE `wp_options`' ) && false === stripos( $atomic_refused_q, 'DELETE FROM `wp_options`' ) && isset( $fake_fresh->rows['presshub_export_pull_lock'] ) );
+$fake_stale = $make_fake_lock_wpdb( (string) ( time() - 700 ) );
+$GLOBALS['wpdb'] = $fake_stale;
+$out_atomic = '';
+$atomic_ok = ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $H ), static function ( $chunk ) use ( &$out_atomic ) { $out_atomic .= $chunk; } );
+$GLOBALS['wpdb'] = $real_wpdb;
+$atomic_q = implode( "\n", $fake_stale->queries );
+ep_check( 'Atomic stale-lock takeover uses conditional UPDATE and DELETE release', is_array( json_decode( $out_atomic, true ) ) && false !== stripos( $atomic_q, 'INSERT IGNORE' ) && false !== stripos( $atomic_q, 'UPDATE `wp_options`' ) && false !== stripos( $atomic_q, 'DELETE FROM `wp_options`' ) && ! isset( $fake_stale->rows['presshub_export_pull_lock'] ) );
 
 // Read-only: options/posts/tables unchanged, no per-user last export notice.
 ep_reset();
@@ -1074,8 +1167,8 @@ $pull_body = [
     'meta_keys' => [ '_ep_extra', '_secret_not_presshub' ],
     'max_mb' => 5,
 ];
-$browser_req = PressHub_AI_Diagnostics_Export::parse_request( $browser_raw, false );
-$pull_req = PressHub_AI_Diagnostics_Export::parse_request( $pull_body, true );
+$browser_req = PressHub_AI_Diagnostics_Export::parse_request( $browser_raw, false, 'browser' );
+$pull_req = PressHub_AI_Diagnostics_Export::parse_request( $pull_body, true, 'pull' );
 ep_check( 'Browser form normalises to the same request as the pull body', is_array( $browser_req ) && is_array( $pull_req ) && ( $browser_req['preset'] ?? '' ) === 'standard' && ( $browser_req['post_ids'] ?? [] ) === [ 3303 ] && ( $browser_req['meta_keys'] ?? [] ) === [ '_ep_extra', '_secret_not_presshub' ] && ( $browser_req['include_content'] ?? null ) === false && ( $browser_req['from_utc'] ?? '' ) === ( $pull_req['from_utc'] ?? 'x' ) && ( $browser_req['to_utc'] ?? '' ) === ( $pull_req['to_utc'] ?? 'x' ) && ( $browser_req['max_size_mb'] ?? 0 ) === ( $pull_req['max_size_mb'] ?? -1 ) && ( $browser_req['parts'] ?? [] ) === ( $pull_req['parts'] ?? [] ) && ( $browser_req['via'] ?? '' ) === 'browser' );
 if ( is_array( $browser_req ) ) {
     $browser_req['export_id'] = 'exp-parity-browser';

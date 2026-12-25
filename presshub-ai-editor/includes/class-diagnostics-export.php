@@ -408,16 +408,31 @@ class PressHub_AI_Diagnostics_Export {
     // ------------------------------------------------------------------
 
     /**
-     * @param array $raw Request fields.
+     * Normalise one export request (#513). The entry point is explicit: the
+     * pull controller passes 'pull' and the browser card passes 'browser'; both
+     * share the same preset map, normaliser result, preflight and stream writer.
+     *
+     * @param array  $raw          Request fields (pull JSON body or browser form).
+     * @param bool   $trusted_pull Internal explicit flag; never read from the body.
+     * @param string $source       'pull' (API) or 'browser' (Usage & logs card).
      * @return array|WP_Error Normalized request or error.
      */
-    public static function parse_request( array $raw, bool $trusted_pull = false ) {
-        if ( self::is_pull_request( $raw, $trusted_pull ) ) {
+    public static function parse_request( array $raw, bool $trusted_pull = false, string $source = '' ) {
+        if ( '' === $source ) {
+            $source = $trusted_pull ? 'pull' : 'browser';
+        }
+        $source = strtolower( $source );
+        if ( 'pull' === $source || 'api' === $source ) {
             return self::parse_pull_request( $raw, $trusted_pull );
         }
         if ( self::is_modern_browser_request( $raw ) ) {
             return self::parse_modern_browser_request( $raw, $trusted_pull );
         }
+        return self::parse_legacy_browser_request( $raw );
+    }
+
+    /** Legacy Usage & logs card shape (no shared preset/form controls). */
+    private static function parse_legacy_browser_request( array $raw ) {
         $tz      = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
         $tz_name = function_exists( 'wp_timezone_string' ) ? (string) wp_timezone_string() : $tz->getName();
 
@@ -524,22 +539,6 @@ class PressHub_AI_Diagnostics_Export {
             'post_type_list'         => [ 'post' ],
             'meta_keys'              => [],
         ];
-    }
-
-    /** Whether a raw request is pull-API shaped (#513). */
-    private static function is_pull_request( array $raw, bool $trusted_pull ): bool {
-        if ( $trusted_pull ) {
-            return true;
-        }
-        if ( array_key_exists( 'from_local', $raw ) || array_key_exists( 'to_local', $raw ) || array_key_exists( 'post_id', $raw ) || array_key_exists( 'action', $raw ) || array_key_exists( '_wpnonce', $raw ) || array_key_exists( 'confirm', $raw ) ) {
-            return false;
-        }
-        foreach ( [ 'from', 'to', 'preset', 'post_ids', 'include_posts_in_range', 'post_types', 'meta_keys', 'include_content', 'max_mb' ] as $key ) {
-            if ( array_key_exists( $key, $raw ) ) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** Whether a browser card request uses the shared preset/form controls (#513). */
@@ -1311,7 +1310,7 @@ class PressHub_AI_Diagnostics_Export {
         }
 
         $raw = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above.
-        $req = self::parse_request( $raw );
+        $req = self::parse_request( $raw, false, 'browser' );
         if ( is_wp_error( $req ) ) {
             self::audit_refused( $req->get_error_code(), $req->get_error_message(), $raw );
             wp_die( esc_html( $req->get_error_message() ), esc_html__( 'Export logs & diagnostics', 'presshub-ai-editor' ), [ 'response' => 400, 'back_link' => true ] );
