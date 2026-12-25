@@ -229,6 +229,17 @@ $audit_count = static function (): int {
     }
     return $n;
 };
+$mail_headers = static function ( array $mail ): array {
+    $out = [];
+    foreach ( (array) ( $mail['headers'] ?? [] ) as $h ) {
+        $h = (string) $h;
+        $pos = strpos( $h, ':' );
+        if ( false !== $pos ) {
+            $out[ strtolower( trim( substr( $h, 0, $pos ) ) ) ] = trim( substr( $h, $pos + 1 ) );
+        }
+    }
+    return $out;
+};
 
 // ---------------------------------------------------------------------
 // 2. Question requests: table prefix, max 0, max 1, one waiting, email.
@@ -251,7 +262,7 @@ $ask_args = [
 $q1 = $Q::ask( $ask_args );
 rq_check( 'max 1 creates one pending request row', is_array( $q1 ) && ! empty( $q1['id'] ) && 'pending' === $q1['status'] && 1 === (int) $q1['blocking'] && 1 === count( $wpdb->tables[ $Q::table() ] ?? [] ) );
 rq_check( 'ask stores deadline from the answer wait setting', (int) $q1['expires_at'] >= time() + 29 * 60 && (int) $q1['expires_at'] <= time() + 31 * 60 );
-rq_check( 'ask sends one question-alert email to the editor email (no approval token/form)', 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'qa-editor@example.test' === $GLOBALS['SENT_EMAILS'][0]['to'] && false !== strpos( $GLOBALS['SENT_EMAILS'][0]['subject'], 'question' ) && false !== strpos( $GLOBALS['SENT_EMAILS'][0]['message'], 'Ποιο είναι το νέο στοιχείο;' ) && false !== strpos( $GLOBALS['SENT_EMAILS'][0]['message'], 'Χρειάζεται επιβεβαίωση.' ) && false !== strpos( $GLOBALS['SENT_EMAILS'][0]['message'], 'post.php?post=10' ) && false === stripos( $GLOBALS['SENT_EMAILS'][0]['message'], '<form' ) && false === stripos( $GLOBALS['SENT_EMAILS'][0]['message'], 'approval_token' ) );
+rq_check( 'ask sends one question-alert email to the editor email (no approval token/form)', 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'qa-editor@example.test' === $GLOBALS['SENT_EMAILS'][0]['to'] && false !== strpos( $GLOBALS['SENT_EMAILS'][0]['subject'], 'Question on research article' ) && false !== strpos( $GLOBALS['SENT_EMAILS'][0]['message'], 'Ποιο είναι το νέο στοιχείο;' ) && false !== strpos( $GLOBALS['SENT_EMAILS'][0]['message'], 'Χρειάζεται επιβεβαίωση.' ) && false !== strpos( $GLOBALS['SENT_EMAILS'][0]['message'], 'post.php?post=10' ) && false === stripos( $GLOBALS['SENT_EMAILS'][0]['message'], '<form' ) && false === stripos( $GLOBALS['SENT_EMAILS'][0]['message'], 'approval_token' ) );
 rq_check( 'ask schedules the question timeout event', count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) use ( $q1 ) { return PressHub_AI_Journalist_Questions::TIMEOUT_HOOK === ( $e['hook'] ?? '' ) && [ (int) $q1['id'] ] === ( $e['args'] ?? [] ); } ) ) === 1 );
 $q2 = $Q::ask( array_merge( $ask_args, [ 'question' => 'Δεύτερη ερώτηση;' ] ) );
 rq_check( 'one waiting question enforced', is_wp_error( $q2 ) && 'question_waiting' === $q2->get_error_code() && 1 === count( $wpdb->tables[ $Q::table() ] ?? [] ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) );
@@ -263,6 +274,205 @@ rq_check( 'max questions per article enforced after the first is answered', is_w
 $reset_world( [ 'presshub_ai_qa_editor_email' => '', 'admin_email' => 'site-admin@example.test' ] );
 $q = $Q::ask( $ask_args );
 rq_check( 'question email falls back to the site administrator email', is_array( $q ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'site-admin@example.test' === $GLOBALS['SENT_EMAILS'][0]['to'] );
+
+// ---------------------------------------------------------------------
+// 2b. #502 slice A: question/escalation email headers, context, reason and choices.
+// ---------------------------------------------------------------------
+$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 3, 'presshub_ai_qa_editor_email' => 'qa-editor@example.test' ] );
+PressHub_AI_Journalist_History::create_table();
+$ctx_post = 201;
+$GLOBALS['POSTS_STORE'][ $ctx_post ] = [
+    'ID' => $ctx_post, 'post_type' => 'post', 'post_status' => 'draft',
+    'post_title' => 'Αλλαγές στους δρόμους της πόλης',
+    'post_content' => '',
+];
+$ctx_state = [
+    'state' => [
+        'req' => [
+            'date' => $date, 'topic_key' => 'roads',
+            'brief' => [ 'title' => 'Αλλαγές στους δρόμους της πόλης', 'angle' => 'Τι αλλάζει από τη Δευτέρα και πώς αντιδρούν οι κάτοικοι' ],
+            'story_summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.',
+        ],
+        'calls' => 4, 'rounds' => 1,
+        'draft' => [ 'body' => '<p>Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.</p><p>Δεύτερη παράγραφος για τη σύνοψη.</p>' ],
+    ],
+    'resume' => [ 'point' => 'decision', 'round' => 0, 'instructions' => '', 'refusal_text' => '' ],
+    'paused_elapsed' => 0,
+];
+$q_ctx = $Q::ask( [
+    'post_id' => $ctx_post, 'work_key' => $date . ':roads', 'date' => $date, 'topic_key' => 'roads',
+    'question' => 'Ποιο είναι το νέο στοιχείο για τις διαδρομές;', 'reason' => 'Χρειάζεται επιβεβαίωση από επίσημη πηγή.',
+    'blocking' => true, 'choices' => [ 'Ναι', 'Όχι' ], 'evidence_summary' => 'Δύο πηγές καλύπτουν το θέμα.',
+    'source_links' => [ [ 'title' => 'Πρώτη πηγή', 'url' => 'https://news.example/a' ], [ 'title' => 'Δεύτερη πηγή', 'url' => 'https://news.example/b' ] ],
+    'draft_version' => 1, 'state' => $ctx_state,
+] );
+$ctx_mail    = $GLOBALS['SENT_EMAILS'][0] ?? [];
+$ctx_headers = $mail_headers( $ctx_mail );
+$ctx_msg     = (string) ( $ctx_mail['message'] ?? '' );
+rq_check( '#502 A question subject names the article', false !== strpos( (string) ( $ctx_mail['subject'] ?? '' ), 'Question on research article: Αλλαγές στους δρόμους της πόλης' ) );
+rq_check( '#502 A question body carries article context, draft link, reason, choices and team progress', false !== strpos( $ctx_msg, 'Article: Αλλαγές στους δρόμους της πόλης' ) && false !== strpos( $ctx_msg, 'Date: ' . $date ) && false !== strpos( $ctx_msg, 'Angle: Τι αλλάζει από τη Δευτέρα' ) && false !== strpos( $ctx_msg, 'Story: Νέες κυκλοφοριακές ρυθμίσεις' ) && false !== strpos( $ctx_msg, 'Draft link:' ) && false !== strpos( $ctx_msg, 'post.php?post=201&action=edit' ) && false !== strpos( $ctx_msg, 'Why it matters: Χρειάζεται επιβεβαίωση από επίσημη πηγή.' ) && false !== strpos( $ctx_msg, 'Choices: Ναι, Όχι' ) && false !== strpos( $ctx_msg, 'What we need from you:' ) && false !== strpos( $ctx_msg, 'What the team has done so far:' ) && false !== strpos( $ctx_msg, 'Sources: 2 kept, 0 dropped.' ) && false !== strpos( $ctx_msg, 'Team work: 4 team AI calls, 1 drafting rounds.' ) && false !== strpos( $ctx_msg, 'Draft: version 1 saved.' ) && false !== strpos( $ctx_msg, 'Draft excerpt:' ) && false !== strpos( $ctx_msg, 'δημοτική αρχή ανακοίνωσε' ) );
+rq_check( '#502 A mailbox off: question email has no Reply-To and no Message-ID', ! isset( $ctx_headers['reply-to'] ) && ! isset( $ctx_headers['message-id'] ) );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_approval_mailbox_enabled'] = 1;
+$Q::notify_email( (int) $q_ctx['id'] );
+$inc_headers = $mail_headers( $GLOBALS['SENT_EMAILS'][1] ?? [] );
+rq_check( '#502 A mailbox enabled but incomplete: no Reply-To/Message-ID', ! isset( $inc_headers['reply-to'] ) && ! isset( $inc_headers['message-id'] ) );
+$GLOBALS['OPTIONS_STORE'] = array_merge( $GLOBALS['OPTIONS_STORE'], [
+    'presshub_ai_approval_mailbox_host' => 'imap.approval.test',
+    'presshub_ai_approval_mailbox_port' => 993,
+    'presshub_ai_approval_mailbox_encryption' => 'ssl',
+    'presshub_ai_approval_mailbox_verify_ssl' => 1,
+    'presshub_ai_approval_mailbox_username' => 'approvals@example.test',
+    'presshub_ai_approval_mailbox_password' => 'secret',
+] );
+$Q::notify_email( (int) $q_ctx['id'] );
+$on_headers = $mail_headers( $GLOBALS['SENT_EMAILS'][2] ?? [] );
+rq_check( '#502 A mailbox on: question email has Reply-To approval mailbox and a Message-ID', 'approvals@example.test' === ( $on_headers['reply-to'] ?? '' ) && 1 === preg_match( '/^<question-201-' . (int) ( $q_ctx['id'] ?? 0 ) . '-[a-f0-9]+@/', (string) ( $on_headers['message-id'] ?? '' ) ) );
+
+// The real pause path writes the engine state under $row['state']['state'].
+$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 1, 'presshub_ai_qa_editor_email' => 'qa-editor@example.test' ] );
+$pause_post = 220;
+$GLOBALS['POSTS_STORE'][ $pause_post ] = [ 'ID' => $pause_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα δρόμων', 'post_content' => '' ];
+$queue_openai( [ $plan_ans, $research_ans, $invest_ans, $ask_ans( 'Ποια είναι η πηγή;', true ) ] );
+$pause_req = $R::sample_work_request();
+$pause_req['mode'] = 'team';
+$pause_req['post_id'] = $pause_post;
+$pause_out = $P::run( $pause_req );
+$pause_q = $Q::get_question( (int) ( $pause_out['requests'][0]['question_id'] ?? 0 ) );
+$pause_msg = (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' );
+rq_check( '#502 A real pipeline pause email unwraps state.state context and team counters', 'handback' === ( $pause_out['status'] ?? '' ) && is_array( $pause_q ) && ! empty( $pause_q['id'] ) && false !== strpos( $pause_msg, 'Article: Θέμα δρόμων' ) && false !== strpos( $pause_msg, 'Angle: ' . (string) ( $pause_req['brief']['angle'] ?? '' ) ) && false !== strpos( $pause_msg, 'Story: ' . (string) ( $pause_req['story_summary'] ?? '' ) ) && false !== strpos( $pause_msg, 'Team work: ' ) && false !== strpos( $pause_msg, 'team AI calls' ) && false !== strpos( $pause_msg, 'Why it matters: Μόνο ο εκδότης γνωρίζει. — Χρειάζεται ανθρώπινη επιβεβαίωση.' ) );
+
+// Nested latest.writer fallback: a draft captured only in the paused pipeline state.
+$latest_post = 221;
+$GLOBALS['POSTS_STORE'][ $latest_post ] = [ 'ID' => $latest_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα δρόμων 2', 'post_content' => '' ];
+$Q::ask( [
+    'post_id' => $latest_post, 'work_key' => $date . ':roads2', 'date' => $date, 'topic_key' => 'roads2',
+    'question' => 'Ποια είναι η πηγή;', 'reason' => 'Χρειάζεται επιβεβαίωση.', 'blocking' => true, 'choices' => [ 'Ναι', 'Όχι' ],
+    'state' => [
+        'state' => [
+            'req' => [
+                'date' => $date, 'topic_key' => 'roads2',
+                'brief' => [ 'title' => 'Θέμα δρόμων 2', 'angle' => 'Γωνία από το latest' ],
+                'story_summary' => 'Σύνοψη από το latest.',
+            ],
+            'calls' => 2, 'rounds' => 1,
+            'latest' => [ 'writer' => [ 'body' => '<p>Κείμενο από το latest writer snapshot.</p>' ] ],
+        ],
+        'resume' => [ 'point' => 'review', 'round' => 1, 'instructions' => '', 'refusal_text' => '' ],
+        'paused_elapsed' => 0,
+    ],
+] );
+$latest_msg = (string) ( $GLOBALS['SENT_EMAILS'][ count( $GLOBALS['SENT_EMAILS'] ) - 1 ]['message'] ?? '' );
+rq_check( '#502 A nested latest.writer draft and req angle/story reach the email', false !== strpos( $latest_msg, 'Angle: Γωνία από το latest' ) && false !== strpos( $latest_msg, 'Story: Σύνοψη από το latest.' ) && false !== strpos( $latest_msg, 'Team work: 2 team AI calls, 1 drafting rounds.' ) && false !== strpos( $latest_msg, 'Draft: a draft exists.' ) && false !== strpos( $latest_msg, 'Κείμενο από το latest writer snapshot.' ) );
+
+$mbx_on = [
+    'presshub_ai_approval_mailbox_enabled' => 1,
+    'presshub_ai_approval_mailbox_host' => 'imap.approval.test',
+    'presshub_ai_approval_mailbox_port' => 993,
+    'presshub_ai_approval_mailbox_encryption' => 'ssl',
+    'presshub_ai_approval_mailbox_verify_ssl' => 1,
+    'presshub_ai_approval_mailbox_username' => 'approvals@example.test',
+    'presshub_ai_approval_mailbox_password' => 'secret',
+];
+$reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3, 'presshub_ai_qa_editor_email' => 'qa-editor@example.test' ], $mbx_on ) );
+PressHub_AI_Journalist_History::create_table();
+$esc_post = 202;
+$GLOBALS['POSTS_STORE'][ $esc_post ] = [
+    'ID' => $esc_post, 'post_type' => 'post', 'post_status' => 'draft',
+    'post_title' => 'Η μεταβίβαση των S-400',
+    'post_content' => '<p>Πρόχειρο κείμενο για το άρθρο των S-400.</p>',
+];
+PressHub_AI_Journalist_History::record_work_request( $esc_post, [
+    'date' => $date, 'topic_key' => 's400', 'story_key' => 's400',
+    'story_summary' => 'Συζητήσεις για την πώληση των S-400 στην Ινδονησία.',
+    'brief' => [ 'title' => 'Η μεταβίβαση των S-400', 'angle' => 'Τι σημαίνει για την Τουρκία και το ΝΑΤΟ' ],
+], [
+    'verified_sources' => [
+        [ 'ref' => 'web:1', 'url' => 'https://news.example/s1', 'title' => 'Πηγή 1' ],
+        [ 'ref' => 'web:2', 'url' => 'https://news.example/s2', 'title' => 'Πηγή 2' ],
+        [ 'ref' => 'web:3', 'url' => 'https://news.example/s3', 'title' => 'Πηγή 3' ],
+    ],
+    'sources' => [
+        [ 'ref' => 'web:1', 'source_type' => 'web_search' ],
+        [ 'ref' => 'web:2', 'source_type' => 'web_search' ],
+        [ 'ref' => 'web:3', 'source_type' => 'web_search' ],
+    ],
+    'dropped' => [ [ 'url' => 'https://x.example/1' ], [ 'url' => 'https://x.example/2' ] ],
+] );
+update_post_meta( $esc_post, '_presshub_research_orchestrator_usage', [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 2, 'cost_article_usd' => 0.12 ] );
+$esc_notice = [
+    'code' => 'max_turns_per_round',
+    'message' => 'The Research Orchestrator reached its per-round turn limit (8/8) and stopped for the human editors.',
+    'details' => [ 'turn_limit' => 'round', 'used' => 8, 'limit' => 8 ],
+    'post_id' => $esc_post, 'date' => $date, 'round' => 1,
+    'article_turns' => 8, 'round_turns' => 8, 'cost_article_usd' => 0.12, 'cost_day_usd' => 0.12,
+    'limits' => [ 'max_turns_per_article' => 20, 'max_turns_per_round' => 8, 'round_max_searches' => 2 ],
+    'created_at' => gmdate( 'Y-m-d H:i:s' ),
+];
+$q_esc = $Q::ask( [
+    'post_id' => $esc_post, 'work_key' => $date . ':s400', 'date' => $date, 'topic_key' => 's400',
+    'question' => $esc_notice['message'], 'reason' => 'max_turns_per_round', 'blocking' => false,
+    'state' => [ 'orchestrator_notice' => $esc_notice ],
+] );
+$esc_mail    = $GLOBALS['SENT_EMAILS'][0] ?? [];
+$esc_headers = $mail_headers( $esc_mail );
+$esc_msg     = (string) ( $esc_mail['message'] ?? '' );
+rq_check( '#502 A escalation subject says Decision needed and names the article', false !== strpos( (string) ( $esc_mail['subject'] ?? '' ), 'Decision needed: Η μεταβίβαση των S-400' ) );
+rq_check( '#502 A escalation email has Reply-To/Message-ID and plain-language reason, not the raw code', 'approvals@example.test' === ( $esc_headers['reply-to'] ?? '' ) && 1 === preg_match( '/^<question-202-\d+-/', (string) ( $esc_headers['message-id'] ?? '' ) ) && false !== strpos( $esc_msg, 'Why it matters: The team reached the turn limit for this round before it could finish.' ) && false === strpos( $esc_msg, 'Why it matters: max_turns_per_round' ) && false !== strpos( $esc_msg, 'Article: Η μεταβίβαση των S-400' ) );
+rq_check( '#502 A escalation email lists article context, work done and choices with outcomes', false !== strpos( $esc_msg, 'Angle: Τι σημαίνει για την Τουρκία και το ΝΑΤΟ' ) && false !== strpos( $esc_msg, 'Story: Συζητήσεις για την πώληση των S-400' ) && false !== strpos( $esc_msg, 'Sources: 3 kept, 2 dropped.' ) && false !== strpos( $esc_msg, 'Turns: 8 of 20 article turns used; 8 of 8 in this round.' ) && false !== strpos( $esc_msg, 'Searches: 2 used in this round.' ) && false !== strpos( $esc_msg, 'Draft: a draft exists.' ) && false !== strpos( $esc_msg, 'Draft excerpt:' ) && false !== strpos( $esc_msg, 'CONTINUE' ) && false !== strpos( $esc_msg, 'WRITE NOW' ) && false !== strpos( $esc_msg, 'STOP' ) && false !== strpos( $esc_msg, 'drop this topic for today' ) );
+$esc2_post = 203;
+$GLOBALS['POSTS_STORE'][ $esc2_post ] = [ 'ID' => $esc2_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα S-400', 'post_content' => '' ];
+$esc2_notice = array_merge( $esc_notice, [
+    'code' => 'stuck_or_unsure',
+    'message' => 'I cannot verify the pension figure from a public source.',
+    'details' => [ 'issues' => [ 'Pension figure unsupported' ], 'open_doubts' => [ 'Which official table?' ] ],
+    'post_id' => $esc2_post, 'article_turns' => 2, 'round_turns' => 2,
+] );
+$q_esc2 = $Q::ask( [
+    'post_id' => $esc2_post, 'work_key' => $date . ':s400-2', 'date' => $date, 'topic_key' => 's400-2',
+    'question' => $esc2_notice['message'], 'reason' => 'stuck_or_unsure', 'blocking' => false,
+    'state' => [ 'orchestrator_notice' => $esc2_notice ],
+] );
+$esc2_msg = (string) ( $GLOBALS['SENT_EMAILS'][1]['message'] ?? '' );
+rq_check( '#502 A stuck_or_unsure maps to plain text, lists ANSWER/WRITE NOW/STOP and no-draft fallback', false !== strpos( $esc2_msg, 'Why it matters: The research team is stuck or unsure how to continue and needs your decision.' ) && false === strpos( $esc2_msg, 'Why it matters: stuck_or_unsure' ) && false !== strpos( $esc2_msg, 'ANSWER:' ) && false !== strpos( $esc2_msg, 'WRITE NOW' ) && false !== strpos( $esc2_msg, 'STOP' ) && false !== strpos( $esc2_msg, 'Draft: no draft saved yet.' ) && false === strpos( $esc2_msg, 'Draft excerpt:' ) );
+$esc3_post = 204;
+$GLOBALS['POSTS_STORE'][ $esc3_post ] = [ 'ID' => $esc3_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα άγνωστης αιτίας', 'post_content' => '' ];
+$esc3_notice = array_merge( $esc2_notice, [ 'code' => 'writer_failed', 'message' => 'The writer role could not produce a valid draft.', 'post_id' => $esc3_post ] );
+$Q::ask( [
+    'post_id' => $esc3_post, 'work_key' => $date . ':unknown', 'date' => $date, 'topic_key' => 'unknown',
+    'question' => $esc3_notice['message'], 'reason' => 'writer_failed', 'blocking' => false,
+    'state' => [ 'orchestrator_notice' => $esc3_notice ],
+] );
+$esc3_msg = (string) ( $GLOBALS['SENT_EMAILS'][2]['message'] ?? '' );
+rq_check( '#502 A unknown escalation code becomes a readable sentence', false !== strpos( $esc3_msg, 'Why it matters: The research team stopped: writer failed.' ) && false === strpos( $esc3_msg, 'Why it matters: writer_failed' ) );
+$reason_cases = [
+    'max_turns_per_article' => 'The team reached the turn limit for this article before it could finish.',
+    'max_cost_per_article'  => 'The team reached the estimated cost limit for this article.',
+    'max_cost_per_day'      => 'The team reached the estimated cost limit for today.',
+    'invalid_plan'          => 'The team returned an invalid plan and needs your decision.',
+    'code_checks_failed'    => 'The draft did not pass the team code checks and needs your decision.',
+];
+$esc4_post = 210;
+$GLOBALS['POSTS_STORE'][ $esc4_post ] = [ 'ID' => $esc4_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα χωρίς κωδικό', 'post_content' => '' ];
+$Q::ask( [
+    'post_id' => $esc4_post, 'work_key' => $date . ':nocode', 'date' => $date, 'topic_key' => 'nocode',
+    'question' => 'Stopped for the human editors.', 'reason' => '', 'blocking' => false,
+    'state' => [ 'orchestrator_notice' => array_merge( $esc_notice, [ 'code' => 'max_turns_per_round', 'post_id' => $esc4_post ] ) ],
+] );
+$esc4_msg = (string) ( $GLOBALS['SENT_EMAILS'][ count( $GLOBALS['SENT_EMAILS'] ) - 1 ]['message'] ?? '' );
+rq_check( '#502 A missing reason uses the notice code for the plain reason and limit choices', false !== strpos( $esc4_msg, 'Why it matters: The team reached the turn limit for this round before it could finish.' ) && false !== strpos( $esc4_msg, 'CONTINUE' ) && false !== strpos( $esc4_msg, 'STOP' ) );
+$reason_pid = 205;
+foreach ( $reason_cases as $code => $sentence ) {
+    $GLOBALS['POSTS_STORE'][ $reason_pid ] = [ 'ID' => $reason_pid, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα ' . $code, 'post_content' => '' ];
+    $reason_notice = array_merge( $esc2_notice, [ 'code' => $code, 'post_id' => $reason_pid ] );
+    $Q::ask( [
+        'post_id' => $reason_pid, 'work_key' => $date . ':' . $code, 'date' => $date, 'topic_key' => $code,
+        'question' => 'Stopped: ' . $code, 'reason' => $code, 'blocking' => false,
+        'state' => [ 'orchestrator_notice' => $reason_notice ],
+    ] );
+    $reason_msg = (string) ( $GLOBALS['SENT_EMAILS'][ count( $GLOBALS['SENT_EMAILS'] ) - 1 ]['message'] ?? '' );
+    rq_check( "#502 A escalation code {$code} maps to plain text", false !== strpos( $reason_msg, 'Why it matters: ' . $sentence ) && false === strpos( $reason_msg, 'Why it matters: ' . $code ) );
+    $reason_pid++;
+}
 
 // Preview suppression and 0 questions in the live pipeline.
 $reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 0 ] );

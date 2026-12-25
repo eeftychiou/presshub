@@ -103,7 +103,7 @@ class PressHub_AI_Approval_Mailbox {
         }
     }
 
-    public static function generate_message_id( int $post_id, int $round ): string {
+    private static function message_host(): string {
         $host = 'localhost';
         if ( function_exists( 'home_url' ) ) {
             $h = (string) home_url();
@@ -113,15 +113,26 @@ class PressHub_AI_Approval_Mailbox {
                 $host = (string) parse_url( $h, PHP_URL_HOST );
             }
         }
-        if ( '' === $host ) {
-            $host = 'localhost';
-        }
+        return '' !== $host ? $host : 'localhost';
+    }
+
+    public static function generate_message_id( int $post_id, int $round ): string {
         try {
             $rand = bin2hex( random_bytes( 8 ) );
         } catch ( \Throwable $t ) {
             $rand = substr( md5( uniqid( '', true ) ), 0, 16 );
         }
-        return 'approval-' . $post_id . '-' . $round . '-' . $rand . '@' . $host;
+        return 'approval-' . $post_id . '-' . $round . '-' . $rand . '@' . self::message_host();
+    }
+
+    /** Thread id for a team-question / escalation email (#502). */
+    public static function generate_question_message_id( int $question_id, int $post_id = 0 ): string {
+        try {
+            $rand = bin2hex( random_bytes( 8 ) );
+        } catch ( \Throwable $t ) {
+            $rand = substr( md5( uniqid( '', true ) ), 0, 16 );
+        }
+        return 'question-' . max( 0, $post_id ) . '-' . max( 0, $question_id ) . '-' . $rand . '@' . self::message_host();
     }
 
     public static function register_hooks(): void {

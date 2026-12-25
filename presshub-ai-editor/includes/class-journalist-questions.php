@@ -399,7 +399,263 @@ class PressHub_AI_Journalist_Questions {
         return ( function_exists( 'is_email' ) ? is_email( $admin ) : ( false !== strpos( $admin, '@' ) ) ) ? $admin : '';
     }
 
-    /** Send the one question-alert email; no token and no working answer form. */
+    /** @return array{0:bool,1:string} Whether reply-by-email is usable and the approval mailbox address. */
+    private static function reply_email_config(): array {
+        if ( ! class_exists( 'PressHub_AI_Approval_Mailbox' ) ) {
+            return [ false, '' ];
+        }
+        if ( ! PressHub_AI_Approval_Mailbox::is_enabled() || ! PressHub_AI_Approval_Mailbox::is_configured() ) {
+            return [ false, '' ];
+        }
+        $address = PressHub_AI_Approval_Mailbox::reply_address();
+        return '' !== $address ? [ true, $address ] : [ false, '' ];
+    }
+
+    private static function decoded_row_state( array $row ): array {
+        $state = json_decode( (string) ( $row['state'] ?? '' ), true );
+        if ( ! is_array( $state ) ) {
+            return [];
+        }
+        // Pipeline questions wrap the engine state under "state" (pause_for_question);
+        // escalation questions store orchestrator_notice at the top level.
+        $inner = is_array( $state['state'] ?? null ) ? $state['state'] : [];
+        if ( $inner ) {
+            if ( ! array_key_exists( 'orchestrator_notice', $inner ) && array_key_exists( 'orchestrator_notice', $state ) ) {
+                $inner['orchestrator_notice'] = $state['orchestrator_notice'];
+            }
+            return $inner;
+        }
+        return $state;
+    }
+
+    private static function is_escalation( array $row, array $state ): bool {
+        if ( is_array( $state['orchestrator_notice'] ?? null ) ) {
+            return true;
+        }
+        return in_array( (string) ( $row['reason'] ?? '' ), [ 'stuck_or_unsure', 'max_turns_per_article', 'max_turns_per_round', 'max_cost_per_article', 'max_cost_per_day', 'invalid_plan', 'code_checks_failed' ], true );
+    }
+
+    private static function is_limit_escalation( string $code ): bool {
+        return in_array( $code, [ 'max_turns_per_article', 'max_turns_per_round', 'max_cost_per_article', 'max_cost_per_day' ], true );
+    }
+
+    /** Plain-language reason for the email (never the raw escalation code). */
+    private static function reason_text( array $row, array $state, bool $is_escalation ): string {
+        $reason = trim( (string) ( $row['reason'] ?? '' ) );
+        if ( ! $is_escalation ) {
+            return '' !== $reason ? $reason : __( 'The team needs an answer from you to continue.', 'presshub-ai-editor' );
+        }
+        $code = sanitize_key( $reason );
+        if ( '' === $code && is_array( $state['orchestrator_notice'] ?? null ) ) {
+            $code = sanitize_key( (string) ( $state['orchestrator_notice']['code'] ?? '' ) );
+        }
+        $map = [
+            'stuck_or_unsure'       => __( 'The research team is stuck or unsure how to continue and needs your decision.', 'presshub-ai-editor' ),
+            'max_turns_per_article' => __( 'The team reached the turn limit for this article before it could finish.', 'presshub-ai-editor' ),
+            'max_turns_per_round'   => __( 'The team reached the turn limit for this round before it could finish.', 'presshub-ai-editor' ),
+            'max_cost_per_article'  => __( 'The team reached the estimated cost limit for this article.', 'presshub-ai-editor' ),
+            'max_cost_per_day'      => __( 'The team reached the estimated cost limit for today.', 'presshub-ai-editor' ),
+            'invalid_plan'          => __( 'The team returned an invalid plan and needs your decision.', 'presshub-ai-editor' ),
+            'code_checks_failed'    => __( 'The draft did not pass the team code checks and needs your decision.', 'presshub-ai-editor' ),
+        ];
+        if ( isset( $map[ $code ] ) ) {
+            return $map[ $code ];
+        }
+        $human = trim( str_replace( '_', ' ', $code ) );
+        if ( '' === $human ) {
+            return __( 'The research team needs your decision to continue.', 'presshub-ai-editor' );
+        }
+        return sprintf( /* translators: %s: escalation reason */ __( 'The research team stopped: %s.', 'presshub-ai-editor' ), $human );
+    }
+
+    /** @return array<string,string> Marker/choice => what happens on it. */
+    private static function escalation_actions( string $code, bool $is_escalation ): array {
+        if ( ! $is_escalation ) {
+            return [];
+        }
+        if ( self::is_limit_escalation( $code ) ) {
+            return [
+                'CONTINUE'  => __( 'authorize another round so the team keeps researching', 'presshub-ai-editor' ),
+                'WRITE NOW' => __( 'have the writer draft with the evidence gathered so far', 'presshub-ai-editor' ),
+                'STOP'      => __( 'drop this topic for today', 'presshub-ai-editor' ),
+            ];
+        }
+        return [
+            'ANSWER: <your guidance>' => __( 'tell the team the fact or decision it needs so it can continue', 'presshub-ai-editor' ),
+            'WRITE NOW'               => __( 'have the writer draft with the evidence gathered so far', 'presshub-ai-editor' ),
+            'STOP'                    => __( 'drop this topic for today', 'presshub-ai-editor' ),
+        ];
+    }
+
+    private static function latest_work_request( int $post_id ): array {
+        if ( $post_id <= 0 || ! class_exists( 'PressHub_AI_Journalist_History' ) || ! method_exists( 'PressHub_AI_Journalist_History', 'history' ) ) {
+            return [];
+        }
+        $data = [];
+        foreach ( (array) PressHub_AI_Journalist_History::history( $post_id ) as $history_row ) {
+            if ( 'work_request' === (string) ( $history_row['kind'] ?? '' ) && is_array( $history_row['data'] ?? null ) ) {
+                $data = $history_row['data'];
+            }
+        }
+        return $data;
+    }
+
+    private static function run_topic_for( string $date, string $topic_key ): array {
+        if ( '' === $date || '' === $topic_key || ! class_exists( 'PressHub_AI_Research_Articles' ) ) {
+            return [];
+        }
+        $state = PressHub_AI_Research_Articles::get_run_state( $date );
+        if ( ! is_array( $state ) ) {
+            return [];
+        }
+        $slug = sanitize_title( $topic_key );
+        foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
+            if ( is_array( $topic ) && sanitize_title( (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) ) === $slug ) {
+                return $topic;
+            }
+        }
+        return [];
+    }
+
+    /** Article context, plain-language reason, choices and progress for the question email. */
+    private static function email_context( array $row ): array {
+        $post_id = (int) ( $row['post_id'] ?? 0 );
+        $state   = self::decoded_row_state( $row );
+        $req     = is_array( $state['req'] ?? null ) ? $state['req'] : [];
+        $notice  = is_array( $state['orchestrator_notice'] ?? null ) ? $state['orchestrator_notice'] : [];
+        $work    = self::latest_work_request( $post_id );
+        $topic   = self::run_topic_for( (string) ( $row['date'] ?? '' ), (string) ( $row['topic_key'] ?? '' ) );
+        $post    = ( $post_id > 0 && function_exists( 'get_post' ) ) ? get_post( $post_id ) : null;
+        $first   = static function ( array $candidates ): string {
+            foreach ( $candidates as $candidate ) {
+                if ( is_scalar( $candidate ) && '' !== trim( (string) $candidate ) ) {
+                    return trim( (string) $candidate );
+                }
+            }
+            return '';
+        };
+        $title = $first( [
+            is_object( $post ) ? (string) ( $post->post_title ?? '' ) : '',
+            (string) ( $req['brief']['title'] ?? '' ),
+            (string) ( $work['brief']['title'] ?? '' ),
+            (string) ( $topic['title'] ?? '' ),
+            (string) ( $row['topic_key'] ?? '' ),
+        ] );
+        if ( '' === $title ) {
+            $title = wp_html_excerpt( (string) ( $row['question'] ?? '' ), 80, '…' );
+        }
+        if ( '' === $title ) {
+            $title = __( 'Research article', 'presshub-ai-editor' );
+        }
+        $angle = $first( [
+            (string) ( $req['brief']['angle'] ?? '' ),
+            (string) ( $work['brief']['angle'] ?? '' ),
+            (string) ( $topic['angle'] ?? '' ),
+        ] );
+        $summary = $first( [
+            (string) ( $req['story_summary'] ?? '' ),
+            (string) ( $work['story_summary'] ?? '' ),
+            (string) ( $topic['story_summary'] ?? '' ),
+        ] );
+        $links = json_decode( (string) ( $row['source_links'] ?? '' ), true );
+        $links = is_array( $links ) ? $links : [];
+        $kept  = count( $links );
+        if ( 0 === $kept && is_array( $req['verified_sources'] ?? null ) ) {
+            $kept = count( $req['verified_sources'] );
+        }
+        if ( 0 === $kept && is_array( $work['evidence_pack']['verified_sources'] ?? null ) ) {
+            $kept = count( $work['evidence_pack']['verified_sources'] );
+        }
+        if ( 0 === $kept && is_array( $topic['evidence_pack']['verified_sources'] ?? null ) ) {
+            $kept = count( $topic['evidence_pack']['verified_sources'] );
+        }
+        $dropped = 0;
+        foreach ( [ $work['evidence_pack']['dropped'] ?? null, $req['evidence_pack']['dropped'] ?? null, $topic['evidence_pack']['dropped'] ?? null ] as $cand ) {
+            if ( is_array( $cand ) && count( $cand ) > 0 ) {
+                $dropped = count( $cand );
+                break;
+            }
+        }
+        if ( 0 === $dropped && is_array( $topic['source_stats'] ?? null ) ) {
+            foreach ( $topic['source_stats'] as $stat ) {
+                if ( is_array( $stat ) ) {
+                    $dropped += max( 0, (int) ( $stat['dropped'] ?? 0 ) );
+                }
+            }
+        }
+        $post_content  = is_object( $post ) ? (string) ( $post->post_content ?? '' ) : '';
+        $state_draft   = is_array( $state['draft'] ?? null ) ? (string) ( $state['draft']['body'] ?? '' ) : '';
+        $latest_writer = ( is_array( $state['latest'] ?? null ) && is_array( $state['latest']['writer'] ?? null ) ) ? (string) ( $state['latest']['writer']['body'] ?? '' ) : '';
+        $draft_body    = '';
+        foreach ( [ $post_content, $state_draft, $latest_writer ] as $cand ) {
+            if ( '' !== trim( wp_strip_all_tags( (string) $cand ) ) ) {
+                $draft_body = (string) $cand;
+                break;
+            }
+        }
+        $excerpt = '';
+        if ( '' !== $draft_body ) {
+            $plain = trim( (string) preg_replace( '/\s+/u', ' ', wp_strip_all_tags( $draft_body ) ) );
+            if ( '' !== $plain ) {
+                $excerpt = function_exists( 'wp_trim_words' ) ? wp_trim_words( $plain, 30, '…' ) : wp_html_excerpt( $plain, 200, '…' );
+            }
+        }
+        $progress   = [];
+        $progress[] = sprintf( /* translators: 1: kept count, 2: dropped count */ __( 'Sources: %1$d kept, %2$d dropped.', 'presshub-ai-editor' ), $kept, $dropped );
+        if ( $notice ) {
+            $at  = max( 0, (int) ( $notice['article_turns'] ?? 0 ) );
+            $rt  = max( 0, (int) ( $notice['round_turns'] ?? 0 ) );
+            $lim = is_array( $notice['limits'] ?? null ) ? $notice['limits'] : [];
+            $mat = max( 0, (int) ( $lim['max_turns_per_article'] ?? 0 ) );
+            $mrt = max( 0, (int) ( $lim['max_turns_per_round'] ?? 0 ) );
+            if ( $mat > 0 && $mrt > 0 ) {
+                $progress[] = sprintf( /* translators: 1: article turns used, 2: article turn limit, 3: round turns used, 4: round turn limit */ __( 'Turns: %1$d of %2$d article turns used; %3$d of %4$d in this round.', 'presshub-ai-editor' ), $at, $mat, $rt, $mrt );
+            } else {
+                $progress[] = sprintf( /* translators: 1: article turns used, 2: round turns used */ __( 'Turns: %1$d article turns used; %2$d in this round.', 'presshub-ai-editor' ), $at, $rt );
+            }
+            $searches = 0;
+            if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'usage' ) ) {
+                $usage    = PressHub_AI_Research_Orchestrator::usage( $post_id, (string) ( $row['date'] ?? '' ), max( 1, (int) ( $notice['round'] ?? 1 ) ) );
+                $searches = max( 0, (int) ( $usage['round_searches'] ?? 0 ) );
+            }
+            $progress[] = sprintf( /* translators: %d: searches used */ __( 'Searches: %d used in this round.', 'presshub-ai-editor' ), $searches );
+        } elseif ( isset( $state['calls'] ) || isset( $state['rounds'] ) ) {
+            $calls  = max( 0, (int) ( $state['calls'] ?? 0 ) );
+            $rounds = max( 0, (int) ( $state['rounds'] ?? 0 ) );
+            if ( $calls > 0 || $rounds > 0 ) {
+                $progress[] = sprintf( /* translators: 1: team AI calls, 2: drafting rounds */ __( 'Team work: %1$d team AI calls, %2$d drafting rounds.', 'presshub-ai-editor' ), $calls, $rounds );
+            }
+        }
+        $draft_version = max( 0, (int) ( $row['draft_version'] ?? 0 ) );
+        if ( $draft_version > 0 ) {
+            $progress[] = sprintf( /* translators: %d: draft version */ __( 'Draft: version %d saved.', 'presshub-ai-editor' ), $draft_version );
+        } elseif ( '' !== $excerpt ) {
+            $progress[] = __( 'Draft: a draft exists.', 'presshub-ai-editor' );
+        } else {
+            $progress[] = __( 'Draft: no draft saved yet.', 'presshub-ai-editor' );
+        }
+        if ( '' !== $excerpt ) {
+            $progress[] = __( 'Draft excerpt:', 'presshub-ai-editor' ) . ' ' . $excerpt;
+        }
+        $is_escalation = self::is_escalation( $row, $state );
+        $reason_code   = trim( (string) ( $row['reason'] ?? '' ) );
+        if ( '' === $reason_code && $notice ) {
+            $reason_code = trim( (string) ( $notice['code'] ?? '' ) );
+        }
+        return [
+            'title'         => $title,
+            'date'          => (string) ( $row['date'] ?? '' ),
+            'topic_key'     => (string) ( $row['topic_key'] ?? '' ),
+            'angle'         => $angle,
+            'summary'       => $summary,
+            'is_escalation' => $is_escalation,
+            'reason_text'   => self::reason_text( $row, $state, $is_escalation ),
+            'actions'       => self::escalation_actions( $reason_code, $is_escalation ),
+            'progress'      => $progress,
+        ];
+    }
+
+    /** Send the one question-alert / escalation email; no approval token and no working answer form. */
     public static function notify_email( int $id ): bool {
         $row = self::get_question( $id );
         if ( null === $row ) {
@@ -413,27 +669,63 @@ class PressHub_AI_Journalist_Questions {
             }
             return false;
         }
-        $post_title = $row['post_id'] > 0 && function_exists( 'get_post' ) ? (string) ( get_post( (int) $row['post_id'] )->post_title ?? '' ) : '';
-        $site       = function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'name' ) : (string) get_option( 'blogname', '' );
-        $subject    = sprintf( /* translators: 1: site, 2: question */ __( '[%1$s] Team question: %2$s', 'presshub-ai-editor' ), '' !== $site ? $site : 'PressHub', wp_html_excerpt( (string) $row['question'], 80, '…' ) );
-        $deadline   = function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d H:i', (int) $row['expires_at'] ) : gmdate( 'Y-m-d H:i', (int) $row['expires_at'] );
-        $edit_link  = $row['post_id'] > 0 ? admin_url( 'post.php?post=' . (int) $row['post_id'] . '&action=edit#presshub-team-question' ) : '';
-        $hub_link   = admin_url( 'admin.php?page=presshub-ai&section=daily-briefing#presshub-research-articles-card' );
-        $outcome    = ! empty( $row['blocking'] )
+        $context   = self::email_context( $row );
+        $site      = function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'name' ) : (string) get_option( 'blogname', '' );
+        $site      = '' !== $site ? $site : 'PressHub';
+        $title_bit = wp_html_excerpt( $context['title'], 80, '…' );
+        if ( $context['is_escalation'] ) {
+            $subject = sprintf( /* translators: 1: site, 2: article title */ __( '[%1$s] Decision needed: %2$s', 'presshub-ai-editor' ), $site, $title_bit );
+        } else {
+            $subject = sprintf( /* translators: 1: site, 2: article title */ __( '[%1$s] Question on research article: %2$s', 'presshub-ai-editor' ), $site, $title_bit );
+        }
+        $deadline  = function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d H:i', (int) $row['expires_at'] ) : gmdate( 'Y-m-d H:i', (int) $row['expires_at'] );
+        $edit_link = $row['post_id'] > 0 ? admin_url( 'post.php?post=' . (int) $row['post_id'] . '&action=edit#presshub-team-question' ) : '';
+        $hub_link  = admin_url( 'admin.php?page=presshub-ai&section=daily-briefing#presshub-research-articles-card' );
+        $outcome   = ! empty( $row['blocking'] )
             ? __( 'If nobody answers before the deadline, the team run stops and the single-writer fallback runs into the same post when fallback is on.', 'presshub-ai-editor' )
             : __( 'If nobody answers before the deadline, the question becomes an open question and the team continues without inventing an answer.', 'presshub-ai-editor' );
-        $lines = [];
-        $lines[] = __( 'The AI journalist Editor needs a human fact or decision while drafting a research article.', 'presshub-ai-editor' );
+        $lines   = [];
+        $lines[] = $context['is_escalation']
+            ? __( 'The AI journalist team stopped for a human decision while drafting a research article.', 'presshub-ai-editor' )
+            : __( 'The AI journalist team needs a human answer while drafting a research article.', 'presshub-ai-editor' );
+        $lines[] = '';
+        $lines[] = __( 'Article:', 'presshub-ai-editor' ) . ' ' . $context['title'];
+        $lines[] = __( 'Date:', 'presshub-ai-editor' ) . ' ' . $context['date'];
+        if ( '' !== $context['topic_key'] ) {
+            $lines[] = __( 'Topic:', 'presshub-ai-editor' ) . ' ' . $context['topic_key'];
+        }
+        if ( '' !== $context['angle'] ) {
+            $lines[] = __( 'Angle:', 'presshub-ai-editor' ) . ' ' . $context['angle'];
+        }
+        if ( '' !== $context['summary'] ) {
+            $lines[] = __( 'Story:', 'presshub-ai-editor' ) . ' ' . $context['summary'];
+        }
+        if ( '' !== $edit_link ) {
+            $lines[] = __( 'Draft link:', 'presshub-ai-editor' ) . ' ' . $edit_link;
+        }
         $lines[] = '';
         $lines[] = __( 'Question:', 'presshub-ai-editor' ) . ' ' . (string) $row['question'];
-        if ( '' !== (string) $row['reason'] ) {
-            $lines[] = __( 'Why it matters:', 'presshub-ai-editor' ) . ' ' . (string) $row['reason'];
-        }
+        $lines[] = __( 'Why it matters:', 'presshub-ai-editor' ) . ' ' . $context['reason_text'];
+        $lines[] = $context['is_escalation']
+            ? __( 'What we need from you: one of the choices below (or your own guidance).', 'presshub-ai-editor' )
+            : __( 'What we need from you: an answer or decision the team can use as guidance (never treated as a source).', 'presshub-ai-editor' );
         $choices = json_decode( (string) $row['choices'], true );
         if ( is_array( $choices ) && $choices ) {
             $lines[] = __( 'Choices:', 'presshub-ai-editor' ) . ' ' . implode( ', ', array_map( 'strval', $choices ) );
         }
+        if ( $context['actions'] ) {
+            $lines[] = __( 'What you can do:', 'presshub-ai-editor' );
+            foreach ( $context['actions'] as $marker => $meaning ) {
+                $lines[] = '- ' . $marker . ' — ' . $meaning;
+            }
+        }
+        $lines[] = '';
+        $lines[] = __( 'What the team has done so far:', 'presshub-ai-editor' );
+        foreach ( $context['progress'] as $progress_line ) {
+            $lines[] = '- ' . $progress_line;
+        }
         if ( '' !== (string) $row['evidence_summary'] ) {
+            $lines[] = '';
             $lines[] = __( 'Evidence:', 'presshub-ai-editor' ) . ' ' . (string) $row['evidence_summary'];
         }
         $links = json_decode( (string) $row['source_links'], true );
@@ -445,9 +737,6 @@ class PressHub_AI_Journalist_Questions {
                 }
             }
         }
-        if ( (int) $row['draft_version'] > 0 ) {
-            $lines[] = __( 'Current draft version:', 'presshub-ai-editor' ) . ' ' . (int) $row['draft_version'];
-        }
         $lines[] = sprintf( /* translators: %s: deadline */ __( 'Deadline: %s', 'presshub-ai-editor' ), $deadline );
         $lines[] = $outcome;
         $lines[] = '';
@@ -458,6 +747,13 @@ class PressHub_AI_Journalist_Questions {
         $lines[] = __( 'This is a question-alert email, not an approval email; it contains no approval token.', 'presshub-ai-editor' );
         $message = implode( "\n", $lines );
         $headers = [ 'Content-Type: text/plain; charset=UTF-8' ];
+        list( $reply_on, $reply_address ) = self::reply_email_config();
+        if ( $reply_on ) {
+            $headers[] = 'Reply-To: ' . $reply_address;
+            if ( class_exists( 'PressHub_AI_Approval_Mailbox' ) && method_exists( 'PressHub_AI_Approval_Mailbox', 'generate_question_message_id' ) ) {
+                $headers[] = 'Message-ID: <' . PressHub_AI_Approval_Mailbox::generate_question_message_id( (int) $row['id'], (int) $row['post_id'] ) . '>';
+            }
+        }
         try {
             $sent = wp_mail( $to, $subject, $message, $headers );
         } catch ( \Throwable $t ) {
