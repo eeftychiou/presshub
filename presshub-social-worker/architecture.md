@@ -31,6 +31,13 @@ flowchart TD
         VideoGen -->|"Output MP4 (libx264/aac)"| DiskStorage
     end
 
+    subgraph Export Pull CLI
+        ExportCLI["Export Pull CLI (src/cli/export.ts)"] -->|"POST /worker/export (Bearer export token)"| WP
+        ExportCLI --> ExportClient["Export pull client (src/export/client.ts)"]
+        ExportClient --> ExportStorage["Export folder + cleanup (src/export/storage.ts)"]
+        ExportStorage --> ExportDisk[("PRESSHUB_EXPORT_DIR/<EXPORT_ID> 0700/0600")]
+    end
+
     subgraph Automation & Session Engine
         Exec -->|"verifySession()"| SessionMgr["Session Manager (session-manager.ts)"]
         SessionMgr -->|"Read/Verify JSON"| SessionsDir[("Sessions /sessions/<platform>-session.json")]
@@ -64,3 +71,6 @@ flowchart TD
 12. **Structured Dual-Target Logging (`WorkerLogger`)**: Dedicated logging module (`src/logger.ts`) writing ISO-timestamped, severity-graded (`[DEBUG]`, `[INFO]`, `[WARN]`, `[ERROR]`), and component-tagged log entries simultaneously to the console and to `logs/worker.log` (customizable via `PRESSHUB_LOG_FILE`). Captures WordPress claim payloads, media resolution, Sharp image pipelines, FFmpeg commands and audio probe durations, Playwright browser interactions, failures with DOM state and screenshot paths, and completion confirmations.
 13. **Audio-Aware Video Duration & TikTok Clamping**: Video generation dynamically probes attached audio files (e.g. podcast MP3/WAV) using FFmpeg metadata inspection to render videos matching the full audio duration, preventing podcast truncation. Clamps safely to TikTok Web Creator Center's maximum 600s (10 minutes) limit with diagnostic warnings.
 14. **TikTok Upload Progress, Post Button Targeting, Overlay Dismissal & Strict Confirmation Verification (Zero-Silent-Fallback)**: Browser automation observes video transcoding/upload progress up to 120s before submission (verifying `Uploaded` indicator without whitespace, e.g. `Uploaded(13.6MB)`, and confirming upload progress bars are gone). To prevent accidental upload abortion during media upload, overlay dismissal specifically ignores the video card's "Cancel" button, handles "Sure you want to cancel your upload?" modals by clicking "No", dismisses "New editing features added" onboarding tooltips via "Got it", and scopes automatic content checks specifically to dialog containers. It focuses the caption editor with `{ force: true }` fallback, targets the bottom action Post button (`div:has(> button:has-text("Discard")) button:has-text("Post")`, `button.btn-post`, or exact button name regex) while ignoring "When to post" radio controls, and dispatches a full DOM event sequence (`pointerdown`, `mousedown`, `pointerup`, `mouseup`, `click`) to both the Post button and its inner content container to guarantee React/Semi UI synthetic event propagation. It resolves secondary confirmation dialogs ("Post anyway", "Post now", "Confirm", "Turn on"), and verifies post publication via URL navigation or success notices within 60s. Any confirmation timeout or upload failure triggers an error screenshot to `output/debug-error-tiktok-<timestamp>.png` and throws an explicit error rather than silently reporting fake success.
+
+
+15. **Export Pull CLI (#513 slice 2)**: `src/cli/export.ts` + `src/export/client.ts` + `src/export/storage.ts` pull PressHub logs and diagnostics on demand from the read-only `/wp-json/presshub-social/v1/worker/export` and `/preflight` endpoints. Authentication uses a dedicated `PRESSHUB_EXPORT_PULL_TOKEN` (Bearer header only; never `PRESSHUB_WORKER_SECRET`, query string, body or `X-PressHub-Secret`; no `--token` flag). Responses stream straight to `PRESSHUB_EXPORT_DIR/<export_id>/export.json` (folder `0700`, files `0600`) with `pull.json` metadata (no token); the `X-PressHub-Export-Id` header is validated before a folder is created and all paths are contained in the export root. Failed responses, invalid JSON or failed streams remove the partial folder. `cleanup`/`delete` expire copies by `expires_at` or modification time and `--local <dir>` sweeps local copies without a token or WordPress URL. Tests in `tests/export-cli.test.ts`.

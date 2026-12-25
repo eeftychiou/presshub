@@ -63,6 +63,14 @@ PRESSHUB_LOG_MAX_FILES=5
 PRESSHUB_HINDSIGHT_URL=http://127.0.0.1:9178
 # Set to true to disable editorial memory sync on this worker
 PRESSHUB_MEMORY_DISABLED=false
+
+# On-demand export pull (PressHub -> Connections -> Automation worker -> Export Pull Token)
+# Dedicated read-only token, not PRESSHUB_WORKER_SECRET; read from .env only (no --token flag).
+PRESSHUB_EXPORT_PULL_TOKEN=your-export-pull-token-here
+# Where pulled exports land as <EXPORT_ID>/export.json + pull.json (default: /home/presshub/presshub-exports)
+PRESSHUB_EXPORT_DIR=/home/presshub/presshub-exports
+# Hours before an export expires and is swept by cleanup (1-168, default: 24)
+PRESSHUB_EXPORT_TTL_HOURS=24
 ```
 
 ### Build & Run
@@ -182,6 +190,21 @@ It runs after the Social Monitor, never at the same time. Add a Facebook reader 
 npm run login -- facebook --reader
 ```
 `PRESSHUB_TRENDING_DISABLED=true` turns it off on this worker.
+
+### Export pull CLI
+Pull PressHub logs and diagnostics on demand with a dedicated read-only token (PressHub → Settings → Connections → Automation worker → **Export Pull Token**). It uses `POST /wp-json/presshub-social/v1/worker/export` and `POST /wp-json/presshub-social/v1/worker/export/preflight`; never reuse `PRESSHUB_WORKER_SECRET` or pass a token on the command line.
+
+```bash
+npm run export -- preflight --preset minimal --since 24h --json
+npm run export -- pull --preset minimal --since 24h --json
+npm run export -- pull --preset standard --from 2026-12-22T00:00:00Z --to 2026-12-22T23:59:59Z --post 3303
+npm run export -- pull --preset full --research-date 2026-12-22 --include-content --max-mb 40
+npm run export -- delete EXPORT_ID
+npm run export -- cleanup
+npm run export -- cleanup --local exports
+```
+
+Files land in `PRESSHUB_EXPORT_DIR` (default `/home/presshub/presshub-exports`) as `<EXPORT_ID>/export.json` and `pull.json` (folder `0700`, files `0600`; optional `preflight.json` with `--preflight`). The export ID from `X-PressHub-Export-Id` is validated on receipt, all paths stay inside the export folder, and any non-200, invalid JSON or failed stream leaves no partial folder. Cleanup removes folders whose `expires_at` passed, or whose modification time is older than `PRESSHUB_EXPORT_TTL_HOURS` when `pull.json` is absent; `delete` and `cleanup` (including `--local <dir>`) need no token or WordPress URL. See `docs/linux-server.md` for the daily cleanup systemd timer.
 
 ### Document portals (PDF / DOCX)
 News Sources of type **Document Portal (PDF / DOCX)** (such as Cyprus Parliament plenary agendas and committee weekly programs) are scanned on the worker in Chrome (`sessions-reader/chrome-profile-documents`, honoring `PRESSHUB_HEADLESS`) so Cloudflare-protected portals can be read reliably. The worker polls `GET /wp-json/presshub-social/v1/documents/targets`, seeds existing links on a portal's first run without downloading the archive, extracts unseen `.pdf`/`.docx` links from main content, verifies `%PDF`/`PK` magic bytes, saves a local copy on disk (`downloads/documents/YYYY-MM-DD/`, or `PRESSHUB_DOCUMENTS_DIR`, automatically pruned after 180 days / `PRESSHUB_DOCUMENTS_RETENTION_DAYS`), and uploads one document per request to `POST /wp-json/presshub-social/v1/documents/ingest`. `PRESSHUB_DOCUMENTS_DISABLED=true` turns it off on this worker.
