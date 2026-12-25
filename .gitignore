@@ -13,6 +13,9 @@ yarn-error.log*
 output/
 presshub-social-worker/output/
 
+# On-demand PressHub diagnostics exports (#513) — never commit
+exports/
+
 
 # System and IDE
 .DS_Store
