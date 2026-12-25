@@ -277,6 +277,156 @@ $run = $O::run(
 ro_check( 'per-round turn limit stops separately from per-article', 'needs_editors' === ( $run['status'] ?? '' ) && 'max_turns_per_round' === ( $run['reason_code'] ?? '' ) && 2 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 2 === (int) ( $run['usage']['article_turns'] ?? 0 ) );
 
 // ---------------------------------------------------------------------
+// 4b. #503: refused tool calls don't exhaust the round; round 1 drafts.
+// ---------------------------------------------------------------------
+ro_reset();
+add_filter( 'presshub_ai_research_orchestrator_tools', static function ( $tools ) {
+    $tools['test_refuse'] = [
+        'label'       => 'Refused tool',
+        'description' => 'A tool that always refuses (test).',
+        'cost_class'  => 'deterministic',
+        'required'    => [],
+        'call'        => static function () {
+            return new WP_Error( 'tool_refused', 'Refused by policy.' );
+        },
+    ];
+    return $tools;
+} );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 2;
+$GLOBALS['POST_META_STORE'][77] = [];
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+$refusing  = 0;
+$decisions = 0;
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Refused tool loop', 'topic_key' => 'roads' ],
+    [ 'decide' => static function ( array $view ) use ( &$refusing, &$decisions ) {
+        $decisions++;
+        if ( $decisions <= 5 ) {
+            $refusing++;
+            return [ 'decision' => 'continue', 'reason' => 'try refused tool', 'assignment' => [ 'tool' => 'test_refuse', 'reason' => 'refused', 'args' => [] ] ];
+        }
+        return [ 'decision' => 'ready', 'reason' => 'draft ready', 'issues' => [], 'open_doubts' => [] ];
+    } ]
+);
+ro_check( 'refused tool calls do not exhaust the round turn budget', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 5 === $refusing && 6 === $decisions && 1 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 1 === (int) ( $run['usage']['article_turns'] ?? 0 ) );
+$refused_summaries = array_values( array_filter( (array) ( $run['summaries'] ?? [] ), static function ( $s ) {
+    return empty( $s['ok'] ) && false !== strpos( (string) ( $s['error'] ?? '' ), 'Refused by policy.' );
+} ) );
+ro_check( 'refused tool results stay visible in summaries and events', 5 === count( $refused_summaries ) && 5 === count( array_filter( (array) ( $run['events'] ?? [] ), static function ( $e ) {
+    return ! empty( $e['blocked'] );
+} ) ) );
+
+// A search refused by the approval-round search limit also does not cost a turn.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 2;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_round_max_searches'] = 1;
+$GLOBALS['GET_POSTS_RESULT'] = [];
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+$search_decisions = 0;
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Approval search limit', 'topic_key' => 'roads', 'is_approval_round' => true ],
+    [ 'decide' => static function () use ( &$search_decisions ) {
+        $search_decisions++;
+        if ( $search_decisions <= 2 ) {
+            return [ 'decision' => 'continue', 'reason' => 'search', 'assignment' => [ 'tool' => 'archive_search', 'reason' => 'need sources', 'args' => [ 'query' => 'roads' ] ] ];
+        }
+        return [ 'decision' => 'ready', 'reason' => 'done', 'issues' => [], 'open_doubts' => [] ];
+    } ]
+);
+ro_check( 'a search refused by the approval-round limit does not exhaust the round', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 3 === $search_decisions && 2 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 1 === (int) ( $run['usage']['round_searches'] ?? 0 ) );
+
+// Round 1 with a real request/evidence pack drafts before the turn limit.
+$draft_req = PressHub_AI_Journalist_Research_Profile::sample_work_request();
+$draft_article = static function ( array $req ): string {
+    $sources = (array) ( $req['verified_sources'] ?? [] );
+    $p = 'Η δημοτική αρχή ανακοίνωσε την Τρίτη νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πρωτεύουσας, με στόχο την αποσυμφόρηση των κεντρικών οδικών αξόνων και τη βελτίωση της ασφάλειας πεζών και ποδηλάτων. ';
+    $p .= 'Σύμφωνα με την επίσημη ενημέρωση, τα έργα θα εκτελεστούν σε φάσεις και θα διαρκέσουν αρκετές εβδομάδες, ενώ οι αρμόδιες υπηρεσίες θα ενημερώνουν καθημερινά το κοινό για τις αλλαγές στη διαδρομή των λεωφορείων. ';
+    $p .= 'Τοπικοί φορείς ζητούν διαφάνεια και έγκαιρη ενημέρωση των πολιτών, ενώ οι έμποροι της περιοχής εκφράζουν ανησυχία για τον αντίκτυπο στην κίνηση πελατών. ';
+    $body = '';
+    foreach ( [ 'Νέες κυκλοφοριακές ρυθμίσεις', 'Αντιδράσεις κατοίκων' ] as $i => $heading ) {
+        $src  = $sources[ $i ] ?? $sources[0];
+        $body .= '<h2>' . $heading . '</h2><p>' . str_repeat( $p, 2 ) . ' <a href="' . esc_url( (string) ( $src['url'] ?? '' ) ) . '">' . esc_html( (string) ( $src['title'] ?? '' ) ) . '</a>.</p>';
+    }
+    return wp_json_encode( [
+        'headline'   => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο',
+        'summary'    => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης με φάσεις έργων και αλλαγές στα λεωφορεία.',
+        'body'       => '<p>' . str_repeat( $p, 3 ) . '</p>' . $body,
+        'source_ids' => array_column( $sources, 'id' ),
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+};
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 8;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider'] = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] = 'gemini-2.5-pro';
+$GLOBALS['POST_META_STORE'][77] = [];
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+$writer_requests = [];
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( &$writer_requests, $draft_req, $draft_article ) {
+    $writer_requests[] = $args;
+    return ro_gemini_ok( $draft_article( $draft_req ) );
+};
+$round_calls = 0;
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Draft in round 1', 'topic_key' => 'sample-road-changes', 'request' => $draft_req, 'draft' => null ],
+    [ 'decide' => static function () use ( &$round_calls ) {
+        $round_calls++;
+        return [ 'decision' => 'continue', 'reason' => 'keep investigating', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'more', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+$forced_draft = $run['draft'] ?? null;
+ro_check( 'round 1 drafts with the evidence before the turn limit is reached', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 6 === $round_calls && 6 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 6 === (int) ( $run['usage']['article_turns'] ?? 0 ) && is_array( $forced_draft ) && '' !== (string) ( $forced_draft['headline'] ?? '' ) && false !== strpos( (string) ( $forced_draft['full_html'] ?? '' ), '<h2>Πηγές</h2>' ) );
+ro_check( 'the round-1 forced draft runs the writer role and logs a forced_draft event', 1 === count( $writer_requests ) && 1 === count( array_filter( (array) ( $run['events'] ?? [] ), static function ( $e ) {
+    return 'forced_draft' === (string) ( $e['decision'] ?? '' );
+} ) ) && ! is_array( get_post_meta( 77, $O::NOTICE_META, true ) ) );
+
+// A model that only calls a refused tool is capped by code and still reaches a draft.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 8;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider'] = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] = 'gemini-2.5-pro';
+$GLOBALS['POST_META_STORE'][77] = [];
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+$blocked_writer_requests = [];
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( &$blocked_writer_requests, $draft_req, $draft_article ) {
+    $blocked_writer_requests[] = $args;
+    return ro_gemini_ok( $draft_article( $draft_req ) );
+};
+$refused_attempts = 0;
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Always refused', 'topic_key' => 'sample-road-changes', 'request' => $draft_req, 'draft' => null ],
+    [ 'decide' => static function () use ( &$refused_attempts ) {
+        $refused_attempts++;
+        if ( $refused_attempts > 25 ) {
+            return [ 'decision' => 'ready', 'reason' => 'late ready', 'issues' => [], 'open_doubts' => [] ];
+        }
+        return [ 'decision' => 'continue', 'reason' => 'keep calling refused tool', 'assignment' => [ 'tool' => 'test_refuse', 'reason' => 'refused', 'args' => [] ] ];
+    } ]
+);
+ro_check( 'a model that keeps calling a refused tool is capped and round 1 still drafts with the evidence', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && $O::MAX_BLOCKED_TOOL_CALLS === $refused_attempts && 0 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 1 === count( $blocked_writer_requests ) && is_array( $run['draft'] ?? null ) && ! is_array( get_post_meta( 77, $O::NOTICE_META, true ) ) );
+
+// The per-round limit itself (max 1 turn) still drafts in round 1 instead of escalating.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 1;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider'] = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] = 'gemini-2.5-pro';
+$GLOBALS['POST_META_STORE'][77] = [];
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
+$limit_writer_requests = [];
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( &$limit_writer_requests, $draft_req, $draft_article ) {
+    $limit_writer_requests[] = $args;
+    return ro_gemini_ok( $draft_article( $draft_req ) );
+};
+$limit_calls = 0;
+$run = $O::run(
+    [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'One turn limit', 'topic_key' => 'sample-road-changes', 'request' => $draft_req, 'draft' => null ],
+    [ 'decide' => static function () use ( &$limit_calls ) {
+        $limit_calls++;
+        return [ 'decision' => 'continue', 'reason' => 'one tool turn', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'more', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+ro_check( 'the round-1 per-round limit still drafts with the writer instead of escalating', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 1 === $limit_calls && 1 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 1 === count( $limit_writer_requests ) && is_array( $run['draft'] ?? null ) && ! is_array( get_post_meta( 77, $O::NOTICE_META, true ) ) );
+
+// ---------------------------------------------------------------------
 // 5. Cost limits per article and per day.
 // ---------------------------------------------------------------------
 ro_reset();
@@ -328,7 +478,7 @@ $run = $O::run(
     [ 'post_id' => 77, 'date' => '2026-12-20', 'round' => 1, 'goal' => 'Bad JSON', 'topic_key' => 'roads' ],
     [ 'decide' => static function () use ( &$n_calls ) { $n_calls++; return [ 'decision' => 'not_allowed', 'reason' => 'bad' ]; } ]
 );
-ro_check( 'invalid plan gets one repair retry then stops loudly', 2 === $n_calls && 'needs_editors' === ( $run['status'] ?? '' ) && 'invalid_plan' === ( $run['reason_code'] ?? '' ) );
+ro_check( 'invalid plan gets one repair retry then stops loudly', 2 === $n_calls && 'needs_editors' === ( $run['status'] ?? '' ) && 'invalid_plan' === ( $run['reason_code'] ?? '' ) && 0 === (int) ( $run['usage']['article_turns'] ?? -1 ) && 0 === (int) ( $run['usage']['round_turns'] ?? -1 ) );
 
 ro_reset();
 delete_option( 'presshub_ai_research_orchestrator_provider' );
