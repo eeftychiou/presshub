@@ -284,7 +284,7 @@ $ctx_post = 201;
 $GLOBALS['POSTS_STORE'][ $ctx_post ] = [
     'ID' => $ctx_post, 'post_type' => 'post', 'post_status' => 'draft',
     'post_title' => 'Αλλαγές στους δρόμους της πόλης',
-    'post_content' => '<p>Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.</p><p>Δεύτερη παράγραφος για τη σύνοψη.</p>',
+    'post_content' => '',
 ];
 $ctx_state = [
     'state' => [
@@ -294,6 +294,7 @@ $ctx_state = [
             'story_summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.',
         ],
         'calls' => 4, 'rounds' => 1,
+        'draft' => [ 'body' => '<p>Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.</p><p>Δεύτερη παράγραφος για τη σύνοψη.</p>' ],
     ],
     'resume' => [ 'point' => 'decision', 'round' => 0, 'instructions' => '', 'refusal_text' => '' ],
     'paused_elapsed' => 0,
@@ -339,6 +340,29 @@ $pause_out = $P::run( $pause_req );
 $pause_q = $Q::get_question( (int) ( $pause_out['requests'][0]['question_id'] ?? 0 ) );
 $pause_msg = (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' );
 rq_check( '#502 A real pipeline pause email unwraps state.state context and team counters', 'handback' === ( $pause_out['status'] ?? '' ) && is_array( $pause_q ) && ! empty( $pause_q['id'] ) && false !== strpos( $pause_msg, 'Article: Θέμα δρόμων' ) && false !== strpos( $pause_msg, 'Angle: ' . (string) ( $pause_req['brief']['angle'] ?? '' ) ) && false !== strpos( $pause_msg, 'Story: ' . (string) ( $pause_req['story_summary'] ?? '' ) ) && false !== strpos( $pause_msg, 'Team work: ' ) && false !== strpos( $pause_msg, 'team AI calls' ) && false !== strpos( $pause_msg, 'Why it matters: Μόνο ο εκδότης γνωρίζει. — Χρειάζεται ανθρώπινη επιβεβαίωση.' ) );
+
+// Nested latest.writer fallback: a draft captured only in the paused pipeline state.
+$latest_post = 221;
+$GLOBALS['POSTS_STORE'][ $latest_post ] = [ 'ID' => $latest_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα δρόμων 2', 'post_content' => '' ];
+$Q::ask( [
+    'post_id' => $latest_post, 'work_key' => $date . ':roads2', 'date' => $date, 'topic_key' => 'roads2',
+    'question' => 'Ποια είναι η πηγή;', 'reason' => 'Χρειάζεται επιβεβαίωση.', 'blocking' => true, 'choices' => [ 'Ναι', 'Όχι' ],
+    'state' => [
+        'state' => [
+            'req' => [
+                'date' => $date, 'topic_key' => 'roads2',
+                'brief' => [ 'title' => 'Θέμα δρόμων 2', 'angle' => 'Γωνία από το latest' ],
+                'story_summary' => 'Σύνοψη από το latest.',
+            ],
+            'calls' => 2, 'rounds' => 1,
+            'latest' => [ 'writer' => [ 'body' => '<p>Κείμενο από το latest writer snapshot.</p>' ] ],
+        ],
+        'resume' => [ 'point' => 'review', 'round' => 1, 'instructions' => '', 'refusal_text' => '' ],
+        'paused_elapsed' => 0,
+    ],
+] );
+$latest_msg = (string) ( $GLOBALS['SENT_EMAILS'][ count( $GLOBALS['SENT_EMAILS'] ) - 1 ]['message'] ?? '' );
+rq_check( '#502 A nested latest.writer draft and req angle/story reach the email', false !== strpos( $latest_msg, 'Angle: Γωνία από το latest' ) && false !== strpos( $latest_msg, 'Story: Σύνοψη από το latest.' ) && false !== strpos( $latest_msg, 'Team work: 2 team AI calls, 1 drafting rounds.' ) && false !== strpos( $latest_msg, 'Draft: a draft exists.' ) && false !== strpos( $latest_msg, 'Κείμενο από το latest writer snapshot.' ) );
 
 $mbx_on = [
     'presshub_ai_approval_mailbox_enabled' => 1,
