@@ -555,6 +555,31 @@ ri_check( 'Hub research card shows Run now, Retry failed topic and nonce action'
 $hub = presshub_test_render_hub_page( $date );
 ri_check( 'Hub research card is rendered on the Daily Briefing Hub page', false !== strpos( $hub, 'presshub-research-articles-card' ) && false !== strpos( $hub, 'Research articles' ) );
 
+// #501: each failed topic's retry form lives inside its own topic row, named
+// with the topic and the next attempt; the cap shows "No attempts left today".
+$reset_world();
+$retry_date = '2026-12-21';
+$retry_topics = [
+    array_merge( $topic, [ 'slug' => 'fail-one', 'topic_key' => 'fail-one', 'title' => 'Πρώτο αποτυχημένο θέμα', 'status' => 'failed', 'attempts' => 1, 'error' => 'Σφάλμα πρώτου θέματος' ] ),
+    array_merge( $topic, [ 'slug' => 'fail-two', 'topic_key' => 'fail-two', 'title' => 'Δεύτερο αποτυχημένο θέμα', 'status' => 'failed', 'attempts' => 2, 'error' => 'Σφάλμα δεύτερου θέματος' ] ),
+    array_merge( $topic, [ 'slug' => 'fail-cap', 'topic_key' => 'fail-cap', 'title' => 'Τρίτο θέμα στο όριο', 'status' => 'failed', 'attempts' => $RA::MAX_ATTEMPTS, 'error' => 'Σφάλμα τρίτου θέματος' ] ),
+];
+$RA::save_run_state( $retry_date, [ 'date' => $retry_date, 'status' => 'partial', 'step' => 'draft', 'topics' => $retry_topics, 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
+$retry_card = $RA::render_hub_card( $retry_date );
+preg_match_all( '#<li data-status="failed">(.*?)</li>#s', $retry_card, $retry_rows );
+$retry_rows = $retry_rows[1] ?? [];
+ri_check( 'Hub retry rows: three failed topics render three list rows', 3 === count( $retry_rows ) );
+$first_row  = $retry_rows[0] ?? '';
+$second_row = $retry_rows[1] ?? '';
+$cap_row    = $retry_rows[2] ?? '';
+ri_check( 'Hub retry rows: first failed topic has its own form directly under its error', false !== strpos( $first_row, 'Σφάλμα πρώτου θέματος' ) && false !== strpos( $first_row, 'name="slug" value="fail-one"' ) && false !== strpos( $first_row, 'class="presshub-research-retry"' ) && false !== strpos( $first_row, $RA::RETRY_ACTION ) && false !== strpos( $first_row, '_wpnonce' ) && strpos( $first_row, 'class="presshub-research-retry"' ) > strpos( $first_row, 'Σφάλμα πρώτου θέματος' ) );
+ri_check( 'Hub retry rows: the first button names the topic and next attempt', false !== strpos( $first_row, 'Πρώτο αποτυχημένο θέμα' ) && false !== strpos( $first_row, 'attempt 2 of 3' ) );
+ri_check( 'Hub retry rows: the second button names its own topic and next attempt', false !== strpos( $second_row, 'Σφάλμα δεύτερου θέματος' ) && false !== strpos( $second_row, 'name="slug" value="fail-two"' ) && false !== strpos( $second_row, 'Δεύτερο αποτυχημένο θέμα' ) && false !== strpos( $second_row, 'attempt 3 of 3' ) );
+ri_check( 'Hub retry rows: a topic at MAX_ATTEMPTS shows no retry button and says no attempts left today', false !== strpos( $cap_row, 'Σφάλμα τρίτου θέματος' ) && false !== strpos( $cap_row, 'No attempts left today' ) && false === strpos( $cap_row, $RA::RETRY_ACTION ) && false === strpos( $cap_row, '<button' ) );
+$run_now_pos = strpos( $retry_card, 'class="presshub-research-run-now"' );
+ri_check( 'Hub retry rows: failed-topic forms are not stacked under Run now', false !== $run_now_pos && strrpos( $retry_card, $RA::RETRY_ACTION ) < $run_now_pos && false === strpos( $retry_card, 'No failed topic to retry.' ) );
+ri_check( 'Hub retry rows: the retry form keeps its date and action fields', false !== strpos( $first_row, 'name="action" value="' . $RA::RETRY_ACTION . '"' ) && false !== strpos( $first_row, 'name="date" value="' . $retry_date . '"' ) );
+
 // ---------------------------------------------------------------------
 // 10. Pruning: active approval marker keeps run state; terminal state pruned.
 // ---------------------------------------------------------------------
