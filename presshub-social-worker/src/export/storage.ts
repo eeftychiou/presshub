@@ -194,6 +194,7 @@ export interface CleanupResult {
   dir: string;
   removed: string[];
   kept: string[];
+  skipped: string[];
 }
 
 /**
@@ -202,7 +203,7 @@ export interface CleanupResult {
  */
 export function cleanupExports(rootDir: string, ttlMs: number, now: Date): CleanupResult {
   const root = path.resolve(rootDir);
-  const result: CleanupResult = { dir: root, removed: [], kept: [] };
+  const result: CleanupResult = { dir: root, removed: [], kept: [], skipped: [] };
   if (!fs.existsSync(root)) {
     return result;
   }
@@ -214,17 +215,24 @@ export function cleanupExports(rootDir: string, ttlMs: number, now: Date): Clean
   }
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
+    if (entry.name.length === 0 || entry.name.length > MAX_EXPORT_ID_LENGTH || !EXPORT_ID_PATTERN.test(entry.name)) {
+      result.skipped.push(entry.name);
+      continue;
+    }
     const candidate = path.resolve(root, entry.name);
     if (path.dirname(candidate) !== root || !isInsideDirectory(root, candidate)) {
+      result.skipped.push(entry.name);
       continue;
     }
     let stat: fs.Stats;
     try {
       stat = fs.lstatSync(candidate);
     } catch {
+      result.skipped.push(entry.name);
       continue;
     }
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      result.skipped.push(entry.name);
       continue;
     }
     try {

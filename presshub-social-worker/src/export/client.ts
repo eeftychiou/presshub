@@ -51,16 +51,17 @@ export function formatUtcSeconds(date: Date): string {
 }
 
 export function parseSince(since: string): number {
-  const match = /^(\d+)([hd])$/i.exec(String(since).trim());
+  const match = /^(\d+)([smhd])$/i.exec(String(since).trim());
   if (!match) {
-    throw new ExportPullError('--since must be a positive duration such as 24h or 7d.', 'export_invalid_args');
+    throw new ExportPullError('--since must be a positive duration such as 30m, 24h or 7d.', 'export_invalid_args');
   }
   const amount = parseInt(match[1], 10);
   if (!Number.isFinite(amount) || amount <= 0) {
-    throw new ExportPullError('--since must be a positive duration such as 24h or 7d.', 'export_invalid_args');
+    throw new ExportPullError('--since must be a positive duration such as 30m, 24h or 7d.', 'export_invalid_args');
   }
   const unit = match[2].toLowerCase();
-  return amount * (unit === 'd' ? 86400 : 3600) * 1000;
+  const multiplier = unit === 's' ? 1 : unit === 'm' ? 60 : unit === 'h' ? 3600 : 86400;
+  return amount * multiplier * 1000;
 }
 
 function validateUtcTimestamp(value: string, flag: string): string {
@@ -90,7 +91,7 @@ export function isValidResearchDate(value: string): boolean {
  * are included so preset defaults apply on WordPress (include_content on full).
  */
 export function buildRequestPayload(options: PullRequestOptions, now: Date): ExportRequestBody {
-  const preset = (options.preset ?? 'minimal').trim();
+  const preset = (options.preset ?? (options.parts && options.parts.length > 0 ? 'custom' : 'minimal')).trim();
   if (!(EXPORT_PRESETS as readonly string[]).includes(preset)) {
     throw new ExportPullError('Choose a valid preset: minimal, standard, full or custom.', 'export_invalid_args');
   }
@@ -157,7 +158,25 @@ export function redactSecrets(text: string, token: string): string {
   if (cleanToken) {
     out = out.split(cleanToken).join('[redacted]');
   }
-  return out.replace(/ph_exp_[A-Za-z0-9_-]+/g, 'ph_exp_[redacted]');
+  return out.replace(/ph_exp_[A-Za-z0-9_-]+/g, '[redacted]');
+}
+
+/** Recursively redact the token and ph_exp_ strings from JSON-like values before output or storage. */
+export function scrubSecretsDeep<T>(value: T, token: string): T {
+  if (typeof value === 'string') {
+    return redactSecrets(value, token) as unknown as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubSecretsDeep(item, token)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = scrubSecretsDeep(item, token);
+    }
+    return out as T;
+  }
+  return value;
 }
 
 function isOkResponse(resp: any): boolean {

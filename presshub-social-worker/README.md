@@ -192,7 +192,7 @@ npm run login -- facebook --reader
 `PRESSHUB_TRENDING_DISABLED=true` turns it off on this worker.
 
 ### Export pull CLI
-Pull PressHub logs and diagnostics on demand with a dedicated read-only token (PressHub → Settings → Connections → Automation worker → **Export Pull Token**). It uses `POST /wp-json/presshub-social/v1/worker/export` and `POST /wp-json/presshub-social/v1/worker/export/preflight`; never reuse `PRESSHUB_WORKER_SECRET` or pass a token on the command line.
+Pull PressHub logs and diagnostics on demand with a dedicated read-only token (PressHub → Settings → Connections → Automation worker → **Export Pull Token**). It uses `POST /wp-json/presshub-social/v1/worker/export` and `POST /wp-json/presshub-social/v1/worker/export/preflight`; never reuse `PRESSHUB_WORKER_SECRET` or pass a token on the command line. Operator runbook with SSH/scp commands, token rotation, retention and reporting rules: [docs/export-pull-runbook.md](../docs/export-pull-runbook.md).
 
 ```bash
 npm run export -- preflight --preset minimal --since 24h --json

@@ -207,7 +207,7 @@ afterEach(() => {
   }
 });
 
-describe('Export pull CLI (#513 slice 2)', () => {
+describe('Export pull CLI (#513)', () => {
   test('CLI and export modules exist', () => {
     expect(fs.existsSync(path.resolve(__dirname, '../src/cli/export.ts'))).toBe(true);
     expect(fs.existsSync(path.resolve(__dirname, '../src/export/client.ts'))).toBe(true);
@@ -711,5 +711,188 @@ describe('Export pull CLI (#513 slice 2)', () => {
     expect(res.code).toBe(0);
     expect(existedDuringFetch).toBe(false);
     expect(fs.existsSync(expired)).toBe(false);
+  });
+  test('slice 3 extras: --parts auto-custom, --since s/m/h/d and final token scrub of stdout/pull.json', async () => {
+    const root = makeTempRoot();
+    tempDirs.push(root);
+    const outDir = path.join(root, 'exports');
+    const leakedToken = TOKEN;
+    const secondSecret = 'ph_exp_deadbeef0123456789abcdef0123456789abcdef0123456789abcdef012345';
+    const exportBody = exportJson({
+      problems: [{ code: 'leaked', message: `export problem leaks ${leakedToken} and ${secondSecret}` }],
+      cuts: [{ part: 'app_log', reason: `cut reason ${leakedToken}` }]
+    });
+    const preflightBody = preflightJson({
+      warnings: [`preflight warning leaks ${leakedToken} and ${secondSecret}`],
+      problems: [{ code: 'warn', message: `preflight problem ${leakedToken}` }]
+    });
+    const fetchFn = captureFetch((call) => {
+      if (call.url.endsWith('/worker/export/preflight')) {
+        return response({ status: 200, headers: { 'Content-Type': 'application/json' }, body: preflightBody });
+      }
+      return response({
+        status: 200,
+        headers: { 'X-PressHub-Export-Id': EXPORT_ID, 'Content-Type': 'application/json' },
+        body: streamingBody(exportBody, 25)
+      });
+    });
+
+    const res = await runCli([
+      'pull',
+      '--parts', 'research_tool_results',
+      '--since', '90m',
+      '--preflight',
+      '--out-dir', outDir,
+      '--json'
+    ], { env: baseEnv(), fetchFn: fetchFn.fn, now: NOW });
+
+    expect(res.code).toBe(0);
+    expect(JSON.parse(String(fetchFn.calls[0].init.body))).toEqual({
+      preset: 'custom',
+      parts: ['research_tool_results'],
+      from: '2026-12-22T17:30:00Z',
+      to: '2026-12-22T19:00:00Z'
+    });
+    expect(String(fetchFn.calls[0].init.body)).not.toContain(TOKEN);
+
+    const dir = path.join(outDir, EXPORT_ID);
+    const pullText = fs.readFileSync(path.join(dir, 'pull.json'), 'utf8');
+    const preflightText = fs.readFileSync(path.join(dir, 'preflight.json'), 'utf8');
+    expect(res.out).not.toContain(TOKEN);
+    expect(res.out).not.toContain(secondSecret);
+    expect(res.out).not.toContain('ph_exp_');
+    expect(pullText).not.toContain(TOKEN);
+    expect(pullText).not.toContain(secondSecret);
+    expect(pullText).not.toContain('ph_exp_');
+    expect(preflightText).not.toContain(TOKEN);
+    expect(preflightText).not.toContain(secondSecret);
+    expect(preflightText).not.toContain('ph_exp_');
+    const outJson = JSON.parse(res.out);
+    expect(outJson.problems[0].message).toContain('[redacted]');
+    const pullMeta = JSON.parse(pullText);
+    expect(pullMeta.problems[0].message).toContain('[redacted]');
+    expect(pullMeta.cuts[0].reason).toContain('[redacted]');
+    expect(JSON.parse(preflightText).warnings[0]).toContain('[redacted]');
+    // export.json remains the exact streamed bytes.
+    expect(fs.readFileSync(path.join(dir, 'export.json'), 'utf8')).toBe(exportBody);
+
+    const standalonePreflight = captureFetch(() => response({
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+      body: preflightJson({ warnings: [`standalone warning ${TOKEN} ${secondSecret}`] })
+    }));
+    const preflightRes = await runCli(['preflight', '--preset', 'minimal', '--since', '24h', '--out-dir', path.join(root, 'preflight-sweep'), '--json'], {
+      env: baseEnv(),
+      fetchFn: standalonePreflight.fn,
+      now: NOW
+    });
+    expect(preflightRes.code).toBe(0);
+    expect(preflightRes.out).not.toContain(TOKEN);
+    expect(preflightRes.out).not.toContain(secondSecret);
+    expect(preflightRes.out).not.toContain('ph_exp_');
+    expect(JSON.parse(preflightRes.out).warnings[0]).toContain('[redacted]');
+
+    for (const [since, from] of [
+      ['30s', '2026-12-22T18:59:30Z'],
+      ['45m', '2026-12-22T18:15:00Z'],
+      ['12h', '2026-12-22T07:00:00Z'],
+      ['7d', '2026-12-15T19:00:00Z']
+    ]) {
+      const spanFetch = captureFetch(() => response({ status: 200, headers: { 'Content-Type': 'application/json' }, body: preflightJson() }));
+      const spanRes = await runCli(['preflight', '--preset', 'minimal', '--since', since, '--out-dir', path.join(root, `sweep-${since}`), '--json'], {
+        env: baseEnv(),
+        fetchFn: spanFetch.fn,
+        now: NOW
+      });
+      expect(spanRes.code).toBe(0);
+      const body = JSON.parse(String(spanFetch.calls[0].init.body));
+      expect(body.from).toBe(from);
+      expect(body.to).toBe('2026-12-22T19:00:00Z');
+    }
+    const badSpan = captureFetch(() => response({ status: 200, body: preflightJson() }));
+    const badRes = await runCli(['preflight', '--preset', 'minimal', '--since', '90x'], { env: baseEnv(), fetchFn: badSpan.fn, now: NOW });
+    expect(badRes.code).not.toBe(0);
+    expect(badSpan.calls.length).toBe(0);
+  });
+
+  test('slice 3 extras: cleanup skips and reports badly named folders, files and symlinks', async () => {
+    const root = makeTempRoot();
+    tempDirs.push(root);
+    const outDir = path.join(root, 'exports');
+    const oldMtime = new Date(NOW.getTime() - 48 * 3600 * 1000);
+    const mk = (name: string, expiresAt: string) => {
+      const dir = path.join(outDir, name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'pull.json'), JSON.stringify({ export_id: name, expires_at: expiresAt }));
+      fs.utimesSync(dir, oldMtime, oldMtime);
+    };
+    mk('exp-old', '2026-12-22T18:00:00.000Z');
+    mk('Bad_Name', '2026-12-22T18:00:00.000Z');
+    mk('bad.name', '2026-12-22T18:00:00.000Z');
+    mk('exp-future', '2026-12-23T19:00:00.000Z');
+    const notes = path.join(outDir, 'notes.txt');
+    fs.writeFileSync(notes, 'old file');
+    fs.utimesSync(notes, oldMtime, oldMtime);
+    const outside = path.join(root, 'outside');
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep');
+    fs.symlinkSync(outside, path.join(outDir, 'exp-symlink'));
+
+    const res = await runCli(['cleanup', '--out-dir', outDir, '--json'], { env: {}, now: NOW });
+    expect(res.code).toBe(0);
+    const summary = JSON.parse(res.out);
+    expect(summary.removed).toEqual(['exp-old']);
+    expect(summary.kept).toEqual(['exp-future']);
+    expect(summary.skipped.sort()).toEqual(['Bad_Name', 'bad.name', 'exp-symlink', 'notes.txt']);
+    expect(fs.existsSync(path.join(outDir, 'exp-old'))).toBe(false);
+    expect(fs.existsSync(path.join(outDir, 'Bad_Name'))).toBe(true);
+    expect(fs.existsSync(path.join(outDir, 'bad.name'))).toBe(true);
+    expect(fs.existsSync(notes)).toBe(true);
+    expect(fs.lstatSync(path.join(outDir, 'exp-symlink')).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(path.join(outside, 'keep.txt'), 'utf8')).toBe('keep');
+
+    const localDir = path.join(root, 'local');
+    for (const [name, expires] of [['exp-local-old', '2026-12-22T18:00:00.000Z'], ['Bad_Local', '2026-12-22T18:00:00.000Z']]) {
+      const dir = path.join(localDir, name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'pull.json'), JSON.stringify({ export_id: name, expires_at: expires }));
+    }
+    const localRes = await runCli(['cleanup', '--local', localDir, '--json'], { env: {}, now: NOW });
+    expect(localRes.code).toBe(0);
+    const localSummary = JSON.parse(localRes.out);
+    expect(localSummary.removed).toEqual(['exp-local-old']);
+    expect(localSummary.kept).toEqual([]);
+    expect(localSummary.skipped).toEqual(['Bad_Local']);
+    expect(fs.existsSync(path.join(localDir, 'exp-local-old'))).toBe(false);
+    expect(fs.existsSync(path.join(localDir, 'Bad_Local'))).toBe(true);
+  });
+
+  test('slice 3 extras: failed pulls remove a newly-created empty base folder but keep a pre-existing one', async () => {
+    const root = makeTempRoot();
+    tempDirs.push(root);
+    const invalidFetch = () => captureFetch(() => response({
+      status: 200,
+      headers: { 'X-PressHub-Export-Id': EXPORT_ID, 'Content-Type': 'application/json' },
+      body: 'not json'
+    }));
+    const newOutDir = path.join(root, 'new-exports');
+    const failNew = await runCli(['pull', '--preset', 'minimal', '--since', '24h', '--out-dir', newOutDir, '--json'], {
+      env: baseEnv(),
+      fetchFn: invalidFetch().fn,
+      now: NOW
+    });
+    expect(failNew.code).not.toBe(0);
+    expect(fs.existsSync(newOutDir)).toBe(false);
+
+    const existingOutDir = path.join(root, 'existing-exports');
+    fs.mkdirSync(existingOutDir, { recursive: true });
+    const failExisting = await runCli(['pull', '--preset', 'minimal', '--since', '24h', '--out-dir', existingOutDir, '--json'], {
+      env: baseEnv(),
+      fetchFn: invalidFetch().fn,
+      now: NOW
+    });
+    expect(failExisting.code).not.toBe(0);
+    expect(fs.existsSync(existingOutDir)).toBe(true);
+    expect(fs.readdirSync(existingOutDir)).toEqual([]);
   });
 });

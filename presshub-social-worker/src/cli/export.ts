@@ -10,6 +10,7 @@ import {
   ExportPullClient,
   buildRequestPayload,
   redactSecrets,
+  scrubSecretsDeep,
   type PullRequestOptions
 } from '../export/client';
 import {
@@ -54,8 +55,8 @@ const USAGE = [
   '',
   'Options:',
   '  --preset minimal|standard|full|custom  Preset (default minimal)',
-  '  --parts p1,p2                          Custom part list (with --preset custom)',
-  '  --since 24h|7d                         Period ending now (UTC)',
+  '  --parts p1,p2                          Part list; selects custom when no preset is given',
+  '  --since 30m|24h|7d                     Period ending now (UTC; s/m/h/d units)',
   '  --from ISO --to ISO                    Exact UTC period (YYYY-MM-DDTHH:MM:SSZ)',
   '  --research-date YYYY-MM-DD             Whole research day',
   '  --post 3303,3400                       Post IDs (repeatable or comma-separated)',
@@ -367,6 +368,9 @@ export function parseArguments(argv: string[]): ParsedCliOptions {
   if (parsed.command === 'preflight' && (parsed.preflight || parsed.failOnPartial)) {
     throw new ExportPullError('--preflight and --fail-on-partial are only valid for pull.', 'export_invalid_args');
   }
+  if (parsed.request.parts && parsed.request.parts.length > 0 && !parsed.request.preset) {
+    parsed.request.preset = 'custom';
+  }
   return parsed;
 }
 
@@ -419,15 +423,17 @@ function formatPreflightHuman(summary: Record<string, any>): string {
  */
 export async function runExportCli(argv: string[], deps: CliDependencies = {}): Promise<number> {
   const env = deps.env ?? process.env;
-  const stdout = deps.stdout ?? ((text: string) => {
-    process.stdout.write(text);
-  });
-  const stderr = deps.stderr ?? ((text: string) => {
-    process.stderr.write(text);
-  });
-  const nowFn = deps.now ?? (() => new Date());
   const envString = (key: string): string => String(env[key] ?? '').trim();
   const tokenForRedaction = envString('PRESSHUB_EXPORT_PULL_TOKEN');
+  const rawStdout = deps.stdout ?? ((text: string) => {
+    process.stdout.write(text);
+  });
+  const rawStderr = deps.stderr ?? ((text: string) => {
+    process.stderr.write(text);
+  });
+  const stdout = (text: string) => rawStdout(redactSecrets(String(text), tokenForRedaction));
+  const stderr = (text: string) => rawStderr(redactSecrets(String(text), tokenForRedaction));
+  const nowFn = deps.now ?? (() => new Date());
 
   try {
     const parsed = parseArguments(argv);
@@ -457,9 +463,12 @@ export async function runExportCli(argv: string[], deps: CliDependencies = {}): 
       if (parsed.json) {
         stdout(JSON.stringify(result, null, 2) + '\n');
       } else {
-        stdout(`Cleanup ${result.dir}: removed ${result.removed.length}, kept ${result.kept.length}\n`);
+        stdout(`Cleanup ${result.dir}: removed ${result.removed.length}, kept ${result.kept.length}, skipped ${result.skipped.length}\n`);
         for (const name of result.removed) {
           stdout(`  removed ${name}\n`);
+        }
+        for (const name of result.skipped) {
+          stdout(`  skipped ${name}\n`);
         }
       }
       return 0;
@@ -480,7 +489,7 @@ export async function runExportCli(argv: string[], deps: CliDependencies = {}): 
     cleanupExports(outDir, ttlMs, nowDate);
 
     if (parsed.command === 'preflight') {
-      const summary = await client.preflight(body);
+      const summary = scrubSecretsDeep(await client.preflight(body), token);
       if (parsed.json) {
         stdout(JSON.stringify(summary, null, 2) + '\n');
       } else {
@@ -491,13 +500,15 @@ export async function runExportCli(argv: string[], deps: CliDependencies = {}): 
 
     let preflightSummary: Record<string, any> | null = null;
     if (parsed.preflight) {
-      preflightSummary = await client.preflight(body);
+      preflightSummary = scrubSecretsDeep(await client.preflight(body), token);
     }
-    const { exportId, response } = await client.pull(body);
-    const dir = createExportDir(outDir, exportId);
-    const exportFile = path.join(dir, 'export.json');
-
+    const baseExistedBeforePull = fs.existsSync(outDir);
+    let createdDir: string | null = null;
     try {
+      const { exportId, response } = await client.pull(body);
+      const dir = createExportDir(outDir, exportId);
+      createdDir = dir;
+      const exportFile = path.join(dir, 'export.json');
       const streamed = await streamResponseToFile(response, exportFile);
       let parsedExport: any;
       try {
@@ -516,7 +527,7 @@ export async function runExportCli(argv: string[], deps: CliDependencies = {}): 
       const cuts = Array.isArray(parsedExport.cuts) ? parsedExport.cuts : [];
       const problems = Array.isArray(parsedExport.problems) ? parsedExport.problems : [];
       const expiresAt = new Date(nowDate.getTime() + ttlMs).toISOString();
-      const summary = {
+      const summary = scrubSecretsDeep({
         export_id: exportId,
         dir,
         file: exportFile,
@@ -527,8 +538,8 @@ export async function runExportCli(argv: string[], deps: CliDependencies = {}): 
         cuts,
         problems,
         expires_at: expiresAt
-      };
-      writeJsonPrivate(path.join(dir, 'pull.json'), {
+      }, token);
+      writeJsonPrivate(path.join(dir, 'pull.json'), scrubSecretsDeep({
         export_id: exportId,
         request: body,
         created_at: nowDate.toISOString(),
@@ -542,7 +553,7 @@ export async function runExportCli(argv: string[], deps: CliDependencies = {}): 
         problems,
         ttl_hours: ttlHours,
         expires_at: expiresAt
-      });
+      }, token));
       if (preflightSummary) {
         writeJsonPrivate(path.join(dir, 'preflight.json'), preflightSummary);
       }
@@ -556,10 +567,21 @@ export async function runExportCli(argv: string[], deps: CliDependencies = {}): 
       }
       return 0;
     } catch (err) {
-      try {
-        fs.rmSync(dir, { recursive: true, force: true });
-      } catch {
-        // best effort remove of the partial export folder
+      if (createdDir) {
+        try {
+          fs.rmSync(createdDir, { recursive: true, force: true });
+        } catch {
+          // best effort remove of the partial export folder
+        }
+      }
+      if (!baseExistedBeforePull) {
+        try {
+          if (fs.existsSync(outDir) && fs.readdirSync(outDir).length === 0) {
+            fs.rmdirSync(outDir);
+          }
+        } catch {
+          // best effort remove of a newly-created empty base folder
+        }
       }
       throw err;
     }

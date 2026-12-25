@@ -37,7 +37,9 @@ tail -f ~/presshub-social-worker/logs/worker.log
 ## On-demand export pull
 
 The worker folder also has a small CLI for pulling PressHub logs and diagnostics
-on demand (issue #513, slice 2). It talks to the read-only HTTPS endpoints
+on demand (issue #513, slice 2). Full operator runbook (SSH/scp, token rotation,
+retention, browser parity and reporting): [docs/export-pull-runbook.md](../../docs/export-pull-runbook.md).
+It talks to the read-only HTTPS endpoints
 `POST /wp-json/presshub-social/v1/worker/export` and
 `POST /wp-json/presshub-social/v1/worker/export/preflight` with a dedicated
 **Export Pull Token** from WordPress (**Settings → Connections → Automation
@@ -93,7 +95,10 @@ npm run export -- cleanup --local exports
 
 `PRESSHUB_EXPORT_TTL_HOURS` and `--ttl-hours` control the expiry; cleanup uses
 `expires_at` from `pull.json`, or the folder modification time when `pull.json`
-is missing.
+is missing and skips bad names/files/symlinks (reported under `skipped` in the
+JSON summary). From the workspace root the local copies live in `./exports`, so
+run `npm --prefix presshub-social-worker run export -- cleanup --local "$PWD/exports"`
+(or `cd presshub-social-worker && npm run export -- cleanup --local ../exports`).
 
 ### Daily cleanup timer
 
