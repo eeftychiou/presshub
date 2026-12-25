@@ -65,6 +65,9 @@ class PressHub_Social_Settings_Storage {
      */
     private static array $sanitizing_secrets = [];
 
+    /** Re-entrancy guard for storing an already-hashed export pull token (#513). */
+    private static bool $storing_export_pull_hash = false;
+
     // ------------------------------------------------------------------
     // Option Registration (Settings API)
     // ------------------------------------------------------------------
@@ -206,6 +209,13 @@ class PressHub_Social_Settings_Storage {
         PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_worker_secret', [
             'type'              => 'string',
             'sanitize_callback' => [ __CLASS__, 'sanitize_worker_secret' ],
+            'default'           => '',
+        ] );
+
+        // #513: read-only export pull token (stored as its SHA-256 hash).
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_export_pull_token', [
+            'type'              => 'string',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_export_pull_token' ],
             'default'           => '',
         ] );
 
@@ -1386,6 +1396,87 @@ class PressHub_Social_Settings_Storage {
 
     public static function sanitize_worker_secret( $value ): string {
         return self::sanitize_secret( $value, 'presshub_social_worker_secret' );
+    }
+
+    /** Stored SHA-256 hash of the export pull token (#513), or ''. */
+    public static function get_export_pull_token_hash(): string {
+        return (string) get_option( 'presshub_social_export_pull_token', '' );
+    }
+
+    /**
+     * Sanitize the export pull token (#513): empty/masked keeps the stored
+     * hash, Remove/__CLEAR__ clears it, a new value of at least 32 characters
+     * is hashed with SHA-256. Shorter values keep the stored hash; the field
+     * error is raised by validate_export_pull_token() before saving.
+     */
+    public static function sanitize_export_pull_token( $value ): string {
+        if ( self::$storing_export_pull_hash ) {
+            return (string) $value;
+        }
+        if ( function_exists( 'wp_unslash' ) ) {
+            $value = wp_unslash( $value );
+        }
+        if ( ! is_string( $value ) ) {
+            $value = '';
+        }
+        $value = trim( $value );
+        $existing = self::get_export_pull_token_hash();
+
+        $is_new = '' !== $value && false === strpos( $value, '••••' );
+        if ( '__CLEAR__' === $value || ( ! $is_new && ! empty( $_POST['presshub_social_export_pull_token_remove'] ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified by the settings save.
+            return '';
+        }
+        if ( '' === $value || false !== strpos( $value, '••••' ) ) {
+            return $existing;
+        }
+        $value = wp_strip_all_tags( $value );
+        $value = preg_replace( '/[\r\n\t]+/', '', $value );
+        $value = trim( (string) $value );
+        if ( strlen( $value ) < 32 ) {
+            return $existing;
+        }
+        return hash( 'sha256', $value );
+    }
+
+    /**
+     * Refuse a pasted export pull token shorter than 32 characters before
+     * anything is written (#513). Returns field_errors keyed by option.
+     *
+     * @param array $post_data Posted settings.
+     * @return array<string,string>
+     */
+    public static function validate_export_pull_token( array $post_data ): array {
+        if ( ! array_key_exists( 'presshub_social_export_pull_token', $post_data ) ) {
+            return [];
+        }
+        $value = $post_data['presshub_social_export_pull_token'];
+        if ( ! is_string( $value ) ) {
+            return [ 'presshub_social_export_pull_token' => __( 'The export pull token must be a string of at least 32 characters.', 'presshub-ai-editor' ) ];
+        }
+        if ( function_exists( 'wp_unslash' ) ) {
+            $value = wp_unslash( $value );
+        }
+        $value = trim( $value );
+        if ( '' === $value || '__CLEAR__' === $value || false !== strpos( $value, '••••' ) ) {
+            return [];
+        }
+        if ( strlen( $value ) < 32 ) {
+            return [ 'presshub_social_export_pull_token' => __( 'The export pull token must be at least 32 characters long.', 'presshub-ai-editor' ) ];
+        }
+        return [];
+    }
+
+    /** Store an already-hashed export pull token without re-hashing it (#513). */
+    public static function store_export_pull_token_hash( string $hash ): bool {
+        if ( ! preg_match( '/^[a-f0-9]{64}$/', $hash ) ) {
+            return false;
+        }
+        self::$storing_export_pull_hash = true;
+        try {
+            return (bool) update_option( 'presshub_social_export_pull_token', $hash, false );
+        } finally {
+            self::$storing_export_pull_hash = false;
+        }
     }
 
     public static function get_worker_timeout(): int {

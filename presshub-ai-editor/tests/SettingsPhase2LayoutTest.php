@@ -100,8 +100,8 @@ class SettingsPhase2LayoutTest {
             return array_column( $F[ $page ][ $section ] ?? [], 'id' );
         };
         $worker = $ids( 'presshub_social_worker', 'presshub_social_worker_sec' );
-        if ( [ 'presshub_social_worker_mode', 'presshub_social_worker_url', 'presshub_social_worker_secret', 'presshub_social_worker_timeout' ] !== $worker || ! empty( $F['presshub_social_worker']['presshub_social_media_specs_sec'] ) ) {
-            $failures[] = 'Automation Worker should keep only the four worker fields; got ' . implode( ', ', $worker );
+        if ( [ 'presshub_social_worker_mode', 'presshub_social_worker_url', 'presshub_social_worker_secret', 'presshub_social_export_pull_token', 'presshub_social_worker_timeout' ] !== $worker || ! empty( $F['presshub_social_worker']['presshub_social_media_specs_sec'] ) ) {
+            $failures[] = 'Automation Worker should keep only the four worker fields plus the export pull token (#513); got ' . implode( ', ', $worker );
         }
         if ( ! in_array( 'presshub_social_twitter_max_chars', $ids( 'presshub_social_general', 'presshub_social_engines_sec' ), true ) ) {
             $failures[] = 'X max characters should sit with the dispatch engines.';

@@ -141,7 +141,7 @@ foreach ( $slugs as $slug ) {
         if ( empty( $entry['removes'] ) ) {
             // #337: the daily roundup times are validated as HH:MM times before saving.
             // #474: the academic search contact email is validated as an address before saving.
-            $payload[ $key ] = 'presshub_ai_social_trending_times' === $key ? '09:30, 21:00' : ( 'presshub_ai_research_academic_contact_email' === $key ? 'changed@example.test' : 'CHANGED' );
+            $payload[ $key ] = 'presshub_ai_social_trending_times' === $key ? '09:30, 21:00' : ( 'presshub_ai_research_academic_contact_email' === $key ? 'changed@example.test' : ( 'presshub_social_export_pull_token' === $key ? 'export-pull-token-1234567890abcdef' : 'CHANGED' ) );
         }
     }
     $r = sst_ajax( [ $ajax, 'save_settings_section' ], [ 'tab' => $slug, 'payload_b64' => base64_encode( (string) json_encode( $payload ) ) ] );
@@ -187,6 +187,27 @@ if ( 'new-secret-123' !== get_option( 'presshub_social_worker_secret' ) ) {
 sst_ajax( [ $ajax, 'save_settings_section' ], [ 'tab' => 'connections', 'payload_b64' => base64_encode( '{"presshub_social_worker_secret":"","presshub_social_worker_secret_remove":"1"}' ) ] );
 if ( array_key_exists( 'presshub_social_worker_secret', $GLOBALS['OPTIONS_STORE'] ) ) {
     $failures[] = 'Ticking Remove should delete the Social secret.';
+}
+// #513: export pull token secret rules: masked/empty keep the stored hash, short refused, Remove clears.
+$hash_ep = hash( 'sha256', 'existing-export-token-1234567890' );
+$GLOBALS['OPTIONS_STORE'] = [ 'presshub_social_export_pull_token' => $hash_ep ];
+sst_ajax( [ $ajax, 'save_settings_section' ], [ 'tab' => 'connections', 'payload_b64' => base64_encode( (string) json_encode( [ 'presshub_social_export_pull_token' => '••••••••' ] ) ) ] );
+if ( $hash_ep !== get_option( 'presshub_social_export_pull_token' ) ) {
+    $failures[] = 'A masked export pull token should keep the stored hash.';
+}
+sst_ajax( [ $ajax, 'save_settings_section' ], [ 'tab' => 'connections', 'payload_b64' => base64_encode( '{"presshub_social_export_pull_token":""}' ) ] );
+if ( $hash_ep !== get_option( 'presshub_social_export_pull_token' ) ) {
+    $failures[] = 'An empty export pull token should keep the stored hash.';
+}
+$short_ep = sst_ajax( [ $ajax, 'save_settings_section' ], [ 'tab' => 'connections', 'payload_b64' => base64_encode( '{"presshub_social_export_pull_token":"too-short-token"}' ) ] );
+if ( $short_ep && false === $short_ep['success'] && isset( $short_ep['data']['field_errors']['presshub_social_export_pull_token'] ) && $hash_ep === get_option( 'presshub_social_export_pull_token' ) ) {
+    // Refused as a field error before anything is written.
+} else {
+    $failures[] = 'A short export pull token should be refused as a field error without changing the stored hash.';
+}
+sst_ajax( [ $ajax, 'save_settings_section' ], [ 'tab' => 'connections', 'payload_b64' => base64_encode( '{"presshub_social_export_pull_token":"","presshub_social_export_pull_token_remove":"1"}' ) ] );
+if ( array_key_exists( 'presshub_social_export_pull_token', $GLOBALS['OPTIONS_STORE'] ) ) {
+    $failures[] = 'Ticking Remove should delete the export pull token hash.';
 }
 $GLOBALS['OPTIONS_STORE'] = [ 'presshub_social_enabled_platforms' => [ 'facebook', 'x' ] ];
 sst_ajax( [ $ajax, 'save_settings_section' ], [ 'tab' => 'social-publishing', 'payload_b64' => base64_encode( '{"presshub_social_enabled_platforms_present":"1"}' ) ] );

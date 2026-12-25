@@ -23,6 +23,7 @@ class PressHub_Social_Ajax_Handlers {
         add_action( 'wp_ajax_presshub_social_enqueue_post', [ __CLASS__, 'handle_enqueue_post' ] );
         add_action( 'wp_ajax_presshub_social_test_connection', [ __CLASS__, 'handle_test_connection' ] );
         add_action( 'wp_ajax_presshub_social_regenerate_worker_secret', [ __CLASS__, 'handle_regenerate_worker_secret' ] );
+        add_action( 'wp_ajax_presshub_social_regenerate_export_pull_token', [ __CLASS__, 'handle_regenerate_export_pull_token' ] );
         add_action( 'wp_ajax_presshub_social_retry_job', [ __CLASS__, 'handle_retry_job' ] );
         add_action( 'wp_ajax_presshub_social_cancel_job', [ __CLASS__, 'handle_cancel_job' ] );
         add_action( 'wp_ajax_presshub_social_dispatch_now', [ __CLASS__, 'handle_dispatch_now' ] );
@@ -269,6 +270,40 @@ class PressHub_Social_Ajax_Handlers {
             'status_html' => PressHub_Connection_Status::render_pill( 'worker' ),
             'card_html'   => $card,
             'message' => __( 'New secret made. Copy it now into PRESSHUB_WORKER_SECRET in the worker’s .env file and restart the worker. It is not shown again.', 'presshub-ai-editor' ),
+        ] );
+    }
+
+    /**
+     * AJAX handler: generate a new export pull token (#513). Returns the
+     * plaintext once with Cache-Control: no-store; only its SHA-256 hash is
+     * stored. Audited without the value.
+     * Capability: the Social capability.
+     *
+     * @return void
+     */
+    public static function handle_regenerate_export_pull_token(): void {
+        check_ajax_referer( 'presshub_social_nonce', 'nonce' );
+
+        if ( ! current_user_can( PressHub_Capabilities::social() ) ) {
+            wp_send_json_error( [ 'message' => __( 'Permission denied.', 'presshub-ai-editor' ) ], 403 );
+        }
+
+        $token = 'ph_exp_' . bin2hex( random_bytes( 32 ) );
+        PressHub_Social_Settings_Storage::store_export_pull_token_hash( hash( 'sha256', $token ) );
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( 'export_pull_token_regenerated', 'setting', 'presshub_social_export_pull_token', [] );
+        }
+        if ( function_exists( 'nocache_headers' ) ) {
+            nocache_headers();
+        }
+        if ( ! function_exists( 'headers_sent' ) || ! headers_sent() ) {
+            header( 'Cache-Control: no-store, no-cache, must-revalidate' );
+        }
+
+        wp_send_json_success( [
+            'token'   => $token,
+            'masked'  => '••••••••',
+            'message' => __( 'New export pull token made. Copy it now; it is not shown again.', 'presshub-ai-editor' ),
         ] );
     }
 

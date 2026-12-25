@@ -10,19 +10,19 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
-| Connections (`connections`) | 34 | 4 | 10 |
+| Connections (`connections`) | 35 | 4 | 11 |
 | AI models (`ai-models`) | 71 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 32 | 0 | 0 |
 | Daily Briefing (`daily-briefing`) | 130 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
-| Site & system (`site-system`) | 18 | 0 | 0 |
-| **Total** | **429** | | |
+| Site & system (`site-system`) | 19 | 0 | 0 |
+| **Total** | **431** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 56 option(s); both lists are at the end.
 
-## Connections (`connections`, 34)
+## Connections (`connections`, 35)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -39,6 +39,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_worker_mode` | Worker Connection Mode | string |  | social / worker |  |
 | `presshub_social_worker_url` | Worker Service Endpoint | string |  | social / worker |  |
 | `presshub_social_worker_secret` | Worker Secret Token | string |  | social / worker | secret, masked |
+| `presshub_social_export_pull_token` | Export Pull Token | string |  | social / worker | secret, masked |
 | `presshub_social_worker_timeout` | Worker timeout (s) | integer | s | social / worker | was: Worker Timeout |
 | `presshub_social_meta_page_id` | Facebook Page ID | string |  | social / credentials |  |
 | `presshub_social_meta_access_token` | Meta Page Access Token | string |  | social / credentials | secret, masked |
@@ -468,7 +469,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_social_trending_briefing_count` | Trending posts given to the briefing | integer | posts | ai / social_listening | needs `presshub_ai_social_trending_enabled` on, was: Use in the Briefing |
 | `presshub_ai_social_trending_max_per_account` | Trending posts per account | integer | posts | ai / social_listening | needs `presshub_ai_social_trending_enabled` on |
 
-## Site & system (`site-system`, 18)
+## Site & system (`site-system`, 19)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -486,6 +487,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_audit_log_retention_days` | Audit Log Retention (days) | integer | days | ai / advanced |  |
 | `presshub_ai_log_export_max_span_days` | Log Export Maximum Time Span (days) | integer | days | ai / advanced |  |
 | `presshub_ai_log_export_max_size_mb` | Log Export Maximum Size (MB) | integer | MB | ai / advanced |  |
+| `presshub_ai_export_pull_rate_limit_per_hour` | Export pull rate limit | integer | requests/hour | ai / advanced |  |
 | `presshub_ai_backup_keep` | Backups to keep | integer | backups | ai / advanced |  |
 | `presshub_ai_social_meta_enabled` | Enable Social Metadata (OpenGraph & Twitter Cards) | boolean |  | ai / advanced | checkbox |
 | `presshub_ai_social_meta_all_posts` | Enable for All Published Posts | boolean |  | ai / advanced | checkbox |

@@ -2053,6 +2053,15 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
                 $out['field_errors'] = $academic_errors;
                 return $out;
             }
+            // #513: a pasted export pull token shorter than 32 characters is refused before writing.
+            if ( 'connections' === $tab && class_exists( 'PressHub_Social_Settings_Storage' ) && method_exists( 'PressHub_Social_Settings_Storage', 'validate_export_pull_token' ) ) {
+                $export_token_errors = PressHub_Social_Settings_Storage::validate_export_pull_token( $post_data );
+                if ( $export_token_errors ) {
+                    $out['message']      = __( 'Not saved. The export pull token is too short; see the field listed above.', 'presshub-ai-editor' );
+                    $out['field_errors'] = $export_token_errors;
+                    return $out;
+                }
+            }
             // #434: research article minimum words must be less than maximum words.
             $topic_errors = class_exists( 'PressHub_AI_Research_Topic_Selector' ) ? PressHub_AI_Research_Topic_Selector::validate_settings( $post_data ) : [];
             if ( $topic_errors ) {

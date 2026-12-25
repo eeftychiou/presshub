@@ -75,6 +75,17 @@ class PressHub_AI_Diagnostics_Export {
         'research_day'       => 'items',
     ];
 
+    /** Preset part sets for the export pull API (#513). */
+    const PULL_PRESETS = [
+        'minimal'  => [ 'app_log', 'token_log', 'audit_log' ],
+        'standard' => [ 'app_log', 'token_log', 'audit_log', 'generation_records', 'qa_reviews', 'post_details', 'settings', 'environment' ],
+    ];
+
+    const PULL_ALLOWED_KEYS = [
+        'preset', 'parts', 'from', 'to', 'research_date', 'include_content',
+        'post_ids', 'include_posts_in_range', 'post_types', 'meta_keys', 'max_mb',
+    ];
+
     /** Test seams (reset after tests). */
     private static ?int $max_bytes_override = null;
     private static ?string $debug_log_override = null;
@@ -119,6 +130,9 @@ class PressHub_AI_Diagnostics_Export {
             ? PressHub_Settings_Sections::url( 'site-system' )
             : admin_url( 'admin.php?page=presshub-ai&section=site-system' );
         $settings_url .= '#logging-retention';
+        $connections_url = class_exists( 'PressHub_Settings_Sections' ) && method_exists( 'PressHub_Settings_Sections', 'url' )
+            ? PressHub_Settings_Sections::url( 'connections', 'automation-worker' )
+            : admin_url( 'admin.php?page=presshub-ai&section=connections#automation-worker' );
         $logs  = [ 'app_log', 'token_log', 'audit_log', 'generation_records', 'qa_reviews' ];
         $infos = [ 'prompt_templates', 'settings', 'environment', 'cron', 'social_state', 'wp_debug_log', 'post_details' ];
         $labels = self::part_labels();
@@ -178,6 +192,10 @@ class PressHub_AI_Diagnostics_Export {
                 <p class="description">
                     <?php echo esc_html__( 'WordPress debug.log is off by default and only has lines when WP_DEBUG_LOG is enabled in wp-config.php. Exports may contain article text, prompts, editor usernames/IPs and settings values; API keys and passwords are never included.', 'presshub-ai-editor' ); ?>
                 </p>
+                <p class="description">
+                    <?php echo esc_html__( 'Pulling exports on demand from the worker server uses a separate read-only export pull token. ', 'presshub-ai-editor' ); ?>
+                    <a href="<?php echo esc_url( $connections_url ); ?>"><?php echo esc_html__( 'Change export pull token in Connections', 'presshub-ai-editor' ); ?></a>
+                </p>
                 <p><button type="submit" class="button button-primary" id="presshub-export-submit"><?php echo esc_html__( 'Export logs & diagnostics', 'presshub-ai-editor' ); ?></button></p>
             </form>
         </div>
@@ -235,7 +253,10 @@ class PressHub_AI_Diagnostics_Export {
      * @param array $raw Request fields.
      * @return array|WP_Error Normalized request or error.
      */
-    public static function parse_request( array $raw ) {
+    public static function parse_request( array $raw, bool $trusted_pull = false ) {
+        if ( self::is_pull_request( $raw, $trusted_pull ) ) {
+            return self::parse_pull_request( $raw, $trusted_pull );
+        }
         $tz      = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
         $tz_name = function_exists( 'wp_timezone_string' ) ? (string) wp_timezone_string() : $tz->getName();
 
@@ -314,23 +335,284 @@ class PressHub_AI_Diagnostics_Export {
         $to_local   = '' !== $research_date ? $research_date . ' 23:59:59' : $to_dt->format( 'Y-m-d H:i' );
 
         return [
-            'from_ts'         => $from_ts,
-            'to_ts'           => $to_ts,
-            'from_local'      => $from_local,
-            'to_local'        => $to_local,
-            'from_local_sql'  => $from_dt->format( 'Y-m-d H:i:s' ),
-            'to_local_sql'    => $to_dt->format( 'Y-m-d H:i:s' ),
-            'from_utc'        => gmdate( 'Y-m-d H:i:s', $from_ts ),
-            'to_utc'          => gmdate( 'Y-m-d H:i:s', $to_ts ),
-            'timezone'        => $tz_name,
-            'parts'           => $selected,
-            'post_id'         => $post_id,
-            'research_date'   => $research_date,
-            'confirm'         => ! empty( $raw['confirm'] ),
-            'max_span_days'   => $max_span_days,
-            'max_size_mb'     => $max_size_mb,
-            'max_bytes'       => $max_bytes,
+            'from_ts'                => $from_ts,
+            'to_ts'                  => $to_ts,
+            'from_local'             => $from_local,
+            'to_local'               => $to_local,
+            'from_local_sql'         => $from_dt->format( 'Y-m-d H:i:s' ),
+            'to_local_sql'           => $to_dt->format( 'Y-m-d H:i:s' ),
+            'from_utc'               => gmdate( 'Y-m-d H:i:s', $from_ts ),
+            'to_utc'                 => gmdate( 'Y-m-d H:i:s', $to_ts ),
+            'timezone'               => $tz_name,
+            'parts'                  => $selected,
+            'post_id'                => $post_id,
+            'post_ids'               => $post_id > 0 ? [ $post_id ] : [],
+            'research_date'          => $research_date,
+            'confirm'                => ! empty( $raw['confirm'] ),
+            'max_span_days'          => $max_span_days,
+            'max_size_mb'            => $max_size_mb,
+            'max_bytes'              => $max_bytes,
+            'include_content'        => true,
+            'preset'                 => '',
+            'via'                    => '',
+            'export_id'              => '',
+            'include_posts_in_range' => false,
+            'post_type_list'         => [ 'post' ],
+            'meta_keys'              => [],
         ];
+    }
+
+    /** Whether a raw request is pull-API shaped (#513). */
+    private static function is_pull_request( array $raw, bool $trusted_pull ): bool {
+        if ( $trusted_pull ) {
+            return true;
+        }
+        foreach ( [ 'from', 'to', 'preset', 'post_ids', 'include_posts_in_range', 'post_types', 'meta_keys', 'include_content', 'max_mb' ] as $key ) {
+            if ( array_key_exists( $key, $raw ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Strict pull-API request in, normalized builder request or WP_Error out. */
+    private static function parse_pull_request( array $raw, bool $trusted_pull ) {
+        foreach ( $raw as $key => $value ) {
+            if ( ! is_string( $key ) || ! in_array( $key, self::PULL_ALLOWED_KEYS, true ) ) {
+                return new WP_Error( 'export_invalid_request', __( 'Unknown export request field.', 'presshub-ai-editor' ) );
+            }
+        }
+
+        $preset = 'minimal';
+        if ( array_key_exists( 'preset', $raw ) ) {
+            if ( ! is_string( $raw['preset'] ) || ! in_array( $raw['preset'], [ 'minimal', 'standard', 'full', 'custom' ], true ) ) {
+                return new WP_Error( 'export_invalid_request', __( 'Choose a valid export preset (minimal, standard, full or custom).', 'presshub-ai-editor' ) );
+            }
+            $preset = $raw['preset'];
+        }
+        if ( array_key_exists( 'include_content', $raw ) && ! is_bool( $raw['include_content'] ) ) {
+            return new WP_Error( 'export_invalid_request', __( 'include_content must be true or false.', 'presshub-ai-editor' ) );
+        }
+        if ( array_key_exists( 'include_posts_in_range', $raw ) && ! is_bool( $raw['include_posts_in_range'] ) ) {
+            return new WP_Error( 'export_invalid_request', __( 'include_posts_in_range must be true or false.', 'presshub-ai-editor' ) );
+        }
+
+        $all_parts = array_merge( self::PARTS, [ 'research_day' ] );
+        $parts     = [];
+        if ( array_key_exists( 'parts', $raw ) ) {
+            if ( 'custom' !== $preset ) {
+                return new WP_Error( 'export_invalid_request', __( 'parts is only allowed with the custom preset.', 'presshub-ai-editor' ) );
+            }
+            if ( ! is_array( $raw['parts'] ) || [] === $raw['parts'] || ! self::is_list_array( $raw['parts'] ) ) {
+                return new WP_Error( 'export_invalid_request', __( 'parts must be a non-empty list of part names.', 'presshub-ai-editor' ) );
+            }
+            foreach ( $raw['parts'] as $part ) {
+                if ( ! is_string( $part ) || ! in_array( $part, $all_parts, true ) ) {
+                    return new WP_Error( 'export_invalid_request', __( 'Unknown export part name.', 'presshub-ai-editor' ) );
+                }
+                $parts[ $part ] = true;
+            }
+        }
+        if ( 'custom' === $preset ) {
+            if ( empty( $parts ) ) {
+                return new WP_Error( 'export_invalid_request', __( 'List at least one part for a custom export.', 'presshub-ai-editor' ) );
+            }
+        } elseif ( 'full' === $preset ) {
+            foreach ( $all_parts as $part ) {
+                $parts[ $part ] = true;
+            }
+        } else {
+            foreach ( self::PULL_PRESETS[ $preset ] as $part ) {
+                $parts[ $part ] = true;
+            }
+        }
+
+        $include_content = array_key_exists( 'include_content', $raw )
+            ? (bool) $raw['include_content']
+            : ( 'full' === $preset );
+
+        $research_date = '';
+        if ( array_key_exists( 'research_date', $raw ) ) {
+            if ( ! is_string( $raw['research_date'] ) ) {
+                return new WP_Error( 'export_invalid_request', __( 'research_date must be a YYYY-MM-DD string.', 'presshub-ai-editor' ) );
+            }
+            $research_date = trim( $raw['research_date'] );
+            if ( '' !== $research_date && ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $research_date ) || ! checkdate( (int) substr( $research_date, 5, 2 ), (int) substr( $research_date, 8, 2 ), (int) substr( $research_date, 0, 4 ) ) ) ) {
+                return new WP_Error( 'export_invalid_research_date', __( 'Choose a valid Research date (YYYY-MM-DD).', 'presshub-ai-editor' ) );
+            }
+        }
+
+        $tz      = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
+        $tz_name = function_exists( 'wp_timezone_string' ) ? (string) wp_timezone_string() : $tz->getName();
+
+        if ( '' !== $research_date ) {
+            $from_dt = new DateTimeImmutable( $research_date . ' 00:00:00', $tz );
+            $to_dt   = new DateTimeImmutable( $research_date . ' 23:59:59', $tz );
+            foreach ( [ 'generation_records', 'post_details', 'qa_reviews', 'research_day' ] as $forced ) {
+                $parts[ $forced ] = true;
+            }
+        } else {
+            foreach ( [ 'from', 'to' ] as $key ) {
+                if ( ! array_key_exists( $key, $raw ) ) {
+                    return new WP_Error( 'export_invalid_date', __( 'Choose a valid UTC From and To date and time.', 'presshub-ai-editor' ) );
+                }
+                if ( ! is_string( $raw[ $key ] ) ) {
+                    return new WP_Error( 'export_invalid_request', __( 'from and to must be UTC ISO-8601 strings.', 'presshub-ai-editor' ) );
+                }
+            }
+            $from_utc_dt = self::parse_utc_datetime( (string) $raw['from'] );
+            if ( null === $from_utc_dt ) {
+                return new WP_Error( 'export_invalid_date', __( 'Choose a valid UTC From date and time (YYYY-MM-DDTHH:MM:SSZ).', 'presshub-ai-editor' ) );
+            }
+            $to_utc_dt = self::parse_utc_datetime( (string) $raw['to'] );
+            if ( null === $to_utc_dt ) {
+                return new WP_Error( 'export_invalid_date', __( 'Choose a valid UTC To date and time (YYYY-MM-DDTHH:MM:SSZ).', 'presshub-ai-editor' ) );
+            }
+            $from_dt = $from_utc_dt->setTimezone( $tz );
+            $to_dt   = $to_utc_dt->setTimezone( $tz );
+        }
+
+        $from_ts = $from_dt->getTimestamp();
+        $to_ts   = $to_dt->getTimestamp();
+        if ( $to_ts < $from_ts ) {
+            return new WP_Error( 'export_invalid_range', __( 'The To time must be after the From time.', 'presshub-ai-editor' ) );
+        }
+        $max_span_days = PressHub_AI_Settings_Storage::get_log_export_max_span_days();
+        if ( ( $to_ts - $from_ts ) > ( $max_span_days * ( defined( 'DAY_IN_SECONDS' ) ? DAY_IN_SECONDS : 86400 ) ) ) {
+            return new WP_Error(
+                'export_span_too_wide',
+                sprintf( /* translators: %d: maximum days. */ __( 'That time range is wider than the %d-day export limit. Narrow From/To or change the limit in Settings → Site & system → Logging & retention.', 'presshub-ai-editor' ), $max_span_days )
+            );
+        }
+
+        $post_ids = [];
+        if ( array_key_exists( 'post_ids', $raw ) ) {
+            if ( ! is_array( $raw['post_ids'] ) || ! self::is_list_array( $raw['post_ids'] ) ) {
+                return new WP_Error( 'export_invalid_request', __( 'post_ids must be a list of positive post IDs.', 'presshub-ai-editor' ) );
+            }
+            foreach ( $raw['post_ids'] as $pid ) {
+                if ( ! is_int( $pid ) || $pid <= 0 ) {
+                    return new WP_Error( 'export_invalid_request', __( 'post_ids must be a list of positive post IDs.', 'presshub-ai-editor' ) );
+                }
+                $post_ids[] = $pid;
+            }
+            $post_ids = array_values( array_unique( $post_ids ) );
+            foreach ( $post_ids as $pid ) {
+                $post = function_exists( 'get_post' ) ? get_post( $pid ) : null;
+                if ( null === $post ) {
+                    return new WP_Error( 'export_post_not_found', __( 'One of the selected post IDs does not exist.', 'presshub-ai-editor' ) );
+                }
+                if ( ! $trusted_pull && function_exists( 'current_user_can' ) && ! current_user_can( 'edit_post', $pid ) ) {
+                    return new WP_Error( 'export_post_forbidden', __( 'You cannot edit that post, so it cannot be exported.', 'presshub-ai-editor' ) );
+                }
+                if ( '' !== $research_date ) {
+                    $post_date = (string) get_post_meta( $pid, '_presshub_research_article_date', true );
+                    $day_posts = self::research_day_post_ids( $research_date );
+                    if ( $post_date !== $research_date && ! in_array( $pid, $day_posts, true ) ) {
+                        return new WP_Error( 'export_post_not_in_research_day', __( 'That post is not part of the chosen Research date’s run. Clear one of the two.', 'presshub-ai-editor' ) );
+                    }
+                }
+            }
+        }
+
+        $include_posts_in_range = ! empty( $raw['include_posts_in_range'] );
+        $post_type_list         = [ 'post' ];
+        if ( array_key_exists( 'post_types', $raw ) ) {
+            if ( ! is_array( $raw['post_types'] ) || [] === $raw['post_types'] || ! self::is_list_array( $raw['post_types'] ) ) {
+                return new WP_Error( 'export_invalid_request', __( 'post_types must be a non-empty list of public post types.', 'presshub-ai-editor' ) );
+            }
+            $registered = function_exists( 'get_post_types' ) ? (array) get_post_types( [ 'public' => true ], 'names' ) : [];
+            $post_type_list = [];
+            foreach ( $raw['post_types'] as $post_type ) {
+                if ( ! is_string( $post_type ) || '' === $post_type || in_array( $post_type, [ 'attachment', 'revision' ], true ) || ! in_array( $post_type, $registered, true ) ) {
+                    return new WP_Error( 'export_invalid_request', __( 'post_types must be registered public post types, never attachment or revision.', 'presshub-ai-editor' ) );
+                }
+                $post_type_list[] = $post_type;
+            }
+            $post_type_list = array_values( array_unique( $post_type_list ) );
+        }
+
+        $meta_keys = [];
+        if ( array_key_exists( 'meta_keys', $raw ) ) {
+            if ( ! is_array( $raw['meta_keys'] ) || ! self::is_list_array( $raw['meta_keys'] ) ) {
+                return new WP_Error( 'export_invalid_request', __( 'meta_keys must be a list of meta key names.', 'presshub-ai-editor' ) );
+            }
+            if ( count( $raw['meta_keys'] ) > 50 ) {
+                return new WP_Error( 'export_invalid_request', __( 'At most 50 extra meta keys may be requested.', 'presshub-ai-editor' ) );
+            }
+            foreach ( $raw['meta_keys'] as $meta_key ) {
+                if ( ! is_string( $meta_key ) || '' === trim( $meta_key ) || strlen( $meta_key ) > 255 || false !== strpos( $meta_key, "\0" ) ) {
+                    return new WP_Error( 'export_invalid_request', __( 'meta_keys must be non-empty meta key names.', 'presshub-ai-editor' ) );
+                }
+                $meta_keys[] = $meta_key;
+            }
+            $meta_keys = array_values( array_unique( $meta_keys ) );
+        }
+
+        $max_size_mb = PressHub_AI_Settings_Storage::get_log_export_max_size_mb();
+        if ( array_key_exists( 'max_mb', $raw ) ) {
+            if ( ! is_int( $raw['max_mb'] ) || $raw['max_mb'] < 1 ) {
+                return new WP_Error( 'export_invalid_request', __( 'max_mb must be a whole number of at least 1.', 'presshub-ai-editor' ) );
+            }
+            if ( $raw['max_mb'] > $max_size_mb ) {
+                return new WP_Error(
+                    'export_max_mb_too_high',
+                    sprintf( /* translators: %d: configured maximum size in MB. */ __( 'max_mb is above the configured %d MB export size limit.', 'presshub-ai-editor' ), $max_size_mb )
+                );
+            }
+            $max_size_mb = (int) $raw['max_mb'];
+        }
+        $max_bytes = null !== self::$max_bytes_override ? max( 1, (int) self::$max_bytes_override ) : max( 1, $max_size_mb * 1024 * 1024 );
+
+        $from_local = '' !== $research_date ? $research_date . ' 00:00:00' : $from_dt->format( 'Y-m-d H:i:s' );
+        $to_local   = '' !== $research_date ? $research_date . ' 23:59:59' : $to_dt->format( 'Y-m-d H:i:s' );
+
+        return [
+            'from_ts'                => $from_ts,
+            'to_ts'                  => $to_ts,
+            'from_local'             => $from_local,
+            'to_local'               => $to_local,
+            'from_local_sql'         => $from_dt->format( 'Y-m-d H:i:s' ),
+            'to_local_sql'           => $to_dt->format( 'Y-m-d H:i:s' ),
+            'from_utc'               => gmdate( 'Y-m-d H:i:s', $from_ts ),
+            'to_utc'                 => gmdate( 'Y-m-d H:i:s', $to_ts ),
+            'timezone'               => $tz_name,
+            'parts'                  => $parts,
+            'post_id'                => 1 === count( $post_ids ) ? $post_ids[0] : 0,
+            'post_ids'               => $post_ids,
+            'research_date'          => $research_date,
+            'confirm'                => false,
+            'max_span_days'          => $max_span_days,
+            'max_size_mb'            => $max_size_mb,
+            'max_bytes'              => $max_bytes,
+            'include_content'        => $include_content,
+            'preset'                 => $preset,
+            'via'                    => $trusted_pull ? 'export_pull' : '',
+            'export_id'              => '',
+            'include_posts_in_range' => $include_posts_in_range,
+            'post_type_list'         => $post_type_list,
+            'meta_keys'              => $meta_keys,
+        ];
+    }
+
+    private static function is_list_array( array $value ): bool {
+        return [] === $value || array_keys( $value ) === range( 0, count( $value ) - 1 );
+    }
+
+    private static function parse_utc_datetime( string $raw ): ?DateTimeImmutable {
+        $raw = trim( $raw );
+        if ( ! preg_match( '/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/', $raw, $m ) ) {
+            return null;
+        }
+        if ( ! checkdate( (int) $m[2], (int) $m[3], (int) $m[1] ) || (int) $m[4] > 23 || (int) $m[5] > 59 || (int) $m[6] > 59 ) {
+            return null;
+        }
+        try {
+            $dt = new DateTimeImmutable( $raw, new DateTimeZone( 'UTC' ) );
+        } catch ( Exception $e ) {
+            return null;
+        }
+        return $dt->format( 'Y-m-d\TH:i:s\Z' ) === $raw ? $dt : null;
     }
 
     private static function parse_local_datetime( string $raw, DateTimeZone $tz, bool $with_seconds ): ?DateTimeImmutable {
@@ -357,7 +639,7 @@ class PressHub_AI_Diagnostics_Export {
      * @param array $req Parsed request.
      * @return array Summary, problems, warnings and downloadable parts.
      */
-    public static function preflight( array $req ): array {
+    public static function preflight( array $req, bool $trusted_pull = false ): array {
         $problems     = [];
         $warnings     = [];
         $counts       = [];
@@ -471,14 +753,26 @@ class PressHub_AI_Diagnostics_Export {
         }
 
         if ( ! empty( $parts['post_details'] ) ) {
-            $posts = self::context_post_ids( $req );
-            if ( empty( $posts ) && 0 === $post_id && '' === $research ) {
+            $selected_posts = self::context_post_ids( $req );
+            if ( ! empty( $req['include_posts_in_range'] ) ) {
+                $selected_posts = array_values( array_unique( array_merge( $selected_posts, self::range_post_ids( $req ) ) ) );
+            }
+            $has_post_selection = ! empty( $selected_posts ) || ! empty( $req['include_posts_in_range'] ) || (int) $post_id > 0 || '' !== $research;
+            if ( ! $has_post_selection ) {
                 $part_status['post_details'] = 'skipped';
                 $counts['post_details'] = 0;
             } else {
-                $counts['post_details'] = count( $posts );
-                $part_status['post_details'] = empty( $posts ) ? 'skipped' : 'ok';
-                if ( ! empty( $posts ) ) {
+                $count = 0;
+                foreach ( $selected_posts as $selected_pid ) {
+                    if ( ! $trusted_pull && function_exists( 'current_user_can' ) && ! current_user_can( 'edit_post', (int) $selected_pid ) ) {
+                        $problems[] = [ 'part' => 'post_details', 'code' => 'post_forbidden', 'message' => sprintf( /* translators: %d: post ID. */ __( 'You cannot edit post #%d.', 'presshub-ai-editor' ), (int) $selected_pid ) ];
+                        continue;
+                    }
+                    $count++;
+                }
+                $counts['post_details'] = $count;
+                $part_status['post_details'] = $count > 0 ? 'ok' : 'skipped';
+                if ( $count > 0 ) {
                     $downloadable[] = 'post_details';
                 }
             }
@@ -527,24 +821,109 @@ class PressHub_AI_Diagnostics_Export {
             $problems[] = [ 'part' => 'all', 'code' => 'no_readable_parts', 'message' => __( 'None of the selected parts can be read, so no file can be downloaded.', 'presshub-ai-editor' ) ];
         }
 
+        $availability = [];
+        if ( ! empty( $parts['app_log'] ) && 'unreadable' !== ( $part_status['app_log'] ?? '' ) ) {
+            $availability['app_log'] = self::availability( 'app' );
+        }
+        foreach ( $table_parts as $part => $table ) {
+            if ( ! empty( $parts[ $part ] ) && 'unreadable' !== ( $part_status[ $part ] ?? '' ) && '' !== $table && self::table_exists( $table ) ) {
+                $availability[ $part ] = self::availability_table( $part, $table );
+            }
+        }
+        if ( ! empty( $parts['social_state'] ) && 'unreadable' !== ( $part_status['social_state'] ?? '' ) ) {
+            $queue_table = class_exists( 'PressHub_Social_Activator' ) ? PressHub_Social_Activator::get_table_name() : '';
+            if ( '' !== $queue_table && self::table_exists( $queue_table ) ) {
+                $availability['social_state'] = self::availability_table( 'social_state', $queue_table );
+            }
+        }
+
         return [
             'problems'         => $problems,
             'warnings'         => $warnings,
             'counts'           => $counts,
             'part_status'      => $part_status,
+            'availability'     => $availability,
             'downloadable_parts' => array_values( array_unique( $downloadable ) ),
             'needs_confirmation' => ! empty( $problems ) || ! empty( $warnings ),
         ];
     }
 
     private static function context_post_ids( array $req ): array {
-        if ( (int) $req['post_id'] > 0 ) {
-            return [ (int) $req['post_id'] ];
+        $ids = [];
+        foreach ( (array) ( $req['post_ids'] ?? [] ) as $id ) {
+            if ( (int) $id > 0 ) {
+                $ids[] = (int) $id;
+            }
         }
-        if ( '' !== (string) $req['research_date'] ) {
+        if ( empty( $ids ) && (int) ( $req['post_id'] ?? 0 ) > 0 ) {
+            $ids[] = (int) $req['post_id'];
+        }
+        if ( ! empty( $ids ) ) {
+            return array_values( array_unique( $ids ) );
+        }
+        if ( '' !== (string) ( $req['research_date'] ?? '' ) ) {
             return self::research_day_post_ids( (string) $req['research_date'] );
         }
         return [];
+    }
+
+    /** Post IDs exported by post_details: chosen posts plus in-range posts when asked. */
+    private static function post_details_ids( array $req, array $ctx = [] ): array {
+        $ids = ! empty( $ctx['post_ids'] ) ? (array) $ctx['post_ids'] : self::context_post_ids( $req );
+        if ( ! empty( $req['include_posts_in_range'] ) ) {
+            $ids = array_merge( $ids, self::range_post_ids( $req ) );
+        }
+        return array_values( array_unique( array_map( 'intval', array_filter( $ids ) ) ) );
+    }
+
+    /** Posts whose post_date or post_modified falls inside the window for the chosen post types. */
+    private static function range_post_ids( array $req ): array {
+        if ( ! function_exists( 'get_posts' ) ) {
+            return [];
+        }
+        $types = ! empty( $req['post_type_list'] ) && is_array( $req['post_type_list'] ) ? array_values( $req['post_type_list'] ) : [ 'post' ];
+        $from  = (string) ( $req['from_local_sql'] ?? '' );
+        $to    = (string) ( $req['to_local_sql'] ?? '' );
+        $args  = [
+            'post_type'        => $types,
+            'post_status'      => 'any',
+            'numberposts'      => -1,
+            'fields'           => 'ids',
+            'suppress_filters' => true,
+            'orderby'          => 'ID',
+            'order'            => 'ASC',
+        ];
+        if ( '' !== $from && '' !== $to ) {
+            $args['date_query'] = [
+                'relation' => 'OR',
+                [ 'column' => 'post_date', 'after' => $from, 'before' => $to, 'inclusive' => true ],
+                [ 'column' => 'post_modified', 'after' => $from, 'before' => $to, 'inclusive' => true ],
+            ];
+        }
+        $found = get_posts( $args );
+        $ids   = [];
+        foreach ( (array) $found as $pid ) {
+            $pid = (int) $pid;
+            if ( $pid <= 0 ) {
+                continue;
+            }
+            $post = get_post( $pid );
+            if ( ! is_object( $post ) ) {
+                continue;
+            }
+            $type = (string) ( $post->post_type ?? '' );
+            if ( ! in_array( $type, $types, true ) || in_array( $type, [ 'attachment', 'revision' ], true ) ) {
+                continue;
+            }
+            $date     = (string) ( $post->post_date ?? '' );
+            $modified = (string) ( $post->post_modified ?? '' );
+            $in_range = ( '' !== $from && '' !== $to && '' !== $date && $date >= $from && $date <= $to )
+                || ( '' !== $from && '' !== $to && '' !== $modified && $modified >= $from && $modified <= $to );
+            if ( $in_range ) {
+                $ids[] = $pid;
+            }
+        }
+        return array_values( array_unique( $ids ) );
     }
 
     private static function research_day_post_ids( string $date ): array {
@@ -679,6 +1058,11 @@ class PressHub_AI_Diagnostics_Export {
         return 'presshub-export-' . $a . '-to-' . $b . '.json';
     }
 
+    /** Export filename for a normalized request (used by the pull endpoint). */
+    public static function filename_for( array $req ): string {
+        return self::filename( $req );
+    }
+
     // ------------------------------------------------------------------
     // Streaming writer.
     // ------------------------------------------------------------------
@@ -692,7 +1076,7 @@ class PressHub_AI_Diagnostics_Export {
      * @param callable $emit   Receives JSON chunks.
      * @return array Summary.
      */
-    public static function stream_export( array $req, array $plan, callable $emit ): array {
+    public static function stream_export( array $req, array $plan, callable $emit, bool $trusted_pull = false ): array {
         if ( empty( $plan ) ) {
             $plan = self::preflight( $req );
         }
@@ -738,11 +1122,12 @@ class PressHub_AI_Diagnostics_Export {
         }
 
         $post_filter = null;
-        if ( (int) $req['post_id'] > 0 || '' !== (string) $req['research_date'] ) {
+        if ( self::filters_active( $req ) ) {
             $post_filter = [
-                'post_id'          => (int) $req['post_id'],
-                'research_date'    => (string) $req['research_date'],
-                'post_ids'         => array_values( $ctx['post_ids'] ?? [] ),
+                'post_id'          => (int) ( $req['post_id'] ?? 0 ),
+                'post_ids'         => array_values( array_map( 'intval', (array) ( $req['post_ids'] ?? [] ) ) ),
+                'research_date'    => (string) ( $req['research_date'] ?? '' ),
+                'filter_post_ids'  => array_values( $ctx['post_ids'] ?? [] ),
                 'record_ids'       => array_values( $ctx['record_ids'] ?? [] ),
                 'trace_ids'        => array_values( $ctx['trace_ids'] ?? [] ),
             ];
@@ -833,7 +1218,7 @@ class PressHub_AI_Diagnostics_Export {
             $producer_method = 'produce_' . $part;
             if ( is_callable( [ __CLASS__, $producer_method ] ) ) {
                 try {
-                    $result = self::$producer_method( $req, $ctx, $add, $plan );
+                    $result = self::$producer_method( $req, $ctx, $add, $plan, $trusted_pull );
                 } catch ( Throwable $t ) {
                     $result = [ 'status' => 'unreadable', 'notes' => [], 'cuts' => [], 'problems' => [ [ 'part' => $part, 'code' => 'exception', 'message' => $t->getMessage() ] ], 'availability' => [], 'extra' => [] ];
                 }
@@ -891,30 +1276,37 @@ class PressHub_AI_Diagnostics_Export {
         $write( '}' );
 
         $status = empty( $cuts ) && empty( $problems ) ? 'complete' : 'partial';
+        $manifest = [
+            'format'           => self::FORMAT,
+            'format_version'   => self::FORMAT_VER,
+            'generated_at'     => $prefix['generated_at'],
+            'site'             => $prefix['site'],
+            'timezone'         => $req['timezone'],
+            'from_local'       => $req['from_local'],
+            'to_local'         => $req['to_local'],
+            'from_utc'         => $req['from_utc'],
+            'to_utc'           => $req['to_utc'],
+            'post_filter'      => $post_filter,
+            'limits'           => $prefix['limits'],
+            'selected'         => $ordered,
+            'skipped'          => $skipped,
+            'parts'            => $parts_summary,
+            'counts'           => $counts,
+            'cuts_count'       => count( $cuts ),
+            'problems_count'   => count( $problems ),
+            'export_page'      => admin_url( 'admin.php?page=presshub-ai-usage' ),
+        ];
+        if ( 'export_pull' === (string) ( $req['via'] ?? '' ) ) {
+            $manifest['export_id']       = (string) ( $req['export_id'] ?? '' );
+            $manifest['via']             = 'export_pull';
+            $manifest['preset']          = (string) ( $req['preset'] ?? '' );
+            $manifest['include_content'] = ! empty( $req['include_content'] );
+        }
         $tail   = [
             'status'   => $status,
             'cuts'     => array_values( $cuts ),
             'problems' => array_values( $problems ),
-            'manifest' => [
-                'format'           => self::FORMAT,
-                'format_version'   => self::FORMAT_VER,
-                'generated_at'     => $prefix['generated_at'],
-                'site'             => $prefix['site'],
-                'timezone'         => $req['timezone'],
-                'from_local'       => $req['from_local'],
-                'to_local'         => $req['to_local'],
-                'from_utc'         => $req['from_utc'],
-                'to_utc'           => $req['to_utc'],
-                'post_filter'      => $post_filter,
-                'limits'           => $prefix['limits'],
-                'selected'         => $ordered,
-                'skipped'          => $skipped,
-                'parts'            => $parts_summary,
-                'counts'           => $counts,
-                'cuts_count'       => count( $cuts ),
-                'problems_count'   => count( $problems ),
-                'export_page'      => admin_url( 'admin.php?page=presshub-ai-usage' ),
-            ],
+            'manifest' => $manifest,
         ];
         $tail_json = wp_json_encode( $tail, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
         if ( false === $tail_json ) {
@@ -933,29 +1325,31 @@ class PressHub_AI_Diagnostics_Export {
         ];
 
         if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
-            PressHub_AI_Audit_Logger::log(
-                'logs_exported',
-                'logs',
-                '',
-                [
-                    'status'        => $status,
-                    'from_utc'      => $req['from_utc'],
-                    'to_utc'        => $req['to_utc'],
-                    'timezone'      => $req['timezone'],
-                    'selected'      => $ordered,
-                    'post_id'       => (int) $req['post_id'],
-                    'research_date' => (string) $req['research_date'],
-                    'limits'        => $prefix['limits'],
-                    'counts'        => $counts,
-                    'bytes'         => $bytes,
-                    'cuts_count'    => count( $cuts ),
-                    'problems_count' => count( $problems ),
-                    'cut_reasons'   => array_values( array_unique( array_map( static function ( $c ) { return (string) ( $c['reason'] ?? '' ); }, $cuts ) ) ),
-                    'problem_codes' => array_values( array_unique( array_map( static function ( $p ) { return (string) ( $p['code'] ?? '' ); }, $problems ) ) ),
-                ]
-            );
+            $audit_details = [
+                'status'        => $status,
+                'from_utc'      => $req['from_utc'],
+                'to_utc'        => $req['to_utc'],
+                'timezone'      => $req['timezone'],
+                'selected'      => $ordered,
+                'post_id'       => (int) $req['post_id'],
+                'research_date' => (string) $req['research_date'],
+                'limits'        => $prefix['limits'],
+                'counts'        => $counts,
+                'bytes'         => $bytes,
+                'cuts_count'    => count( $cuts ),
+                'problems_count' => count( $problems ),
+                'cut_reasons'   => array_values( array_unique( array_map( static function ( $c ) { return (string) ( $c['reason'] ?? '' ); }, $cuts ) ) ),
+                'problem_codes' => array_values( array_unique( array_map( static function ( $p ) { return (string) ( $p['code'] ?? '' ); }, $problems ) ) ),
+            ];
+            if ( 'export_pull' === (string) ( $req['via'] ?? '' ) ) {
+                $audit_details['via']             = 'export_pull';
+                $audit_details['export_id']       = (string) ( $req['export_id'] ?? '' );
+                $audit_details['preset']          = (string) ( $req['preset'] ?? '' );
+                $audit_details['include_content'] = ! empty( $req['include_content'] );
+            }
+            PressHub_AI_Audit_Logger::log( 'logs_exported', 'logs', '', $audit_details );
         }
-        if ( function_exists( 'set_transient' ) ) {
+        if ( function_exists( 'set_transient' ) && 'export_pull' !== (string) ( $req['via'] ?? '' ) ) {
             $uid = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
             if ( $uid > 0 ) {
                 set_transient( self::LAST_PREFIX . $uid, $summary, 10 * ( defined( 'MINUTE_IN_SECONDS' ) ? MINUTE_IN_SECONDS : 60 ) );
@@ -990,24 +1384,31 @@ class PressHub_AI_Diagnostics_Export {
 
     private static function build_context( array $req ): array {
         $ctx = [
-            'post_ids'  => [],
-            'record_ids' => [],
-            'trace_ids' => [],
-            'posts'     => [],
-            'research'  => null,
+            'post_ids'       => [],
+            'range_post_ids' => [],
+            'record_ids'     => [],
+            'trace_ids'      => [],
+            'posts'          => [],
+            'research'       => null,
         ];
         $post_id = (int) $req['post_id'];
         $date    = (string) $req['research_date'];
+        $post_ids = array_values( array_unique( array_map( 'intval', array_filter( (array) ( $req['post_ids'] ?? [] ) ) ) ) );
 
-        if ( $post_id > 0 ) {
+        if ( ! empty( $post_ids ) ) {
+            $ctx['post_ids'] = $post_id > 0 ? [ $post_id ] : $post_ids;
+        } elseif ( $post_id > 0 ) {
             $ctx['post_ids'][] = $post_id;
         } elseif ( '' !== $date ) {
             $ctx['post_ids'] = self::research_day_post_ids( $date );
         }
+        if ( ! empty( $req['include_posts_in_range'] ) ) {
+            $ctx['range_post_ids'] = self::range_post_ids( $req );
+        }
 
         if ( '' !== $date ) {
             $ctx['research'] = self::research_day_context( $date, $post_id );
-            if ( $post_id <= 0 ) {
+            if ( $post_id <= 0 && empty( $post_ids ) ) {
                 $ctx['post_ids'] = array_values( array_unique( array_merge( $ctx['post_ids'], $ctx['research']['post_ids'] ) ) );
             }
         }
@@ -1356,6 +1757,12 @@ class PressHub_AI_Diagnostics_Export {
                 }
             }
             $row['prompt_versions'] = (array) ( $row['config']['prompt_versions'] ?? [] );
+            if ( empty( $req['include_content'] ) ) {
+                $row['system_prompt']  = null;
+                $row['user_prompt']    = null;
+                $row['response_text']  = null;
+                $row['content_omitted'] = true;
+            }
             return $row;
         }, [ 'kind', 'trace_id' ], static function ( array $row ) use ( $req, $ctx ) : bool {
             $filters = self::filters_active( $req );
@@ -1454,7 +1861,7 @@ class PressHub_AI_Diagnostics_Export {
         ];
     }
 
-    private static function produce_prompt_templates( array $req, array $ctx, callable $add, array $plan ): array {
+    private static function produce_prompt_templates( array $req, array $ctx, callable $add, array $plan, bool $trusted_pull = false ): array {
         $notes = [];
         $problems = [];
         $status = 'ok';
@@ -1466,7 +1873,7 @@ class PressHub_AI_Diagnostics_Export {
             }
             foreach ( PressHub_AI_Prompt_Versions::tracked() as $key => $entry ) {
                 $cap = PressHub_AI_Prompt_Versions::capability_for( $key );
-                if ( function_exists( 'current_user_can' ) && ! current_user_can( $cap ) ) {
+                if ( ! $trusted_pull && function_exists( 'current_user_can' ) && ! current_user_can( $cap ) ) {
                     $item = [ 'key' => $key, 'kind' => 'prompt', 'status' => 'skipped', 'reason' => 'capability' ];
                     if ( ! $add( $item ) ) {
                         break;
@@ -1829,12 +2236,14 @@ class PressHub_AI_Diagnostics_Export {
         ];
     }
 
-    private static function produce_post_details( array $req, array $ctx, callable $add, array $plan ): array {
-        if ( empty( $ctx['post_ids'] ) ) {
-            return [ 'status' => 'skipped', 'notes' => [ __( 'No Post ID or Research date was chosen.', 'presshub-ai-editor' ) ] ];
+    private static function produce_post_details( array $req, array $ctx, callable $add, array $plan, bool $trusted_pull = false ): array {
+        $post_ids = self::post_details_ids( $req, $ctx );
+        if ( empty( $post_ids ) ) {
+            $note = ! empty( $req['include_posts_in_range'] ) ? __( 'No post matched.', 'presshub-ai-editor' ) : __( 'No Post ID or Research date was chosen.', 'presshub-ai-editor' );
+            return [ 'status' => 'skipped', 'notes' => [ $note ] ];
         }
         $problems = [];
-        $meta_allow = [
+        $base_meta_allow = [
             '_presshub_research_article_date', '_presshub_research_article_topic_key', '_presshub_research_article_story_key',
             '_presshub_research_article_sources', '_presshub_research_article_warning', '_presshub_research_article_slot',
             '_presshub_research_article_path', '_presshub_research_article_fallback', '_presshub_research_article_fallback_reason',
@@ -1845,13 +2254,14 @@ class PressHub_AI_Diagnostics_Export {
             '_presshub_topic_key', '_story_key', '_topic_key', '_sources', '_presshub_research_article_path',
             '_presshub_research_article_fallback', '_presshub_research_article_warning',
         ];
-        foreach ( $ctx['post_ids'] as $pid ) {
+        $extra_meta = array_values( (array) ( $req['meta_keys'] ?? [] ) );
+        foreach ( $post_ids as $pid ) {
             $post = get_post( (int) $pid );
             if ( null === $post || ! is_object( $post ) ) {
                 $problems[] = [ 'part' => 'post_details', 'code' => 'post_missing', 'message' => sprintf( /* translators: %d: post ID. */ __( 'Post #%d was not found.', 'presshub-ai-editor' ), (int) $pid ) ];
                 continue;
             }
-            if ( function_exists( 'current_user_can' ) && ! current_user_can( 'edit_post', (int) $pid ) ) {
+            if ( ! $trusted_pull && function_exists( 'current_user_can' ) && ! current_user_can( 'edit_post', (int) $pid ) ) {
                 $problems[] = [ 'part' => 'post_details', 'code' => 'post_forbidden', 'message' => sprintf( /* translators: %d: post ID. */ __( 'You cannot edit post #%d.', 'presshub-ai-editor' ), (int) $pid ) ];
                 continue;
             }
@@ -1893,7 +2303,13 @@ class PressHub_AI_Diagnostics_Export {
                 $item['tags']       = [];
             }
             $meta = [];
-            foreach ( array_unique( $meta_allow ) as $mkey ) {
+            foreach ( array_unique( array_merge( $base_meta_allow, $extra_meta ) ) as $mkey ) {
+                if ( ! in_array( $mkey, $base_meta_allow, true ) ) {
+                    $secret_key = self::is_secret_key( $mkey ) || ( class_exists( 'PressHub_AI_Secret_Masker' ) && PressHub_AI_Secret_Masker::is_sensitive_key( $mkey ) );
+                    if ( $secret_key ) {
+                        continue;
+                    }
+                }
                 $val = get_post_meta( (int) $pid, $mkey, true );
                 if ( '' !== $val && null !== $val && [] !== $val ) {
                     $meta[ $mkey ] = $val;
@@ -1961,7 +2377,7 @@ class PressHub_AI_Diagnostics_Export {
         }
         return [
             'status'   => empty( $problems ) ? 'ok' : 'partial',
-            'notes'    => empty( $ctx['post_ids'] ) ? [ __( 'No post matched.', 'presshub-ai-editor' ) ] : [],
+            'notes'    => empty( $post_ids ) ? [ __( 'No post matched.', 'presshub-ai-editor' ) ] : [],
             'problems' => $problems,
         ];
     }
@@ -2016,7 +2432,7 @@ class PressHub_AI_Diagnostics_Export {
     // ------------------------------------------------------------------
 
     private static function filters_active( array $req ): bool {
-        return (int) $req['post_id'] > 0 || '' !== (string) $req['research_date'];
+        return ! empty( $req['post_ids'] ) || (int) ( $req['post_id'] ?? 0 ) > 0 || '' !== (string) ( $req['research_date'] ?? '' );
     }
 
     private static function db_row_matches_filter( array $row, array $req, array $ctx, string $kind ): bool {

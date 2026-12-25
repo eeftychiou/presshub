@@ -626,6 +626,34 @@ class PressHub_Social_Settings_Render {
         <?php
     }
 
+    public function render_export_pull_token_field(): void {
+        $hash = PressHub_Social_Settings_Storage::get_export_pull_token_hash();
+        PressHub_Secret_Field::render( [
+            'name'         => 'presshub_social_export_pull_token',
+            'masked'       => '' !== $hash ? '••••••••' : '',
+            'remove_name'  => 'presshub_social_export_pull_token_remove',
+            'replace_label' => __( 'Replace token', 'presshub-ai-editor' ),
+            'add_label'    => __( 'Add token', 'presshub-ai-editor' ),
+            'class'        => 'code',
+            'describedby'  => 'presshub_social_export_pull_token-desc',
+        ] );
+        ?>
+        <p class="description" id="presshub_social_export_pull_token-desc"><?php echo sprintf(
+            /* translators: 1: environment variable name, 2: the worker's settings file */
+            esc_html__( 'Read-only token the worker server uses to pull logs and diagnostics on demand. It is stored as a fingerprint and shown only once when generated. Paste it as %1$s in the worker’s %2$s file. Empty by default (export pull is off).', 'presshub-ai-editor' ),
+            '<code>PRESSHUB_EXPORT_PULL_TOKEN</code>',
+            '<code>.env</code>'
+        ); ?></p>
+        <p class="presshub-worker-regenerate">
+            <button type="button" class="button" id="presshub-social-generate-export-token">
+                <?php echo esc_html__( 'Generate token', 'presshub-ai-editor' ); ?>
+            </button>
+            <span class="spinner ph-float-none"></span>
+            <span class="presshub-worker-new-secret" role="status" aria-live="polite"></span>
+        </p>
+        <?php
+    }
+
     public function render_tiktok_narration_enabled_field(): void {
         $enabled = PressHub_Social_Settings_Storage::get_tiktok_narration_enabled();
         ?>

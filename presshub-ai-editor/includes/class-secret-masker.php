@@ -19,6 +19,7 @@ class PressHub_AI_Secret_Masker {
      * Known API key prefixes. Longer, more specific prefixes come first.
      */
     const KNOWN_PREFIXES = [
+        'ph_exp_',
         'sk-proj-',
         'sk-admin-',
         'sk-ant-api03-',
