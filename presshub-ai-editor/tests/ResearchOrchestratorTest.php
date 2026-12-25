@@ -560,6 +560,18 @@ ro_check( 'approval round enforces round_max_searches and reports cannot_do + no
 $over_loop = $O::run_approval_round( [ 'post_id' => 88, 'date' => '2026-12-23', 'round' => 3, 'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten intro.' ] ] ] );
 ro_check( 'approval round stops loudly when round exceeds round_max_loops', is_wp_error( $over_loop ) && 'approval_round_limit' === $over_loop->get_error_code() );
 
+// #502 B: ask_human tool pauses the orchestrator call with a waiting question.
+ro_reset( [ 'presshub_ai_journalist_team_max_human_questions' => 1, 'presshub_ai_qa_editor_email' => '', 'admin_email' => '' ] );
+$GLOBALS['POSTS_STORE'][88] = [ 'ID' => 88, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα ask_human', 'post_content' => '' ];
+$ask_calls = 0;
+$ask_run = $O::run( [ 'post_id' => 88, 'date' => '2026-12-21', 'round' => 1, 'topic_key' => 'ask-tool', 'goal' => 'Ask human' ], [ 'decide' => static function () use ( &$ask_calls ) {
+    $ask_calls++;
+    return [ 'decision' => 'continue', 'reason' => 'Need editor fact', 'assignment' => [ 'tool' => 'ask_human', 'reason' => 'Need editor fact', 'args' => [ 'question' => 'Need the official figure?', 'reason' => 'stuck_or_unsure', 'blocking' => true ] ] ];
+} ] );
+$ask_qid = (int) ( $ask_run['question_id'] ?? 0 );
+$ask_row = $ask_qid > 0 ? PressHub_AI_Journalist_Questions::get_question( $ask_qid ) : null;
+ro_check( '#502 B ask_human tool pauses the orchestrator as a waiting question with context post/date/topic', is_array( $ask_run ) && 'needs_editors' === ( $ask_run['status'] ?? '' ) && $ask_qid > 0 && 1 === $ask_calls && is_array( $ask_row ) && 88 === (int) ( $ask_row['post_id'] ?? 0 ) && '2026-12-21' === ( $ask_row['date'] ?? '' ) && 'ask-tool' === ( $ask_row['topic_key'] ?? '' ) && 'pending' === ( $ask_row['status'] ?? '' ) );
+
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

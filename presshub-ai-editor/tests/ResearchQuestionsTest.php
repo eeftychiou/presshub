@@ -184,6 +184,9 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $Q ): voi
     $GLOBALS['GET_POSTS_RESULT'] = [];
     $GLOBALS['SCHEDULED_EVENTS'] = [];
     $GLOBALS['SENT_EMAILS'] = [];
+    $GLOBALS['MOCK_USERS'] = [
+        9 => (object) [ 'ID' => 9, 'user_email' => 'qa-editor@example.test', 'display_name' => 'QA Editor', 'roles' => [ 'editor' ], 'allcaps' => [ 'read' => true, 'edit_posts' => true, 'edit_others_posts' => true, 'publish_posts' => true ] ],
+    ];
     $GLOBALS['RQ_REQUESTS'] = [];
     $GLOBALS['RQ_QUEUE'] = [];
     $GLOBALS['RQ_PACK_CALLS'] = 0;
@@ -539,6 +542,171 @@ $Q::handle_timeout( $qt_id );
 $q_exp = $Q::get_question( $qt_id );
 rq_check( 'timeout marks pending question expired', 'expired' === ( $q_exp['status'] ?? '' ) );
 $Q::set_now( null );
+
+// ---------------------------------------------------------------------
+// 7b. #502 slice B: reply code/Message-ID, strict claim, actions and races.
+// ---------------------------------------------------------------------
+$O = 'PressHub_AI_Research_Orchestrator';
+$reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3 ], $mbx_on ) );
+$Q::create_table();
+$schema_sql = '';
+foreach ( (array) $wpdb->queries as $qq ) { if ( is_string( $qq ) && false !== strpos( $qq, 'CREATE TABLE' ) ) { $schema_sql .= $qq; } }
+rq_check( '#502 B DB_VERSION is 1.1.0 and schema carries all seven reply columns plus the hash index', '1.1.0' === $Q::DB_VERSION && false !== strpos( $schema_sql, 'reply_code_hash varchar(64)' ) && false !== strpos( $schema_sql, 'message_id varchar(191)' ) && false !== strpos( $schema_sql, 'reply_user_id bigint(20)' ) && false !== strpos( $schema_sql, 'reply_user_is_approver tinyint(1)' ) && false !== strpos( $schema_sql, 'reply_used_at bigint(20)' ) && false !== strpos( $schema_sql, 'answered_via varchar(20)' ) && false !== strpos( $schema_sql, 'run_action varchar(20)' ) && false !== strpos( $schema_sql, 'KEY reply_code_hash (reply_code_hash)' ) );
+$b_post = 230;
+$GLOBALS['POSTS_STORE'][ $b_post ] = [ 'ID' => $b_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα απάντησης', 'post_content' => '' ];
+$b_q = $Q::ask( [ 'post_id' => $b_post, 'work_key' => $date . ':b', 'date' => $date, 'topic_key' => 'b', 'question' => 'Ποιο είναι το στοιχείο;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+$b_id = (int) ( $b_q['id'] ?? 0 );
+$b_mail = $GLOBALS['SENT_EMAILS'][0] ?? [];
+$b_headers = $mail_headers( $b_mail );
+$b_msg = (string) ( $b_mail['message'] ?? '' );
+$b_row = $Q::get_question( $b_id );
+$b_code = '';
+preg_match( '/Reply code:\s*([A-F0-9]{12})\b/', $b_msg, $bm );
+$b_code = (string) ( $bm[1] ?? '' );
+rq_check( '#502 B ordinary question email names ANSWER/COMMENTS and a real 12-hex code in subject suffix and reply headers', '' !== $b_code && false !== strpos( (string) ( $b_mail['subject'] ?? '' ), '[reply-code: ' . $b_code . ']' ) && false !== strpos( $b_msg, 'ANSWER: <your answer>' ) && false !== strpos( $b_msg, 'COMMENTS: <your guidance>' ) && false !== strpos( $b_msg, 'Reply to this email (plain text; keep the reply code)' ) && 'approvals@example.test' === ( $b_headers['reply-to'] ?? '' ) && '<' . (string) ( $b_row['message_id'] ?? '' ) . '>' === ( $b_headers['message-id'] ?? '' ) );
+rq_check( '#502 B reply code/message id/recipient persisted hashed only; raw code not in the row', '' !== $b_row['message_id'] && 1 === preg_match( '/^question-230-' . $b_id . '-[a-f0-9]+@/', $b_row['message_id'] ) && hash( 'sha256', $b_code ) === ( $b_row['reply_code_hash'] ?? '' ) && 9 === (int) $b_row['reply_user_id'] && 0 === (int) $b_row['reply_user_is_approver'] && 0 === (int) $b_row['reply_used_at'] && false === strpos( (string) ( $b_row['state'] ?? '' ), $b_code ) && false === strpos( wp_json_encode( $b_row, JSON_UNESCAPED_UNICODE ), $b_code ) );
+rq_check( '#502 B find_by_reply_code resolves the hashed code uniquely', 1 === count( $Q::find_by_reply_code( $b_code ) ) && 0 === count( $Q::find_by_reply_code( '000000000000' ) ) );
+// Resend invalidates the old code and Message-ID.
+$b_old_mid = (string) $b_row['message_id'];
+$Q::notify_email( $b_id );
+$b_mail2 = $GLOBALS['SENT_EMAILS'][1] ?? [];
+preg_match( '/Reply code:\s*([A-F0-9]{12})\b/', (string) ( $b_mail2['message'] ?? '' ), $bm2 );
+$b_code2 = (string) ( $bm2[1] ?? '' );
+$b_row2 = $Q::get_question( $b_id );
+rq_check( '#502 B resend generates a fresh code/Message-ID and invalidates the old ones', '' !== $b_code2 && $b_code2 !== $b_code && $b_row2['message_id'] !== $b_old_mid && hash( 'sha256', $b_code2 ) === $b_row2['reply_code_hash'] && 0 === count( $Q::find_by_reply_code( $b_code ) ) && 1 === count( $Q::find_by_reply_code( $b_code2 ) ) && 0 === (int) $b_row2['reply_used_at'] );
+// Non-user fallback gets no code/headers; WordPress link only.
+$reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3, 'presshub_ai_qa_editor_email' => 'qa-editor@example.test' ], $mbx_on ) );
+$GLOBALS['MOCK_USERS'] = [];
+$nb_post = 231;
+$GLOBALS['POSTS_STORE'][ $nb_post ] = [ 'ID' => $nb_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Χωρίς χρήστη', 'post_content' => '' ];
+$nb_q = $Q::ask( [ 'post_id' => $nb_post, 'work_key' => $date . ':nb', 'date' => $date, 'topic_key' => 'nb', 'question' => 'Ερώτηση;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+$nb_row = $Q::get_question( (int) ( $nb_q['id'] ?? 0 ) );
+$nb_headers = $mail_headers( $GLOBALS['SENT_EMAILS'][0] ?? [] );
+rq_check( '#502 B non-user fallback gets no reply code, Reply-To or Message-ID; WordPress link remains', ! isset( $nb_headers['reply-to'] ) && ! isset( $nb_headers['message-id'] ) && '' === (string) $nb_row['reply_code_hash'] && '' === (string) $nb_row['message_id'] && false === strpos( (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' ), 'Reply code:' ) && false !== strpos( (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' ), 'post.php?post=231' ) );
+// Cost-limit escalation: STOP only + cost-cap reason.
+$reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3 ], $mbx_on ) );
+$cost_post = 232;
+$GLOBALS['POSTS_STORE'][ $cost_post ] = [ 'ID' => $cost_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα κόστους', 'post_content' => '' ];
+$cost_notice = [ 'code' => 'max_cost_per_day', 'message' => 'Cost limit.', 'details' => [], 'post_id' => $cost_post, 'date' => $date, 'round' => 1, 'article_turns' => 2, 'round_turns' => 2, 'cost_article_usd' => 9, 'cost_day_usd' => 9, 'limits' => [ 'max_turns_per_article' => 20, 'max_turns_per_round' => 8, 'max_cost_per_article' => 10, 'max_cost_per_day' => 10 ], 'created_at' => gmdate( 'Y-m-d H:i:s' ) ];
+$Q::ask( [ 'post_id' => $cost_post, 'work_key' => $date . ':cost', 'date' => $date, 'topic_key' => 'cost', 'question' => 'Cost stop.', 'reason' => 'max_cost_per_day', 'blocking' => false, 'state' => [ 'orchestrator_notice' => $cost_notice ] ] );
+$cost_msg = (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' );
+rq_check( '#502 B cost-limit escalation offers STOP only and says email cannot raise cost caps', false !== strpos( $cost_msg, '- STOP — drop this topic for today; cost limits are not raised by email' ) && false === strpos( $cost_msg, 'CONTINUE' ) && false === strpos( $cost_msg, 'WRITE NOW' ) && false !== strpos( $cost_msg, 'Why it matters: The team reached the estimated cost limit for today. Cost limits are not raised by email; raise the limit in Settings to continue later.' ) );
+$stuck_post = 233;
+$GLOBALS['POSTS_STORE'][ $stuck_post ] = [ 'ID' => $stuck_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα κόλλησης', 'post_content' => '' ];
+$Q::ask( [ 'post_id' => $stuck_post, 'work_key' => $date . ':stuck', 'date' => $date, 'topic_key' => 'stuck', 'question' => 'Stuck.', 'reason' => 'stuck_or_unsure', 'blocking' => false, 'state' => [ 'orchestrator_notice' => array_merge( $cost_notice, [ 'code' => 'stuck_or_unsure', 'post_id' => $stuck_post ] ) ] ] );
+$stuck_msg = (string) ( $GLOBALS['SENT_EMAILS'][1]['message'] ?? '' );
+rq_check( '#502 B non-limit escalation lists ANSWER/COMMENTS/WRITE NOW/STOP', false !== strpos( $stuck_msg, 'ANSWER: <your guidance>' ) && false !== strpos( $stuck_msg, 'COMMENTS: <your guidance>' ) && false !== strpos( $stuck_msg, 'WRITE NOW' ) && false !== strpos( $stuck_msg, 'STOP' ) );
+
+// Strict claim/expiry/stale/replay and topic action wiring.
+$reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3 ], $mbx_on ) );
+$email_post = 240;
+$GLOBALS['POSTS_STORE'][ $email_post ] = [ 'ID' => $email_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα email', 'post_content' => '' ];
+$email_q = $Q::ask( [ 'post_id' => $email_post, 'work_key' => $date . ':email', 'date' => $date, 'topic_key' => 'email', 'question' => 'Απάντηση;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+$email_id = (int) ( $email_q['id'] ?? 0 );
+$seed_state( $date, [ 'post_id' => $email_post, 'status' => 'waiting_question', 'question_id' => $email_id, 'path' => 'orchestrator' ] );
+$exp_row = $Q::get_question( $email_id );
+$Q::set_now( (int) $exp_row['expires_at'] + 10 );
+$exp_res = $Q::respond( $email_id, 'Απάντηση', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'answer' ] );
+$exp_after = $Q::get_question( $email_id );
+rq_check( '#502 B strict reply after deadline is rejected with no late answer or code consumption', is_wp_error( $exp_res ) && 'question_reply_expired' === $exp_res->get_error_code() && 'pending' === $exp_after['status'] && 0 === (int) $exp_after['reply_used_at'] && '' === (string) $exp_after['late_answer'] );
+$Q::set_now( null );
+$seed_state( $date, [ 'post_id' => $email_post, 'status' => 'failed', 'question_id' => $email_id, 'path' => 'orchestrator' ] );
+$stale_res = $Q::respond( $email_id, 'Απάντηση', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'answer' ] );
+$stale_after = $Q::get_question( $email_id );
+rq_check( '#502 B stale topic rejects before claiming and leaves reply_used_at at 0', is_wp_error( $stale_res ) && 'question_stale' === $stale_res->get_error_code() && 'pending' === $stale_after['status'] && 0 === (int) $stale_after['reply_used_at'] );
+$seed_state( $date, [ 'post_id' => $email_post, 'status' => 'waiting_question', 'question_id' => $email_id, 'path' => 'orchestrator' ] );
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$ok_res = $Q::respond( $email_id, 'Ισχύει.', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'answer' ] );
+$ok_row = $Q::get_question( $email_id );
+$ok_run = $RA::get_run_state( $date );
+rq_check( '#502 B strict answer claims once, records via/action and resumes the waiting topic', ! is_wp_error( $ok_res ) && 'answered' === $ok_row['status'] && 0 < (int) $ok_row['reply_used_at'] && 'email' === $ok_row['answered_via'] && 'answer' === $ok_row['run_action'] && 'pending' === ( $ok_run['topics'][0]['status'] ?? '' ) && 'answer' === ( $ok_run['topics'][0]['resume_action'] ?? '' ) && $email_id === (int) ( $ok_run['topics'][0]['resume_question_id'] ?? 0 ) && 1 === count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) { return PressHub_AI_Research_Articles::STEP_HOOK === ( $e['hook'] ?? '' ); } ) ) );
+$rep_res = $Q::respond( $email_id, 'Δεύτερη απάντηση', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'answer' ] );
+rq_check( '#502 B replay is rejected as used and does not overwrite the answer', is_wp_error( $rep_res ) && 'question_reply_used' === $rep_res->get_error_code() && 'Ισχύει.' === ( $Q::get_question( $email_id )['answer'] ?? '' ) );
+rq_check( '#502 B timeout after an email claim is a no-op', false === $Q::handle_timeout( $email_id ) && 'answered' === ( $Q::get_question( $email_id )['status'] ?? '' ) );
+// Timeout wins the race: strict reply is rejected expired and stores no late answer.
+$race_post = 241;
+$GLOBALS['POSTS_STORE'][ $race_post ] = [ 'ID' => $race_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα κούρσας', 'post_content' => '' ];
+$race_q = $Q::ask( [ 'post_id' => $race_post, 'work_key' => $date . ':race', 'date' => $date, 'topic_key' => 'race', 'question' => 'Κούρσα;', 'reason' => 'Λόγος.', 'blocking' => true ] );
+$race_id = (int) ( $race_q['id'] ?? 0 );
+$seed_state( $date, [ 'post_id' => $race_post, 'status' => 'waiting_question', 'question_id' => $race_id, 'path' => 'orchestrator' ] );
+$race_row = $Q::get_question( $race_id );
+$Q::set_now( (int) $race_row['expires_at'] + 5 );
+$Q::handle_timeout( $race_id );
+$race_res = $Q::respond( $race_id, 'Άργησε', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'answer', 'now' => (int) $race_row['expires_at'] + 6 ] );
+$Q::set_now( null );
+$race_after = $Q::get_question( $race_id );
+rq_check( '#502 B timeout-wins race rejects the reply as expired with no late answer', is_wp_error( $race_res ) && 'question_reply_expired' === $race_res->get_error_code() && 'expired' === $race_after['status'] && '' === (string) $race_after['late_answer'] && 0 === (int) $race_after['reply_used_at'] );
+// CONTINUE grants one bounded extra round and persists extra_turns.
+$cont_post = 250;
+$GLOBALS['POSTS_STORE'][ $cont_post ] = [ 'ID' => $cont_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα CONTINUE', 'post_content' => '' ];
+update_post_meta( $cont_post, '_presshub_research_orchestrator_usage', [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 2, 'extra_turns' => 0, 'cost_article_usd' => 0.12 ] );
+$cont_notice = array_merge( $cost_notice, [ 'code' => 'max_turns_per_round', 'post_id' => $cont_post, 'round' => 1, 'article_turns' => 8, 'round_turns' => 8 ] );
+$cont_q = $Q::ask( [ 'post_id' => $cont_post, 'work_key' => $date . ':cont', 'date' => $date, 'topic_key' => 'cont', 'question' => 'Contin?', 'reason' => 'max_turns_per_round', 'blocking' => false, 'state' => [ 'orchestrator_notice' => $cont_notice ] ] );
+$cont_id = (int) ( $cont_q['id'] ?? 0 );
+$seed_state( $date, [ 'post_id' => $cont_post, 'status' => 'waiting_question', 'question_id' => $cont_id, 'path' => 'orchestrator', 'round' => 1 ] );
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$cont_res = $Q::respond( $cont_id, 'CONTINUE', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'continue' ] );
+$cont_row = $Q::get_question( $cont_id );
+$cont_run = $RA::get_run_state( $date );
+$cont_limits = $O::limits();
+$cont_usage = $O::usage( $cont_post, $date, 2 );
+rq_check( '#502 B CONTINUE authorizes one extra round and stores extra_turns/round reset', ! is_wp_error( $cont_res ) && 'answered' === $cont_row['status'] && 'CONTINUE' === $cont_row['answer'] && 'continue' === $cont_row['run_action'] && 'pending' === ( $cont_run['topics'][0]['status'] ?? '' ) && 'continue' === ( $cont_run['topics'][0]['resume_action'] ?? '' ) && 2 === (int) ( $cont_run['topics'][0]['round'] ?? 0 ) && (int) $cont_usage['extra_turns'] === max( 0, (int) $cont_limits['max_turns_per_round'] ) && 0 === (int) $cont_usage['round_turns'] && 0 === (int) $cont_usage['round_searches'] && 8 === (int) $cont_usage['article_turns'] && 1 === count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) { return PressHub_AI_Research_Articles::STEP_HOOK === ( $e['hook'] ?? '' ); } ) ) );
+// WRITE NOW.
+$write_post = 251;
+$GLOBALS['POSTS_STORE'][ $write_post ] = [ 'ID' => $write_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα WRITE NOW', 'post_content' => '' ];
+$write_notice = array_merge( $cost_notice, [ 'code' => 'stuck_or_unsure', 'post_id' => $write_post ] );
+$write_q = $Q::ask( [ 'post_id' => $write_post, 'work_key' => $date . ':write', 'date' => $date, 'topic_key' => 'write', 'question' => 'Write?', 'reason' => 'stuck_or_unsure', 'blocking' => false, 'state' => [ 'orchestrator_notice' => $write_notice ] ] );
+$write_id = (int) ( $write_q['id'] ?? 0 );
+$seed_state( $date, [ 'post_id' => $write_post, 'status' => 'waiting_question', 'question_id' => $write_id, 'path' => 'orchestrator' ] );
+$write_res = $Q::respond( $write_id, 'WRITE NOW', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'write_now' ] );
+$write_row = $Q::get_question( $write_id );
+$write_run = $RA::get_run_state( $date );
+rq_check( '#502 B WRITE NOW marks topic pending with resume_action write_now', ! is_wp_error( $write_res ) && 'answered' === $write_row['status'] && 'WRITE NOW' === $write_row['answer'] && 'write_now' === $write_row['run_action'] && 'pending' === ( $write_run['topics'][0]['status'] ?? '' ) && 'write_now' === ( $write_run['topics'][0]['resume_action'] ?? '' ) );
+// STOP drops the topic with no step.
+$stop_post = 252;
+$GLOBALS['POSTS_STORE'][ $stop_post ] = [ 'ID' => $stop_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα STOP', 'post_content' => '' ];
+$stop_notice = array_merge( $cost_notice, [ 'code' => 'stuck_or_unsure', 'post_id' => $stop_post ] );
+$stop_q = $Q::ask( [ 'post_id' => $stop_post, 'work_key' => $date . ':stop', 'date' => $date, 'topic_key' => 'stop', 'question' => 'Stop?', 'reason' => 'stuck_or_unsure', 'blocking' => false, 'state' => [ 'orchestrator_notice' => $stop_notice ] ] );
+$stop_id = (int) ( $stop_q['id'] ?? 0 );
+$seed_state( $date, [ 'post_id' => $stop_post, 'status' => 'waiting_question', 'question_id' => $stop_id, 'path' => 'orchestrator' ] );
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$stop_res = $Q::respond( $stop_id, '', true, 'STOP: drop this topic', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'stop' ] );
+$stop_row = $Q::get_question( $stop_id );
+$stop_run = $RA::get_run_state( $date );
+rq_check( '#502 B STOP drops the topic/run with no step event and records the decline', ! is_wp_error( $stop_res ) && 'declined' === $stop_row['status'] && false !== strpos( (string) $stop_row['decline_reason'], 'STOP' ) && 'stop' === $stop_row['run_action'] && 'dropped' === ( $stop_run['topics'][0]['status'] ?? '' ) && false !== strpos( (string) ( $stop_run['topics'][0]['dropped_reason'] ?? '' ), 'STOP' ) && 'done' === ( $stop_run['status'] ?? '' ) && 0 === count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) { return PressHub_AI_Research_Articles::STEP_HOOK === ( $e['hook'] ?? '' ); } ) ) );
+// Cost-limit CONTINUE rejected before claim.
+$cc_post = 253;
+$GLOBALS['POSTS_STORE'][ $cc_post ] = [ 'ID' => $cc_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα ορίου κόστους', 'post_content' => '' ];
+$cc_notice = array_merge( $cost_notice, [ 'post_id' => $cc_post ] );
+$cc_q = $Q::ask( [ 'post_id' => $cc_post, 'work_key' => $date . ':cc', 'date' => $date, 'topic_key' => 'cc', 'question' => 'Cost?', 'reason' => 'max_cost_per_day', 'blocking' => false, 'state' => [ 'orchestrator_notice' => $cc_notice ] ] );
+$cc_id = (int) ( $cc_q['id'] ?? 0 );
+$seed_state( $date, [ 'post_id' => $cc_post, 'status' => 'waiting_question', 'question_id' => $cc_id, 'path' => 'orchestrator' ] );
+$cc_res = $Q::respond( $cc_id, 'CONTINUE', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'continue' ] );
+$cc_row = $Q::get_question( $cc_id );
+rq_check( '#502 B cost-limit CONTINUE is rejected with no claim', is_wp_error( $cc_res ) && 'question_marker_invalid' === $cc_res->get_error_code() && 'pending' === $cc_row['status'] && 0 === (int) $cc_row['reply_used_at'] );
+// reset_round_budget clears stale extra_turns while keeping article/cost totals.
+update_post_meta( $cont_post, '_presshub_research_orchestrator_usage', [ 'article_turns' => 9, 'round' => 2, 'round_turns' => 3, 'round_searches' => 2, 'extra_turns' => 8, 'cost_article_usd' => 0.5 ] );
+$O::reset_round_budget( $cont_post, $date );
+$reset_u = $O::usage( $cont_post, $date, 1 );
+rq_check( '#502 B reset_round_budget clears extra_turns/round counters and keeps article/cost totals', 9 === (int) $reset_u['article_turns'] && 1 === (int) $reset_u['round'] && 0 === (int) $reset_u['round_turns'] && 0 === (int) $reset_u['round_searches'] && 0 === (int) $reset_u['extra_turns'] && 0.5 === (float) $reset_u['cost_article_usd'] );
+
+// #502 B migration: a 1.0 row survives the 1.1 upgrade with defaults for the new columns.
+$reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3 ], $mbx_on ) );
+$legacy_table = $Q::table();
+$legacy_row = [
+    'id' => 1, 'post_id' => 5, 'work_key' => $date . ':legacy', 'date' => $date, 'topic_key' => 'legacy',
+    'question' => 'Legacy question', 'reason' => 'Legacy reason', 'blocking' => 1, 'choices' => '[]',
+    'evidence_summary' => '', 'source_links' => '[]', 'draft_version' => 0, 'status' => 'pending',
+    'answer' => '', 'decline_reason' => '', 'answered_by' => 0, 'answered_at' => 0, 'expires_at' => 0,
+    'state' => '', 'contributions' => '[]', 'late_answer' => '', 'late_by' => 0, 'late_at' => 0,
+    'email_sent' => 0, 'email_error' => '', 'created_at' => 1, 'updated_at' => 1,
+];
+$wpdb->tables[ $legacy_table ] = [ $legacy_row ];
+$wpdb->tables['posts'] = [];
+update_option( $Q::DB_OPTION, '1.0.0', false );
+$legacy_after = $Q::get_question( 1 );
+rq_check( '#502 B 1.0 row survives the 1.1 schema upgrade with empty/zero new reply fields', '1.1.0' === (string) get_option( $Q::DB_OPTION, '' ) && is_array( $legacy_after ) && 'Legacy question' === ( $legacy_after['question'] ?? '' ) && '' === (string) ( $legacy_after['reply_code_hash'] ?? 'x' ) && '' === (string) ( $legacy_after['message_id'] ?? 'x' ) && 0 === (int) ( $legacy_after['reply_user_id'] ?? -1 ) && 0 === (int) ( $legacy_after['reply_user_is_approver'] ?? -1 ) && 0 === (int) ( $legacy_after['reply_used_at'] ?? -1 ) && '' === (string) ( $legacy_after['answered_via'] ?? 'x' ) && '' === (string) ( $legacy_after['run_action'] ?? 'x' ) );
+unset( $wpdb->tables['posts'] );
 
 // ---------------------------------------------------------------------
 // 8. Uninstall drops the questions table and its post markers.
