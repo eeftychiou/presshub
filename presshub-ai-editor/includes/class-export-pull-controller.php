@@ -222,7 +222,7 @@ class PressHub_AI_Export_Pull_Controller {
         if ( empty( $plan['downloadable_parts'] ) ) {
             return self::refuse( 'no_readable_parts', __( 'None of the selected parts can be read, so no export can be made.', 'presshub-ai-editor' ), 400 );
         }
-        return self::preflight_response( $req, $plan );
+        return PressHub_AI_Diagnostics_Export::preflight_summary( $req, $plan );
     }
 
     /**
@@ -424,8 +424,7 @@ class PressHub_AI_Export_Pull_Controller {
     }
 
     private static function generate_export_id(): string {
-        $rand = function_exists( 'random_bytes' ) ? bin2hex( random_bytes( 5 ) ) : strtolower( (string) wp_generate_password( 10, false ) );
-        return 'exp-' . gmdate( 'Ymd-His' ) . '-' . substr( $rand, 0, 10 );
+        return PressHub_AI_Diagnostics_Export::new_export_id();
     }
 
     /**
@@ -451,49 +450,4 @@ class PressHub_AI_Export_Pull_Controller {
         return new WP_Error( $code, $message, $data );
     }
 
-    /** Response body for the read-only preflight route. */
-    private static function preflight_response( array $req, array $plan ): array {
-        $ordered = [];
-        foreach ( PressHub_AI_Diagnostics_Export::PARTS as $part ) {
-            if ( ! empty( $req['parts'][ $part ] ) ) {
-                $ordered[] = $part;
-            }
-        }
-        if ( ! empty( $req['parts']['research_day'] ) ) {
-            $ordered[] = 'research_day';
-        }
-        $estimated_cuts = [];
-        foreach ( (array) ( $plan['warnings'] ?? [] ) as $warning ) {
-            if ( is_array( $warning ) && 'size_warning' === ( $warning['code'] ?? '' ) ) {
-                $estimated_cuts[] = $warning;
-            }
-        }
-        return [
-            'export_id'          => (string) ( $req['export_id'] ?? '' ),
-            'via'                => 'export_pull',
-            'preset'             => (string) ( $req['preset'] ?? '' ),
-            'include_content'    => ! empty( $req['include_content'] ),
-            'from_utc'           => (string) ( $req['from_utc'] ?? '' ),
-            'to_utc'             => (string) ( $req['to_utc'] ?? '' ),
-            'from_local'         => (string) ( $req['from_local'] ?? '' ),
-            'to_local'           => (string) ( $req['to_local'] ?? '' ),
-            'parts'              => $ordered,
-            'counts'             => (array) ( $plan['counts'] ?? [] ),
-            'part_status'        => (array) ( $plan['part_status'] ?? [] ),
-            'availability'       => (array) ( $plan['availability'] ?? [] ),
-            'problems'           => (array) ( $plan['problems'] ?? [] ),
-            'warnings'           => (array) ( $plan['warnings'] ?? [] ),
-            'estimated_cuts'     => $estimated_cuts,
-            'downloadable_parts' => (array) ( $plan['downloadable_parts'] ?? [] ),
-            'needs_confirmation' => ! empty( $plan['needs_confirmation'] ),
-            'limits'             => [
-                'max_span_days'        => (int) ( $req['max_span_days'] ?? 0 ),
-                'max_size_mb'          => (int) ( $req['max_size_mb'] ?? 0 ),
-                'max_bytes'            => (int) ( $req['max_bytes'] ?? 0 ),
-                'rate_limit_per_hour'  => class_exists( 'PressHub_AI_Settings_Storage' ) && method_exists( 'PressHub_AI_Settings_Storage', 'get_export_pull_rate_limit_per_hour' )
-                    ? PressHub_AI_Settings_Storage::get_export_pull_rate_limit_per_hour()
-                    : 20,
-            ],
-        ];
-    }
 }
