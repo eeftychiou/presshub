@@ -549,6 +549,78 @@ $state_mixed = $RA::get_run_state( $date );
 $card_mixed  = $RA::render_hub_card( $date );
 ri_check( 'rejected slot gets no article and the Hub shows the reason', is_array( $r ) && 'done' === ( $r['status'] ?? '' ) && 1 === count( $r['topics'] ?? [] ) && 'roads' === ( $r['topics'][0]['slug'] ?? '' ) && ! empty( $state_mixed['rejections'] ) && false !== stripos( (string) ( $state_mixed['rejections'][0]['reason'] ?? '' ), 'more than one dossier story' ) && false !== stripos( $card_mixed, 'more than one dossier story' ) && false !== stripos( $card_mixed, 'Ανάμεικτο θέμα' ) );
 
+// #501: each failed topic shows its own retry form inside its topic row under
+// its error, naming the topic; a topic at MAX_ATTEMPTS shows "No attempts left today".
+$reset_world( [ 'presshub_ai_journalist_team_enabled' => 0 ] );
+$date_retry = '2026-12-21';
+$make_failed_topic = static function ( string $slug, string $title, string $error, int $attempts ) use ( $topic ): array {
+    return array_merge( $topic, [ 'slug' => $slug, 'topic_key' => $slug, 'story_key' => $slug, 'title' => $title, 'status' => 'failed', 'attempts' => $attempts, 'post_id' => 0, 'error' => $error ] );
+};
+$save_failed_topics = static function ( array $topics ) use ( $RA, $date_retry ): void {
+    $RA::save_run_state( $date_retry, [ 'date' => $date_retry, 'status' => 'failed', 'step' => 'draft', 'topics' => $topics, 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
+};
+$save_failed_topics( [
+    $make_failed_topic( 'roads', 'Αλλαγές στους δρόμους της πόλης', 'Πρώτο σφάλμα δρόμων.', 1 ),
+    $make_failed_topic( 'buses', 'Νέα δρομολόγια λεωφορείων', 'Δεύτερο σφάλμα λεωφορείων.', 2 ),
+] );
+$card_retry   = $RA::render_hub_card( $date_retry );
+$retry_lis    = [];
+if ( preg_match_all( '/<li data-status="failed">(.*?)<\/li>/s', $card_retry, $retry_m ) ) {
+    foreach ( $retry_m[1] as $retry_li ) {
+        if ( false !== strpos( $retry_li, 'value="roads"' ) ) { $retry_lis['roads'] = $retry_li; }
+        if ( false !== strpos( $retry_li, 'value="buses"' ) ) { $retry_lis['buses'] = $retry_li; }
+    }
+}
+$retry_button_text = static function ( string $li ): string {
+    return preg_match( '/<button[^>]*>(.*?)<\/button>/s', $li, $bm ) ? trim( strip_tags( $bm[1] ) ) : '';
+};
+ri_check(
+    '#501 two failed topics get one retry form each, both inside their own topic row',
+    2 === substr_count( $card_retry, 'name="action" value="' . $RA::RETRY_ACTION . '"' )
+        && isset( $retry_lis['roads'], $retry_lis['buses'] )
+        && false !== strpos( $retry_lis['roads'], 'name="action" value="' . $RA::RETRY_ACTION . '"' )
+        && false !== strpos( $retry_lis['buses'], 'name="action" value="' . $RA::RETRY_ACTION . '"' )
+);
+ri_check(
+    '#501 each retry form sits inside its topic row directly under its own error',
+    isset( $retry_lis['roads'], $retry_lis['buses'] )
+        && false !== strpos( $retry_lis['roads'], 'Πρώτο σφάλμα δρόμων.' )
+        && false === strpos( $retry_lis['roads'], 'Δεύτερο σφάλμα λεωφορείων.' )
+        && false !== strpos( $retry_lis['buses'], 'Δεύτερο σφάλμα λεωφορείων.' )
+        && false === strpos( $retry_lis['buses'], 'Πρώτο σφάλμα δρόμων.' )
+        && strpos( $retry_lis['roads'], 'Πρώτο σφάλμα δρόμων.' ) < strpos( $retry_lis['roads'], '<form' )
+        && strpos( $retry_lis['buses'], 'Δεύτερο σφάλμα λεωφορείων.' ) < strpos( $retry_lis['buses'], '<form' )
+);
+$roads_btn = $retry_button_text( $retry_lis['roads'] ?? '' );
+$buses_btn = $retry_button_text( $retry_lis['buses'] ?? '' );
+ri_check(
+    '#501 retry buttons name their topic and the next attempt',
+    false !== strpos( $roads_btn, 'Αλλαγές στους δρόμους της πόλης' )
+        && false !== strpos( $roads_btn, 'attempt 2 of 3' )
+        && false !== strpos( $buses_btn, 'Νέα δρομολόγια λεωφορείων' )
+        && false !== strpos( $buses_btn, 'attempt 3 of 3' )
+);
+ri_check(
+    '#501 retry form keeps the handler action, date, slug and nonce',
+    isset( $retry_lis['roads'] )
+        && false !== strpos( $retry_lis['roads'], 'name="action" value="' . $RA::RETRY_ACTION . '"' )
+        && false !== strpos( $retry_lis['roads'], 'name="date" value="' . $date_retry . '"' )
+        && false !== strpos( $retry_lis['roads'], 'name="slug" value="roads"' )
+        && false !== strpos( $retry_lis['roads'], 'name="_wpnonce"' )
+);
+$save_failed_topics( [
+    $make_failed_topic( 'roads', 'Αλλαγές στους δρόμους της πόλης', 'Τρίτο σφάλμα δρόμων.', $RA::MAX_ATTEMPTS ),
+] );
+$card_exhausted = $RA::render_hub_card( $date_retry );
+$exhausted_li   = preg_match( '/<li data-status="failed">(.*?)<\/li>/s', $card_exhausted, $em ) ? $em[1] : '';
+ri_check(
+    '#501 a topic at MAX_ATTEMPTS shows No attempts left today and no retry form',
+    false !== strpos( $exhausted_li, 'No attempts left today' )
+        && false === strpos( $exhausted_li, $RA::RETRY_ACTION )
+        && false === strpos( $exhausted_li, '<button' )
+        && false === strpos( $card_exhausted, $RA::RETRY_ACTION )
+);
+
 // Hub card renders controls and statuses.
 $card = $RA::render_hub_card( $date );
 ri_check( 'Hub research card shows Run now, Retry failed topic and nonce action', false !== strpos( $card, 'Research articles' ) && false !== strpos( $card, 'Run now' ) && false !== strpos( $card, 'Retry failed topic' ) && false !== strpos( $card, $RA::RUN_ACTION ) && false !== strpos( $card, $RA::RETRY_ACTION ) );
