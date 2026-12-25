@@ -5475,22 +5475,14 @@ jQuery(document).ready(function($) {
     });
 
     // #513: keep the Export logs & diagnostics preset selector in sync with
-    // include_content and the part checkboxes. Unchecking include_content by
-    // hand marks an explicit override so Full can still send false.
+    // include_content (tri-state: '' = preset default) and the part checkboxes.
     function syncExportPresetCard() {
         var $form = $('#presshub-export-form');
         if (!$form.length) {
             return;
         }
         var preset = String($form.find('#presshub-export-preset').val() || 'minimal');
-        var $content = $form.find('#presshub-export-include-content');
-        var $override = $form.find('#presshub-export-include-content-override');
-        if ('full' === preset) {
-            $content.prop('checked', true);
-        } else if ('minimal' === preset || 'standard' === preset) {
-            $content.prop('checked', false);
-        }
-        $override.val('0');
+        $form.find('#presshub-export-include-content').val('');
         if ('custom' !== preset) {
             $form.find('input[type="checkbox"][name^="parts["]').each(function() {
                 var $cb = $(this);
@@ -5500,9 +5492,6 @@ jQuery(document).ready(function($) {
         }
     }
     $(document).on('change', '#presshub-export-preset', syncExportPresetCard);
-    $(document).on('change', '#presshub-export-include-content', function() {
-        $('#presshub-export-include-content-override').val('1');
-    });
     $(document).on('change', '#presshub-export-form input[type="checkbox"][name^="parts["]', function() {
         var $preset = $('#presshub-export-preset');
         if ($preset.length && 'custom' !== String($preset.val())) {

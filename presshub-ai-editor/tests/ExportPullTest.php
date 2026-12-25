@@ -818,7 +818,9 @@ $make_fake_lock_wpdb = static function ( string $held_value ) {
         public $queries = [];
         public $rows = [];
         public function __construct( string $held_value ) {
-            $this->rows['presshub_export_pull_lock'] = $held_value;
+            if ( '' !== $held_value ) {
+                $this->rows['presshub_export_pull_lock'] = $held_value;
+            }
         }
         public function prepare( $query, ...$args ) {
             $i = 0;
@@ -848,6 +850,13 @@ $make_fake_lock_wpdb = static function ( string $held_value ) {
                 return 0;
             }
             if ( 0 === stripos( $sql, 'DELETE FROM `wp_options`' ) ) {
+                if ( preg_match( "/WHERE `option_name` = '([^']*)' AND `option_value` = '([^']*)'/", $sql, $m ) ) {
+                    if ( ( $this->rows[ $m[1] ] ?? null ) === $m[2] ) {
+                        unset( $this->rows[ $m[1] ] );
+                        return 1;
+                    }
+                    return 0;
+                }
                 if ( preg_match( "/WHERE `option_name` = '([^']*)'/", $sql, $m ) && isset( $this->rows[ $m[1] ] ) ) {
                     unset( $this->rows[ $m[1] ] );
                     return 1;
@@ -883,6 +892,29 @@ $atomic_ok = ep_post( '/worker/export', ep_req( '/worker/export', $success_body,
 $GLOBALS['wpdb'] = $real_wpdb;
 $atomic_q = implode( "\n", $fake_stale->queries );
 ep_check( 'Atomic stale-lock takeover uses conditional UPDATE and DELETE release', is_array( json_decode( $out_atomic, true ) ) && false !== stripos( $atomic_q, 'INSERT IGNORE' ) && false !== stripos( $atomic_q, 'UPDATE `wp_options`' ) && false !== stripos( $atomic_q, 'DELETE FROM `wp_options`' ) && ! isset( $fake_stale->rows['presshub_export_pull_lock'] ) );
+// A's conditional release after B's stale-takeover must leave B's lock in place.
+ep_reset();
+ep_set_token( $EP_TOKEN );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_export_pull_rate_limit_per_hour'] = 20;
+$GLOBALS['EP_HEADERS'] = [];
+$fake_owner = $make_fake_lock_wpdb( '' );
+$GLOBALS['wpdb'] = $fake_owner;
+$out_owner = '';
+$seen_claims = [];
+ep_post( '/worker/export', ep_req( '/worker/export', $success_body, $H ), static function ( $chunk ) use ( &$out_owner, &$seen_claims, $fake_owner ) {
+    $out_owner .= $chunk;
+    if ( empty( $seen_claims ) ) {
+        $claim_a = (string) ( $fake_owner->rows['presshub_export_pull_lock'] ?? '' );
+        $claim_b = ( time() + 600 ) . '|b_owner_token';
+        $seen_claims = [ $claim_a, $claim_b ];
+        $fake_owner->rows['presshub_export_pull_lock'] = $claim_b;
+        set_transient( 'presshub_export_pull_lock', $claim_b, 600 );
+    }
+} );
+$GLOBALS['wpdb'] = $real_wpdb;
+$owner_q = implode( "\n", $fake_owner->queries );
+ep_check( 'Release deletes the lock only when this export still owns it (option and transient)', is_array( json_decode( $out_owner, true ) ) && 2 === count( $seen_claims ) && '' !== $seen_claims[0] && $seen_claims[0] !== $seen_claims[1] && false !== strpos( $owner_q, "AND `option_value` = '" . $seen_claims[0] . "'" ) && ( $fake_owner->rows['presshub_export_pull_lock'] ?? null ) === $seen_claims[1] && get_transient( 'presshub_export_pull_lock' ) === $seen_claims[1] );
+delete_transient( 'presshub_export_pull_lock' );
 
 // Read-only: options/posts/tables unchanged, no per-user last export notice.
 ep_reset();
@@ -1141,6 +1173,8 @@ $control_checks = [
     'name="preset"' => false !== strpos( $card_ep, 'name="preset"' ),
     'preset options' => false !== strpos( $card_ep, 'value="minimal"' ) && false !== strpos( $card_ep, 'value="standard"' ) && false !== strpos( $card_ep, 'value="full"' ) && false !== strpos( $card_ep, 'value="custom"' ),
     'include_content' => false !== strpos( $card_ep, 'name="include_content"' ),
+    'include_content tri-state default' => false !== strpos( $card_ep, '<select id="presshub-export-include-content" name="include_content">' ) && false !== strpos( $card_ep, '<option value="" selected="selected">' ) && false === strpos( $card_ep, 'name="include_content_override"' ),
+    'part checkboxes carry preset map' => false !== strpos( $card_ep, 'data-presets="minimal standard full"' ) && false !== strpos( $card_ep, 'data-presets="full"' ),
     'include_posts_in_range' => false !== strpos( $card_ep, 'name="include_posts_in_range"' ),
     'post_types' => false !== strpos( $card_ep, 'name="post_types[]"' ),
     'meta_keys' => false !== strpos( $card_ep, 'name="meta_keys"' ),
@@ -1151,6 +1185,8 @@ $control_checks = [
 foreach ( $control_checks as $label => $ok ) {
     ep_check( 'Browser card has ' . $label, $ok );
 }
+$admin_js_ep = (string) file_get_contents( dirname( __DIR__ ) . '/assets/admin.js' );
+ep_check( 'Admin JS syncs export preset with include_content tri-state default and part checkboxes', false !== strpos( $admin_js_ep, 'function syncExportPresetCard()' ) && false !== strpos( $admin_js_ep, '$form.find(\'#presshub-export-include-content\').val(\'\')' ) && false !== strpos( $admin_js_ep, 'data-presets' ) && false !== strpos( $admin_js_ep, "'#presshub-export-preset'" ) );
 
 // Parity: same fixtures through the browser card handler and the pull controller.
 $run_parity_case = static function ( string $label, array $browser_raw, array $pull_body, $EP_TOKEN, array $H ) {
@@ -1234,15 +1270,15 @@ foreach ( PressHub_AI_Diagnostics_Export::preset_parts( 'minimal' ) as $mp ) {
 }
 $parity_cases = [
     'minimal untouched default controls' => [
-        [ 'preset' => 'minimal', 'include_content' => '0', 'include_content_override' => '0', 'parts' => $minimal_parts_map ],
+        [ 'preset' => 'minimal', 'include_content' => '', 'parts' => $minimal_parts_map ],
         [ 'preset' => 'minimal' ],
     ],
     'standard untouched default controls' => [
-        [ 'preset' => 'standard', 'include_content' => '0', 'include_content_override' => '0', 'parts' => $minimal_parts_map ],
+        [ 'preset' => 'standard', 'include_content' => '', 'parts' => $minimal_parts_map ],
         [ 'preset' => 'standard' ],
     ],
     'full untouched default controls' => [
-        [ 'preset' => 'full', 'include_content' => '0', 'include_content_override' => '0', 'parts' => $minimal_parts_map ],
+        [ 'preset' => 'full', 'include_content' => '', 'parts' => $minimal_parts_map ],
         [ 'preset' => 'full' ],
     ],
     'standard with explicit post/meta/max controls' => [
@@ -1250,8 +1286,12 @@ $parity_cases = [
         [ 'preset' => 'standard', 'include_content' => false, 'post_ids' => [ 3303 ], 'meta_keys' => [ '_ep_extra', '_secret_not_presshub' ], 'max_mb' => 5 ],
     ],
     'full with explicit include_content false override' => [
-        [ 'preset' => 'full', 'include_content' => '0', 'include_content_override' => '1', 'parts' => PressHub_AI_Diagnostics_Export::preset_parts( 'full' ) ],
+        [ 'preset' => 'full', 'include_content' => '0', 'parts' => PressHub_AI_Diagnostics_Export::preset_parts( 'full' ) ],
         [ 'preset' => 'full', 'include_content' => false ],
+    ],
+    'minimal with explicit include_content true override' => [
+        [ 'preset' => 'minimal', 'include_content' => '1', 'parts' => $minimal_parts_map ],
+        [ 'preset' => 'minimal', 'include_content' => true ],
     ],
 ];
 foreach ( $parity_cases as $case_label => $case ) {
@@ -1259,7 +1299,7 @@ foreach ( $parity_cases as $case_label => $case ) {
     ep_check( "Browser form normalises to the same request as the pull body ({$case_label})", $par['same_req'] );
     ep_check( "Browser and pull preflight results match after normalising export_id/via ({$case_label})", $par['pre_ok'] );
     ep_check( "Browser and pull streamed JSON are identical after normalising generated_at/export_id/via ({$case_label})", $par['stream_ok'] );
-    $expected_ic = 'full untouched default controls' === $case_label;
+    $expected_ic = 'full untouched default controls' === $case_label || 'minimal with explicit include_content true override' === $case_label;
     if ( 'full with explicit include_content false override' === $case_label ) {
         $expected_ic = false;
     }

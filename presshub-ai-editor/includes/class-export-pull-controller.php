@@ -259,6 +259,7 @@ class PressHub_AI_Export_Pull_Controller {
         if ( is_wp_error( $lock ) ) {
             return $lock;
         }
+        $lock_claim = is_string( $lock ) ? $lock : '';
         $override = self::$emit_override;
         if ( null === $override && 'cli' !== PHP_SAPI ) {
             if ( function_exists( 'set_time_limit' ) ) {
@@ -278,7 +279,7 @@ class PressHub_AI_Export_Pull_Controller {
         try {
             $summary = PressHub_AI_Diagnostics_Export::stream_export( $req, $plan, $emit, true );
         } finally {
-            self::release_lock();
+            self::release_lock( $lock_claim );
         }
         if ( null === $override && 'cli' !== PHP_SAPI ) {
             exit;
@@ -388,14 +389,33 @@ class PressHub_AI_Export_Pull_Controller {
         return isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'query' ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_var' );
     }
 
-    /** One export at a time, claimed atomically, bounded TTL, released in handle_export's finally. */
+    /**
+     * Parse a stored lock value: "[expires_unix_ts]|[owner_token]" or a bare
+     * numeric timestamp from an older/seeded lock.
+     *
+     * @return array{0:int,1:string} [expires timestamp, owner token]
+     */
+    private static function parse_lock_claim( $value ): array {
+        if ( is_string( $value ) && false !== strpos( $value, '|' ) ) {
+            $parts = explode( '|', $value, 2 );
+            return [ (int) $parts[0], (string) $parts[1] ];
+        }
+        if ( is_numeric( $value ) ) {
+            return [ (int) $value, '' ];
+        }
+        return [ 0, '' ];
+    }
+
+    /** One export at a time, claimed atomically with an owner token, bounded TTL, released conditionally. */
     private static function acquire_lock() {
-        $now = time();
+        $now   = time();
+        $claim = $now . '|' . ( function_exists( 'random_bytes' ) ? bin2hex( random_bytes( 8 ) ) : strtolower( (string) wp_generate_password( 16, false ) ) );
         // Support a lock seeded through the transient API (older callers/tests); our claims are options.
         if ( function_exists( 'get_transient' ) ) {
             $seeded = get_transient( self::LOCK_TRANSIENT );
             if ( false !== $seeded ) {
-                $expires = is_numeric( $seeded ) ? (int) $seeded : $now + self::LOCK_TTL;
+                [ $seed_expires, $seed_owner ] = self::parse_lock_claim( $seeded );
+                $expires = $seed_expires > 0 ? $seed_expires : $now + self::LOCK_TTL;
                 $retry   = max( 1, min( self::LOCK_TTL, $expires - $now ) );
                 self::emit_header( 'Retry-After: ' . $retry );
                 return self::refuse( 'export_in_progress', __( 'Another export is already running. Try again shortly.', 'presshub-ai-editor' ), 429, [ 'retry_after' => $retry ] );
@@ -406,16 +426,17 @@ class PressHub_AI_Export_Pull_Controller {
         if ( self::has_db_options_table() ) {
             global $wpdb;
             // add_option() upserts on some WordPress versions; INSERT IGNORE is the one atomic claim.
-            $inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')", self::LOCK_OPTION, (string) $now ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')", self::LOCK_OPTION, $claim ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
             if ( 1 === (int) $inserted ) {
                 $acquired = true;
             } else {
-                $held = (int) $wpdb->get_var( $wpdb->prepare( "SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s", self::LOCK_OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-                if ( $held > 0 && ( $now - $held ) < self::LOCK_TTL ) {
-                    $retry = max( 1, self::LOCK_TTL - ( $now - $held ) );
+                $held_raw = (string) $wpdb->get_var( $wpdb->prepare( "SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s", self::LOCK_OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                [ $held_ts, $held_owner ] = self::parse_lock_claim( $held_raw );
+                if ( $held_ts > 0 && ( $now - $held_ts ) < self::LOCK_TTL ) {
+                    $retry = max( 1, self::LOCK_TTL - ( $now - $held_ts ) );
                 } else {
-                    // Stale lock: take it over only if nobody else updated it first.
-                    $taken = $wpdb->query( $wpdb->prepare( "UPDATE `{$wpdb->options}` SET `option_value` = %s WHERE `option_name` = %s AND `option_value` = %s", (string) $now, self::LOCK_OPTION, (string) $held ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                    // Stale lock: take it over only if nobody else changed it first.
+                    $taken = $wpdb->query( $wpdb->prepare( "UPDATE `{$wpdb->options}` SET `option_value` = %s WHERE `option_name` = %s AND `option_value` = %s", $claim, self::LOCK_OPTION, $held_raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
                     if ( 1 === (int) $taken ) {
                         $acquired = true;
                     }
@@ -424,17 +445,18 @@ class PressHub_AI_Export_Pull_Controller {
         } else {
             // Fallback when the options table object is unavailable (unit-test stubs): add_option is
             // the atomic first-writer claim where WordPress provides it.
-            $held = (int) get_option( self::LOCK_OPTION, 0 );
-            if ( $held > 0 && ( $now - $held ) < self::LOCK_TTL ) {
-                $retry = max( 1, self::LOCK_TTL - ( $now - $held ) );
+            $held_raw = (string) get_option( self::LOCK_OPTION, '' );
+            [ $held_ts, $held_owner ] = self::parse_lock_claim( $held_raw );
+            if ( $held_ts > 0 && ( $now - $held_ts ) < self::LOCK_TTL ) {
+                $retry = max( 1, self::LOCK_TTL - ( $now - $held_ts ) );
             } elseif ( function_exists( 'add_option' ) ) {
-                if ( add_option( self::LOCK_OPTION, $now, '', false ) ) {
+                if ( add_option( self::LOCK_OPTION, $claim, '', false ) ) {
                     $acquired = true;
                 } else {
-                    if ( $held > 0 && (int) get_option( self::LOCK_OPTION, 0 ) === $held ) {
+                    if ( $held_ts > 0 && (string) get_option( self::LOCK_OPTION, '' ) === $held_raw ) {
                         delete_option( self::LOCK_OPTION );
                     }
-                    if ( add_option( self::LOCK_OPTION, $now, '', false ) ) {
+                    if ( add_option( self::LOCK_OPTION, $claim, '', false ) ) {
                         $acquired = true;
                     } else {
                         $retry = self::LOCK_TTL;
@@ -442,7 +464,7 @@ class PressHub_AI_Export_Pull_Controller {
                 }
             } else {
                 // Minimal stub environments without add_option(): the DB path above is used on WordPress.
-                update_option( self::LOCK_OPTION, $now, false );
+                update_option( self::LOCK_OPTION, $claim, false );
                 $acquired = true;
             }
         }
@@ -451,22 +473,26 @@ class PressHub_AI_Export_Pull_Controller {
             return self::refuse( 'export_in_progress', __( 'Another export is already running. Try again shortly.', 'presshub-ai-editor' ), 429, [ 'retry_after' => $retry ] );
         }
         if ( function_exists( 'set_transient' ) ) {
-            set_transient( self::LOCK_TRANSIENT, $now + self::LOCK_TTL, self::LOCK_TTL );
+            set_transient( self::LOCK_TRANSIENT, $claim, self::LOCK_TTL );
         }
-        return true;
+        return $claim;
     }
 
-    private static function release_lock(): void {
+    /** Delete the lock only when this export still owns it (option and transient). */
+    private static function release_lock( string $claim ): void {
+        if ( '' === $claim ) {
+            return;
+        }
         if ( self::has_db_options_table() ) {
             global $wpdb;
-            $wpdb->query( $wpdb->prepare( "DELETE FROM `{$wpdb->options}` WHERE `option_name` = %s", self::LOCK_OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $wpdb->query( $wpdb->prepare( "DELETE FROM `{$wpdb->options}` WHERE `option_name` = %s AND `option_value` = %s", self::LOCK_OPTION, $claim ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
             if ( function_exists( 'wp_cache_delete' ) ) {
                 wp_cache_delete( self::LOCK_OPTION, 'options' );
             }
-        } else {
+        } elseif ( (string) get_option( self::LOCK_OPTION, '' ) === $claim ) {
             delete_option( self::LOCK_OPTION );
         }
-        if ( function_exists( 'delete_transient' ) ) {
+        if ( function_exists( 'get_transient' ) && function_exists( 'delete_transient' ) && get_transient( self::LOCK_TRANSIENT ) === $claim ) {
             delete_transient( self::LOCK_TRANSIENT );
         }
     }

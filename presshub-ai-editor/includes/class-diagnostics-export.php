@@ -280,11 +280,13 @@ class PressHub_AI_Diagnostics_Export {
                     </div>
                 </div>
                 <p class="ph-margin-top-10px">
-                    <input type="hidden" name="include_content" value="0" />
-                    <input type="hidden" id="presshub-export-include-content-override" name="include_content_override" value="0" />
                     <label for="presshub-export-include-content"><strong><?php echo esc_html__( 'Include prompt and response text', 'presshub-ai-editor' ); ?></strong></label>
-                    <input type="checkbox" id="presshub-export-include-content" name="include_content" value="1" />
-                    <span class="description"><?php echo esc_html__( 'Off in Minimal and Standard (generation records keep metadata only); on in Full.', 'presshub-ai-editor' ); ?></span>
+                    <select id="presshub-export-include-content" name="include_content">
+                        <option value="" selected="selected"><?php echo esc_html__( 'Preset default (off in Minimal and Standard, on in Full)', 'presshub-ai-editor' ); ?></option>
+                        <option value="1"><?php echo esc_html__( 'Yes', 'presshub-ai-editor' ); ?></option>
+                        <option value="0"><?php echo esc_html__( 'No', 'presshub-ai-editor' ); ?></option>
+                    </select>
+                    <span class="description"><?php echo esc_html__( 'Preset default keeps generation records metadata-only in Minimal and Standard and includes prompts and responses in Full; Yes/No overrides the preset.', 'presshub-ai-editor' ); ?></span>
                 </p>
                 <fieldset class="ph-margin-top-10px">
                     <legend><strong><?php echo esc_html__( 'Post range (optional)', 'presshub-ai-editor' ); ?></strong></legend>
@@ -607,14 +609,9 @@ class PressHub_AI_Diagnostics_Export {
             }
             $pull['parts'] = $list;
         }
-        if ( array_key_exists( 'include_content', $raw ) && '' !== $raw['include_content'] ) {
-            $include_checked = self::form_bool( $raw['include_content'] );
-            $explicit_override = is_bool( $raw['include_content'] ) || ( ! empty( $raw['include_content_override'] ) && '0' !== (string) $raw['include_content_override'] );
-            if ( ! $include_checked && 'full' === $preset && ! $explicit_override ) {
-                // Untouched checkbox on Full: let the shared preset default (true) apply, as the pull does.
-            } else {
-                $pull['include_content'] = $include_checked;
-            }
+        if ( array_key_exists( 'include_content', $raw ) && null !== $raw['include_content'] && '' !== (string) $raw['include_content'] ) {
+            // Tri-state control: '' means "preset default" (omitted here so parse_pull_request uses the shared preset map).
+            $pull['include_content'] = self::form_bool( $raw['include_content'] );
         }
         $post_ids = [];
         if ( array_key_exists( 'post_ids', $raw ) ) {
