@@ -226,6 +226,8 @@ function ep_table_names(): array {
         'wp_presshub_ai_prompt_version_uses',
         'wp_presshub_journalist_team_history',
         'wp_presshub_social_queue',
+        'wp_presshub_research_orchestrator_results',
+        'wp_presshub_journalist_team_questions',
     ];
 }
 
@@ -308,7 +310,114 @@ function ep_seed_full(): string {
     ];
     $wpdb->tables['wp_presshub_ai_prompt_versions'] = [];
     $wpdb->tables['wp_presshub_ai_prompt_version_uses'] = [];
-    $wpdb->tables['wp_presshub_journalist_team_history'] = [];
+    $wpdb->tables['wp_presshub_journalist_team_history'] = [
+        [
+            'id' => 201, 'output_type' => 'research_article', 'work_key' => '2026-12-22:topic-one', 'post_id' => 3303,
+            'date' => '2026-12-22', 'edition' => 'morning', 'topic_key' => 'topic-one', 'story_key' => 'un',
+            'round' => 1, 'kind' => 'version', 'version_no' => 1, 'approval_state' => 'draft', 'author_type' => 'ai_role',
+            'user_id' => 0, 'role' => 'writer', 'provider' => 'gemini', 'model' => 'gemini-flash', 'prompt_version' => 'v1',
+            'generation_record_id' => 101, 'title' => 'Draft title',
+            'content' => 'Draft content sk-EPDRAFTLEAK',
+            'data' => json_encode( [ 'summary' => 'sk-EPHISTORYDATA', 'sources' => [ 'x' ] ] ),
+            'created_at' => '2026-12-22 16:20:00',
+        ],
+        [
+            'id' => 202, 'output_type' => 'research_article', 'work_key' => '2026-12-22:topic-one', 'post_id' => 3303,
+            'date' => '2026-12-22', 'edition' => 'morning', 'topic_key' => 'topic-one', 'story_key' => 'un',
+            'round' => 2, 'kind' => 'comment_report', 'version_no' => 0, 'approval_state' => 'comments_open', 'author_type' => 'system',
+            'user_id' => 0, 'role' => 'orchestrator', 'provider' => '', 'model' => '', 'prompt_version' => '',
+            'generation_record_id' => 0, 'title' => 'Approval round comment report',
+            'content' => 'Report sk-EPREPORTCONTENTLEAK',
+            'data' => json_encode( [
+                'comment_report' => [ [
+                    'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Fix sk-EPREPORTLEAK', 'kind' => 'editorial',
+                    'status' => 'done_in_part', 'reason' => 'partial sk-EPREASONLEAK', 'searches_tried' => [ 'web_search' ],
+                    'sources_used' => [],
+                ] ],
+                'outcome' => 'awaiting_approval', 'note' => 'note sk-EPNOTELAK', 'round' => 2, 'comment_round' => 1,
+            ] ),
+            'created_at' => '2026-12-22 16:25:00',
+        ],
+        [
+            'id' => 203, 'output_type' => 'research_article', 'work_key' => '2026-12-22:topic-one', 'post_id' => 3303,
+            'date' => '2026-12-22', 'edition' => 'morning', 'topic_key' => 'topic-one', 'story_key' => 'un',
+            'round' => 2, 'kind' => 'approval_email', 'version_no' => 0, 'approval_state' => 'awaiting_approval', 'author_type' => 'system',
+            'user_id' => 0, 'role' => 'approval_editor', 'provider' => '', 'model' => '', 'prompt_version' => '',
+            'generation_record_id' => 0, 'title' => 'Approval email',
+            'content' => 'Approval email sent. Link https://example.test/wp-admin/post.php?post=3303&action=edit&presshub_approval=EPLINKSECRET1234567890ABCDEFGHIJKLMN and approval_token=EPFORMSECRET2',
+            'data' => json_encode( [
+                'action' => 'approval_email', 'token_hash' => 'EPEMAILTOKENHASH', 'raw_token' => 'EPEMAILRAWTOKEN',
+                'reply_code_hash' => 'EPEMAILREPLYHASH', 'raw_reply_code' => 'EPEMAILRAWREPLY',
+                'approval_link' => 'https://example.test/wp-admin/post.php?post=3303&action=edit&presshub_approval=EPLINK2SECRET1234567890ABCDEFGHIJ&custom_approval=EPCUSTOMSECRET1234567890ABCDEFGHIJ',
+                'note' => 'approval_token=EPFORMSECRET and reply_code=EPREPLYCODESECRET',
+            ] ),
+            'created_at' => '2026-12-22 16:26:00',
+        ],
+        [
+            'id' => 204, 'output_type' => 'research_article', 'work_key' => '2026-12-22:topic-one', 'post_id' => 3303,
+            'date' => '2026-12-22', 'edition' => 'morning', 'topic_key' => 'topic-one', 'story_key' => 'un',
+            'round' => 2, 'kind' => 'approval_answer', 'version_no' => 0, 'approval_state' => 'approved', 'author_type' => 'human',
+            'user_id' => 9, 'role' => 'approval_editor', 'provider' => '', 'model' => '', 'prompt_version' => '',
+            'generation_record_id' => 0, 'title' => 'Approved',
+            'content' => 'Approval Editor approved.',
+            'data' => json_encode( [ 'action' => 'approve', 'token_hash' => 'EPANSWERTOKENHASH', 'reply_code_hash' => 'EPANSWERREPLYHASH', 'comments' => 'sk-EPANSWERLEAK' ] ),
+            'created_at' => '2026-12-22 16:27:00',
+        ],
+        [
+            'id' => 205, 'output_type' => 'research_article', 'work_key' => '2026-12-22:topic-one', 'post_id' => 3303,
+            'date' => '2026-12-22', 'edition' => 'morning', 'topic_key' => 'topic-one', 'story_key' => 'un',
+            'round' => 2, 'kind' => 'version', 'version_no' => 2, 'approval_state' => 'draft', 'author_type' => 'ai_role',
+            'user_id' => 0, 'role' => 'writer', 'provider' => 'gemini', 'model' => 'gemini-flash', 'prompt_version' => 'v1',
+            'generation_record_id' => 101, 'title' => 'Late draft',
+            'content' => 'Late content OUTOFPROFILE',
+            'data' => '{}',
+            'created_at' => '2026-12-22 18:30:00',
+        ],
+    ];
+    $wpdb->tables['wp_presshub_research_orchestrator_results'] = [
+        [
+            'id' => 1, 'result_id' => 'result:3303:1:1:1', 'post_id' => 3303, 'round' => 1, 'turn' => 1,
+            'tool' => 'web_search', 'summary' => 'Search sk-EPTOOLSUMMARYLEAK',
+            'payload' => json_encode( [ 'query' => 'sk-EPTOOLPAYLOADLEAK', 'items' => [ 'a', 'b' ] ] ),
+            'created_at' => '2026-12-22 16:30:00',
+        ],
+        [
+            'id' => 2, 'result_id' => 'result:3303:1:2:1', 'post_id' => 3303, 'round' => 1, 'turn' => 2,
+            'tool' => 'fetch_source', 'summary' => 'Late tool',
+            'payload' => json_encode( [ 'late' => 'OUTOFPROFILE' ] ),
+            'created_at' => '2026-12-22 18:30:00',
+        ],
+    ];
+    $wpdb->tables['wp_presshub_journalist_team_questions'] = [
+        [
+            'id' => 301, 'post_id' => 3303, 'work_key' => '2026-12-22:topic-one', 'date' => '2026-12-22',
+            'topic_key' => 'topic-one', 'question' => 'Question sk-EPQUESTIONLEAK?', 'reason' => 'Reason sk-EPQREASONLEAK',
+            'blocking' => 1, 'choices' => json_encode( [ 'Yes', 'No' ] ), 'evidence_summary' => 'Evidence sk-EPEVIDENCELEAK',
+            'source_links' => json_encode( [ [ 'title' => 'T', 'url' => 'https://example.org/a' ] ] ), 'draft_version' => 2,
+            'status' => 'answered', 'answer' => 'Answer sk-EPANSWERLEAK2', 'decline_reason' => '',
+            'answered_by' => 9, 'answered_at' => strtotime( '2026-12-22 16:35:00 UTC' ), 'expires_at' => strtotime( '2026-12-22 17:00:00 UTC' ),
+            'state' => json_encode( [ 'state' => [ 'demo' => true ] ] ),
+            'contributions' => json_encode( [ [ 'type' => 'question_answer', 'answer' => 'sk-EPCONTRIBLEAK' ] ] ),
+            'late_answer' => '', 'late_by' => 0, 'late_at' => 0, 'email_sent' => 1, 'email_error' => '',
+            'reply_code_hash' => 'EPQREPLYHASHLEAK', 'message_id' => 'question-301@example.test',
+            'reply_user_id' => 9, 'reply_user_is_approver' => 1, 'reply_used_at' => 0,
+            'answered_via' => 'email', 'run_action' => 'answer',
+            'created_at' => strtotime( '2026-12-22 16:30:00 UTC' ), 'updated_at' => strtotime( '2026-12-22 16:35:00 UTC' ),
+        ],
+    ];
+    $GLOBALS['POST_META_STORE'][3303]['_presshub_journalist_team_approval'] = [
+        'round' => 2, 'approval_state' => 'comments_open', 'deadline' => strtotime( '2026-12-23 16:00:00 UTC' ),
+        'approver_id' => 9, 'approver_ids' => [ 9 ], 'approvals' => [ 9 => [ 'user_id' => 9, 'version_hash' => 'vh1', 'at' => 1797950000, 'via' => 'screen' ] ],
+        'round_comments' => [ [ 'comment_id' => 'c1', 'approver_id' => 9, 'round' => 2, 'version_hash' => 'vh1', 'text' => 'Comment sk-EPCOMMENTLEAK', 'at' => 1797950100, 'via' => 'screen' ] ],
+        'comment_report' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Fix sk-EPREPORTLEAK', 'kind' => 'editorial', 'status' => 'done_in_part', 'reason' => 'partial sk-EPREASONLEAK', 'searches_tried' => [ 'web_search' ], 'sources_used' => [] ] ],
+        'conflicts' => [], 'scheduled_slot' => 0, 'error' => 'Error sk-EPERRORLEAK', 'blocked_reason' => 'Blocked sk-EPBLOCKLEAK',
+        'version_hash' => 'vh1', 'comment_round' => 1, 'updated_at' => strtotime( '2026-12-22 16:30:00 UTC' ),
+        'tokens' => [ [ 'token_hash' => 'EPAPPROVALTOKENHASH', 'reply_code_hash' => 'EPREPLYHASH', 'raw' => 'EPRAWTOKEN', 'raw_reply_code' => 'EPRAWREPLY' ] ],
+        'token_hash' => 'EPAPPROVALTOKENHASH2', 'reply_code_hash' => 'EPREPLYHASH2', 'recipient' => 'approver@example.test', 'email_sent' => true,
+    ];
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_approval_posts'] = [ 3303 ];
+    $GLOBALS['POST_META_STORE'][3303]['_presshub_research_orchestrator_usage'] = [ 'article_turns' => 7, 'round' => 2, 'round_turns' => 3, 'round_searches' => 2, 'extra_turns' => 1, 'cost_article_usd' => 0.42 ];
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_day_costs'] = [ '2026-12-21' => 0.5, '2026-12-22' => 1.25, '2026-12-23' => 9.99 ];
     $GLOBALS['OPTIONS_STORE']['presshub_ai_briefing_text_prompt'] = 'CURRENT PROMPT sk-EPPROMPTLEAK';
     $GLOBALS['EP_CRON'] = [
         2000000000 => [
@@ -572,13 +681,13 @@ ep_check(
 );
 // Presets and include_content.
 $min = $pre( array_merge( $EP_BODY_COMMON ) );
-ep_check( 'Default preset minimal selects app_log token_log audit_log only', is_array( $min ) && ( $min['parts'] ?? [] ) === [ 'app_log', 'token_log', 'audit_log' ] && false === ( $min['include_content'] ?? null ) );
+ep_check( 'Default preset minimal selects the five minimal parts only', is_array( $min ) && ( $min['parts'] ?? [] ) === [ 'app_log', 'token_log', 'audit_log', 'journalist_questions', 'research_costs' ] && false === ( $min['include_content'] ?? null ) );
 $std = $pre( array_merge( $EP_BODY_COMMON, [ 'preset' => 'standard' ] ) );
 $std_parts = is_array( $std ) ? ( $std['parts'] ?? [] ) : [];
-ep_check( 'Standard preset selects the standard eight parts metadata-only', is_array( $std ) && ! array_diff( [ 'app_log', 'token_log', 'audit_log', 'generation_records', 'qa_reviews', 'post_details', 'settings', 'environment' ], $std_parts ) && ! in_array( 'prompt_templates', $std_parts, true ) && ! in_array( 'wp_debug_log', $std_parts, true ) && false === ( $std['include_content'] ?? null ) );
+ep_check( 'Standard preset selects the standard parts including the four heavier research parts', is_array( $std ) && ! array_diff( [ 'app_log', 'token_log', 'audit_log', 'journalist_questions', 'research_costs', 'generation_records', 'qa_reviews', 'post_details', 'settings', 'environment', 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history' ], $std_parts ) && ! in_array( 'prompt_templates', $std_parts, true ) && ! in_array( 'wp_debug_log', $std_parts, true ) && false === ( $std['include_content'] ?? null ) );
 $full = $pre( array_merge( $EP_BODY_COMMON, [ 'preset' => 'full' ] ) );
 $full_parts = is_array( $full ) ? ( $full['parts'] ?? [] ) : [];
-ep_check( 'Full preset selects every part and include_content true', is_array( $full ) && ! array_diff( [ 'app_log', 'token_log', 'audit_log', 'generation_records', 'qa_reviews', 'wp_debug_log', 'prompt_templates', 'settings', 'environment', 'cron', 'social_state', 'post_details', 'research_day' ], $full_parts ) && true === ( $full['include_content'] ?? null ) );
+ep_check( 'Full preset selects every part including the six research parts and include_content true', is_array( $full ) && ! array_diff( [ 'app_log', 'token_log', 'audit_log', 'generation_records', 'qa_reviews', 'wp_debug_log', 'prompt_templates', 'settings', 'environment', 'cron', 'social_state', 'post_details', 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history', 'journalist_questions', 'research_costs', 'research_day' ], $full_parts ) && true === ( $full['include_content'] ?? null ) );
 $custom = $pre( array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'app_log', 'qa_reviews' ] ] ) );
 ep_check( 'Custom preset selects exactly the listed parts', is_array( $custom ) && ( $custom['parts'] ?? [] ) === [ 'app_log', 'qa_reviews' ] && false === ( $custom['include_content'] ?? null ) );
 $mini_content = $pre( array_merge( $EP_BODY_COMMON, [ 'preset' => 'minimal', 'include_content' => true ] ) );
@@ -590,7 +699,7 @@ ep_check(
     'research_date covers whole day in site timezone and expands its four parts',
     is_array( $rd ) && '2026-12-22 00:00:00' === ( PressHub_AI_Diagnostics_Export::parse_request( [ 'research_date' => '2026-12-22' ], true )['from_local_sql'] ?? '' )
         && '2026-12-22 23:59:59' === ( PressHub_AI_Diagnostics_Export::parse_request( [ 'research_date' => '2026-12-22' ], true )['to_local_sql'] ?? '' )
-        && [] === array_diff( [ 'generation_records', 'post_details', 'qa_reviews', 'research_day' ], $rd['parts'] ?? [] )
+        && [] === array_diff( [ 'generation_records', 'post_details', 'qa_reviews', 'research_day', 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history', 'journalist_questions', 'research_costs' ], $rd['parts'] ?? [] )
         && in_array( 'app_log', $rd['parts'] ?? [], true )
 );
 ep_check( 'Preflight returns effective limits and availability fields', is_array( $full_nocontent ) && isset( $full_nocontent['limits']['max_span_days'], $full_nocontent['limits']['max_size_mb'], $full_nocontent['limits']['max_bytes'], $full_nocontent['counts'], $full_nocontent['part_status'] ) );
@@ -769,7 +878,14 @@ $body_full = array_merge( $EP_BODY_COMMON, [
 $res_full = ep_post( '/worker/export', ep_req( '/worker/export', $body_full, $H ), static function ( $chunk ) use ( &$out_full ) { $out_full .= $chunk; } );
 $data_ff = json_decode( $out_full, true );
 ep_check( 'Full export produces valid JSON with all selected parts', is_array( $data_ff ) && ! empty( $data_ff['parts'] ) && ! empty( $data_ff['manifest'] ) );
-$secrets = [ 'sk-EPAPPLEAK', 'sk-EPGENLEAK', 'sk-EPGENLEAK2', 'EPBearerLeak12345', 'EPCONFIGPASS', 'sk-EPTOKENLEAK', 'sk-EPAUDITLEAK', 'sk-EPQALEAK', 'EPQAPASS', 'sk-EPSOCIALLEAK', 'sk-EPSOCIALCOPY', 'EPCOOKIE', 'sk-EPMETALEAK', 'SHOULDNOTEXPORTEP', 'sk-EPPOSTLEAK', 'sk-EPPROMPTLEAK', 'EPCRONSECRET', 'sk-EPDEBUGLEAK', 'EPDEBUGBPASS', 'ep-worker-fake-secret-123456', $EP_TOKEN ];
+$secrets = [ 'sk-EPAPPLEAK', 'sk-EPGENLEAK', 'sk-EPGENLEAK2', 'EPBearerLeak12345', 'EPCONFIGPASS', 'sk-EPTOKENLEAK', 'sk-EPAUDITLEAK', 'sk-EPQALEAK', 'EPQAPASS', 'sk-EPSOCIALLEAK', 'sk-EPSOCIALCOPY', 'EPCOOKIE', 'sk-EPMETALEAK', 'SHOULDNOTEXPORTEP', 'sk-EPPOSTLEAK', 'sk-EPPROMPTLEAK', 'EPCRONSECRET', 'sk-EPDEBUGLEAK', 'EPDEBUGBPASS', 'ep-worker-fake-secret-123456', $EP_TOKEN,
+    'sk-EPDRAFTLEAK', 'sk-EPHISTORYDATA', 'sk-EPREPORTCONTENTLEAK', 'sk-EPREPORTLEAK', 'sk-EPREASONLEAK', 'sk-EPNOTELAK',
+    'EPLINKSECRET1234567890ABCDEFGHIJKLMN', 'EPFORMSECRET2', 'EPEMAILTOKENHASH', 'EPEMAILRAWTOKEN', 'EPEMAILREPLYHASH', 'EPEMAILRAWREPLY',
+    'EPLINK2SECRET1234567890ABCDEFGHIJ', 'EPCUSTOMSECRET1234567890ABCDEFGHIJ', 'EPFORMSECRET', 'EPREPLYCODESECRET',
+    'EPANSWERTOKENHASH', 'EPANSWERREPLYHASH', 'sk-EPANSWERLEAK', 'EPAPPROVALTOKENHASH', 'EPAPPROVALTOKENHASH2', 'EPREPLYHASH', 'EPREPLYHASH2',
+    'EPRAWTOKEN', 'EPRAWREPLY', 'sk-EPCOMMENTLEAK', 'sk-EPERRORLEAK', 'sk-EPBLOCKLEAK',
+    'sk-EPTOOLSUMMARYLEAK', 'sk-EPTOOLPAYLOADLEAK', 'sk-EPQUESTIONLEAK', 'sk-EPQREASONLEAK', 'sk-EPEVIDENCELEAK',
+    'sk-EPANSWERLEAK2', 'sk-EPCONTRIBLEAK', 'EPQREPLYHASHLEAK' ];
 $leaked = [];
 foreach ( $secrets as $s ) {
     if ( false !== strpos( $out_full, $s ) ) {
@@ -778,6 +894,26 @@ foreach ( $secrets as $s ) {
 }
 ep_check( 'Fake secrets and tokens never appear in streamed bytes: ' . implode( ',', $leaked ), [] === $leaked );
 ep_check( 'Full export audit has via, export_id, preset and include_content; no secrets', count( ep_audit_rows( 'logs_exported' ) ) >= 1 && false === strpos( json_encode( ep_audit_rows( 'logs_exported' ) ), 'sk-' ) && false === strpos( json_encode( ep_audit_rows( 'logs_exported' ) ), $EP_TOKEN ) );
+// Research debugging parts present with expected content and period/post filters.
+$pff = is_array( $data_ff ) ? ( $data_ff['parts'] ?? [] ) : [];
+$tool_items = $pff['research_tool_results']['items'] ?? [];
+ep_check( 'research_tool_results exports in-period decoded payload only', 1 === count( $tool_items ) && 'result:3303:1:1:1' === ( $tool_items[0]['result_id'] ?? '' ) && is_array( $tool_items[0]['payload'] ?? null ) && 'sk-EPTOOLPAYLOADLEAK' !== ( $tool_items[0]['payload']['query'] ?? '' ) && false === strpos( json_encode( $tool_items ), 'OUTOFPROFILE' ) && 30 === (int) ( $pff['research_tool_results']['availability']['retention_days'] ?? 0 ) );
+$round_items = $pff['research_approval_rounds']['items'] ?? [];
+$round0 = $round_items[0] ?? [];
+ep_check( 'research_approval_rounds exports safe approval state and approval email/answer rows', 1 === count( $round_items ) && 3303 === (int) ( $round0['post_id'] ?? 0 ) && 2 === (int) ( $round0['round'] ?? 0 ) && 'comments_open' === ( $round0['approval_state'] ?? '' ) && ! isset( $round0['tokens'] ) && ! isset( $round0['token_hash'] ) && ! isset( $round0['reply_code_hash'] ) && 2 === count( $round0['history'] ?? [] ) && in_array( 'approval_email', array_column( $round0['history'] ?? [], 'kind' ), true ) && in_array( 'approval_answer', array_column( $round0['history'] ?? [], 'kind' ), true ) );
+$report_items = $pff['research_comment_reports']['items'] ?? [];
+ep_check( 'research_comment_reports exports per-comment reports with outcome/note', 1 === count( $report_items ) && 'c1' === ( $report_items[0]['comment_id'] ?? '' ) && 'done_in_part' === ( $report_items[0]['status'] ?? '' ) && 'awaiting_approval' === ( $report_items[0]['outcome'] ?? '' ) && false !== strpos( (string) ( $report_items[0]['text'] ?? '' ), 'Fix' ) );
+$hist_items = $pff['journalist_history']['rows'] ?? [];
+$hist_ids = array_map( 'intval', array_column( $hist_items, 'id' ) );
+ep_check( 'journalist_history exports in-period rows with decoded data and no out-of-period row', [ 201, 202, 203, 204 ] === $hist_ids && ! in_array( 205, $hist_ids, true ) && is_array( $hist_items[0]['data'] ?? null ) && ! isset( $hist_items[0]['data_json'] ) && 7 === (int) ( $pff['journalist_history']['availability']['retention_days'] ?? 0 ) );
+$q_items = $pff['journalist_questions']['rows'] ?? [];
+ep_check( 'journalist_questions exports decoded choices/state and hides reply_code_hash', 1 === count( $q_items ) && 301 === (int) ( $q_items[0]['id'] ?? 0 ) && is_array( $q_items[0]['choices'] ?? null ) && is_array( $q_items[0]['state'] ?? null ) && is_array( $q_items[0]['contributions'] ?? null ) && ! isset( $q_items[0]['reply_code_hash'] ) );
+$cost_items = $pff['research_costs']['items'] ?? [];
+$cost_kinds = array_column( $cost_items, 'kind' );
+$cost_article = array_values( array_filter( $cost_items, static function ( $i ) { return ( $i['kind'] ?? '' ) === 'article_usage' && 3303 === (int) ( $i['post_id'] ?? 0 ); } ) );
+$cost_days = array_values( array_filter( $cost_items, static function ( $i ) { return ( $i['kind'] ?? '' ) === 'day_ledger'; } ) );
+$cost_limits = array_values( array_filter( $cost_items, static function ( $i ) { return ( $i['kind'] ?? '' ) === 'limits'; } ) );
+ep_check( 'research_costs exports article usage, in-period day ledger and limits snapshot', ! empty( $cost_article ) && 7 === (int) ( $cost_article[0]['article_turns'] ?? 0 ) && (float) ( $cost_article[0]['cost_article_usd'] ?? 0 ) === 0.42 && 1 === count( $cost_days ) && '2026-12-22' === ( $cost_days[0]['date'] ?? '' ) && (float) ( $cost_days[0]['cost_day_usd'] ?? 0 ) === 1.25 && 1 === count( $cost_limits ) && isset( $cost_limits[0]['limits']['max_turns_per_article'], $cost_limits[0]['limits']['round_max_searches'] ) && 30 === (int) ( $pff['research_costs']['availability']['ledger_days'] ?? 0 ) );
 // Authenticated refusal audited with reason code only.
 $wpdb->tables['wp_presshub_ai_audit_logs'] = [];
 $bad = ep_post( '/worker/export', ep_req( '/worker/export', array_merge( $EP_BODY_COMMON, [ 'preset' => 'minimal', 'bogus' => 'x' ] ), $H ) );
@@ -790,6 +926,219 @@ PressHub_AI_Diagnostics_Export::set_table_exists_override( static function ( $ta
 $wpdb->tables['wp_presshub_ai_audit_logs'] = [];
 $no_parts = ep_post( '/worker/export/preflight', ep_req( '/worker/export/preflight', array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'token_log' ] ] ), $H ) );
 ep_check( 'No readable parts -> 400 no_readable_parts audited', ep_err( $no_parts, 'no_readable_parts', 400 ) && 1 === count( ep_audit_rows( 'logs_export_refused' ) ) );
+ep_cleanup( $upload );
+
+// =====================================================================
+// 8. Research date expands the six research parts and narrows to that day.
+// =====================================================================
+$upload = ep_seed_full();
+ep_set_token( $EP_TOKEN );
+$GLOBALS['EP_HEADERS'] = [];
+$wpdb->tables['wp_presshub_ai_audit_logs'] = [];
+$GLOBALS['POSTS_STORE'][3400] = [
+    'ID' => 3400, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Other day',
+    'post_content' => 'Other day body', 'post_excerpt' => '', 'post_date' => '2026-12-23 10:00:00',
+    'post_date_gmt' => '2026-12-23 08:00:00', 'post_modified' => '2026-12-23 10:00:00', 'post_modified_gmt' => '2026-12-23 08:00:00',
+    'post_author' => 1, 'post_password' => '',
+];
+update_post_meta( 3400, '_presshub_research_article_date', '2026-12-23' );
+update_post_meta( 3400, '_presshub_research_orchestrator_usage', [ 'article_turns' => 2, 'round' => 1, 'round_turns' => 1, 'round_searches' => 0, 'extra_turns' => 0, 'cost_article_usd' => 1.0 ] );
+$GLOBALS['POST_META_STORE'][3400]['_presshub_journalist_team_approval'] = [
+    'round' => 1, 'approval_state' => 'awaiting_approval', 'approver_ids' => [ 9 ], 'updated_at' => strtotime( '2026-12-22 16:40:00 UTC' ),
+    'version_hash' => 'vh2', 'history_note' => 'OTHERDAYAPPROVAL',
+];
+$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_approval_posts'] = [ 3303, 3400 ];
+$wpdb->tables['wp_presshub_journalist_team_history'][] = [
+    'id' => 206, 'output_type' => 'research_article', 'work_key' => '2026-12-23:other', 'post_id' => 3400,
+    'date' => '2026-12-23', 'edition' => 'morning', 'topic_key' => 'other', 'story_key' => 'other', 'round' => 1,
+    'kind' => 'version', 'version_no' => 1, 'approval_state' => 'draft', 'author_type' => 'ai_role', 'user_id' => 0,
+    'role' => 'writer', 'provider' => 'gemini', 'model' => 'gemini-flash', 'prompt_version' => 'v1',
+    'generation_record_id' => 0, 'title' => 'Other day draft', 'content' => 'OTHERDAYHISTORY', 'data' => '{}',
+    'created_at' => '2026-12-22 16:40:00',
+];
+$wpdb->tables['wp_presshub_journalist_team_questions'][] = [
+    'id' => 302, 'post_id' => 3400, 'work_key' => '2026-12-23:other', 'date' => '2026-12-23', 'topic_key' => 'other',
+    'question' => 'OTHERDAYQUESTION', 'reason' => 'r', 'blocking' => 1, 'choices' => '[]', 'evidence_summary' => '',
+    'source_links' => '[]', 'draft_version' => 1, 'status' => 'pending', 'answer' => '', 'decline_reason' => '',
+    'answered_by' => 0, 'answered_at' => 0, 'expires_at' => 0, 'state' => '{}', 'contributions' => '[]',
+    'late_answer' => '', 'late_by' => 0, 'late_at' => 0, 'email_sent' => 0, 'email_error' => '',
+    'reply_code_hash' => '', 'message_id' => '', 'reply_user_id' => 0, 'reply_user_is_approver' => 0, 'reply_used_at' => 0,
+    'answered_via' => '', 'run_action' => '', 'created_at' => strtotime( '2026-12-22 16:40:00 UTC' ), 'updated_at' => strtotime( '2026-12-22 16:40:00 UTC' ),
+];
+$wpdb->tables['wp_presshub_research_orchestrator_results'][] = [
+    'id' => 3, 'result_id' => 'result:3400:1:1:1', 'post_id' => 3400, 'round' => 1, 'turn' => 1,
+    'tool' => 'web_search', 'summary' => 'OTHERDAYTOOL', 'payload' => '{"x":"OTHERDAYPAYLOAD"}', 'created_at' => '2026-12-22 16:40:00',
+];
+$GLOBALS['GET_POSTS_RESULT'] = [ 3303, 3400 ];
+$out_rd = '';
+$body_rd = [ 'research_date' => '2026-12-22', 'preset' => 'custom', 'parts' => [ 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history', 'journalist_questions', 'research_costs' ] ];
+$pre_rd = ep_post( '/worker/export/preflight', ep_req( '/worker/export/preflight', $body_rd, $H ) );
+ep_check( 'Preflight counts and availability cover the six research parts', is_array( $pre_rd ) && isset( $pre_rd['counts']['research_tool_results'], $pre_rd['counts']['research_approval_rounds'], $pre_rd['counts']['research_comment_reports'], $pre_rd['counts']['journalist_history'], $pre_rd['counts']['journalist_questions'], $pre_rd['counts']['research_costs'] ) && 30 === (int) ( $pre_rd['availability']['research_tool_results']['retention_days'] ?? 0 ) && 7 === (int) ( $pre_rd['availability']['journalist_history']['retention_days'] ?? 0 ) && 30 === (int) ( $pre_rd['availability']['research_costs']['ledger_days'] ?? 0 ) );
+ep_post( '/worker/export', ep_req( '/worker/export', $body_rd, $H ), static function ( $chunk ) use ( &$out_rd ) { $out_rd .= $chunk; } );
+$data_rd = json_decode( $out_rd, true );
+$p_rd = is_array( $data_rd ) ? ( $data_rd['parts'] ?? [] ) : [];
+$rd_tool_ids = array_map( 'intval', array_column( $p_rd['research_tool_results']['items'] ?? [], 'post_id' ) );
+$rd_round_ids = array_map( 'intval', array_column( $p_rd['research_approval_rounds']['items'] ?? [], 'post_id' ) );
+$rd_hist_ids = array_map( 'intval', array_column( $p_rd['journalist_history']['rows'] ?? [], 'id' ) );
+$rd_q_ids = array_map( 'intval', array_column( $p_rd['journalist_questions']['rows'] ?? [], 'id' ) );
+$rd_cost_posts = array_map( 'intval', array_column( array_filter( $p_rd['research_costs']['items'] ?? [], static function ( $i ) { return ( $i['kind'] ?? '' ) === 'article_usage'; } ), 'post_id' ) );
+$rd_days = array_column( array_filter( $p_rd['research_costs']['items'] ?? [], static function ( $i ) { return ( $i['kind'] ?? '' ) === 'day_ledger'; } ), 'date' );
+ep_check( 'research_date narrows all six research parts to that day and posts', is_array( $data_rd ) && [] === array_diff( $rd_tool_ids, [ 3303 ] ) && ! in_array( 3400, $rd_tool_ids, true ) && [ 3303 ] === $rd_round_ids && ! in_array( 3400, $rd_round_ids, true ) && ! in_array( 206, $rd_hist_ids, true ) && ! in_array( 302, $rd_q_ids, true ) && [ 3303 ] === $rd_cost_posts && [ '2026-12-22' ] === array_values( $rd_days ) && false === strpos( $out_rd, 'OTHERDAYHISTORY' ) && false === strpos( $out_rd, 'OTHERDAYQUESTION' ) && false === strpos( $out_rd, 'OTHERDAYTOOL' ) && false === strpos( $out_rd, 'OTHERDAYAPPROVAL' ) );
+ep_cleanup( $upload );
+
+// =====================================================================
+// 9. Approval-link token masking and post_password exclusion.
+// =====================================================================
+$upload = ep_seed_full();
+ep_set_token( $EP_TOKEN );
+$wpdb->tables['wp_presshub_ai_audit_logs'] = [];
+$out_links = '';
+ep_post( '/worker/export', ep_req( '/worker/export', array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'journalist_history', 'research_approval_rounds' ], 'post_ids' => [ 3303 ], 'include_content' => true ] ), $H ), static function ( $chunk ) use ( &$out_links ) { $out_links .= $chunk; } );
+$link_secrets = [ 'EPLINKSECRET1234567890ABCDEFGHIJKLMN', 'EPLINK2SECRET1234567890ABCDEFGHIJ', 'EPCUSTOMSECRET1234567890ABCDEFGHIJ', 'EPFORMSECRET', 'EPFORMSECRET2', 'EPREPLYCODESECRET', 'EPEMAILTOKENHASH', 'EPEMAILRAWTOKEN', 'EPEMAILREPLYHASH', 'EPEMAILRAWREPLY', 'EPANSWERTOKENHASH', 'EPANSWERREPLYHASH', 'EPAPPROVALTOKENHASH', 'EPAPPROVALTOKENHASH2', 'EPREPLYHASH', 'EPREPLYHASH2', 'EPRAWTOKEN', 'EPRAWREPLY' ];
+$link_leaks = [];
+foreach ( $link_secrets as $ls ) {
+    if ( false !== strpos( $out_links, $ls ) ) {
+        $link_leaks[] = $ls;
+    }
+}
+$data_links = json_decode( $out_links, true );
+$link_round = is_array( $data_links ) ? ( $data_links['parts']['research_approval_rounds']['items'][0] ?? [] ) : [];
+ep_check( 'Approval-link tokens, raw reply codes and approval hashes are masked/removed: ' . implode( ',', $link_leaks ), [] === $link_leaks && false !== strpos( $out_links, '••••' ) && ! isset( $link_round['tokens'] ) && isset( $link_round['round'], $link_round['approver_ids'] ) );
+// post_password excludes journalist_history draft content (and research tool payloads).
+$GLOBALS['POSTS_STORE'][3303]['post_password'] = 'HISTORYPASSWORD';
+$GLOBALS['POSTS_STORE'][3303]['post_content'] = 'PROTECTEDHISTORYCONTENT';
+$out_pw2 = '';
+ep_post( '/worker/export', ep_req( '/worker/export', array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'journalist_history', 'research_tool_results' ], 'post_ids' => [ 3303 ], 'include_content' => true ] ), $H ), static function ( $chunk ) use ( &$out_pw2 ) { $out_pw2 .= $chunk; } );
+$data_pw2 = json_decode( $out_pw2, true );
+$pw_hist = is_array( $data_pw2 ) ? ( $data_pw2['parts']['journalist_history']['rows'][0] ?? [] ) : [];
+$pw_tool = is_array( $data_pw2 ) ? ( $data_pw2['parts']['research_tool_results']['items'][0] ?? [] ) : [];
+$pw_problems = is_array( $data_pw2 ) ? array_column( $data_pw2['problems'] ?? [], 'code' ) : [];
+ep_check( 'post_password omits journalist_history draft content with a recorded problem', false === strpos( $out_pw2, 'Draft content' ) && false === strpos( $out_pw2, 'HISTORYPASSWORD' ) && array_key_exists( 'content', $pw_hist ) && null === $pw_hist['content'] && 'post_password' === ( $pw_hist['content_omitted'] ?? '' ) && in_array( 'post_password_protected', $pw_problems, true ) );
+ep_check( 'post_password omits research_tool_results payload too', false === strpos( $out_pw2, 'sk-EPTOOLPAYLOADLEAK' ) && ! is_array( $pw_tool['payload'] ?? null ) && '' !== (string) ( $pw_tool['payload_omitted'] ?? '' ) );
+$GLOBALS['POSTS_STORE'][3303]['post_password'] = '';
+$GLOBALS['POSTS_STORE'][3303]['post_content'] = '<p>Body sk-EPPOSTLEAK</p>';
+$out_nopw = '';
+ep_post( '/worker/export', ep_req( '/worker/export', array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'journalist_history' ], 'post_ids' => [ 3303 ] ] ), $H ), static function ( $chunk ) use ( &$out_nopw ) { $out_nopw .= $chunk; } );
+$data_nopw = json_decode( $out_nopw, true );
+ep_check( 'Unprotected draft content is exported in journalist_history', false !== strpos( $out_nopw, 'Draft content' ) && is_array( $data_nopw ) && false !== strpos( (string) ( $data_nopw['parts']['journalist_history']['rows'][0]['content'] ?? '' ), 'Draft content' ) );
+ep_cleanup( $upload );
+
+// =====================================================================
+// 10. Browser card controls and browser/pull parity.
+// =====================================================================
+ep_reset();
+ob_start();
+PressHub_AI_Diagnostics_Export::render_card();
+$card_ep = (string) ob_get_clean();
+$control_checks = [
+    'name="preset"' => false !== strpos( $card_ep, 'name="preset"' ),
+    'preset options' => false !== strpos( $card_ep, 'value="minimal"' ) && false !== strpos( $card_ep, 'value="standard"' ) && false !== strpos( $card_ep, 'value="full"' ) && false !== strpos( $card_ep, 'value="custom"' ),
+    'include_content' => false !== strpos( $card_ep, 'name="include_content"' ),
+    'include_posts_in_range' => false !== strpos( $card_ep, 'name="include_posts_in_range"' ),
+    'post_types' => false !== strpos( $card_ep, 'name="post_types[]"' ),
+    'meta_keys' => false !== strpos( $card_ep, 'name="meta_keys"' ),
+    'max_mb' => false !== strpos( $card_ep, 'name="max_mb"' ),
+    'six research part checkboxes' => false !== strpos( $card_ep, 'name="parts[research_tool_results]"' ) && false !== strpos( $card_ep, 'name="parts[research_approval_rounds]"' ) && false !== strpos( $card_ep, 'name="parts[research_comment_reports]"' ) && false !== strpos( $card_ep, 'name="parts[journalist_history]"' ) && false !== strpos( $card_ep, 'name="parts[journalist_questions]"' ) && false !== strpos( $card_ep, 'name="parts[research_costs]"' ),
+    'no inline style' => false === strpos( $card_ep, 'style=' ),
+];
+foreach ( $control_checks as $label => $ok ) {
+    ep_check( 'Browser card has ' . $label, $ok );
+}
+
+// Parity: same fixtures through the browser card handler and the pull controller.
+$upload = ep_seed_full();
+ep_set_token( $EP_TOKEN );
+$GLOBALS['EP_HEADERS'] = [];
+$wpdb->tables['wp_presshub_ai_audit_logs'] = [];
+$browser_raw = [
+    'from_local' => '2026-12-22T18:00',
+    'to_local' => '2026-12-22T19:00',
+    'preset' => 'standard',
+    'include_content' => '0',
+    'post_id' => '3303',
+    'include_posts_in_range' => '0',
+    'post_types' => [ 'post' ],
+    'meta_keys' => "_ep_extra\n_secret_not_presshub",
+    'max_mb' => '5',
+    'research_date' => '',
+    'confirm' => '1',
+];
+$pull_body = [
+    'from' => '2026-12-22T16:00:00Z',
+    'to' => '2026-12-22T17:00:00Z',
+    'preset' => 'standard',
+    'include_content' => false,
+    'post_ids' => [ 3303 ],
+    'include_posts_in_range' => false,
+    'post_types' => [ 'post' ],
+    'meta_keys' => [ '_ep_extra', '_secret_not_presshub' ],
+    'max_mb' => 5,
+];
+$browser_req = PressHub_AI_Diagnostics_Export::parse_request( $browser_raw, false );
+$pull_req = PressHub_AI_Diagnostics_Export::parse_request( $pull_body, true );
+ep_check( 'Browser form normalises to the same request as the pull body', is_array( $browser_req ) && is_array( $pull_req ) && ( $browser_req['preset'] ?? '' ) === 'standard' && ( $browser_req['post_ids'] ?? [] ) === [ 3303 ] && ( $browser_req['meta_keys'] ?? [] ) === [ '_ep_extra', '_secret_not_presshub' ] && ( $browser_req['include_content'] ?? null ) === false && ( $browser_req['from_utc'] ?? '' ) === ( $pull_req['from_utc'] ?? 'x' ) && ( $browser_req['to_utc'] ?? '' ) === ( $pull_req['to_utc'] ?? 'x' ) && ( $browser_req['max_size_mb'] ?? 0 ) === ( $pull_req['max_size_mb'] ?? -1 ) && ( $browser_req['parts'] ?? [] ) === ( $pull_req['parts'] ?? [] ) && ( $browser_req['via'] ?? '' ) === 'browser' );
+if ( is_array( $browser_req ) ) {
+    $browser_req['export_id'] = 'exp-parity-browser';
+}
+if ( is_array( $pull_req ) ) {
+    $pull_req['export_id'] = 'exp-parity-pull';
+}
+$browser_plan = is_array( $browser_req ) ? PressHub_AI_Diagnostics_Export::preflight( $browser_req, false ) : [];
+$browser_summary = is_array( $browser_req ) && method_exists( 'PressHub_AI_Diagnostics_Export', 'preflight_summary' ) ? PressHub_AI_Diagnostics_Export::preflight_summary( $browser_req, $browser_plan ) : [];
+$pull_pre = ep_post( '/worker/export/preflight', ep_req( '/worker/export/preflight', $pull_body, $H ) );
+$norm_pre = static function ( $row ) {
+    if ( ! is_array( $row ) ) {
+        return $row;
+    }
+    foreach ( [ 'export_id', 'via' ] as $k ) {
+        if ( array_key_exists( $k, $row ) ) {
+            $row[ $k ] = 'NORMALISED';
+        }
+    }
+    return $row;
+};
+ep_check( 'Browser and pull preflight results match after normalising export_id/via', is_array( $pull_pre ) && $norm_pre( $browser_summary ) === $norm_pre( $pull_pre ) );
+// Streamed JSON through both entry points.
+$out_pull = '';
+$res_pull_stream = ep_post( '/worker/export', ep_req( '/worker/export', $pull_body, $H ), static function ( $chunk ) use ( &$out_pull ) { $out_pull .= $chunk; } );
+$out_browser = '';
+$has_emit_seam = method_exists( 'PressHub_AI_Diagnostics_Export', 'set_emit_override' );
+if ( $has_emit_seam ) {
+    PressHub_AI_Diagnostics_Export::set_emit_override( static function ( $chunk ) use ( &$out_browser ) { $out_browser .= $chunk; } );
+}
+$GLOBALS['NONCE_VALID'] = true;
+$_POST = array_merge( $browser_raw, [ 'action' => PressHub_AI_Diagnostics_Export::ACTION, '_wpnonce' => 'valid' ] );
+$_REQUEST = $_POST;
+try {
+    PressHub_AI_Diagnostics_Export::handle_export();
+} catch ( Throwable $t ) {
+    $out_browser .= '';
+}
+$_POST = [];
+$_REQUEST = [];
+if ( $has_emit_seam ) {
+    PressHub_AI_Diagnostics_Export::set_emit_override( null );
+}
+$data_pull = json_decode( $out_pull, true );
+$data_browser = json_decode( $out_browser, true );
+$norm_stream = static function ( $value ) use ( &$norm_stream ) {
+    if ( ! is_array( $value ) ) {
+        return $value;
+    }
+    $out = [];
+    foreach ( $value as $k => $v ) {
+        if ( in_array( (string) $k, [ 'generated_at', 'export_id', 'via' ], true ) ) {
+            $out[ $k ] = 'NORMALISED';
+        } else {
+            $out[ $k ] = $norm_stream( $v );
+        }
+    }
+    return $out;
+};
+$nb = $norm_stream( $data_browser );
+$np = $norm_stream( $data_pull );
+ep_check( 'Browser and pull streamed JSON are identical after normalising generated_at/export_id/via', is_array( $data_browser ) && is_array( $data_pull ) && $nb === $np );
+ep_check( 'Browser export manifest carries export_id, via browser, preset and include_content', is_array( $data_browser ) && is_array( $data_pull ) && 1 === preg_match( '/^[a-z0-9-]+$/', (string) ( $data_browser['manifest']['export_id'] ?? '' ) ) && 'browser' === ( $data_browser['manifest']['via'] ?? '' ) && 'standard' === ( $data_browser['manifest']['preset'] ?? '' ) && false === ( $data_browser['manifest']['include_content'] ?? null ) && [] === array_values( array_diff( array_keys( $data_browser['parts'] ?? [] ), array_keys( $data_pull['parts'] ?? [] ) ) ) );
 ep_cleanup( $upload );
 
 echo "\nExportPullTest: " . ( 0 === $ep_failures ? "OK ({$ep_checks} checks)" : "FAIL ({$ep_failures} of {$ep_checks} checks failed)" ) . "\n";
