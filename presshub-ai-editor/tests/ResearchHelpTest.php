@@ -76,6 +76,7 @@ foreach ( [
     rh_check( "Help explains {$label}", false !== stripos( $plain, $needle ) );
 }
 rh_check( 'research Help names the working draft/post states and approval box', false !== stripos( $plain, 'Pending' ) && false !== stripos( $plain, 'Editor approval' ) && false !== stripos( $plain, 'Πηγές' ) );
+rh_check( 'research Help explains Retry failed topic is a manual override after the daily attempt limit', false !== stripos( $plain, 'Retry failed topic' ) && false !== stripos( $plain, 'manual override' ) && false !== stripos( $plain, 'daily limit of 3 attempts' ) && false !== stripos( $plain, 'audit log' ) );
 rh_check( 'research Help does not use inline styles', false === strpos( $html, 'style=' ) );
 
 // Real budgets live: changing research settings changes the Help page.

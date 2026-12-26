@@ -359,6 +359,12 @@ class PressHub_AI_Help_Admin {
                 $auto ? __( 'On', 'presshub-ai-editor' ) : __( 'Off (the enable switch is off by default)', 'presshub-ai-editor' ),
                 $grace
             ),
+            sprintf(
+                /* translators: 1: maximum automatic attempts per topic per day, 2: next attempt number after the limit. */
+                __( 'Retry failed topic on the Daily Briefing Hub works as a manual override: it retries a failed topic even after the daily limit of %1$d attempts (automatic retries still stop at %1$d). The attempt count keeps going up (for example %2$d of %1$d) and each override is recorded in the audit log.', 'presshub-ai-editor' ),
+                (int) PressHub_AI_Research_Articles::MAX_ATTEMPTS,
+                (int) PressHub_AI_Research_Articles::MAX_ATTEMPTS + 1
+            ),
             __( 'The Daily Briefing Hub shows today\'s run, each topic\'s state, errors and warnings, the Research articles card with each orchestrator round: turns/searches/cost used against their limits, each approver and comment status, the per-comment report, stored tool-result summaries with Open payload links for the read-only escaped full payload, and why a limit, failure or open doubt stopped the run. It also shows the approval section and the question box.', 'presshub-ai-editor' ),
             sprintf(
                 /* translators: 1: spacing minutes, 2: category ID */

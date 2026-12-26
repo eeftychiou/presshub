@@ -548,8 +548,35 @@ class PressHub_AI_Research_Articles {
         return self::step( $date );
     }
 
-    /** Retry one failed/held topic by slug. */
-    public static function retry_topic( string $date, string $slug ) {
+    /**
+     * Attempts a topic of the day's run has used so far, or 0 when it is missing.
+     *
+     * @param string $date Run date (Y-m-d).
+     * @param string $slug Topic slug.
+     * @return int Attempts before a retry.
+     */
+    private static function topic_attempts( string $date, string $slug ): int {
+        $state = self::get_run_state( $date );
+        foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
+            if ( sanitize_title( (string) ( $topic['slug'] ?? '' ) ) === $slug ) {
+                return (int) ( $topic['attempts'] ?? 0 );
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Retry one failed/held topic by slug.
+     *
+     * #524: the Hub button passes $manual_override = true so an editor can
+     * retry a failed topic after the daily attempt limit. Automatic retries
+     * keep the MAX_ATTEMPTS limit. The attempt count never resets.
+     *
+     * @param string $date            Run date (Y-m-d).
+     * @param string $slug            Topic slug.
+     * @param bool   $manual_override True only for the "Retry failed topic" button.
+     */
+    public static function retry_topic( string $date, string $slug, bool $manual_override = false ) {
         $date  = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
         $slug  = sanitize_title( $slug );
         $state = self::get_run_state( $date );
@@ -570,7 +597,7 @@ class PressHub_AI_Research_Articles {
         if ( in_array( (string) ( $topic['status'] ?? '' ), [ 'done', 'held', 'dropped' ], true ) ) {
             return new WP_Error( 'research_topic_not_retryable', __( 'That research topic is already finished and is not overwritten.', 'presshub-ai-editor' ) );
         }
-        if ( (int) ( $topic['attempts'] ?? 0 ) >= self::MAX_ATTEMPTS ) {
+        if ( ! $manual_override && (int) ( $topic['attempts'] ?? 0 ) >= self::MAX_ATTEMPTS ) {
             return new WP_Error( 'research_attempts_exhausted', __( 'This research topic already used its 3 attempts for today; the editor was alerted.', 'presshub-ai-editor' ) );
         }
         $topic['status'] = 'pending';
@@ -1781,28 +1808,31 @@ class PressHub_AI_Research_Articles {
     }
 
     /**
-     * #501: one failed topic's retry form inside its own topic row, naming
-     * the topic and the next attempt, or "No attempts left today" at the cap.
+     * #501/#524: one failed topic's retry form inside its own topic row,
+     * naming the topic and the next attempt. It is a manual override, so it
+     * stays available even after the daily attempt limit.
      */
     private static function render_topic_retry( string $date, array $topic ): string {
         if ( 'failed' !== (string) ( $topic['status'] ?? '' ) ) {
             return '';
         }
         $attempts = (int) ( $topic['attempts'] ?? 0 );
-        if ( $attempts >= self::MAX_ATTEMPTS ) {
-            return '<p class="presshub-research-no-attempts description">' . esc_html__( 'No attempts left today', 'presshub-ai-editor' ) . '</p>';
-        }
-        $slug  = (string) ( $topic['slug'] ?? '' );
-        $title = trim( (string) ( $topic['title'] ?? '' ) );
+        $slug     = (string) ( $topic['slug'] ?? '' );
+        $title    = trim( (string) ( $topic['title'] ?? '' ) );
         if ( '' === $title ) {
             $title = '' !== $slug ? $slug : __( 'this topic', 'presshub-ai-editor' );
         }
-        $next  = min( self::MAX_ATTEMPTS, $attempts + 1 );
+        $next  = $attempts + 1;
         $label = sprintf(
-            /* translators: 1: topic title, 2: next attempt number, 3: maximum attempts. */
+            /* translators: 1: topic title, 2: next attempt number, 3: maximum automatic attempts. */
             __( 'Retry "%1$s" (attempt %2$d of %3$d)', 'presshub-ai-editor' ),
             $title,
             $next,
+            (int) self::MAX_ATTEMPTS
+        );
+        $help = sprintf(
+            /* translators: %d: maximum automatic attempts per day. */
+            __( 'Manual override: retries even after the daily limit of %d attempts. The attempt count keeps going up and each retry is recorded in the audit log.', 'presshub-ai-editor' ),
             (int) self::MAX_ATTEMPTS
         );
         $html  = '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-retry">';
@@ -1811,6 +1841,7 @@ class PressHub_AI_Research_Articles {
         $html .= '<input type="hidden" name="slug" value="' . esc_attr( $slug ) . '" />';
         $html .= wp_nonce_field( self::RETRY_ACTION, '_wpnonce', false, false );
         $html .= '<button type="submit" class="button button-secondary">' . esc_html( $label ) . '</button>';
+        $html .= ' <span class="description">' . esc_html( $help ) . '</span>';
         $html .= '</form>';
         return $html;
     }
@@ -1977,14 +2008,29 @@ class PressHub_AI_Research_Articles {
         if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
             $date = self::today();
         }
-        $slug   = isset( $_POST['slug'] ) ? sanitize_text_field( wp_unslash( $_POST['slug'] ) ) : '';
-        $result = self::retry_topic( $date, $slug );
+        $slug            = isset( $_POST['slug'] ) ? sanitize_text_field( wp_unslash( $_POST['slug'] ) ) : '';
+        $attempts_before = self::topic_attempts( $date, sanitize_title( $slug ) );
+        $result          = self::retry_topic( $date, $slug, true );
+        $error_code      = is_wp_error( $result ) ? $result->get_error_code() : '';
+        $refused         = in_array( $error_code, [ 'research_no_run', 'research_topic_missing', 'research_topic_not_retryable', 'research_attempts_exhausted' ], true );
+        $manual_override = $attempts_before >= self::MAX_ATTEMPTS && ! $refused;
         if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
             PressHub_AI_Audit_Logger::log( 'research_articles_retry_topic', 'research_topic', $slug, [
-                'date'   => $date,
-                'status' => is_wp_error( $result ) ? 'error' : 'done',
-                'error'  => is_wp_error( $result ) ? $result->get_error_message() : '',
+                'date'            => $date,
+                'status'          => is_wp_error( $result ) ? 'error' : 'done',
+                'error'           => is_wp_error( $result ) ? $result->get_error_message() : '',
+                'attempts_before' => $attempts_before,
+                'manual_override' => $manual_override,
             ] );
+            if ( $manual_override ) {
+                PressHub_AI_Audit_Logger::log( 'research_articles_manual_override', 'research_topic', $slug, [
+                    'date'            => $date,
+                    'topic'           => $slug,
+                    'attempts_before' => $attempts_before,
+                    'attempt'         => $attempts_before + 1,
+                    'status'          => is_wp_error( $result ) ? 'error' : 'done',
+                ] );
+            }
         }
         $back = function_exists( 'wp_get_referer' ) ? wp_get_referer() : '';
         wp_safe_redirect( $back ? $back : admin_url( 'admin.php?page=presshub-ai&section=daily-briefing' ) );
