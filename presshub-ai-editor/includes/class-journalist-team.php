@@ -156,10 +156,16 @@ class PressHub_AI_Journalist_Team {
             'b178266be0ffccf9cf87487c962772849deb0dcf9240af8f85ba9a037804d03d',
             '14611bec944ee98310fe4f656daa921d8269739b5b46b1958a2c2ae517b1fbe8',
         ],
-        // #532: earlier legal_reviewer defaults so unedited stored copies
-        // upgrade automatically to include right-of-reply/balance fields.
+        // #531 / #532: earlier fact_checker and legal_reviewer defaults so
+        // unedited stored copies upgrade automatically.
+        'presshub_ai_journalist_team_prompt_fact_checker' => [
+            '63623aa3fdb32d378b047d20bea9b7a56041190845d26585a9666f538be0193a',
+            '98a40fbef447944c8fc339c81f1de583c88cabd014472af37bbc6dc1bf12ee7e',
+        ],
         'presshub_ai_journalist_team_prompt_legal_reviewer' => [
             'f893ecb9e3eef325977e46e65e7b22ef3fc122154b6777aafa1dc5efc12093b3',
+            '32eea02507e5600bd79b37d66527c454e4671f5dbd09005779ba3763c99e526d',
+            '43486c4ca68a75585c91f163db295e672b054b8fd0a311a2a4efb5255276b3bf',
         ],
     ];
 

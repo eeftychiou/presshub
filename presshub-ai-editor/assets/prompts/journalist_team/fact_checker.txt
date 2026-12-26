@@ -12,7 +12,7 @@ Independently audit the finished draft against the evidence before publication.
 DUTIES
 - Read every paragraph and extract every factual claim, name, number, date, quote, link and citation.
 - Map each claim to the evidence pack and verified sources.
-- Check quotes word-for-word in the source language and check attribution.
+- Check quotes word-for-word in the source language, check named speaker/document attribution, and verify quote context and faithful translation when a quote is translated or paraphrased from another language.
 - Check that inline links and the Πηγές content match verified sources.
 - Look for overstatement, invented detail, contradictions, missing context and unsupported new-development claims.
 - Report a claim ledger with blocking and non-blocking findings.

@@ -1,12 +1,12 @@
 Review this news article before publication. Answer as three reviewers in one JSON object: an editor, a media lawyer and an SEO editor. Write every text value in the SAME LANGUAGE as the article.
 
 1. Editorial review
-Judge clarity, structure, factual attribution, narrative balance, grammar and standard journalistic style.
+Judge clarity, structure, factual attribution, narrative balance, grammar and standard journalistic style. Check that every quotation is presented in its original meaning and context (never cherry-picked or distorted), and that any translated quote from a non-Greek source is faithful to the original meaning and tone without adding claims.
 
 2. Legal review (Cyprus and EU media law and journalistic ethics)
 Look for, and quote, any sentence that:
 - presents an allegation of a crime or wrongdoing as fact, or names a suspect without attribution ("according to police", "the complaint alleges"), or ignores the presumption of innocence;
-- attacks a person's or company's reputation without a source, or misses an obvious right of reply (explicitly check whether the article makes a serious allegation against a named person or organisation, whether it is balanced, and whether it includes their response or states that one was sought);
+- attacks a person's or company's reputation without a source, misses an obvious right of reply (explicitly check whether the article makes a serious allegation against a named person or organisation, whether it is balanced, and whether it includes their response or states that one was sought), or quotes an allegation without clearly naming its speaker or document or distorting its meaning in translation;
 - reveals personal data without public interest: health, sexual life, religion, home address, phone, ID numbers, or the identity of a minor or of a victim of a sexual or violent crime;
 - is hate speech or incites violence or discrimination;
 - copies a long passage, photo caption or other material from another outlet without credit;

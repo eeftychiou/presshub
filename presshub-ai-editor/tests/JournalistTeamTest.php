@@ -205,7 +205,7 @@ $fixture_body = static function ( array $req ): string {
         $src = $sources[ $i ] ?? $sources[0];
         $body .= '<h2>' . $heading . '</h2><p>' . str_repeat( $p, 2 ) . ' <a href="' . esc_url( $src['url'] ) . '">' . esc_html( $src['title'] ) . '</a>.</p>';
     }
-    $body .= '<p>Ο εκπρόσωπος δήλωσε: «' . $q . '» και παρέπεμψε στις σχετικές ανακοινώσεις.</p>';
+    $body .= '<p>Η δημοτική αρχή ανέφερε: «' . $q . '» και παρέπεμψε στις σχετικές ανακοινώσεις.</p>';
     return '<p>' . str_repeat( $p, 3 ) . '</p>' . $body;
 };
 $valid_article = static function ( array $req, string $headline = 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο' ) use ( $fixture_body ): string {
@@ -596,9 +596,63 @@ jt_check( 'invented quote after a reporting verb fails quotes check', isset( $fa
 $fake_after_draft = [ 'body' => '<p>«λέξεις που δεν υπάρχουν στην πηγή», δήλωσε ο υπουργός.</p>' ];
 $fake_after_check = $R::check_quotes( $fake_after_draft, $req_sections );
 jt_check( 'invented quote before a reporting verb fails quotes check', isset( $fake_after_check['passed'] ) && false === $fake_after_check['passed'] );
-$real_quote_draft = [ 'body' => '<p>Ο υπουργός δήλωσε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$real_quote_draft = [ 'body' => '<p>Η δημοτική αρχή ανέφερε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $real_quote_check = $R::check_quotes( $real_quote_draft, $req_sections );
-jt_check( 'real quoted passage that matches a verified source passes quotes check', isset( $real_quote_check['passed'] ) && true === $real_quote_check['passed'] );
+jt_check( 'real quoted passage that matches a verified source and speaker passes quotes check', isset( $real_quote_check['passed'] ) && true === $real_quote_check['passed'] );
+$trailing_quote_draft = [ 'body' => '<p>«Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.», ανέφερε η δημοτική αρχή.</p>' ];
+$trailing_quote_check = $R::check_quotes( $trailing_quote_draft, $req_sections );
+jt_check( 'trailing named speaker matching source passes quotes check', isset( $trailing_quote_check['passed'] ) && true === $trailing_quote_check['passed'] );
+$wrong_place_quote_draft = [ 'body' => '<p>Ο υπουργός δήλωσε από τη Λευκωσία: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$wrong_place_quote_check = $R::check_quotes( $wrong_place_quote_draft, $req_sections );
+jt_check( '#531 wrong speaker with matching place name fails quotes check', isset( $wrong_place_quote_check['passed'] ) && false === $wrong_place_quote_check['passed'] && false !== stripos( $wrong_place_quote_check['reason'], 'does not appear in the matching source' ) );
+$trailing_wrong_place_draft = [ 'body' => '<p>«Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.», δήλωσε ο υπουργός στη Λευκωσία.</p>' ];
+$trailing_wrong_place_check = $R::check_quotes( $trailing_wrong_place_draft, $req_sections );
+jt_check( '#531 trailing wrong speaker with matching place name fails quotes check', isset( $trailing_wrong_place_check['passed'] ) && false === $trailing_wrong_place_check['passed'] && false !== stripos( $trailing_wrong_place_check['reason'], 'does not appear in the matching source' ) );
+$vague_group_draft = [ 'body' => '<p>Οι κάτοικοι δήλωσαν: «Έμποροι και κάτοικοι ζητούν διαφάνεια και έγκαιρη ενημέρωση για τις αλλαγές.»</p>' ];
+$vague_group_check = $R::check_quotes( $vague_group_draft, $req_sections );
+jt_check( '#531 vague group noun without named speaker fails quotes check', isset( $vague_group_check['passed'] ) && false === $vague_group_check['passed'] && false !== stripos( $vague_group_check['reason'], 'no named speaker or document' ) );
+$location_only_draft = [ 'body' => '<p>Στη Λευκωσία δήλωσε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$location_only_check = $R::check_quotes( $location_only_draft, $req_sections );
+jt_check( '#531 location-only attribution without named speaker fails quotes check', isset( $location_only_check['passed'] ) && false === $location_only_check['passed'] && false !== stripos( $location_only_check['reason'], 'no named speaker or document' ) );
+$generic_doc_draft = [ 'body' => '<p>Η ανακοίνωση ανέφερε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$generic_doc_check = $R::check_quotes( $generic_doc_draft, $req_sections );
+jt_check( '#531 generic document noun without issuing body fails quotes check', isset( $generic_doc_check['passed'] ) && false === $generic_doc_check['passed'] && false !== stripos( $generic_doc_check['reason'], 'no named speaker or document' ) );
+$named_doc_draft = [ 'body' => '<p>Η ανακοίνωση της δημοτικής αρχής ανέφερε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$named_doc_check = $R::check_quotes( $named_doc_draft, $req_sections );
+jt_check( '#531 named document with issuing body matching source passes quotes check', isset( $named_doc_check['passed'] ) && true === $named_doc_check['passed'] );
+$plural_generic_doc_draft = [ 'body' => '<p>Οι ανακοινώσεις ανέφεραν: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$plural_generic_doc_check = $R::check_quotes( $plural_generic_doc_draft, $req_sections );
+jt_check( '#531 plural generic document noun without issuing body fails quotes check', isset( $plural_generic_doc_check['passed'] ) && false === $plural_generic_doc_check['passed'] && false !== stripos( $plural_generic_doc_check['reason'], 'no named speaker or document' ) );
+$media_generic_draft = [ 'body' => '<p>Τα μέσα ενημέρωσης ανέφεραν: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$media_generic_check = $R::check_quotes( $media_generic_draft, $req_sections );
+jt_check( '#531 generic media attribution without named outlet fails quotes check', isset( $media_generic_check['passed'] ) && false === $media_generic_check['passed'] && false !== stripos( $media_generic_check['reason'], 'no named speaker or document' ) );
+$bare_verb_quote_draft = [ 'body' => '<p>Δήλωσε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$bare_verb_quote_check = $R::check_quotes( $bare_verb_quote_draft, $req_sections );
+jt_check( '#531 bare reporting verb without named speaker fails quotes check', isset( $bare_verb_quote_check['passed'] ) && false === $bare_verb_quote_check['passed'] && false !== stripos( $bare_verb_quote_check['reason'], 'no named speaker or document' ) );
+$vague_quote_draft = [ 'body' => '<p>Πηγές ανέφεραν: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$vague_quote_check = $R::check_quotes( $vague_quote_draft, $req_sections );
+jt_check( '#531 vague attribution without named speaker fails quotes check', isset( $vague_quote_check['passed'] ) && false === $vague_quote_check['passed'] && false !== stripos( $vague_quote_check['reason'], 'no named speaker or document' ) );
+$mismatch_speaker_draft = [ 'body' => '<p>Ο υπουργός δήλωσε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$mismatch_speaker_check = $R::check_quotes( $mismatch_speaker_draft, $req_sections );
+jt_check( '#531 speaker absent from matching source fails quotes check', isset( $mismatch_speaker_check['passed'] ) && false === $mismatch_speaker_check['passed'] && false !== stripos( $mismatch_speaker_check['reason'], 'does not appear in the matching source' ) );
+$qa_article_prompt = (string) file_get_contents( dirname( __DIR__ ) . '/assets/prompts/scorecard/article_qa_user_prompt.txt' );
+$legal_role_prompt = (string) file_get_contents( dirname( __DIR__ ) . '/assets/prompts/journalist_team/legal_reviewer.txt' );
+$fact_role_prompt  = (string) file_get_contents( dirname( __DIR__ ) . '/assets/prompts/journalist_team/fact_checker.txt' );
+jt_check( '#531 QA and role prompts cover quote context and translation fidelity', false !== stripos( $qa_article_prompt, 'context' ) && false !== stripos( $qa_article_prompt, 'translat' ) && false !== stripos( $legal_role_prompt, 'translation' ) && false !== stripos( $fact_role_prompt, 'translation' ) );
+foreach ( [
+    'fact_checker'   => [ ', check named speaker/document attribution, and verify quote context and faithful translation when a quote is translated or paraphrased from another language.', ' and check attribution.' ],
+    'legal_reviewer' => [ '; check quote context and cross-language translation fidelity so quotations are not distorted or detached from their named speaker or document;', ';' ],
+] as $upgrade_role => $swap ) {
+    $opt_key  = 'presshub_ai_journalist_team_prompt_' . $upgrade_role;
+    $cur_body = (string) file_get_contents( dirname( __DIR__ ) . '/assets/prompts/journalist_team/' . $upgrade_role . '.txt' );
+    $old_body = str_replace( $swap[0], $swap[1], $cur_body );
+    update_option( $opt_key, $old_body );
+    $upgraded_prompt = $T::role_prompt( $upgrade_role );
+    jt_check( "#531 unedited {$upgrade_role} legacy prompt upgrades automatically", $T::is_legacy_journalist_prompt( $opt_key, $old_body ) && false !== stripos( $upgraded_prompt, 'translation' ) );
+    update_option( $opt_key, 'Edited custom ' . $upgrade_role . ' prompt.' );
+    jt_check( "#531 edited {$upgrade_role} prompt is kept", 'Edited custom ' . $upgrade_role . ' prompt.' === $T::role_prompt( $upgrade_role ) );
+    delete_option( $opt_key );
+}
 jt_check( 'unsafe code removed by filtering check', true === $by_name['unsafe_code']['passed'] && false === stripos( $P::last_filtered_body(), '<script' ) );
 jt_check( 'short draft gets a length guidance warning, not a hard stop', true === $by_name['length']['passed'] && false !== stripos( implode( ' ', (array) ( $by_name['length']['warnings'] ?? [] ) ), 'words' ) );
 jt_check( 'missing subheadings gets structure guidance warning', true === $by_name['structure']['passed'] && false !== stripos( implode( ' ', (array) ( $by_name['structure']['warnings'] ?? [] ) ), 'subheading' ) );

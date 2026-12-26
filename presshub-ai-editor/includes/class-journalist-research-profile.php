@@ -576,13 +576,40 @@ class PressHub_AI_Journalist_Research_Profile {
         'διατυπωσε', 'διατυπωσαν',
     ];
 
+    /** Folded vague/generic words or stems (>= 4 chars) that do not name a speaker or document (#531). */
+    const VAGUE_ATTRIBUTION_WORDS = [
+        'πηγη', 'πηγησ', 'πηγεσ', 'πηγων',
+        'κυκλοι', 'κυκλουσ', 'κυκλων',
+        'πληροφορι', 'δημοσιευμ',
+        'κατοικ', 'πολιτεσ', 'πολιτων', 'εμπορ', 'ανθρωπ',
+        'φορεασ', 'φορεισ', 'φορεων',
+        'παραγοντ', 'αξιωματουχ', 'αρμοδι', 'ειδικ', 'παρατηρητ', 'αναλυτ', 'επικριτ',
+        'εργαζομεν', 'μελη', 'μελων', 'ομαδα', 'ομαδεσ', 'ομαδων',
+        'μεσα', 'μεσων', 'μμε', 'τυποσ', 'τυπου', 'ενημερωσ', 'δημοσιογραφ',
+        'ιδιοσ', 'ιδια', 'εξησ', 'ακολουθωσ', 'παρακατω', 'συμφωνα', 'σχετικα',
+        'επισησ', 'χθεσ', 'σημερα', 'αυριο', 'οπωσ', 'ενω', 'λεγεται', 'εκτιμαται',
+    ];
+
+    /** Folded prepositions/adjunct starters that end a speaker/document phrase (#531). */
+    const ATTRIBUTION_ADJUNCT_STARTERS = [
+        'απο', 'σε', 'στη', 'στην', 'στο', 'στον', 'στις', 'στους', 'στα',
+        'κατα', 'μετα', 'πριν', 'για', 'με', 'ως', 'προς', 'ενω', 'οταν',
+        'χθεσ', 'σημερα', 'αυριο', 'επειδη', 'καθως',
+    ];
+
+    /** Folded generic document nouns/stems that require an issuing body/name (#531). */
+    const GENERIC_DOCUMENT_WORDS = [
+        'ανακοινωσ', 'εκθεσ', 'δηλωσ', 'δελτι', 'τυπου', 'αποφασ', 'επιστολ',
+        'αναφορ', 'μελετ', 'ερευν', 'κειμεν', 'εγγραφ', 'καταγγελι', 'μηνυμ',
+    ];
+
     /**
      * Every «…» span that reads as a quotation (attributed to a speaker by a
-     * reporting verb or introduced by a colon) must appear exactly in a
-     * verified source text. House-style terms in «…» (for example
-     * «κυβέρνηση», «εκλογική», «αντιπροεδρία της κυβέρνησης») are not
-     * quotations and are not checked. No word-count limit or style-word list
-     * is used: only the sentence around the span decides.
+     * reporting verb or introduced by a colon) must appear word-for-word in a
+     * verified source text, name a speaker or document in its sentence, and
+     * match the source where the quote was found (#531). House-style terms in
+     * «…» (for example «κυβέρνηση», «εκλογική», «αντιπροεδρία της κυβέρνησης»)
+     * are not quotations and are not checked (#519).
      */
     public static function check_quotes( $draft, array $request ): array {
         if ( ! is_array( $draft ) ) {
@@ -595,7 +622,11 @@ class PressHub_AI_Journalist_Research_Profile {
         $sources = (array) ( $request['verified_sources'] ?? [] );
         foreach ( (array) ( $request['evidence_pack']['sources'] ?? [] ) as $pack_source ) {
             if ( is_array( $pack_source ) ) {
-                $sources[] = [ 'text' => (string) ( $pack_source['content'] ?? $pack_source['text'] ?? '' ) ];
+                $sources[] = [
+                    'text'      => (string) ( $pack_source['content'] ?? $pack_source['text'] ?? '' ),
+                    'title'     => (string) ( $pack_source['title'] ?? '' ),
+                    'publisher' => (string) ( $pack_source['publisher'] ?? '' ),
+                ];
             }
         }
         foreach ( $matches[0] as $i => $full ) {
@@ -605,28 +636,37 @@ class PressHub_AI_Journalist_Research_Profile {
             }
             $start = (int) $full[1];
             $len   = strlen( (string) $full[0] );
-            if ( ! self::quote_is_quotation( $plain, $start, $len ) ) {
+            $parts = self::quote_sentence_parts( $plain, $start, $len );
+            $side  = self::quote_attribution_side( $parts['prefix'], $parts['suffix'] );
+            if ( '' === $side ) {
                 continue;
             }
-            $found = false;
+            $matched_sources = [];
             foreach ( $sources as $source ) {
                 $text = (string) ( $source['text'] ?? '' );
                 if ( '' !== $text && false !== strpos( $text, $quote ) ) {
-                    $found = true;
-                    break;
+                    $matched_sources[] = $source;
                 }
             }
-            if ( ! $found ) {
+            if ( empty( $matched_sources ) ) {
                 return [ 'passed' => false, 'reason' => 'A quoted passage does not match any verified source word-for-word: «' . $quote . '»' ];
+            }
+            $clause = 'suffix' === $side ? $parts['suffix'] : $parts['prefix'];
+            $tokens = self::attribution_tokens( $clause, $side );
+            if ( empty( $tokens ) ) {
+                return [ 'passed' => false, 'reason' => 'A quoted passage has no named speaker or document: «' . $quote . '»' ];
+            }
+            if ( ! self::attribution_matches_sources( $tokens, $matched_sources ) ) {
+                return [ 'passed' => false, 'reason' => 'The named speaker or document for a quoted passage does not appear in the matching source: «' . $quote . '»' ];
             }
         }
         return [ 'passed' => true, 'reason' => '' ];
     }
 
-    /** Whether the «…» span at $start/$len is attributed to a speaker in its sentence. */
-    private static function quote_is_quotation( string $plain, int $start, int $len ): bool {
-        $before = substr( $plain, 0, $start );
-        $after  = substr( $plain, $start + $len );
+    /** Extract prefix and suffix around a «…» span within the same sentence. */
+    private static function quote_sentence_parts( string $plain, int $start, int $len ): array {
+        $before     = substr( $plain, 0, $start );
+        $after      = substr( $plain, $start + $len );
         $sent_start = 0;
         if ( preg_match_all( '/[.!?;·\n]/u', $before, $mm, PREG_OFFSET_CAPTURE ) && ! empty( $mm[0] ) ) {
             $last       = end( $mm[0] );
@@ -636,12 +676,17 @@ class PressHub_AI_Journalist_Research_Profile {
         if ( preg_match( '/[.!?;·\n]/u', $after, $m2, PREG_OFFSET_CAPTURE ) ) {
             $sent_end = $start + $len + (int) $m2[0][1];
         }
-        $prefix = substr( $plain, $sent_start, $start - $sent_start );
-        $suffix = substr( $plain, $start + $len, $sent_end - ( $start + $len ) );
+        return [
+            'prefix' => substr( $plain, $sent_start, $start - $sent_start ),
+            'suffix' => substr( $plain, $start + $len, $sent_end - ( $start + $len ) ),
+        ];
+    }
 
+    /** Return 'prefix', 'suffix', or '' when the «…» span is not a quotation. */
+    private static function quote_attribution_side( string $prefix, string $suffix ): string {
         // An introducing colon: δήλωσε: «…» / τα εξής: «…».
         if ( 1 === preg_match( '/:\s*$/u', $prefix ) ) {
-            return true;
+            return 'prefix';
         }
         // A reporting verb just before the span (allowing a short adverb or
         // complementiser, never an article/preposition: «κυβέρνηση»).
@@ -653,7 +698,7 @@ class PressHub_AI_Journalist_Research_Profile {
         for ( $i = count( $tokens ) - 1; $i >= 0 && $checked < 3; $i--, $checked++ ) {
             $token = (string) $tokens[ $i ];
             if ( in_array( $token, self::QUOTE_REPORTING_VERBS, true ) ) {
-                return true;
+                return 'prefix';
             }
             if ( in_array( $token, [ 'οτι', 'πως', 'να' ], true ) ) {
                 continue;
@@ -668,6 +713,115 @@ class PressHub_AI_Journalist_Research_Profile {
                 ? PressHub_AI_Research_Story_Scope::fold( (string) $sm[1] )
                 : ( function_exists( 'mb_strtolower' ) ? mb_strtolower( (string) $sm[1], 'UTF-8' ) : strtolower( (string) $sm[1] ) );
             if ( in_array( $word, self::QUOTE_REPORTING_VERBS, true ) ) {
+                return 'suffix';
+            }
+        }
+        return '';
+    }
+
+    /** Identifying speaker/document tokens in an attribution clause (#531). */
+    private static function attribution_tokens( string $clause, string $side = 'prefix' ): array {
+        $folded = class_exists( 'PressHub_AI_Research_Story_Scope' )
+            ? PressHub_AI_Research_Story_Scope::fold( $clause )
+            : trim( (string) preg_replace( '/\s+/u', ' ', function_exists( 'mb_strtolower' ) ? mb_strtolower( $clause, 'UTF-8' ) : strtolower( $clause ) ) );
+        if ( '' === $folded ) {
+            return [];
+        }
+        $raw_tokens = array_values( array_filter( explode( ' ', $folded ), 'strlen' ) );
+        if ( 'prefix' === $side ) {
+            $last_verb = -1;
+            foreach ( $raw_tokens as $idx => $tok ) {
+                if ( in_array( $tok, self::QUOTE_REPORTING_VERBS, true ) ) {
+                    $last_verb = $idx;
+                }
+            }
+            if ( $last_verb >= 0 ) {
+                $raw_tokens = array_slice( $raw_tokens, 0, $last_verb );
+            }
+        }
+        $stopwords     = class_exists( 'PressHub_AI_Research_Story_Scope' ) ? PressHub_AI_Research_Story_Scope::STOPWORDS : [];
+        $out           = [];
+        $skip_next_obj = false;
+        $saw_symfona   = false;
+        foreach ( $raw_tokens as $token ) {
+            if ( 'συμφωνα' === $token ) {
+                $saw_symfona = true;
+                continue;
+            }
+            if ( $skip_next_obj ) {
+                if ( in_array( $token, $stopwords, true ) ) {
+                    continue;
+                }
+                $skip_next_obj = false;
+                continue;
+            }
+            if ( empty( $out ) && ! ( $saw_symfona && 'με' === $token ) && in_array( $token, self::ATTRIBUTION_ADJUNCT_STARTERS, true ) ) {
+                $skip_next_obj = true;
+                continue;
+            }
+            if ( ! empty( $out ) && in_array( $token, self::ATTRIBUTION_ADJUNCT_STARTERS, true ) ) {
+                break;
+            }
+            if ( in_array( $token, $stopwords, true ) || in_array( $token, self::QUOTE_REPORTING_VERBS, true ) || self::token_matches_list( $token, self::VAGUE_ATTRIBUTION_WORDS ) ) {
+                continue;
+            }
+            $len = function_exists( 'mb_strlen' ) ? mb_strlen( $token, 'UTF-8' ) : strlen( $token );
+            if ( $len < 3 ) {
+                continue;
+            }
+            $out[] = $token;
+        }
+        $named = [];
+        foreach ( array_unique( $out ) as $token ) {
+            if ( ! self::token_matches_list( $token, self::GENERIC_DOCUMENT_WORDS ) ) {
+                $named[] = $token;
+            }
+        }
+        return $named;
+    }
+
+    /** Whether $token matches an entry in $list (exact, or prefix match for >= 5-char stems) (#531). */
+    private static function token_matches_list( string $token, array $list ): bool {
+        foreach ( $list as $entry ) {
+            if ( $token === $entry ) {
+                return true;
+            }
+            $elen = function_exists( 'mb_strlen' ) ? mb_strlen( $entry, 'UTF-8' ) : strlen( $entry );
+            if ( $elen >= 5 && 0 === strpos( $token, $entry ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether every identifying speaker/document token appears in the same matching source (#531). */
+    private static function attribution_matches_sources( array $tokens, array $matched_sources ): bool {
+        if ( empty( $tokens ) ) {
+            return false;
+        }
+        foreach ( $matched_sources as $source ) {
+            $haystack = trim(
+                (string) ( $source['text'] ?? '' ) . ' '
+                . (string) ( $source['title'] ?? '' ) . ' '
+                . (string) ( $source['publisher'] ?? '' )
+            );
+            $folded = class_exists( 'PressHub_AI_Research_Story_Scope' )
+                ? PressHub_AI_Research_Story_Scope::fold( $haystack )
+                : ( function_exists( 'mb_strtolower' ) ? mb_strtolower( $haystack, 'UTF-8' ) : strtolower( $haystack ) );
+            if ( '' === $folded ) {
+                continue;
+            }
+            $all_matched = true;
+            foreach ( $tokens as $token ) {
+                $matched = class_exists( 'PressHub_AI_Research_Story_Scope' )
+                    ? PressHub_AI_Research_Story_Scope::token_in_folded( $token, $folded )
+                    : ( false !== strpos( $folded, $token ) );
+                if ( ! $matched ) {
+                    $all_matched = false;
+                    break;
+                }
+            }
+            if ( $all_matched ) {
                 return true;
             }
         }
