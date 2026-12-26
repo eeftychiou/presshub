@@ -358,6 +358,8 @@ class SettingsPageTest
             'presshub_ai_research_principles',
             'presshub_ai_research_principles_max_chars',
             'presshub_ai_research_principles_review_chars',
+            'presshub_ai_research_lessons_max_count',
+            'presshub_ai_research_lessons_max_chars',
             'presshub_ai_research_writer_provider',
             'presshub_ai_research_writer_model',
             'presshub_ai_research_writer_temperature',

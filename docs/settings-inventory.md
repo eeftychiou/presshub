@@ -13,12 +13,12 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Connections (`connections`) | 35 | 4 | 11 |
 | AI models (`ai-models`) | 71 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 32 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 138 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 140 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 19 | 0 | 0 |
-| **Total** | **439** | | |
+| **Total** | **441** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 56 option(s); both lists are at the end.
 
@@ -175,7 +175,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 138)
+## Daily Briefing (`daily-briefing`, 140)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -316,6 +316,8 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_principles` | Editorial principles | string |  | ai / briefing |  |
 | `presshub_ai_research_principles_max_chars` | Principles characters sent to the Orchestrator | integer | characters | ai / briefing |  |
 | `presshub_ai_research_principles_review_chars` | Article characters reviewed against the principles | integer | characters | ai / briefing |  |
+| `presshub_ai_research_lessons_max_count` | Accepted lessons sent to the Orchestrator | integer | lessons | ai / briefing |  |
+| `presshub_ai_research_lessons_max_chars` | Lesson characters sent to the Orchestrator | integer | characters | ai / briefing |  |
 | `presshub_ai_research_memory_wait_min` | Wait for long-term memory (minutes) | integer | minutes | ai / briefing |  |
 
 ## Editorial knowledge (`editorial-knowledge`, 18)

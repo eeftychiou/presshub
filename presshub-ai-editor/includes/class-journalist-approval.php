@@ -1702,6 +1702,19 @@ class PressHub_AI_Journalist_Approval {
     private static function publish_approved( int $post_id, string $action, int $user_id, array $state, string $via = 'screen', array $context = [] ) {
         $info = self::current_version_info( $post_id );
         $post = get_post( $post_id );
+        if ( in_array( $action, [ 'approve', 'corrected' ], true ) && class_exists( 'PressHub_AI_Research_Lessons' ) && class_exists( 'PressHub_AI_Research_Principles' ) ) {
+            $vhash = (string) ( $info['version_hash'] ?? '' );
+            $approver_ids = [];
+            foreach ( (array) ( $state['approvals'] ?? [] ) as $aid => $entry ) {
+                if ( is_array( $entry ) && '' !== $vhash && (string) ( $entry['version_hash'] ?? '' ) === $vhash ) {
+                    $approver_ids[] = (int) $aid;
+                }
+            }
+            if ( empty( $approver_ids ) ) {
+                $approver_ids[] = $user_id;
+            }
+            PressHub_AI_Research_Lessons::capture_approved_departures( $post_id, max( 1, (int) ( $state['round'] ?? 1 ) ), $approver_ids, $vhash );
+        }
         $spacing = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_articles_stagger_min() : 90;
         $result = [ 'action' => $action, 'published_now' => false, 'scheduled_slot' => 0 ];
         $content = $post ? (string) $post->post_content : '';
@@ -1877,6 +1890,9 @@ class PressHub_AI_Journalist_Approval {
             'via'          => $via,
         ];
         $state['round_comments'] = $round_comments;
+        if ( class_exists( 'PressHub_AI_Research_Lessons' ) ) {
+            PressHub_AI_Research_Lessons::capture_comment( $post_id, $user_id, (int) $state['round'], $comment_id, $comments );
+        }
         if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
             PressHub_AI_Journalist_History::record_approval( $post_id, 'approval_answer', [
                 'round' => (int) $state['round'], 'approval_state' => 'comments_open', 'approval_editor' => $user_id, 'user_id' => $user_id,
@@ -1911,6 +1927,9 @@ class PressHub_AI_Journalist_Approval {
                 $conflict_positions[] = implode( ' vs ', array_map( 'strval', (array) ( $conf['positions'] ?? [] ) ) );
             }
             $conf_note = $state['error'] . ( $conflict_positions ? ' ' . implode( ' | ', $conflict_positions ) : '' );
+            if ( class_exists( 'PressHub_AI_Research_Lessons' ) ) {
+                PressHub_AI_Research_Lessons::capture_conflict( $post_id, $user_id, (int) $state['round'], $conf_note );
+            }
             $conf_report = self::report_from_comments( $combined['pooled'], __( 'Conflicting requests; the article was not revised until the approvers decide.', 'presshub-ai-editor' ), 'conflict' );
             self::record_comment_report( $post_id, $conf_report, [ 'outcome' => 'conflict', 'note' => $conf_note, 'round' => (int) $state['round'], 'comment_round' => (int) $state['comment_round'] ] );
             self::send_comment_report_email( $post_id, $conf_report, 'conflict', $conf_note );
@@ -2183,11 +2202,14 @@ class PressHub_AI_Journalist_Approval {
             }
         }
         if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
-            PressHub_AI_Journalist_History::record_version( [
+            $corrected_version = PressHub_AI_Journalist_History::record_version( [
                 'post_id' => $post_id, 'kind' => 'corrected_version', 'author_type' => 'human', 'user_id' => $user_id, 'role' => 'approval_editor',
                 'round' => (int) $state['round'], 'title' => $title, 'content' => $content,
                 'data' => array_merge( [ 'action' => 'corrected_version', 'summary' => $summary, 'source_ids' => $cited_ids, 'comment_round' => (int) $state['comment_round'], 'via' => $via ], class_exists( 'PressHub_AI_Research_Principles' ) ? PressHub_AI_Research_Principles::version_data( $post_id ) : [] ),
             ] );
+            if ( class_exists( 'PressHub_AI_Research_Lessons' ) && is_array( $corrected_version ) ) {
+                PressHub_AI_Research_Lessons::capture_corrected( $post_id, $user_id, (int) $state['round'], (int) ( $corrected_version['id'] ?? 0 ), md5( $content ) );
+            }
             PressHub_AI_Journalist_History::record_approval( $post_id, 'approval_answer', [
                 'round' => (int) $state['round'], 'approval_state' => 'corrected_pending_gate', 'approval_editor' => $user_id, 'user_id' => $user_id,
                 'author_type' => 'human', 'role' => 'approval_editor', 'title' => __( 'Corrected version submitted', 'presshub-ai-editor' ), 'content' => $title,
@@ -2268,11 +2290,14 @@ class PressHub_AI_Journalist_Approval {
     private static function corrected_failed( int $post_id, string $title, string $body, string $summary, array $state, int $user_id, string $reason, bool $after_gate ): array {
         // Save the human text as a corrected version and keep the post Pending/Held.
         if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
-            PressHub_AI_Journalist_History::record_version( [
+            $failed_version = PressHub_AI_Journalist_History::record_version( [
                 'post_id' => $post_id, 'kind' => 'corrected_version', 'author_type' => 'human', 'user_id' => $user_id, 'role' => 'approval_editor',
                 'round' => (int) $state['round'], 'title' => $title, 'content' => $body,
                 'data' => [ 'action' => 'corrected_version_failed', 'summary' => $summary, 'error' => $reason, 'comment_round' => (int) $state['comment_round'] ],
             ] );
+            if ( class_exists( 'PressHub_AI_Research_Lessons' ) && is_array( $failed_version ) ) {
+                PressHub_AI_Research_Lessons::capture_corrected( $post_id, $user_id, (int) $state['round'], (int) ( $failed_version['id'] ?? 0 ), md5( $body ) );
+            }
             PressHub_AI_Journalist_History::begin_internal_write();
         }
         try {

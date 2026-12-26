@@ -12,6 +12,7 @@
  *   ├─ Editorial agenda          admin.php?page=presshub-ai-agenda
  *   ├─ Policies                  admin.php?page=presshub-ai-policies
  *   ├─ People                    admin.php?page=presshub-ai-people
+ *   ├─ Research lessons          admin.php?page=presshub-ai-research-lessons
  *   ├─ Usage & logs              admin.php?page=presshub-ai-usage
  *   ├─ Settings                  admin.php?page=presshub-ai&section=<slug>
  *   ├─ Presets                   admin.php?page=presshub-ai-presets
@@ -64,6 +65,7 @@ class PressHub_Admin_Menu {
         'presshub-ai-agenda',
         'presshub-ai-policies',
         'presshub-ai-people',
+        'presshub-ai-research-lessons',
         self::USAGE_SLUG,
         'presshub-ai',
         'presshub-ai-presets',

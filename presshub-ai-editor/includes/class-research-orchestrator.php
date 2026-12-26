@@ -2016,7 +2016,20 @@ class PressHub_AI_Research_Orchestrator {
         if ( ! empty( $context['sorted_comments'] ) && is_array( $context['sorted_comments'] ) ) {
             $view['sorted_comments'] = $context['sorted_comments'];
         }
+        $lessons = self::editorial_lessons_for_view();
+        if ( '' !== $lessons ) {
+            $view['editorial_lessons'] = $lessons;
+        }
         return $view;
+    }
+
+    /** #536 slice 4: accepted editorial lessons for the view, with over-limit cuts recorded. */
+    private static function editorial_lessons_for_view(): string {
+        if ( ! class_exists( 'PressHub_AI_Research_Lessons' ) ) {
+            return '';
+        }
+        $selection = PressHub_AI_Research_Lessons::for_view();
+        return (string) ( $selection['text'] ?? '' );
     }
 
     /**
@@ -2149,6 +2162,10 @@ class PressHub_AI_Research_Orchestrator {
             'warnings'   => $warnings,
             'guidance'   => self::guidance(),
         ];
+        $lessons = self::editorial_lessons_for_view();
+        if ( '' !== $lessons ) {
+            $view['editorial_lessons'] = $lessons;
+        }
         $user = wp_json_encode( $view, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
         if ( ! is_string( $user ) ) {
             $user = '{}';
@@ -2190,6 +2207,7 @@ class PressHub_AI_Research_Orchestrator {
                     ],
                     'inputs' => [
                         'editorial_principles_chars' => function_exists( 'mb_strlen' ) ? mb_strlen( $principles ) : strlen( $principles ),
+                        'editorial_lessons_chars'    => function_exists( 'mb_strlen' ) ? mb_strlen( $lessons ) : strlen( $lessons ),
                         'reviewed_draft_chars'       => function_exists( 'mb_strlen' ) ? mb_strlen( $body ) : strlen( $body ),
                         'reviewed_draft_full_chars'  => $body_needed,
                         'checks'                     => count( $checks ),
@@ -2343,6 +2361,7 @@ class PressHub_AI_Research_Orchestrator {
                         'summaries' => count( (array) ( $view['summaries'] ?? [] ) ),
                         'tools'     => count( (array) ( $view['tools'] ?? [] ) ),
                         'editorial_principles_chars' => function_exists( 'mb_strlen' ) ? mb_strlen( (string) ( $view['editorial_principles'] ?? '' ) ) : strlen( (string) ( $view['editorial_principles'] ?? '' ) ),
+                        'editorial_lessons_chars'    => function_exists( 'mb_strlen' ) ? mb_strlen( (string) ( $view['editorial_lessons'] ?? '' ) ) : strlen( (string) ( $view['editorial_lessons'] ?? '' ) ),
                     ],
                     'post_id' => (int) ( $context['post_id'] ?? 0 ),
                 ]
