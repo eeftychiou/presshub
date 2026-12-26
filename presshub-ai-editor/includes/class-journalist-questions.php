@@ -372,7 +372,9 @@ class PressHub_AI_Journalist_Questions {
         if ( function_exists( 'wp_schedule_single_event' ) ) {
             wp_schedule_single_event( $expires_at, self::TIMEOUT_HOOK, [ $id ] );
         }
-        self::notify_email( $id );
+        if ( empty( $args['skip_email'] ) ) {
+            self::notify_email( $id );
+        }
         self::audit( 'journalist_question_asked', $saved, [ 'blocking' => $blocking ] );
         return self::get_question( $id ) ?? $saved;
     }

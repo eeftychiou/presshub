@@ -164,6 +164,9 @@ class PressHub_AI_Research_Articles {
             $index[] = $date;
             update_option( self::RUN_INDEX, array_values( array_unique( $index ) ), false );
         }
+        if ( 'failed' === (string) ( $state['status'] ?? '' ) && class_exists( 'PressHub_AI_Research_Notifications' ) ) {
+            PressHub_AI_Research_Notifications::maybe_notify_failed_run( $date, $state );
+        }
         return true;
     }
 
@@ -2047,6 +2050,9 @@ class PressHub_AI_Research_Articles {
             if ( count( $kept ) !== count( $fired ) ) {
                 update_option( self::PIPELINE_FIRED_OPTION, $kept, false );
             }
+        }
+        if ( class_exists( 'PressHub_AI_Research_Notifications' ) ) {
+            PressHub_AI_Research_Notifications::prune( $cutoff );
         }
         return $removed;
     }
