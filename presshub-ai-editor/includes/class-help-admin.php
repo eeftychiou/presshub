@@ -368,6 +368,7 @@ class PressHub_AI_Help_Admin {
                 $note_on ? __( 'on', 'presshub-ai-editor' ) : __( 'off', 'presshub-ai-editor' ),
                 $note_page_title
             ),
+            __( 'Corrections and updates: a published research article has a Corrections and updates box in the article editor and the full list on the Daily Briefing Hub card, visible to editors with the Daily Briefing permission. The editor fixes the article text in the normal WordPress editor first, then records a Correction or an Update from the matching prefilled editable Greek notice. The two editable templates are Correction notice template and Update notice template in Settings → Daily Briefing → Research articles (placeholders {date} and {text}; Load default template restores the built-in wording). The dated notice block is placed at the top of the article, newest first, older notices stay visible and normal saves cannot remove them. Each save stores a correction record (type, notice text, internal reason, date, editor display name, article version fingerprint) in the box and Hub card and writes an audit entry. For a Correction, the checked option (on by default) adds it to the internal corrections guidance later research runs read, tied to the story key and article; this is guidance only and never a verified source, and updates never feed it.', 'presshub-ai-editor' ),
         ] );
         $html .= self::h3( __( 'Running and reading it', 'presshub-ai-editor' ) );
         $html .= self::ul( [

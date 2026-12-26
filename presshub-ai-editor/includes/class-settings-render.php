@@ -1282,6 +1282,14 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_ai_note_page_id_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_correction_notice_template"><?php echo esc_html__( 'Correction notice template', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_correction_notice_template_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_update_notice_template"><?php echo esc_html__( 'Update notice template', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_update_notice_template_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><label for="presshub_ai_research_topic_prompt"><?php echo esc_html__( 'Topic chooser instructions', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_topic_prompt_field(); ?></td>
                             </tr>
@@ -5420,6 +5428,57 @@ class PressHub_AI_Settings_Render {
             <?php endforeach; ?>
         </select>
         <p class="description"><?php echo esc_html__( 'Optional published WordPress page explaining how the site uses AI. When chosen, the note links to it. 0 or none leaves the link out. Default: none.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #534: editable Greek correction notice template (asset default, placeholders, load default). */
+    public function render_research_correction_notice_template_field() {
+        $this->render_research_notice_template_field(
+            'presshub_ai_research_correction_notice_template',
+            'Correction notice template',
+            'Correction',
+            'Placeholders: {date} (site date), {text} (the editor explanation). Editor edits the prefilled notice in the article box; the date is filled from site time when the box opens.',
+            static function () {
+                if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+                    require_once __DIR__ . '/class-prompt-loader.php';
+                }
+                return PressHub_AI_Prompt_Loader::get_research_correction_notice_template();
+            }
+        );
+    }
+
+    /** #534: editable Greek update notice template (asset default, placeholders, load default). */
+    public function render_research_update_notice_template_field() {
+        $this->render_research_notice_template_field(
+            'presshub_ai_research_update_notice_template',
+            'Update notice template',
+            'Update',
+            'Placeholders: {date} (site date), {text} (the editor explanation). Editor edits the prefilled notice in the article box; the date is filled from site time when the box opens.',
+            static function () {
+                if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+                    require_once __DIR__ . '/class-prompt-loader.php';
+                }
+                return PressHub_AI_Prompt_Loader::get_research_update_notice_template();
+            }
+        );
+    }
+
+    /** Shared renderer for the two #534 notice templates: plain textarea, Load default template, Clear. */
+    private function render_research_notice_template_field( string $option, string $label, string $kind, string $description, callable $default_loader ): void {
+        $value   = (string) get_option( $option, '' );
+        $default = '';
+        try {
+            $default = trim( (string) call_user_func( $default_loader ) );
+        } catch ( \Throwable $e ) {
+            $default = '';
+        }
+        ?>
+        <textarea name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" rows="3" class="large-text code" placeholder="<?php echo esc_attr( sprintf( /* translators: %s: notice kind, Correction or Update */ __( 'Leave empty to use the built-in %s notice...', 'presshub-ai-editor' ), strtolower( $kind ) ) ); ?>"><?php echo esc_textarea( $value ); ?></textarea>
+        <p>
+            <button type="button" class="button button-secondary presshub-show-default-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default="<?php echo esc_attr( $default ); ?>"><?php echo esc_html__( 'Load default template', 'presshub-ai-editor' ); ?></button>
+            <button type="button" class="button button-secondary presshub-reset-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default=""><?php echo esc_html__( 'Clear', 'presshub-ai-editor' ); ?></button>
+        </p>
+        <p class="description"><?php echo esc_html( $description ); ?></p>
         <?php
     }
 

@@ -13,12 +13,12 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Connections (`connections`) | 35 | 4 | 11 |
 | AI models (`ai-models`) | 71 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 32 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 136 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 138 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 19 | 0 | 0 |
-| **Total** | **437** | | |
+| **Total** | **439** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 56 option(s); both lists are at the end.
 
@@ -175,7 +175,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 136)
+## Daily Briefing (`daily-briefing`, 138)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -275,6 +275,8 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_ai_note_enabled` | AI-assistance note on research articles | integer |  | ai / briefing | checkbox |
 | `presshub_ai_research_ai_note_template` | AI-assistance note template | string |  | ai / briefing |  |
 | `presshub_ai_research_ai_note_page_id` | AI-use page | integer | page | ai / briefing |  |
+| `presshub_ai_research_correction_notice_template` | Correction notice template | string |  | ai / briefing |  |
+| `presshub_ai_research_update_notice_template` | Update notice template | string |  | ai / briefing |  |
 | `presshub_ai_research_trigger_fallback_min` | Run without the podcast after (minutes) | integer | minutes | ai / briefing |  |
 | `presshub_ai_research_articles_category` | Research article category | integer | category ID | ai / briefing |  |
 | `presshub_ai_research_articles_stagger_min` | Publish spacing (minutes) | integer | minutes | ai / briefing |  |

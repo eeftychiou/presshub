@@ -1120,6 +1120,14 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 0,
         ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_correction_notice_template', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_correction_notice_template' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_update_notice_template', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_update_notice_template' ],
+            'type'              => 'string',
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_trigger_fallback_min', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_trigger_fallback_min' ],
             'type'              => 'integer',
@@ -4452,6 +4460,8 @@ class PressHub_AI_Settings_Storage {
 
     /** #533: longest reader-facing AI-assistance note template kept on save. */
     const RESEARCH_AI_NOTE_TEMPLATE_MAX_CHARS = 2000;
+    const RESEARCH_CORRECTION_NOTICE_TEMPLATE_MAX_CHARS = 500;
+    const RESEARCH_UPDATE_NOTICE_TEMPLATE_MAX_CHARS = 500;
 
     /** Options saved through sanitize_briefing_prompt(). */
     public static function briefing_prompt_options(): array {
@@ -6155,6 +6165,63 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_research_ai_note_page_id(): int {
         return self::sanitize_research_ai_note_page_id( get_option( 'presshub_ai_research_ai_note_page_id', 0 ) );
+    }
+
+    // ------------------------------------------------------------------
+    // #534: Greek correction and update notice templates for published
+    // research articles.
+    // ------------------------------------------------------------------
+
+    /** Shared bounded plain-text template sanitizer for the #534 notice templates. */
+    private static function sanitize_research_notice_template( $value, int $max, string $label ): string {
+        if ( ! is_scalar( $value ) ) {
+            return '';
+        }
+        $text   = trim( self::sanitize_editorial_prompt_text( $value ) );
+        $length = self::prompt_length( $text );
+        if ( $length <= $max ) {
+            return $text;
+        }
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( 'Research notice template shortened to the character limit on save', [
+                'template' => $label,
+                'chars'    => $length,
+                'limit'    => $max,
+            ] );
+        }
+        return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, $max, 'UTF-8' ) : substr( $text, 0, $max );
+    }
+
+    /** Greek correction notice template; empty means use the built-in asset. */
+    public static function sanitize_research_correction_notice_template( $value ): string {
+        return self::sanitize_research_notice_template( $value, self::RESEARCH_CORRECTION_NOTICE_TEMPLATE_MAX_CHARS, 'correction' );
+    }
+
+    public static function get_research_correction_notice_template(): string {
+        $stored = get_option( 'presshub_ai_research_correction_notice_template', '' );
+        if ( is_string( $stored ) && '' !== trim( $stored ) ) {
+            return trim( $stored );
+        }
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        return trim( PressHub_AI_Prompt_Loader::get_research_correction_notice_template() );
+    }
+
+    /** Greek update notice template; empty means use the built-in asset. */
+    public static function sanitize_research_update_notice_template( $value ): string {
+        return self::sanitize_research_notice_template( $value, self::RESEARCH_UPDATE_NOTICE_TEMPLATE_MAX_CHARS, 'update' );
+    }
+
+    public static function get_research_update_notice_template(): string {
+        $stored = get_option( 'presshub_ai_research_update_notice_template', '' );
+        if ( is_string( $stored ) && '' !== trim( $stored ) ) {
+            return trim( $stored );
+        }
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        return trim( PressHub_AI_Prompt_Loader::get_research_update_notice_template() );
     }
 
     /** Minutes after the morning brief before running without the podcast (0-240, default 45). */

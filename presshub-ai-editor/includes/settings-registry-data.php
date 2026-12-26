@@ -5542,6 +5542,34 @@ escort
     'default' => 0,
   ],
 
+  'presshub_ai_research_correction_notice_template' => [
+    'page' => 'ai',
+    'tab' => 'briefing',
+    'group' => 'research',
+    'section' => 'presshub_ai_briefing',
+    'label' => 'Correction notice template',
+    'help' => 'Greek wording of the reader-facing correction notice on published research articles. Placeholders: {date} (site date), {text} (the editor explanation). Leave empty to use the built-in default template.',
+    'checkbox' => false,
+    'secret' => false,
+    'type' => 'string',
+    'rendered' => true,
+    'status' => 'active',
+  ],
+
+  'presshub_ai_research_update_notice_template' => [
+    'page' => 'ai',
+    'tab' => 'briefing',
+    'group' => 'research',
+    'section' => 'presshub_ai_briefing',
+    'label' => 'Update notice template',
+    'help' => 'Greek wording of the reader-facing update notice on published research articles. Placeholders: {date} (site date), {text} (the editor explanation). Leave empty to use the built-in default template.',
+    'checkbox' => false,
+    'secret' => false,
+    'type' => 'string',
+    'rendered' => true,
+    'status' => 'active',
+  ],
+
   'presshub_ai_research_trigger_fallback_min' => [
     'page' => 'ai',
     'tab' => 'briefing',
