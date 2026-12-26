@@ -1875,8 +1875,9 @@ class PressHub_AI_Research_Orchestrator {
                     'work_key'  => $date . ':' . sanitize_title( (string) ( $context['topic_key'] ?? '' ) ),
                     'question'  => $message,
                     'reason'    => $code,
-                    'blocking'  => false,
-                    'state'     => [ 'orchestrator_notice' => $notice ],
+                    'blocking'   => false,
+                    'skip_email' => class_exists( 'PressHub_AI_Research_Notifications' ),
+                    'state'      => [ 'orchestrator_notice' => $notice ],
                 ] );
                 if ( is_array( $q ) ) {
                     $question_id = (int) ( $q['id'] ?? 0 );
@@ -1887,6 +1888,20 @@ class PressHub_AI_Research_Orchestrator {
             }
         }
         $notice['question_id'] = $question_id;
+
+        if ( $question_id > 0 && class_exists( 'PressHub_AI_Research_Notifications' ) ) {
+            PressHub_AI_Research_Notifications::notify_article_stopped( [
+                'post_id'     => $post_id,
+                'date'        => $date,
+                'title'       => (string) ( $context['title'] ?? '' ),
+                'question_id' => $question_id,
+                'round'       => $round,
+                'attempt'     => max( 1, (int) ( $context['attempt'] ?? 1 ) ),
+                'code'        => $code,
+                'reason'      => $message,
+                'checks'      => is_array( $details['checks'] ?? null ) ? $details['checks'] : [],
+            ] );
+        }
 
         self::log_and_audit( 'warning', 'Research Orchestrator stopped for human editors: ' . $message, [
             'action'       => self::ACTION,

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.143.16
+ * Version: 2.143.17
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.143.16' );
+define( 'PRESSHUB_AI_VERSION', '2.143.17' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -277,6 +277,8 @@ require_once PRESSHUB_AI_DIR . 'includes/class-web-search.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-research-evidence.php';
 // #434: Daily News Research Articles slice 2B (topic chooser, repeat ledger, Research writer row).
 require_once PRESSHUB_AI_DIR . 'includes/class-research-topic-selector.php';
+// #520: email alerts to Research approvers when checks stop a draft or a run fails.
+require_once PRESSHUB_AI_DIR . 'includes/class-research-notifications.php';
 // #473 (S2a): research orchestrator core, tool loop, limits, escalation.
 require_once PRESSHUB_AI_DIR . 'includes/class-research-orchestrator.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-academic-search.php';
