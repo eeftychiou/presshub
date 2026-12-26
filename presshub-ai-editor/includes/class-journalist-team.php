@@ -163,6 +163,7 @@ class PressHub_AI_Journalist_Team {
         ],
         'presshub_ai_journalist_team_prompt_legal_reviewer' => [
             'f893ecb9e3eef325977e46e65e7b22ef3fc122154b6777aafa1dc5efc12093b3',
+            '32eea02507e5600bd79b37d66527c454e4671f5dbd09005779ba3763c99e526d',
         ],
     ];
 
