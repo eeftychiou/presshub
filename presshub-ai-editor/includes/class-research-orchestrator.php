@@ -1096,6 +1096,7 @@ class PressHub_AI_Research_Orchestrator {
         $draft_dirty  = false;
         $written_checks   = [];
         $written_warnings = [];
+        $role_reviews     = [ 'fact_checker' => null, 'legal_reviewer' => null ];
         $prompt_refs  = [];
         $blocked_calls = 0;
         $last_blocked_error = '';
@@ -1269,6 +1270,26 @@ class PressHub_AI_Research_Orchestrator {
                     $latest_draft = $written['draft'];
                     $written_checks   = (array) ( $written['checks'] ?? [] );
                     $written_warnings = (array) ( $written['warnings'] ?? [] );
+                    $role_reviews     = [ 'fact_checker' => null, 'legal_reviewer' => null ];
+                }
+                $waivers = is_array( $plan['waivers'] ?? null ) ? $plan['waivers'] : [];
+                $reviews = [];
+                if ( 'ready' === $decision && is_array( $latest_draft ) && ! empty( $context['request'] ) && is_array( $context['request'] ) && class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
+                    $rev_check = self::ensure_required_reviews( $latest_draft, $context, $role_reviews, $waivers, $usage, $limits, $records, $prompt_refs );
+                    if ( empty( $rev_check['ok'] ) ) {
+                        return self::escalate(
+                            $context,
+                            $usage,
+                            $limits,
+                            (string) ( $rev_check['code'] ?? 'review_blocking_findings' ),
+                            (string) ( $rev_check['reason'] ?? __( 'Fact-check or legal review blocked this draft.', 'presshub-ai-editor' ) ),
+                            (array) ( $rev_check['details'] ?? [] ),
+                            $summaries,
+                            $events,
+                            $records
+                        );
+                    }
+                    $reviews = (array) ( $rev_check['reviews'] ?? [] );
                 }
                 self::log_and_audit( 'info', 'Research Orchestrator stopped: ' . $decision, [
                     'action'  => self::ACTION,
@@ -1286,6 +1307,7 @@ class PressHub_AI_Research_Orchestrator {
                     'draft'         => $latest_draft,
                     'checks'        => $written_checks,
                     'warnings'      => $written_warnings,
+                    'reviews'       => $reviews,
                     'issues'        => array_values( array_map( 'strval', (array) ( $plan['issues'] ?? [] ) ) ),
                     'open_doubts'   => array_values( array_map( 'strval', (array) ( $plan['open_doubts'] ?? [] ) ) ),
                     'context'       => $context,
@@ -1340,9 +1362,15 @@ class PressHub_AI_Research_Orchestrator {
             }
             $blocked = empty( $execution['ok'] );
             if ( ! $blocked && is_array( $execution['payload'] ?? null ) ) {
-                if ( 'worker_role' === $tool && is_array( $execution['payload']['parsed'] ?? null ) && isset( $execution['payload']['parsed']['body'] ) ) {
-                    $latest_draft = $execution['payload']['parsed'];
-                    $draft_dirty  = true;
+                if ( 'worker_role' === $tool && is_array( $execution['payload']['parsed'] ?? null ) ) {
+                    $w_role = sanitize_key( (string) ( $args['role'] ?? '' ) );
+                    if ( isset( $execution['payload']['parsed']['body'] ) ) {
+                        $latest_draft = $execution['payload']['parsed'];
+                        $draft_dirty  = true;
+                        $role_reviews = [ 'fact_checker' => null, 'legal_reviewer' => null ];
+                    } elseif ( in_array( $w_role, [ 'fact_checker', 'legal_reviewer' ], true ) ) {
+                        $role_reviews[ $w_role ] = $execution['payload']['parsed'];
+                    }
                     if ( ! empty( $execution['payload']['generation_record_id'] ) ) {
                         $records[] = (int) $execution['payload']['generation_record_id'];
                     }
@@ -1352,6 +1380,7 @@ class PressHub_AI_Research_Orchestrator {
                 } elseif ( 'code_checks' === $tool && is_array( $execution['payload']['draft'] ?? null ) ) {
                     $latest_draft = $execution['payload']['draft'];
                     $draft_dirty  = true;
+                    $role_reviews = [ 'fact_checker' => null, 'legal_reviewer' => null ];
                 }
             }
 
@@ -1555,6 +1584,133 @@ class PressHub_AI_Research_Orchestrator {
             'checks'   => $checks,
             'warnings' => array_values( array_unique( array_filter( $warnings, 'strlen' ) ) ),
         ];
+    }
+
+    /**
+     * #532: ensure fact_checker and legal_reviewer have run on the current draft,
+     * or have an explicit reasoned waiver (legal review cannot be waived when
+     * an allegation is present).
+     */
+    private static function ensure_required_reviews( array $draft, array $context, array $role_reviews, array $waivers, array $usage, array $limits, array &$records, array &$prompt_refs ): array {
+        $request = (array) ( $context['request'] ?? [] );
+        $round   = max( 1, (int) ( $context['round'] ?? 1 ) );
+        $out     = [];
+        $roles   = [
+            'fact_checker'   => 'fact_check',
+            'legal_reviewer' => 'legal_review',
+        ];
+        foreach ( $roles as $role => $waiver_key ) {
+            $parsed = is_array( $role_reviews[ $role ] ?? null ) ? $role_reviews[ $role ] : null;
+            $waived = is_array( $waivers[ $waiver_key ] ?? null ) ? $waivers[ $waiver_key ] : [];
+            $w_flag = ! empty( $waived['waived'] );
+            $w_why  = sanitize_text_field( trim( (string) ( $waived['reason'] ?? '' ) ) );
+
+            if ( null === $parsed && $w_flag && '' !== $w_why ) {
+                if ( 'legal_reviewer' === $role && ! empty( $context['has_allegation'] ) ) {
+                    $w_flag = false;
+                } else {
+                    $out[ $waiver_key ] = [
+                        'status'        => 'waived',
+                        'waiver_reason' => $w_why,
+                        'summary'       => '',
+                    ];
+                    continue;
+                }
+            }
+            if ( null === $parsed ) {
+                $stop = self::cost_limit_stop( $usage, $limits );
+                if ( null !== $stop ) {
+                    return [ 'ok' => false, 'code' => $stop['code'], 'reason' => $stop['message'], 'details' => $stop['details'] ];
+                }
+                $res = PressHub_AI_Journalist_Pipeline::run_single_role( $role, $request, [
+                    'round' => $round,
+                    'draft' => $draft,
+                ] );
+                if ( is_wp_error( $res ) ) {
+                    return [ 'ok' => false, 'code' => $res->get_error_code(), 'reason' => $res->get_error_message(), 'details' => [] ];
+                }
+                if ( ! empty( $res['generation_record_id'] ) ) {
+                    $records[] = (int) $res['generation_record_id'];
+                }
+                if ( ! empty( $res['prompt_version_ref'] ) ) {
+                    $prompt_refs[] = $res['prompt_version_ref'];
+                }
+                if ( empty( $res['ok'] ) || ! is_array( $res['parsed'] ?? null ) ) {
+                    return [
+                        'ok'      => false,
+                        'code'    => (string) ( $res['code'] ?? ( $role . '_failed' ) ),
+                        'reason'  => (string) ( $res['reason'] ?? __( 'Required review role failed.', 'presshub-ai-editor' ) ),
+                        'details' => [],
+                    ];
+                }
+                $parsed = $res['parsed'];
+            }
+            if ( 'fact_checker' === $role ) {
+                $blocking = 0;
+                $non_blk  = 0;
+                $reasons  = [];
+                foreach ( (array) ( $parsed['ledger'] ?? [] ) as $item ) {
+                    if ( ! is_array( $item ) ) {
+                        continue;
+                    }
+                    if ( ! empty( $item['blocking'] ) ) {
+                        $blocking++;
+                        $reasons[] = (string) ( $item['claim'] ?? $item['note'] ?? '' );
+                    } else {
+                        $non_blk++;
+                    }
+                }
+                $out['fact_check'] = [
+                    'status'             => 'completed',
+                    'summary'            => sanitize_text_field( (string) ( $parsed['summary'] ?? '' ) ),
+                    'blocking_count'     => $blocking,
+                    'non_blocking_count' => $non_blk,
+                    'waiver_reason'      => '',
+                ];
+                if ( $blocking > 0 ) {
+                    return [
+                        'ok'      => false,
+                        'code'    => 'review_blocking_findings',
+                        'reason'  => 'Fact-Checker reported blocking findings: ' . implode( '; ', array_filter( $reasons ) ),
+                        'details' => [ 'role' => 'fact_checker', 'reviews' => $out ],
+                    ];
+                }
+            } else {
+                $blocking = 0;
+                $reasons  = [];
+                foreach ( (array) ( $parsed['findings'] ?? [] ) as $item ) {
+                    if ( is_array( $item ) && ! empty( $item['blocking'] ) ) {
+                        $blocking++;
+                        $reasons[] = (string) ( $item['reason'] ?? $item['passage'] ?? '' );
+                    }
+                }
+                $has_allegation = ! empty( $parsed['has_allegation'] );
+                $ror_raw        = sanitize_key( (string) ( $parsed['right_of_reply_status'] ?? 'not_applicable' ) );
+                $ror_status     = in_array( $ror_raw, [ 'not_applicable', 'included', 'sought_no_reply', 'missing' ], true ) ? $ror_raw : 'not_applicable';
+                $out['legal_review'] = [
+                    'status'                 => 'completed',
+                    'risk'                   => sanitize_key( (string) ( $parsed['risk'] ?? 'low' ) ),
+                    'recommend_human_review' => ! empty( $parsed['recommend_human_review'] ),
+                    'has_allegation'         => $has_allegation,
+                    'right_of_reply_status'  => $ror_status,
+                    'summary'                => sanitize_text_field( (string) ( $parsed['summary'] ?? '' ) ),
+                    'blocking_count'         => $blocking,
+                    'waiver_reason'          => '',
+                ];
+                if ( $blocking > 0 || ( $has_allegation && 'missing' === $ror_status ) ) {
+                    $why = $blocking > 0
+                        ? 'Legal Reviewer reported blocking findings: ' . implode( '; ', array_filter( $reasons ) )
+                        : __( 'Article contains a named allegation without a right of reply or note that one was sought.', 'presshub-ai-editor' );
+                    return [
+                        'ok'      => false,
+                        'code'    => 'review_blocking_findings',
+                        'reason'  => $why,
+                        'details' => [ 'role' => 'legal_reviewer', 'reviews' => $out ],
+                    ];
+                }
+            }
+        }
+        return [ 'ok' => true, 'reviews' => $out ];
     }
 
     /**

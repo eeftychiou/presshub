@@ -631,6 +631,16 @@ pg_check( 'pending' === $GLOBALS['POSTS_STORE'][1021]['post_status'], 'an author
 $GLOBALS['WP_DOING_CRON'] = false;
 echo "  [17] held list, column, editor panel, SEO meta, scheduled by: OK\n";
 
+// #532 Option A: article with named allegation and missing right of reply is held even when legal action is alert.
+$GLOBALS['OPTIONS_STORE']['presshub_ai_qa_legal_action'] = 'alert';
+pg_reply( array_merge( $clean, [ 'has_allegation' => true, 'right_of_reply_status' => 'missing' ] ) );
+$ror_hold_res = PressHub_AI_Publish_Gate::run( 'Allegation body', 'post', 1022, null );
+pg_check( 'hold' === ( $ror_hold_res['verdict'] ?? '' ) && false === ( $ror_hold_res['passed'] ?? true ) && ! empty( $ror_hold_res['checks']['legal']['right_of_reply_hold'] ), '#532 Option A holds post with named allegation and missing right of reply under alert default' );
+pg_reply( array_merge( $clean, [ 'has_allegation' => true, 'right_of_reply_status' => 'sought_no_reply' ] ) );
+$ror_ok_res = PressHub_AI_Publish_Gate::run( 'Allegation body with sought reply', 'post', 1023, null );
+pg_check( 'pass' === ( $ror_ok_res['verdict'] ?? '' ) && true === ( $ror_ok_res['passed'] ?? false ) && empty( $ror_ok_res['checks']['legal']['right_of_reply_hold'] ), '#532 Option A passes post when right of reply was sought or included' );
+echo "  [18] #532 right-of-reply targeted hold: OK\n";
+
 if ( $GLOBALS['PG_FAILURES'] > 0 ) {
     echo "PublishGateTest: {$GLOBALS['PG_FAILURES']} failure(s)\n";
     exit( 1 );

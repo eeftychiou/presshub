@@ -436,7 +436,7 @@ $pc = $make_post();
 $start( $pc );
 $infc = $extract_code();
 $GLOBALS['SENT_EMAILS'] = [];
-$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'revise with writer', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'revise with writer', 'issues' => [], 'open_doubts' => [], 'waivers' => [ 'fact_check' => [ 'waived' => true, 'reason' => 'Test fixture' ], 'legal_review' => [ 'waived' => true, 'reason' => 'Test fixture' ] ] ], JSON_UNESCAPED_UNICODE );
 $queue_openai( [ $orch_ready, $article_json, $review_none, $good_qa ] );
 $client_c = new AM_Fake_Imap_Client();
 $client_c->add( $reply_raw( [ 'subject' => 'Re: ' . $infc['subject'], 'text' => "COMMENTS:\r\nΔιόρθωσε την πρώτη παράγραφο.", 'in_reply_to' => $infc['message_id'] ] ) );

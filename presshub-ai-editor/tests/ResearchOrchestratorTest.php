@@ -606,6 +606,69 @@ $ask_qid = (int) ( $ask_run['question_id'] ?? 0 );
 $ask_row = $ask_qid > 0 ? PressHub_AI_Journalist_Questions::get_question( $ask_qid ) : null;
 ro_check( '#502 B ask_human tool pauses the orchestrator as a waiting question with context post/date/topic', is_array( $ask_run ) && 'needs_editors' === ( $ask_run['status'] ?? '' ) && $ask_qid > 0 && 1 === $ask_calls && is_array( $ask_row ) && 88 === (int) ( $ask_row['post_id'] ?? 0 ) && '2026-12-21' === ( $ask_row['date'] ?? '' ) && 'ask-tool' === ( $ask_row['topic_key'] ?? '' ) && 'pending' === ( $ask_row['status'] ?? '' ) );
 
+// #532: required fact-check and legal review run automatically before ready (unless explicitly waived).
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider'] = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model']    = 'gemini-2.5-pro';
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
+    $captured = is_array( $args ) && isset( $args[1] ) ? $args[1] : $args;
+    $captured['url'] = is_array( $args ) ? (string) ( $args[0] ?? '' ) : '';
+    $GLOBALS['RO_REQUESTS'][] = $captured;
+    $next = array_shift( $GLOBALS['RO_QUEUE'] );
+    if ( $next instanceof WP_Error ) { return $next; }
+    return ro_gemini_ok( (string) $next );
+};
+$req532 = PressHub_AI_Journalist_Research_Profile::sample_work_request();
+$p532   = 'Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης με φάσεις έργων και καθημερινή ενημέρωση. ';
+$body532 = '<p>' . str_repeat( $p532, 8 ) . '</p>'
+    . '<h2>Νέες κυκλοφοριακές ρυθμίσεις</h2><p>' . str_repeat( $p532, 7 ) . ' <a href="https://news.example.cy/road-changes">Πρώτη</a></p>'
+    . '<h2>Αντιδράσεις κατοίκων</h2><p>' . str_repeat( $p532, 7 ) . ' <a href="https://news.example.cy/city-response">Δεύτερη</a></p>';
+$draft532 = wp_json_encode( [
+    'headline'   => 'Αλλαγές στους δρόμους της Λευκωσίας',
+    'summary'    => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.',
+    'body'       => $body532,
+    'source_ids' => [ 's1', 's2' ],
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+$fc_ok_532 = wp_json_encode( [ 'summary' => 'All claims verified.', 'ledger' => [ [ 'claim' => 'Traffic changes', 'source_id' => 's1', 'status' => 'passed', 'blocking' => false, 'note' => 'Verified' ] ] ] );
+$lr_ok_532 = wp_json_encode( [ 'risk' => 'low', 'has_allegation' => false, 'right_of_reply_status' => 'not_applicable', 'summary' => 'No legal risk.', 'recommend_human_review' => false, 'findings' => [] ] );
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532, $fc_ok_532, $lr_ok_532 ];
+$run532 = $O::run(
+    [ 'post_id' => 91, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'req-reviews', 'goal' => 'Test required reviews', 'request' => $req532 ],
+    [ 'decide' => static function () {
+        return [ 'decision' => 'ready', 'reason' => 'Draft ready' ];
+    } ]
+);
+ro_check( '#532 orchestrator auto-runs fact_checker and legal_reviewer before ready', is_array( $run532 ) && 'ready' === ( $run532['status'] ?? '' ) && 3 === count( $GLOBALS['RO_REQUESTS'] ) && 'completed' === ( $run532['reviews']['fact_check']['status'] ?? '' ) && 'completed' === ( $run532['reviews']['legal_review']['status'] ?? '' ) );
+
+$lr_missing_ror = wp_json_encode( [ 'risk' => 'medium', 'has_allegation' => true, 'right_of_reply_status' => 'missing', 'summary' => 'Missing reply.', 'recommend_human_review' => true, 'findings' => [] ] );
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532, $fc_ok_532, $lr_missing_ror ];
+$run532_block = $O::run(
+    [ 'post_id' => 92, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'req-reviews-ror', 'goal' => 'Test missing RoR block', 'request' => $req532 ],
+    [ 'decide' => static function () {
+        return [ 'decision' => 'ready', 'reason' => 'Draft ready' ];
+    } ]
+);
+ro_check( '#532 orchestrator stops when legal_reviewer flags allegation with missing right of reply', is_array( $run532_block ) && 'needs_editors' === ( $run532_block['status'] ?? '' ) && 'review_blocking_findings' === ( $run532_block['reason_code'] ?? '' ) );
+
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532 ];
+$run532_waived = $O::run(
+    [ 'post_id' => 93, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'req-reviews-waive', 'goal' => 'Test waivers', 'request' => $req532 ],
+    [ 'decide' => static function () {
+        return [
+            'decision' => 'ready',
+            'reason'   => 'Draft ready',
+            'waivers'  => [
+                'fact_check'   => [ 'waived' => true, 'reason' => 'Purely factual municipal schedule.' ],
+                'legal_review' => [ 'waived' => true, 'reason' => 'No allegations or private data.' ],
+            ],
+        ];
+    } ]
+);
+ro_check( '#532 explicit reasoned waivers are recorded without extra calls', is_array( $run532_waived ) && 'ready' === ( $run532_waived['status'] ?? '' ) && 1 === count( $GLOBALS['RO_REQUESTS'] ) && 'waived' === ( $run532_waived['reviews']['fact_check']['status'] ?? '' ) && 'Purely factual municipal schedule.' === ( $run532_waived['reviews']['fact_check']['waiver_reason'] ?? '' ) && 'waived' === ( $run532_waived['reviews']['legal_review']['status'] ?? '' ) );
+
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

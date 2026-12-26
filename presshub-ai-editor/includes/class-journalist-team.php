@@ -156,6 +156,11 @@ class PressHub_AI_Journalist_Team {
             'b178266be0ffccf9cf87487c962772849deb0dcf9240af8f85ba9a037804d03d',
             '14611bec944ee98310fe4f656daa921d8269739b5b46b1958a2c2ae517b1fbe8',
         ],
+        // #532: earlier legal_reviewer defaults so unedited stored copies
+        // upgrade automatically to include right-of-reply/balance fields.
+        'presshub_ai_journalist_team_prompt_legal_reviewer' => [
+            'f893ecb9e3eef325977e46e65e7b22ef3fc122154b6777aafa1dc5efc12093b3',
+        ],
     ];
 
     /** Whether a stored role prompt is an unedited earlier built-in default. */

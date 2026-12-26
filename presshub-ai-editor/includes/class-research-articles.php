@@ -841,6 +841,7 @@ class PressHub_AI_Research_Articles {
                 'could_not_find' => [],
                 'open_doubts'    => (array) ( $out['open_doubts'] ?? [] ),
                 'usage'          => (array) ( $out['usage'] ?? [] ),
+                'reviews'        => (array) ( $out['reviews'] ?? [] ),
             ] );
             self::save_draft( $post_id, $date, $topic, $draft, $pack, $all_records, $prompt_refs, $path, false, '', $out );
             if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {

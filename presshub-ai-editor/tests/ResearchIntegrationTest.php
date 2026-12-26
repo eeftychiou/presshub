@@ -299,7 +299,7 @@ ri_check( 'existing post with no team marker stops the run', is_wp_error( $r ) )
 // 4. Orchestrator path (#475 D1): #411 evidence pack used once, same post
 //    pending, Πηγές, generation records, marker finalised, nothing auto-published.
 // ---------------------------------------------------------------------
-$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'Έτοιμο.', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'Έτοιμο.', 'issues' => [], 'open_doubts' => [], 'waivers' => [ 'fact_check' => [ 'waived' => true, 'reason' => 'Test fixture' ], 'legal_review' => [ 'waived' => true, 'reason' => 'Test fixture' ] ] ], JSON_UNESCAPED_UNICODE );
 $reset_world();
 $seed_state( $date );
 $queue_openai( [ $orch_ready, $article_json() ] );
