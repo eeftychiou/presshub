@@ -523,7 +523,7 @@ delete_option( 'presshub_ai_corrections_budgets' );
 $bad_draft = [
     'headline'   => 'Τίτλος',
     'summary'    => 'Σύνοψη',
-    'body'       => '<script>alert(1)</script><p>«Ψεύτικο απόσπασμα που δεν υπάρχει» <a href="https://evil.example/x">x</a></p>',
+    'body'       => '<script>alert(1)</script><p>Ο εκπρόσωπος δήλωσε: «Ψεύτικο απόσπασμα που δεν υπάρχει» <a href="https://evil.example/x">x</a></p>',
     'source_ids' => [ 's1', 's2' ],
 ];
 $bad_checks = $P::run_final_checks( $bad_draft, $base_request() );
@@ -532,7 +532,7 @@ $missing_checks = $P::run_final_checks( null, $base_request() );
 jt_check( 'missing draft fails the draft check', false === $missing_checks[0]['passed'] );
 $valid_for_checks = json_decode( $valid_article( $base_request() ), true );
 $link_quote_bad = $valid_for_checks;
-$link_quote_bad['body'] = str_replace( 'https://news.example.cy/', 'https://evil.example/', $link_quote_bad['body'] ) . '<p>«Απόσπασμα που δεν υπάρχει»</p>';
+$link_quote_bad['body'] = str_replace( 'https://news.example.cy/', 'https://evil.example/', $link_quote_bad['body'] ) . '<p>Ο εκπρόσωπος δήλωσε: «Απόσπασμα που δεν υπάρχει».</p>';
 $lq_checks = $P::run_final_checks( $link_quote_bad, $base_request() );
 $lq_by = [];
 foreach ( $lq_checks as $c ) { $lq_by[ $c['name'] ] = $c; }
@@ -578,6 +578,27 @@ $no_heads_checks = [];
 foreach ( $P::run_final_checks( $no_heads, $req_sections ) as $c ) { $no_heads_checks[ $c['name'] ] = $c; }
 jt_check( 'a draft with no subheadings still fails structure and sections checks', isset( $no_heads_checks['structure'], $no_heads_checks['sections'] ) && false === $no_heads_checks['structure']['passed'] && false === $no_heads_checks['sections']['passed'] );
 jt_check( 'bad quote fails quotes check', false === $by_name['quotes']['passed'] );
+// #519: «…» used for Greek house-style terms is not a quotation; attributed invented words still fail.
+$house_terms_draft = [ 'body' => '<p>Η «κυβέρνηση» στα κατεχόμενα ανακοίνωσε μέτρα. Η «εκλογική» διαδικασία και η «αντιπροεδρία της κυβέρνησης» αναφέρθηκαν, ενώ η «Βουλή» και τα «υπουργεία» συζητήθηκαν.</p>' ];
+$house_terms_check = $R::check_quotes( $house_terms_draft, $req_sections );
+jt_check( 'house-style «» terms are not treated as quotations', isset( $house_terms_check['passed'] ) && true === $house_terms_check['passed'] );
+$valid_terms = $valid_for_checks;
+$valid_terms['body'] .= '<p>Η «κυβέρνηση» και η «αντιπροεδρία της κυβέρνησης» αναφέρθηκαν χωρίς πηγή.</p>';
+$vt_checks = [];
+foreach ( $P::run_final_checks( $valid_terms, $req_sections ) as $c ) { $vt_checks[ $c['name'] ] = $c; }
+jt_check( 'the shared final checks accept house-style «» terms in a valid draft', isset( $vt_checks['quotes'] ) && true === $vt_checks['quotes']['passed'] && true === $vt_checks['sections']['passed'] );
+$fake_colon_draft = [ 'body' => '<p>Ο υπουργός δήλωσε: «λέξεις που δεν υπάρχουν στην πηγή».</p>' ];
+$fake_colon_check = $R::check_quotes( $fake_colon_draft, $req_sections );
+jt_check( 'invented quote after a colon fails quotes check', isset( $fake_colon_check['passed'] ) && false === $fake_colon_check['passed'] && false !== stripos( $fake_colon_check['reason'], 'does not match' ) );
+$fake_verb_draft = [ 'body' => '<p>Ο υπουργός είπε «λέξεις που δεν υπάρχουν στην πηγή».</p>' ];
+$fake_verb_check = $R::check_quotes( $fake_verb_draft, $req_sections );
+jt_check( 'invented quote after a reporting verb fails quotes check', isset( $fake_verb_check['passed'] ) && false === $fake_verb_check['passed'] );
+$fake_after_draft = [ 'body' => '<p>«λέξεις που δεν υπάρχουν στην πηγή», δήλωσε ο υπουργός.</p>' ];
+$fake_after_check = $R::check_quotes( $fake_after_draft, $req_sections );
+jt_check( 'invented quote before a reporting verb fails quotes check', isset( $fake_after_check['passed'] ) && false === $fake_after_check['passed'] );
+$real_quote_draft = [ 'body' => '<p>Ο υπουργός δήλωσε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$real_quote_check = $R::check_quotes( $real_quote_draft, $req_sections );
+jt_check( 'real quoted passage that matches a verified source passes quotes check', isset( $real_quote_check['passed'] ) && true === $real_quote_check['passed'] );
 jt_check( 'unsafe code removed by filtering check', true === $by_name['unsafe_code']['passed'] && false === stripos( $P::last_filtered_body(), '<script' ) );
 jt_check( 'short draft fails length check', false === $by_name['length']['passed'] );
 jt_check( 'missing subheadings fails structure check', false === $by_name['structure']['passed'] );
