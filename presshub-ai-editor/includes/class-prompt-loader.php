@@ -215,4 +215,15 @@ class PressHub_AI_Prompt_Loader {
         return self::load( 'research/topic_selector.txt' );
     }
 
+    /**
+     * Built-in default editorial principles for daily research articles
+     * (#536 slice 1). The prompt asset lives in
+     * assets/prompts/research/editorial_principles.txt.
+     *
+     * @return string Loaded prompt template.
+     */
+    public static function get_research_editorial_principles(): string {
+        return self::load( 'research/editorial_principles.txt' );
+    }
+
 }

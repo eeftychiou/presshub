@@ -69,6 +69,7 @@ class PressHub_AI_Settings_Storage {
     public static function register_options(): void {
         self::seed_default_podcast_prompts();
         self::seed_default_research_topic_prompt();
+        self::seed_default_research_principles();
         if ( ! class_exists( 'PressHub_AI_Journalist_Team' ) ) {
             require_once __DIR__ . '/class-journalist-team.php';
         }
@@ -879,6 +880,16 @@ class PressHub_AI_Settings_Storage {
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_topic_prompt', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_topic_prompt' ],
             'type'              => 'string',
+        ] );
+        // #536 slice 1: editorial principles guidance for the Research Orchestrator.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_principles', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_principles' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_principles_max_chars', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_principles_max_chars' ],
+            'type'              => 'integer',
+            'default'           => 4000,
         ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_writer_provider', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
@@ -6228,6 +6239,61 @@ class PressHub_AI_Settings_Storage {
             require_once __DIR__ . '/class-prompt-loader.php';
         }
         return PressHub_AI_Prompt_Loader::get_research_topic_selector_prompt();
+    }
+
+    // ------------------------------------------------------------------
+    // #536 slice 1: editorial principles for the Research Orchestrator.
+    // ------------------------------------------------------------------
+
+    /** Prompt text fields are plain textarea text; empty means use the built-in asset. */
+    public static function sanitize_research_principles( $value ): string {
+        if ( ! is_scalar( $value ) ) {
+            return '';
+        }
+        $text = (string) wp_unslash( $value );
+        if ( function_exists( 'wp_check_invalid_utf8' ) ) {
+            $text = wp_check_invalid_utf8( $text );
+        }
+        $text = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $text ) : strip_tags( $text );
+        return trim( (string) $text );
+    }
+
+    /** Editorial principles characters sent to the Orchestrator (500-10000, default 4000). */
+    public static function sanitize_research_principles_max_chars( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        $n     = is_numeric( $value ) ? (int) $value : 4000;
+        return max( 500, min( 10000, $n ) );
+    }
+
+    public static function get_research_principles_max_chars(): int {
+        return self::sanitize_research_principles_max_chars( get_option( 'presshub_ai_research_principles_max_chars', 4000 ) );
+    }
+
+    /** Seed editorial principles from assets/prompts/research/editorial_principles.txt when never saved. */
+    public static function seed_default_research_principles( bool $force = false ): void {
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        $option  = 'presshub_ai_research_principles';
+        $current = get_option( $option, null );
+        if ( null === $current || $force ) {
+            try {
+                update_option( $option, PressHub_AI_Prompt_Loader::get_research_editorial_principles() );
+            } catch ( \Throwable $e ) {
+                // Missing asset: the getter fails loudly at call time.
+            }
+        }
+    }
+
+    public static function get_research_principles(): string {
+        $stored = get_option( 'presshub_ai_research_principles', '' );
+        if ( is_string( $stored ) && '' !== trim( $stored ) ) {
+            return $stored;
+        }
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        return PressHub_AI_Prompt_Loader::get_research_editorial_principles();
     }
 
     // ------------------------------------------------------------------
