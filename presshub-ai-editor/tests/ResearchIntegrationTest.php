@@ -555,8 +555,9 @@ ri_check( 'Hub research card shows Run now, Retry failed topic and nonce action'
 $hub = presshub_test_render_hub_page( $date );
 ri_check( 'Hub research card is rendered on the Daily Briefing Hub page', false !== strpos( $hub, 'presshub-research-articles-card' ) && false !== strpos( $hub, 'Research articles' ) );
 
-// #501: each failed topic's retry form lives inside its own topic row, named
-// with the topic and the next attempt; the cap shows "No attempts left today".
+// #501/#524: each failed topic's retry form lives inside its own topic row,
+// named with the topic and the next attempt; a topic at MAX_ATTEMPTS keeps its
+// retry button as a manual override.
 $reset_world();
 $retry_date = '2026-12-21';
 $retry_topics = [
@@ -575,10 +576,72 @@ $cap_row    = $retry_rows[2] ?? '';
 ri_check( 'Hub retry rows: first failed topic has its own form directly under its error', false !== strpos( $first_row, 'Σφάλμα πρώτου θέματος' ) && false !== strpos( $first_row, 'name="slug" value="fail-one"' ) && false !== strpos( $first_row, 'class="presshub-research-retry"' ) && false !== strpos( $first_row, $RA::RETRY_ACTION ) && false !== strpos( $first_row, '_wpnonce' ) && strpos( $first_row, 'class="presshub-research-retry"' ) > strpos( $first_row, 'Σφάλμα πρώτου θέματος' ) );
 ri_check( 'Hub retry rows: the first button names the topic and next attempt', false !== strpos( $first_row, 'Πρώτο αποτυχημένο θέμα' ) && false !== strpos( $first_row, 'attempt 2 of 3' ) );
 ri_check( 'Hub retry rows: the second button names its own topic and next attempt', false !== strpos( $second_row, 'Σφάλμα δεύτερου θέματος' ) && false !== strpos( $second_row, 'name="slug" value="fail-two"' ) && false !== strpos( $second_row, 'Δεύτερο αποτυχημένο θέμα' ) && false !== strpos( $second_row, 'attempt 3 of 3' ) );
-ri_check( 'Hub retry rows: a topic at MAX_ATTEMPTS shows no retry button and says no attempts left today', false !== strpos( $cap_row, 'Σφάλμα τρίτου θέματος' ) && false !== strpos( $cap_row, 'No attempts left today' ) && false === strpos( $cap_row, $RA::RETRY_ACTION ) && false === strpos( $cap_row, '<button' ) );
+ri_check( 'Hub retry rows: a topic at MAX_ATTEMPTS still shows its retry button as a manual override', false !== strpos( $cap_row, 'Σφάλμα τρίτου θέματος' ) && false !== strpos( $cap_row, 'name="slug" value="fail-cap"' ) && false !== strpos( $cap_row, $RA::RETRY_ACTION ) && false !== strpos( $cap_row, '<button' ) && false !== strpos( $cap_row, 'attempt 4 of 3' ) && false !== stripos( $cap_row, 'even after the daily limit' ) && false === strpos( $cap_row, 'No attempts left today' ) );
 $run_now_pos = strpos( $retry_card, 'class="presshub-research-run-now"' );
 ri_check( 'Hub retry rows: failed-topic forms are not stacked under Run now', false !== $run_now_pos && strrpos( $retry_card, $RA::RETRY_ACTION ) < $run_now_pos && false === strpos( $retry_card, 'No failed topic to retry.' ) );
 ri_check( 'Hub retry rows: the retry form keeps its date and action fields', false !== strpos( $first_row, 'name="action" value="' . $RA::RETRY_ACTION . '"' ) && false !== strpos( $first_row, 'name="date" value="' . $retry_date . '"' ) );
+
+// #524: Retry failed topic is a manual override. The Hub button retries a
+// failed topic even at MAX_ATTEMPTS (count keeps going up, override audited);
+// automatic retry_topic() calls and finished topics stay refused.
+$reset_world();
+$ov_date = '2026-12-22';
+$ov_post = $RA::ensure_working_post( $ov_date, $topic );
+$sync_posts();
+$RA::save_run_state( $ov_date, [ 'date' => $ov_date, 'status' => 'failed', 'step' => 'draft', 'topics' => [ array_merge( $topic, [ 'status' => 'failed', 'post_id' => (int) $ov_post, 'attempts' => $RA::MAX_ATTEMPTS, 'error' => 'Εξαντλήθηκαν οι προσπάθειες' ] ) ], 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
+$ov_requests_before = count( $GLOBALS['RT_REQUESTS'] );
+$auto_retry = $RA::retry_topic( $ov_date, 'roads' );
+$ov_auto    = $RA::get_run_state( $ov_date );
+ri_check( '#524 automatic retry of a topic at MAX_ATTEMPTS is still refused', is_wp_error( $auto_retry ) && 'research_attempts_exhausted' === $auto_retry->get_error_code() && 'failed' === ( $ov_auto['topics'][0]['status'] ?? '' ) && $RA::MAX_ATTEMPTS === (int) ( $ov_auto['topics'][0]['attempts'] ?? 0 ) && $ov_requests_before === count( $GLOBALS['RT_REQUESTS'] ) );
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts' ];
+$GLOBALS['NONCE_VALID'] = true;
+$_POST = [ '_wpnonce' => 'valid', 'date' => $ov_date, 'slug' => 'roads' ];
+$ov_denied = false;
+try { $RA::handle_retry_topic(); } catch ( Throwable $t ) { $ov_denied = true; }
+$ov_after_denied = $RA::get_run_state( $ov_date );
+ri_check( '#524 manual override still requires the Daily Briefing capability', $ov_denied && 'failed' === ( $ov_after_denied['topics'][0]['status'] ?? '' ) && $RA::MAX_ATTEMPTS === (int) ( $ov_after_denied['topics'][0]['attempts'] ?? 0 ) );
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'manage_options' ];
+$GLOBALS['NONCE_VALID'] = false;
+$ov_bad_nonce = false;
+try { $RA::handle_retry_topic(); } catch ( Throwable $t ) { $ov_bad_nonce = true; }
+$ov_after_nonce = $RA::get_run_state( $ov_date );
+ri_check( '#524 manual override still requires the security code', $ov_bad_nonce && 'failed' === ( $ov_after_nonce['topics'][0]['status'] ?? '' ) && $RA::MAX_ATTEMPTS === (int) ( $ov_after_nonce['topics'][0]['attempts'] ?? 0 ) );
+$GLOBALS['NONCE_VALID'] = true;
+$queue_openai( [ $orch_ready, $article_json( 'Άρθρο μετά από manual override' ) ] );
+$ov_redirect = '';
+try { $RA::handle_retry_topic(); } catch ( Throwable $t ) { $ov_redirect = $t->getMessage(); }
+$_POST = [];
+$ov_state = $RA::get_run_state( $ov_date );
+$ov_rows  = $wpdb->tables[ PressHub_AI_Audit_Logger::get_table_name() ] ?? [];
+$ov_audit = null;
+foreach ( $ov_rows as $row ) {
+    if ( 'research_articles_manual_override' === ( $row['event_type'] ?? '' ) ) {
+        $ov_audit = $row;
+    }
+}
+$ov_details = is_array( $ov_audit ) ? json_decode( (string) ( $ov_audit['details'] ?? '' ), true ) : [];
+ri_check( '#524 Hub Retry failed topic retries a failed topic at MAX_ATTEMPTS and the count becomes 4', 0 === strpos( $ov_redirect, 'wp_safe_redirect:' ) && 'done' === ( $ov_state['topics'][0]['status'] ?? '' ) && ( $RA::MAX_ATTEMPTS + 1 ) === (int) ( $ov_state['topics'][0]['attempts'] ?? 0 ) && (int) $ov_post === (int) ( $ov_state['topics'][0]['post_id'] ?? 0 ) && 1 === count( $GLOBALS['POSTS_STORE'] ) );
+ri_check( '#524 each manual override is audited with date, topic and attempts before', is_array( $ov_audit ) && 'roads' === (string) ( $ov_audit['entity_id'] ?? '' ) && $ov_date === (string) ( $ov_details['date'] ?? '' ) && 'roads' === (string) ( $ov_details['topic'] ?? '' ) && $RA::MAX_ATTEMPTS === (int) ( $ov_details['attempts_before'] ?? -1 ) );
+foreach ( [ 'done', 'held', 'dropped' ] as $terminal_status ) {
+    $reset_world();
+    $term_date = '2026-12-23';
+    $RA::save_run_state( $term_date, [ 'date' => $term_date, 'status' => 'done', 'step' => 'draft', 'topics' => [ array_merge( $topic, [ 'status' => $terminal_status, 'post_id' => 0, 'attempts' => $RA::MAX_ATTEMPTS, 'error' => '' ] ) ], 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
+    $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'manage_options' ];
+    $GLOBALS['NONCE_VALID'] = true;
+    $_POST = [ '_wpnonce' => 'valid', 'date' => $term_date, 'slug' => 'roads' ];
+    $term_redirect = '';
+    try { $RA::handle_retry_topic(); } catch ( Throwable $t ) { $term_redirect = $t->getMessage(); }
+    $_POST = [];
+    $term_state = $RA::get_run_state( $term_date );
+    $term_rows  = $wpdb->tables[ PressHub_AI_Audit_Logger::get_table_name() ] ?? [];
+    $term_overrides = 0;
+    foreach ( $term_rows as $row ) {
+        if ( 'research_articles_manual_override' === ( $row['event_type'] ?? '' ) ) {
+            $term_overrides++;
+        }
+    }
+    ri_check( "#524 finished topic ({$terminal_status}) is still refused by manual retry", 0 === strpos( $term_redirect, 'wp_safe_redirect:' ) && $terminal_status === ( $term_state['topics'][0]['status'] ?? '' ) && $RA::MAX_ATTEMPTS === (int) ( $term_state['topics'][0]['attempts'] ?? 0 ) && 0 === count( $GLOBALS['RT_REQUESTS'] ) && 0 === $term_overrides );
+}
 
 // ---------------------------------------------------------------------
 // 9b. #502 slice B: run-side wiring for ANSWER/CONTINUE/WRITE NOW/STOP.
