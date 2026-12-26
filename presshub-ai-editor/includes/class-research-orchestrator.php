@@ -1624,6 +1624,12 @@ class PressHub_AI_Research_Orchestrator {
      * #532: ensure fact_checker and legal_reviewer have run on the current draft,
      * or have an explicit reasoned waiver (legal review cannot be waived when
      * an allegation is present).
+     *
+     * Normal `ready` enforces `limit_stop()` (`$enforce_turn_limit = true`).
+     * Bounded exception paths (`force_draft` WRITE NOW human override and
+     * `round_one_draft_result` system-reserved end-of-round draft) pass
+     * `$enforce_turn_limit = false` so they still enforce `cost_limit_stop()`
+     * and record turns/cost in `usage` without being blocked by the turn cap.
      */
     private static function ensure_required_reviews( array $draft, array $context, array $role_reviews, array $waivers, array &$usage, array $limits, array &$records, array &$prompt_refs, bool $enforce_turn_limit = true ): array {
         $request = (array) ( $context['request'] ?? [] );

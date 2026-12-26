@@ -598,7 +598,12 @@ class PressHub_AI_Journalist_Approval {
         $info  = self::current_version_info( $post_id );
         $req   = self::request_for_post( $post_id );
         $sources = [];
-        foreach ( (array) ( $req['sources'] ?? [] ) as $s ) {
+        $raw_sources = ! empty( $req['sources'] ) && is_array( $req['sources'] )
+            ? $req['sources']
+            : ( ! empty( $req['verified_sources'] ) && is_array( $req['verified_sources'] )
+                ? $req['verified_sources']
+                : ( (array) ( $req['evidence_pack']['sources'] ?? [] ) ) );
+        foreach ( $raw_sources as $s ) {
             if ( ! is_array( $s ) ) {
                 continue;
             }

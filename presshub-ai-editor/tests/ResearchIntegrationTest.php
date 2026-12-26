@@ -726,10 +726,12 @@ $sync_posts();
 update_post_meta( (int) $wn_post, $QO::USAGE_META, [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 2, 'extra_turns' => 0, 'cost_article_usd' => 0.1 ] );
 $wn_q = $seed_waiting_question( $wn_date, (int) $wn_post, 'stuck_or_unsure', 'stuck_or_unsure', [ 'topic_key' => 'roads' ] );
 $wn_mark = $Q::respond( (int) $wn_q['id'], 'WRITE NOW', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'write_now' ] );
-$queue_openai( [ $article_json( 'Write now article' ) ] );
+$fc_wn = wp_json_encode( [ 'summary' => 'Verified.', 'ledger' => [] ] );
+$lr_wn = wp_json_encode( [ 'risk' => 'low', 'has_allegation' => false, 'right_of_reply_status' => 'not_applicable', 'summary' => 'OK.', 'recommend_human_review' => false, 'findings' => [] ] );
+$queue_openai( [ $article_json( 'Write now article' ), $fc_wn, $lr_wn ] );
 $wn_step = $RA::step( $wn_date );
 $wn_usage = $QO::usage( (int) $wn_post, $wn_date, 1 );
-ri_check( '#502 B WRITE NOW at/above the turn limit runs one writer call with no orchestrator decision and finishes', ! is_wp_error( $wn_mark ) && ! is_wp_error( $wn_step ) && 'done' === ( $wn_step['topics'][0]['status'] ?? '' ) && 1 === count( $GLOBALS['RT_REQUESTS'] ) && 'Write now article' === ( $GLOBALS['POSTS_STORE'][ (int) $wn_post ]['post_title'] ?? '' ) && 8 === (int) ( $wn_usage['article_turns'] ?? -1 ) && 8 === (int) ( $wn_usage['round_turns'] ?? -1 ) );
+ri_check( '#502 B WRITE NOW at/above the turn limit runs writer and required reviews with no orchestrator decision and finishes', ! is_wp_error( $wn_mark ) && ! is_wp_error( $wn_step ) && 'done' === ( $wn_step['topics'][0]['status'] ?? '' ) && 3 === count( $GLOBALS['RT_REQUESTS'] ) && 'Write now article' === ( $GLOBALS['POSTS_STORE'][ (int) $wn_post ]['post_title'] ?? '' ) && 10 === (int) ( $wn_usage['article_turns'] ?? -1 ) && 10 === (int) ( $wn_usage['round_turns'] ?? -1 ) );
 // WRITE NOW still respects cost ceilings and makes no writer call.
 $reset_world( [ 'presshub_ai_research_max_cost_per_article' => 0.1, 'presshub_ai_journalist_team_max_human_questions' => 1 ] );
 $wcost_date = '2026-12-23';
