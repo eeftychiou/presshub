@@ -226,4 +226,9 @@ class PressHub_AI_Prompt_Loader {
         return self::load( 'research/editorial_principles.txt' );
     }
 
+    /** #533: default reader-facing AI-assistance note template. */
+    public static function get_research_ai_note_template(): string {
+        return self::load( 'research/ai_note.txt' );
+    }
+
 }

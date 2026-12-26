@@ -35,6 +35,7 @@ class PressHub_AI_Journalist_Approval {
     const SLOTS_OPTION  = 'presshub_ai_journalist_team_approval_slots';
     const INDEX_OPTION  = 'presshub_ai_journalist_team_approval_posts';
     const META_STATE    = '_presshub_journalist_team_state';
+    const META_AI_NOTE  = '_presshub_research_ai_note';
 
     const ACTIVE_STATES = [ 'awaiting_approval', 'comments_open', 'corrected_pending_gate' ];
 
@@ -1504,11 +1505,138 @@ class PressHub_AI_Journalist_Approval {
         return $candidate;
     }
 
+    /**
+     * #533: build the reader-facing AI-assistance note from the approvers who
+     * approved this exact version. Returns the HTML paragraph(s) and the stored
+     * record (names, date, version, optional AI-use page link).
+     *
+     * @param int    $post_id      Published post ID.
+     * @param array  $state        Approval state (approvals map).
+     * @param string $version_hash Approved version hash.
+     * @return array{record:array,html:string}
+     */
+    public static function build_ai_note( int $post_id, array $state, string $version_hash ): array {
+        $approvals = isset( $state['approvals'] ) && is_array( $state['approvals'] ) ? $state['approvals'] : [];
+        $entries   = [];
+        foreach ( $approvals as $uid => $approval ) {
+            $uid = (int) $uid;
+            if ( $uid <= 0 || ! is_array( $approval ) || (string) ( $approval['version_hash'] ?? '' ) !== $version_hash ) {
+                continue;
+            }
+            $user = function_exists( 'get_userdata' ) ? get_userdata( $uid ) : null;
+            $name = $user ? trim( (string) ( $user->display_name ?? '' ) ) : '';
+            if ( '' === $name ) {
+                continue;
+            }
+            $entries[] = [
+                'user_id'     => $uid,
+                'name'        => $name,
+                'approved_at' => max( 0, (int) ( $approval['at'] ?? 0 ) ),
+            ];
+        }
+        if ( empty( $entries ) ) {
+            return [ 'record' => [], 'html' => '' ];
+        }
+        usort( $entries, static function ( $a, $b ) {
+            return [ (int) $a['approved_at'], (int) $a['user_id'] ] <=> [ (int) $b['approved_at'], (int) $b['user_id'] ];
+        } );
+        $names       = array_values( array_map( static function ( $entry ) {
+            return (string) $entry['name'];
+        }, $entries ) );
+        $approved_at = max( array_map( 'intval', array_column( $entries, 'approved_at' ) ) );
+        if ( $approved_at <= 0 ) {
+            $approved_at = self::now();
+        }
+        $date = function_exists( 'wp_date' ) ? (string) wp_date( 'j F Y', $approved_at ) : gmdate( 'j F Y', $approved_at );
+
+        $page_id   = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_ai_note_page_id() : 0;
+        $page_url  = '';
+        $link_html = '';
+        if ( $page_id > 0 && function_exists( 'get_post' ) ) {
+            $page = get_post( $page_id );
+            if ( $page && 'page' === (string) ( $page->post_type ?? '' ) && 'publish' === (string) ( $page->post_status ?? '' ) ) {
+                $page_url = function_exists( 'get_permalink' ) ? (string) get_permalink( $page_id ) : '';
+                if ( '' === $page_url && function_exists( 'get_page_link' ) ) {
+                    $page_url = (string) get_page_link( $page_id );
+                }
+                if ( '' !== $page_url ) {
+                    $page_title = trim( (string) ( $page->post_title ?? '' ) );
+                    if ( '' === $page_title ) {
+                        $page_title = $page_url;
+                    }
+                    $link_html = '<a href="' . esc_url( $page_url ) . '">' . esc_html( $page_title ) . '</a>';
+                }
+            }
+        }
+
+        $template = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_ai_note_template() : '';
+        $lines    = preg_split( '/\r\n|\r|\n/', (string) $template );
+        $parts    = [];
+        $editors  = implode( ', ', $names );
+        foreach ( (array) $lines as $line ) {
+            $line = trim( (string) $line );
+            if ( '' === $line ) {
+                continue;
+            }
+            if ( false !== strpos( $line, '{ai_page_link}' ) && '' === $link_html ) {
+                continue;
+            }
+            $safe = esc_html( $line );
+            $safe = str_replace( '{editors}', esc_html( $editors ), $safe );
+            $safe = str_replace( '{date}', esc_html( $date ), $safe );
+            if ( '' !== $link_html ) {
+                $safe = str_replace( '{ai_page_link}', $link_html, $safe );
+            }
+            $parts[] = '<p class="presshub-ai-note">' . $safe . '</p>';
+        }
+        $html = implode( '', $parts );
+        if ( '' === $html ) {
+            return [ 'record' => [], 'html' => '' ];
+        }
+        $record = [
+            'version_hash' => $version_hash,
+            'approved_at'  => $approved_at,
+            'date'         => $date,
+            'editors'      => $entries,
+            'page_id'      => '' !== $link_html ? $page_id : 0,
+            'page_url'     => '' !== $link_html ? $page_url : '',
+            'note_html'    => $html,
+        ];
+        return [ 'record' => $record, 'html' => $html ];
+    }
+
+    /** #533: insert the note immediately before Πηγές, or at the end when Πηγές is absent. */
+    public static function apply_ai_note( string $content, array $record ): string {
+        $html = (string) ( $record['note_html'] ?? '' );
+        if ( '' === $html || false !== strpos( $content, $html ) ) {
+            return $content;
+        }
+        if ( preg_match( '/<h[1-4][^>]*>\s*Πηγές\s*<\/h[1-4]>/iu', $content, $m, PREG_OFFSET_CAPTURE ) ) {
+            $pos = (int) $m[0][1];
+            return substr( $content, 0, $pos ) . $html . substr( $content, $pos );
+        }
+        return $content . $html;
+    }
+
     private static function publish_approved( int $post_id, string $action, int $user_id, array $state, string $via = 'screen', array $context = [] ) {
         $info = self::current_version_info( $post_id );
         $post = get_post( $post_id );
         $spacing = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_articles_stagger_min() : 90;
         $result = [ 'action' => $action, 'published_now' => false, 'scheduled_slot' => 0 ];
+        $content = $post ? (string) $post->post_content : '';
+        $note_record = [];
+        if ( class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_ai_note_enabled() ) {
+            $old_note = get_post_meta( $post_id, self::META_AI_NOTE, true );
+            if ( is_array( $old_note ) && ! empty( $old_note['note_html'] ) ) {
+                $content = str_replace( (string) $old_note['note_html'], '', $content );
+            }
+            $built = self::build_ai_note( $post_id, $state, (string) ( $info['version_hash'] ?? '' ) );
+            if ( ! empty( $built['record'] ) ) {
+                $content     = self::apply_ai_note( $content, $built['record'] );
+                $note_record = $built['record'];
+            }
+        }
+        $post_update = $note_record ? [ 'ID' => $post_id, 'post_content' => $content ] : [ 'ID' => $post_id ];
         if ( $spacing <= 0 ) {
             self::set_marker( $post_id, 'published' );
             $state['approval_state']  = 'published';
@@ -1519,7 +1647,7 @@ class PressHub_AI_Journalist_Approval {
                 PressHub_AI_Journalist_History::begin_internal_write();
             }
             try {
-                wp_update_post( [ 'ID' => $post_id, 'post_status' => 'publish' ] );
+                wp_update_post( array_merge( $post_update, [ 'post_status' => 'publish' ] ) );
             } finally {
                 if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
                     PressHub_AI_Journalist_History::end_internal_write();
@@ -1544,12 +1672,12 @@ class PressHub_AI_Journalist_Approval {
                 PressHub_AI_Journalist_History::begin_internal_write();
             }
             try {
-                wp_update_post( [
+                wp_update_post( array_merge( [
                     'ID'            => $post_id,
                     'post_status'   => 'future',
                     'post_date'     => $local,
                     'post_date_gmt' => $gmt,
-                ] );
+                ], $note_record ? [ 'post_content' => $content ] : [] ) );
             } finally {
                 if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
                     PressHub_AI_Journalist_History::end_internal_write();
@@ -1557,6 +1685,9 @@ class PressHub_AI_Journalist_Approval {
             }
             $result['scheduled_slot'] = $slot;
             self::audit( 'journalist_approval_' . $action . '_scheduled', $post_id, [ 'user_id' => $user_id, 'round' => (int) $state['round'], 'scheduled_slot' => $slot, 'via' => $via ] );
+        }
+        if ( $note_record ) {
+            update_post_meta( $post_id, self::META_AI_NOTE, $note_record );
         }
         if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
             PressHub_AI_Journalist_History::record_approval( $post_id, 'approval_answer', [
@@ -2350,6 +2481,24 @@ class PressHub_AI_Journalist_Approval {
                 $html .= '<li>' . esc_html( $warning ) . '</li>';
             }
             $html .= '</ul></div>';
+        }
+        $ai_note = get_post_meta( $post_id, self::META_AI_NOTE, true );
+        if ( is_array( $ai_note ) && ! empty( $ai_note['editors'] ) ) {
+            $note_names = array_values( array_filter( array_map( static function ( $entry ) {
+                return is_array( $entry ) ? trim( (string) ( $entry['name'] ?? '' ) ) : '';
+            }, (array) $ai_note['editors'] ), 'strlen' ) );
+            $html .= '<div class="presshub-approval-ai-note"><p><strong>' . esc_html__( 'AI-assistance note on the published article:', 'presshub-ai-editor' ) . '</strong></p>';
+            $html .= '<p>' . esc_html( sprintf(
+                /* translators: 1: approver display names, 2: approval date, 3: short version hash */
+                __( 'Checked and approved by: %1$s · approval date: %2$s · version %3$s', 'presshub-ai-editor' ),
+                implode( ', ', $note_names ),
+                (string) ( $ai_note['date'] ?? '' ),
+                substr( (string) ( $ai_note['version_hash'] ?? '' ), 0, 8 )
+            ) ) . '</p>';
+            if ( ! empty( $ai_note['note_html'] ) ) {
+                $html .= '<div class="presshub-ai-note-record">' . wp_kses_post( (string) $ai_note['note_html'] ) . '</div>';
+            }
+            $html .= '</div>';
         }
         if ( ! $is_approver ) {
             $html .= '<p class="description">' . esc_html__( 'Only the chosen Approval Editor can approve, comment or submit a corrected version. You are viewing this box read-only.', 'presshub-ai-editor' ) . '</p>';

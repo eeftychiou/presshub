@@ -1270,6 +1270,18 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_articles_stagger_min_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_ai_note_enabled"><?php echo esc_html__( 'AI-assistance note on research articles', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_ai_note_enabled_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_ai_note_template"><?php echo esc_html__( 'AI-assistance note template', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_ai_note_template_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_ai_note_page_id"><?php echo esc_html__( 'AI-use page', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_ai_note_page_id_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><label for="presshub_ai_research_topic_prompt"><?php echo esc_html__( 'Topic chooser instructions', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_topic_prompt_field(); ?></td>
                             </tr>
@@ -5355,9 +5367,60 @@ class PressHub_AI_Settings_Render {
         <?php
     }
 
+    /** #533: reader-facing AI-assistance note and named sign-off switch (default off). */
+    public function render_research_ai_note_enabled_field() {
+        $option = 'presshub_ai_research_ai_note_enabled';
+        $on     = PressHub_AI_Settings_Storage::get_research_ai_note_enabled();
+        ?>
+        <label for="<?php echo esc_attr( $option ); ?>">
+            <input type="checkbox" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="1" <?php checked( true, $on ); ?> />
+            <?php echo esc_html__( 'Show the AI-assistance note and named sign-off on newly published research articles', 'presshub-ai-editor' ); ?>
+        </label>
+        <p class="description"><?php echo esc_html__( 'Adds a short Greek note at the end of each newly published approved research article saying AI helped prepare it and naming the approvers who checked and approved that exact version. Off leaves articles exactly as they are. Default: off.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #533: editable Greek AI-assistance note template (asset default, placeholders, load default). */
+    public function render_research_ai_note_template_field() {
+        $option  = 'presshub_ai_research_ai_note_template';
+        $value   = (string) get_option( $option, '' );
+        $default = '';
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        try {
+            $default = PressHub_AI_Prompt_Loader::get_research_ai_note_template();
+        } catch ( \Throwable $e ) {
+            $default = '';
+        }
+        ?>
+        <textarea name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" rows="5" class="large-text code" placeholder="<?php echo esc_attr__( 'Leave empty to use the built-in default note...', 'presshub-ai-editor' ); ?>"><?php echo esc_textarea( $value ); ?></textarea>
+        <p>
+            <button type="button" class="button button-secondary presshub-show-default-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default="<?php echo esc_attr( $default ); ?>"><?php echo esc_html__( 'Load default template', 'presshub-ai-editor' ); ?></button>
+            <button type="button" class="button button-secondary presshub-reset-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default=""><?php echo esc_html__( 'Clear', 'presshub-ai-editor' ); ?></button>
+        </p>
+        <p class="description"><?php echo esc_html__( 'Greek reader-facing note template. Placeholders: {editors} (approver display names), {date} (approval date), {ai_page_link} (chosen AI-use page; its line is left out when no page is chosen). Empty uses the built-in default note.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #533: optional published WordPress page for the AI-use link (0 = none). */
+    public function render_research_ai_note_page_id_field() {
+        $option   = 'presshub_ai_research_ai_note_page_id';
+        $selected = PressHub_AI_Settings_Storage::get_research_ai_note_page_id();
+        $pages    = class_exists( 'PressHub_AI_Research_Articles' ) ? PressHub_AI_Research_Articles::ai_note_page_options() : [];
+        ?>
+        <select name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>">
+            <option value="0" <?php selected( $selected, 0 ); ?>><?php echo esc_html__( 'No AI-use page link', 'presshub-ai-editor' ); ?></option>
+            <?php foreach ( $pages as $page_id => $page_title ) : ?>
+                <option value="<?php echo esc_attr( (string) $page_id ); ?>" <?php selected( $selected, (int) $page_id ); ?>><?php echo esc_html( $page_title ); ?></option>
+            <?php endforeach; ?>
+        </select>
+        <p class="description"><?php echo esc_html__( 'Optional published WordPress page explaining how the site uses AI. When chosen, the note links to it. 0 or none leaves the link out. Default: none.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
     /** #434: Topic chooser prompt (asset default, editable, version history, load default). */
-    public function render_research_topic_prompt_field() {
-        $option  = 'presshub_ai_research_topic_prompt';
+    public function render_research_topic_prompt_field() {        $option  = 'presshub_ai_research_topic_prompt';
         $value   = (string) get_option( $option, '' );
         $default = '';
         if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {

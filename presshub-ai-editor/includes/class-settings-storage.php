@@ -1100,6 +1100,21 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 0,
         ] );
+        // #533: reader-facing AI-assistance note and named journalist sign-off.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_ai_note_enabled', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_ai_note_enabled' ],
+            'type'              => 'integer',
+            'default'           => 0,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_ai_note_template', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_ai_note_template' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_ai_note_page_id', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_ai_note_page_id' ],
+            'type'              => 'integer',
+            'default'           => 0,
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_trigger_fallback_min', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_trigger_fallback_min' ],
             'type'              => 'integer',
@@ -4430,6 +4445,9 @@ class PressHub_AI_Settings_Storage {
      */
     const BRIEFING_PROMPT_MAX_CHARS = 50000;
 
+    /** #533: longest reader-facing AI-assistance note template kept on save. */
+    const RESEARCH_AI_NOTE_TEMPLATE_MAX_CHARS = 2000;
+
     /** Options saved through sanitize_briefing_prompt(). */
     public static function briefing_prompt_options(): array {
         $options = [ 'presshub_ai_briefing_text_prompt' ];
@@ -6076,6 +6094,62 @@ class PressHub_AI_Settings_Storage {
     /** Master switch for the automatic daily research run (default off). */
     public static function get_research_articles_enabled(): bool {
         return (bool) get_option( 'presshub_ai_research_articles_enabled', 0 );
+    }
+
+    // ------------------------------------------------------------------
+    // #533: reader-facing AI-assistance note and named journalist sign-off.
+    // ------------------------------------------------------------------
+
+    /** Reader-facing AI-assistance note switch (default off). */
+    public static function sanitize_research_ai_note_enabled( $value ): int {
+        return self::sanitize_checkbox( $value );
+    }
+
+    public static function get_research_ai_note_enabled(): bool {
+        return 1 === (int) self::sanitize_research_ai_note_enabled( get_option( 'presshub_ai_research_ai_note_enabled', 0 ) );
+    }
+
+    /** Greek AI-assistance note template; empty means use the built-in asset. */
+    public static function sanitize_research_ai_note_template( $value ): string {
+        if ( ! is_scalar( $value ) ) {
+            return '';
+        }
+        $text   = trim( self::sanitize_editorial_prompt_text( $value ) );
+        $length = self::prompt_length( $text );
+        if ( $length <= self::RESEARCH_AI_NOTE_TEMPLATE_MAX_CHARS ) {
+            return $text;
+        }
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( 'Research AI-assistance note template shortened to the character limit on save', [
+                'chars' => $length,
+                'limit' => self::RESEARCH_AI_NOTE_TEMPLATE_MAX_CHARS,
+            ] );
+        }
+        return function_exists( 'mb_substr' )
+            ? mb_substr( $text, 0, self::RESEARCH_AI_NOTE_TEMPLATE_MAX_CHARS, 'UTF-8' )
+            : substr( $text, 0, self::RESEARCH_AI_NOTE_TEMPLATE_MAX_CHARS );
+    }
+
+    public static function get_research_ai_note_template(): string {
+        $stored = get_option( 'presshub_ai_research_ai_note_template', '' );
+        if ( is_string( $stored ) && '' !== trim( $stored ) ) {
+            return trim( $stored );
+        }
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        return trim( PressHub_AI_Prompt_Loader::get_research_ai_note_template() );
+    }
+
+    /** Optional published WordPress page for the AI-use link (0 = none). */
+    public static function sanitize_research_ai_note_page_id( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : 0;
+        $n     = is_numeric( $value ) ? (int) $value : 0;
+        return max( 0, $n );
+    }
+
+    public static function get_research_ai_note_page_id(): int {
+        return self::sanitize_research_ai_note_page_id( get_option( 'presshub_ai_research_ai_note_page_id', 0 ) );
     }
 
     /** Minutes after the morning brief before running without the podcast (0-240, default 45). */
