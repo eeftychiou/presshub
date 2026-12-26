@@ -1346,7 +1346,17 @@ class PressHub_AI_Journalist_Pipeline {
                     'recommendation' => trim( (string) ( $f['recommendation'] ?? '' ) ),
                 ];
             }
-            return [ 'risk' => $risk, 'summary' => $summary, 'recommend_human_review' => ! empty( $data['recommend_human_review'] ), 'findings' => $findings ];
+            $has_allegation = ! empty( $data['has_allegation'] );
+            $ror_raw        = sanitize_key( (string) ( $data['right_of_reply_status'] ?? 'not_applicable' ) );
+            $ror_status     = in_array( $ror_raw, [ 'included', 'sought_no_reply', 'missing', 'not_applicable' ], true ) ? $ror_raw : 'not_applicable';
+            return [
+                'risk'                   => $risk,
+                'summary'                => $summary,
+                'recommend_human_review' => ! empty( $data['recommend_human_review'] ),
+                'has_allegation'         => $has_allegation,
+                'right_of_reply_status'  => $ror_status,
+                'findings'               => $findings,
+            ];
         }
         if ( 'seo_editor' === $role ) {
             $fields = [];

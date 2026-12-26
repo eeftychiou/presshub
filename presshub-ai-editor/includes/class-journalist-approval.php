@@ -642,7 +642,7 @@ class PressHub_AI_Journalist_Approval {
             [
                 'key'   => 'quotes_sources',
                 'label' => __( 'Quotes & sources: quotes attributed and Πηγές verified', 'presshub-ai-editor' ),
-                'done'  => ! empty( $sources ),
+                'done'  => ! empty( $sources ) && ! empty( $orch_meta['code_checks_ok'] ),
             ],
             [
                 'key'   => 'editorial_sign_off',
@@ -2888,18 +2888,36 @@ class PressHub_AI_Journalist_Approval {
         if ( 'waived' === (string) ( $fc['status'] ?? '' ) ) {
             $html .= '<li>' . esc_html( sprintf( /* translators: %s: waiver reason */ __( 'Fact-check: Waived — %s', 'presshub-ai-editor' ), (string) ( $fc['waiver_reason'] ?? '' ) ) ) . '</li>';
         } elseif ( 'completed' === (string) ( $fc['status'] ?? '' ) ) {
-            $html .= '<li>' . esc_html( sprintf( /* translators: %s: summary */ __( 'Fact-check: Completed — %s', 'presshub-ai-editor' ), (string) ( $fc['summary'] ?? '' ) ) ) . '</li>';
+            $html .= '<li>' . esc_html( sprintf(
+                /* translators: 1: blocking count, 2: non-blocking count, 3: summary */
+                __( 'Fact-check: Completed (%1$d blocking, %2$d non-blocking) — %3$s', 'presshub-ai-editor' ),
+                (int) ( $fc['blocking_count'] ?? 0 ),
+                (int) ( $fc['non_blocking_count'] ?? 0 ),
+                (string) ( $fc['summary'] ?? '' )
+            ) ) . '</li>';
         } else {
             $html .= '<li>' . esc_html__( 'Fact-check: Not recorded', 'presshub-ai-editor' ) . '</li>';
         }
         if ( 'waived' === (string) ( $lr['status'] ?? '' ) ) {
             $html .= '<li>' . esc_html( sprintf( /* translators: %s: waiver reason */ __( 'Legal review: Waived — %s', 'presshub-ai-editor' ), (string) ( $lr['waiver_reason'] ?? '' ) ) ) . '</li>';
         } elseif ( 'completed' === (string) ( $lr['status'] ?? '' ) ) {
+            $ror_labels = [
+                'included'        => __( 'Response included', 'presshub-ai-editor' ),
+                'sought_no_reply' => __( 'Response sought', 'presshub-ai-editor' ),
+                'missing'         => __( 'Missing', 'presshub-ai-editor' ),
+                'not_applicable'  => __( 'Not applicable', 'presshub-ai-editor' ),
+            ];
+            $ror_key    = (string) ( $lr['right_of_reply_status'] ?? 'not_applicable' );
+            $ror_label  = $ror_labels[ $ror_key ] ?? __( 'Not applicable', 'presshub-ai-editor' );
+            $human_flag = ! empty( $lr['recommend_human_review'] )
+                ? __( 'yes', 'presshub-ai-editor' )
+                : __( 'no', 'presshub-ai-editor' );
             $html .= '<li>' . esc_html( sprintf(
-                /* translators: 1: risk, 2: right of reply status, 3: summary */
-                __( 'Legal review: Completed (risk: %1$s, right of reply: %2$s) — %3$s', 'presshub-ai-editor' ),
+                /* translators: 1: risk, 2: right of reply label, 3: human review recommended, 4: summary */
+                __( 'Legal review: Completed (risk: %1$s, right of reply: %2$s, human review recommended: %3$s) — %4$s', 'presshub-ai-editor' ),
                 (string) ( $lr['risk'] ?? 'low' ),
-                (string) ( $lr['right_of_reply_status'] ?? 'not_applicable' ),
+                $ror_label,
+                $human_flag,
                 (string) ( $lr['summary'] ?? '' )
             ) ) . '</li>';
         } else {
