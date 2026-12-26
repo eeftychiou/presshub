@@ -576,11 +576,20 @@ class PressHub_AI_Journalist_Research_Profile {
         'διατυπωσε', 'διατυπωσαν',
     ];
 
-    /** Folded vague/filler words that do not name a speaker or document (#531). */
+    /** Folded vague/generic words that do not name a speaker or document (#531). */
     const VAGUE_ATTRIBUTION_WORDS = [
         'πηγη', 'πηγεσ', 'κυκλοι', 'κυκλουσ', 'πληροφοριεσ', 'αναφορεσ', 'δημοσιευματα',
+        'κατοικοι', 'πολιτεσ', 'εμποροι', 'ανθρωποι', 'φορεισ', 'παραγοντεσ', 'αξιωματουχοι',
+        'αρμοδιοι', 'ειδικοι', 'παρατηρητεσ', 'αναλυτεσ', 'επικριτεσ', 'εργαζομενοι', 'μελη', 'ομαδεσ',
         'ιδιοσ', 'ιδια', 'εξησ', 'ακολουθωσ', 'παρακατω', 'συμφωνα', 'σχετικα',
         'επισησ', 'χθεσ', 'σημερα', 'αυριο', 'οπωσ', 'ενω', 'λεγεται', 'εκτιμαται',
+    ];
+
+    /** Folded prepositions/adjunct starters that end a speaker/document phrase (#531). */
+    const ATTRIBUTION_ADJUNCT_STARTERS = [
+        'απο', 'σε', 'στη', 'στην', 'στο', 'στον', 'στις', 'στους', 'στα',
+        'κατα', 'μετα', 'πριν', 'για', 'με', 'ως', 'προς', 'ενω', 'οταν',
+        'χθεσ', 'σημερα', 'αυριο', 'επειδη', 'καθως',
     ];
 
     /**
@@ -632,7 +641,7 @@ class PressHub_AI_Journalist_Research_Profile {
                 return [ 'passed' => false, 'reason' => 'A quoted passage does not match any verified source word-for-word: «' . $quote . '»' ];
             }
             $clause = 'suffix' === $side ? $parts['suffix'] : $parts['prefix'];
-            $tokens = self::attribution_tokens( $clause );
+            $tokens = self::attribution_tokens( $clause, $side );
             if ( empty( $tokens ) ) {
                 return [ 'passed' => false, 'reason' => 'A quoted passage has no named speaker or document: «' . $quote . '»' ];
             }
@@ -700,13 +709,31 @@ class PressHub_AI_Journalist_Research_Profile {
     }
 
     /** Identifying speaker/document tokens in an attribution clause (#531). */
-    private static function attribution_tokens( string $clause ): array {
-        $tokens = class_exists( 'PressHub_AI_Research_Story_Scope' )
-            ? PressHub_AI_Research_Story_Scope::tokens( $clause )
-            : array_values( array_filter( explode( ' ', function_exists( 'mb_strtolower' ) ? mb_strtolower( $clause, 'UTF-8' ) : strtolower( $clause ) ), 'strlen' ) );
+    private static function attribution_tokens( string $clause, string $side = 'prefix' ): array {
+        $folded = class_exists( 'PressHub_AI_Research_Story_Scope' )
+            ? PressHub_AI_Research_Story_Scope::fold( $clause )
+            : trim( (string) preg_replace( '/\s+/u', ' ', function_exists( 'mb_strtolower' ) ? mb_strtolower( $clause, 'UTF-8' ) : strtolower( $clause ) ) );
+        if ( '' === $folded ) {
+            return [];
+        }
+        $raw_tokens = array_values( array_filter( explode( ' ', $folded ), 'strlen' ) );
+        if ( 'prefix' === $side ) {
+            $last_verb = -1;
+            foreach ( $raw_tokens as $idx => $tok ) {
+                if ( in_array( $tok, self::QUOTE_REPORTING_VERBS, true ) ) {
+                    $last_verb = $idx;
+                }
+            }
+            if ( $last_verb >= 0 ) {
+                $raw_tokens = array_slice( $raw_tokens, 0, $last_verb );
+            }
+        }
         $stopwords = class_exists( 'PressHub_AI_Research_Story_Scope' ) ? PressHub_AI_Research_Story_Scope::STOPWORDS : [];
         $out       = [];
-        foreach ( $tokens as $token ) {
+        foreach ( $raw_tokens as $token ) {
+            if ( ! empty( $out ) && in_array( $token, self::ATTRIBUTION_ADJUNCT_STARTERS, true ) ) {
+                break;
+            }
             if ( in_array( $token, $stopwords, true ) || in_array( $token, self::QUOTE_REPORTING_VERBS, true ) || in_array( $token, self::VAGUE_ATTRIBUTION_WORDS, true ) ) {
                 continue;
             }
@@ -716,11 +743,14 @@ class PressHub_AI_Journalist_Research_Profile {
             }
             $out[] = $token;
         }
-        return $out;
+        return array_values( array_unique( $out ) );
     }
 
-    /** Whether at least one speaker/document token appears in a matching source (#531). */
+    /** Whether every identifying speaker/document token appears in the same matching source (#531). */
     private static function attribution_matches_sources( array $tokens, array $matched_sources ): bool {
+        if ( empty( $tokens ) ) {
+            return false;
+        }
         foreach ( $matched_sources as $source ) {
             $haystack = trim(
                 (string) ( $source['text'] ?? '' ) . ' '
@@ -733,14 +763,18 @@ class PressHub_AI_Journalist_Research_Profile {
             if ( '' === $folded ) {
                 continue;
             }
+            $all_matched = true;
             foreach ( $tokens as $token ) {
-                if ( class_exists( 'PressHub_AI_Research_Story_Scope' ) ) {
-                    if ( PressHub_AI_Research_Story_Scope::token_in_folded( $token, $folded ) ) {
-                        return true;
-                    }
-                } elseif ( false !== strpos( $folded, $token ) ) {
-                    return true;
+                $matched = class_exists( 'PressHub_AI_Research_Story_Scope' )
+                    ? PressHub_AI_Research_Story_Scope::token_in_folded( $token, $folded )
+                    : ( false !== strpos( $folded, $token ) );
+                if ( ! $matched ) {
+                    $all_matched = false;
+                    break;
                 }
+            }
+            if ( $all_matched ) {
+                return true;
             }
         }
         return false;

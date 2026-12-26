@@ -768,6 +768,45 @@ $app_round = $O::run_approval_round(
 $saved_sum_934 = get_post_meta( 934, '_presshub_research_orchestrator_summary', true );
 ro_check( '#532 run_approval_round keeps reviews and code_checks_ok in orchestrator summary', is_array( $app_round ) && 'completed' === ( $saved_sum_934['reviews']['fact_check']['status'] ?? '' ) && 'completed' === ( $saved_sum_934['reviews']['legal_review']['status'] ?? '' ) && true === ( $saved_sum_934['code_checks_ok'] ?? false ) );
 
+// #531: writer_round_draft() gives the Writer one bounded revision when code checks fail (e.g. quote speaker).
+$req531 = PressHub_AI_Journalist_Research_Profile::sample_work_request();
+$p531   = 'Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης με φάσεις έργων και καθημερινή ενημέρωση των πολιτών και των εμπόρων. ';
+$body_base531 = '<p>' . str_repeat( $p531, 6 ) . '</p>'
+    . '<h2>Νέες κυκλοφοριακές ρυθμίσεις</h2><p>' . str_repeat( $p531, 5 ) . ' <a href="https://news.example.cy/road-changes">Πρώτη</a></p>'
+    . '<h2>Αντιδράσεις κατοίκων</h2><p>' . str_repeat( $p531, 5 ) . ' <a href="https://news.example.cy/city-response">Δεύτερη</a></p>';
+$bad_quote_draft_json = wp_json_encode( [
+    'headline'   => 'Αλλαγές στους δρόμους της Λευκωσίας',
+    'summary'    => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.',
+    'body'       => $body_base531 . '<p>Ο υπουργός δήλωσε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>',
+    'source_ids' => [ 's1', 's2' ],
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+$good_quote_draft_json = wp_json_encode( [
+    'headline'   => 'Αλλαγές στους δρόμους της Λευκωσίας',
+    'summary'    => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.',
+    'body'       => $body_base531 . '<p>Η δημοτική αρχή ανέφερε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>',
+    'source_ids' => [ 's1', 's2' ],
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $bad_quote_draft_json, $good_quote_draft_json ];
+$rev_run = $O::run(
+    [ 'post_id' => 89, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'revise-quotes', 'goal' => 'Test writer revise', 'request' => $req531 ],
+    [ 'decide' => static function () {
+        return [ 'decision' => 'ready', 'reason' => 'Draft ready', 'waivers' => [ 'fact_check' => [ 'waived' => true, 'reason' => 'Test fixture' ], 'legal_review' => [ 'waived' => true, 'reason' => 'Test fixture' ] ] ];
+    } ]
+);
+$rev_prompt_2 = (string) wp_json_encode( $GLOBALS['RO_REQUESTS'][1] ?? [] );
+ro_check( '#531 writer_round_draft revises once on quote failure and succeeds when fixed', is_array( $rev_run ) && 'ready' === ( $rev_run['status'] ?? '' ) && 2 === count( $GLOBALS['RO_REQUESTS'] ) && false !== stripos( $rev_prompt_2, 'quotes:' ) );
+
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $bad_quote_draft_json, $bad_quote_draft_json ];
+$fail_rev_run = $O::run(
+    [ 'post_id' => 90, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'revise-quotes-fail', 'goal' => 'Test writer revise fail', 'request' => $req531 ],
+    [ 'decide' => static function () {
+        return [ 'decision' => 'ready', 'reason' => 'Draft ready' ];
+    } ]
+);
+ro_check( '#531 writer_round_draft escalates if revised draft still fails quotes', is_array( $fail_rev_run ) && 'needs_editors' === ( $fail_rev_run['status'] ?? '' ) && 'code_checks_failed' === ( $fail_rev_run['reason_code'] ?? '' ) && 2 === count( $GLOBALS['RO_REQUESTS'] ) );
+
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

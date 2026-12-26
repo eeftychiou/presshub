@@ -978,6 +978,26 @@ class PressHub_AI_Research_Orchestrator {
             $bits[] = 'error=' . $error;
         }
         if ( $ok ) {
+            if ( 'code_checks' === $tool ) {
+                $total  = 0;
+                $passed = 0;
+                $failed = [];
+                foreach ( $data as $check_row ) {
+                    if ( ! is_array( $check_row ) || ! isset( $check_row['name'] ) ) {
+                        continue;
+                    }
+                    $total++;
+                    if ( ! empty( $check_row['passed'] ) ) {
+                        $passed++;
+                    } else {
+                        $failed[] = trim( (string) $check_row['name'] . ': ' . (string) ( $check_row['reason'] ?? '' ) );
+                    }
+                }
+                $bits[] = 'passed=' . $passed . '/' . $total;
+                if ( $failed ) {
+                    $bits[] = 'failed=' . implode( '; ', $failed );
+                }
+            }
             $keys = array_keys( $data );
             $bits[] = 'keys=' . ( $keys ? implode( ',', array_slice( $keys, 0, 8 ) ) : 'none' );
             foreach ( [ 'sources', 'verified_sources', 'memories', 'results', 'items', 'stories', 'checks', 'candidates', 'dropped' ] as $list_key ) {
@@ -1582,6 +1602,37 @@ class PressHub_AI_Research_Orchestrator {
         $failed = array_values( array_filter( $checks, static function ( $c ) {
             return empty( $c['passed'] );
         } ) );
+        // #531: if final code checks fail (e.g. quote speaker/source mismatch),
+        // give the Writer one bounded revision attempt before escalating.
+        if ( ! empty( $failed ) ) {
+            $reasons = implode( '; ', array_filter( array_map( static function ( $c ) {
+                return trim( (string) ( $c['name'] ?? '' ) . ': ' . (string) ( $c['reason'] ?? '' ) );
+            }, $failed ) ) );
+            $revise_instr = trim( $w_instr . "\nFix these failed code checks before returning the draft: " . $reasons );
+            $rev_res      = PressHub_AI_Journalist_Pipeline::run_single_role( 'writer', $request, [
+                'round'        => max( 1, (int) ( $context['round'] ?? 1 ) ),
+                'draft'        => $w_draft,
+                'instructions' => $revise_instr,
+            ] );
+            if ( ! is_wp_error( $rev_res ) ) {
+                if ( ! empty( $rev_res['generation_record_id'] ) ) {
+                    $records[] = (int) $rev_res['generation_record_id'];
+                }
+                if ( ! empty( $rev_res['prompt_version_ref'] ) ) {
+                    $prompt_refs[] = $rev_res['prompt_version_ref'];
+                }
+                if ( ! empty( $rev_res['ok'] ) && is_array( $rev_res['parsed'] ?? null ) ) {
+                    $w_draft = $rev_res['parsed'];
+                    if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
+                        $w_draft['source_ids'] = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( (array) ( $w_draft['source_ids'] ?? [] ), $request, 'writer' );
+                    }
+                    $checks = PressHub_AI_Journalist_Pipeline::run_final_checks( $w_draft, $request );
+                    $failed = array_values( array_filter( $checks, static function ( $c ) {
+                        return empty( $c['passed'] );
+                    } ) );
+                }
+            }
+        }
         if ( ! empty( $failed ) ) {
             $reasons = implode( '; ', array_filter( array_map( static function ( $c ) {
                 return trim( (string) ( $c['name'] ?? '' ) . ': ' . (string) ( $c['reason'] ?? '' ) );
