@@ -2031,6 +2031,9 @@ class PressHub_AI_Research_Articles {
                     $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit' ) ) . '">' . esc_html__( 'Open draft', 'presshub-ai-editor' ) . '</a>';
                     $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit#presshub-team-history' ) ) . '">' . esc_html__( 'Team history', 'presshub-ai-editor' ) . '</a>';
                     $html .= self::render_orchestrator_rounds( $pid, $date );
+                    if ( class_exists( 'PressHub_AI_Research_Corrections' ) ) {
+                        $html .= PressHub_AI_Research_Corrections::render_hub_box( $pid );
+                    }
                 }
                 $retry_html = self::render_topic_retry( $date, $topic );
                 if ( '' !== $retry_html ) {

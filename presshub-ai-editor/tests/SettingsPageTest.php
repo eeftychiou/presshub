@@ -392,6 +392,9 @@ class SettingsPageTest
             'presshub_ai_research_ai_note_enabled',
             'presshub_ai_research_ai_note_template',
             'presshub_ai_research_ai_note_page_id',
+            // #534 — correction and update notice templates for published research articles.
+            'presshub_ai_research_correction_notice_template',
+            'presshub_ai_research_update_notice_template',
             // #428/#430 slice 1 — AI journalist team settings, prompts, model rows and Corrections budget.
             'presshub_ai_journalist_team_prompt_editor',
             'presshub_ai_journalist_team_prompt_researcher',

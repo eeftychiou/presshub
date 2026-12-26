@@ -242,4 +242,14 @@ class PressHub_AI_Prompt_Loader {
         return self::load( 'research/principles_review.txt' );
     }
 
+    /** #534: default Greek correction notice template for published research articles. */
+    public static function get_research_correction_notice_template(): string {
+        return self::load( 'research/correction_notice.txt' );
+    }
+
+    /** #534: default Greek update notice template for published research articles. */
+    public static function get_research_update_notice_template(): string {
+        return self::load( 'research/update_notice.txt' );
+    }
+
 }
