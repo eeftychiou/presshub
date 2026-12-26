@@ -564,9 +564,9 @@ if ( class_exists( 'PressHub_AI_Web_Search' ) && class_exists( 'PressHub_AI_Rese
         );
     };
     $res = PressHub_AI_Web_Search::search( [ 'q one', 'q two', 'q three' ] );
-    rws_check( 'Gemini keeps at most the configured sources and records dropped ones', is_array( $res ) && 2 === count( $res['sources'] ?? [] ) && 2 === count( $res['dropped'] ?? [] ) && [ 'max_sources', 'max_sources' ] === array_column( $res['dropped'], 'reason' ) );
+    rws_check( 'Gemini keeps all sources above the guidance cap (no editorial source drop)', is_array( $res ) && 4 === count( $res['sources'] ?? [] ) && empty( array_filter( (array) ( $res['dropped'] ?? [] ), static function ( $d ) { return 'max_sources' === ( $d['reason'] ?? '' ); } ) ) );
     rws_check( 'Gemini runs one grounding request for the topic', 1 === count( $GLOBALS['CAPTURED_REQUESTS'] ) );
-    rws_check( 'queries_run keeps at most max queries', is_array( $res ) && 2 === count( $res['queries_run'] ?? [] ) );
+    rws_check( 'queries_run keeps all queries above the guidance query cap', is_array( $res ) && 3 === count( $res['queries_run'] ?? [] ) );
 
     $fetch::set_resolver( null );
     unset( $GLOBALS['CAPTURE_FILTER'], $GLOBALS['GET_RESPONSE_FILTER'] );
@@ -644,7 +644,7 @@ if ( class_exists( 'PressHub_AI_Web_Search' ) && class_exists( 'PressHub_AI_Rese
         else { rws_check( 'DeepSeek called only its two documented endpoints', false ); }
     }
     rws_check( 'DeepSeek search sends the long query in full (no 128-character cut)', isset( $searches[1]['query'] ) && 200 === strlen( (string) $searches[1]['query'] ) && $long200 === $searches[1]['query'] );
-    rws_check( 'DeepSeek search sends query and count within bounds', 'q one' === ( $searches[0]['query'] ?? '' ) && 4 === (int) ( $searches[0]['count'] ?? 0 ) );
+    rws_check( 'DeepSeek search sends query and a bounded technical count', 'q one' === ( $searches[0]['query'] ?? '' ) && 12 === (int) ( $searches[0]['count'] ?? 0 ) );
     rws_check( 'DeepSeek fetches only the top kept URLs in rank order', [ 'https://93.184.216.40/a', 'https://93.184.216.40/d' ] === array_column( $fetches, 'url' ) );
     $trows = rws_token_rows();
     rws_check( 'DeepSeek logs every Search and Fetch request in the token log', 4 === count( $trows ) && 4 === count( array_filter( $trows, static function ( $r ) { return 'research_web_search' === ( $r['action_trigger'] ?? '' ) && 'deepseek' === ( $r['provider'] ?? '' ); } ) ) );
@@ -675,7 +675,7 @@ if ( class_exists( 'PressHub_AI_Web_Search' ) && class_exists( 'PressHub_AI_Rese
     rws_reset_tables();
     $GLOBALS['CAPTURED_REQUESTS'] = [];
     $res = PressHub_AI_Web_Search::search( [ 'one', 'two', 'three' ] );
-    rws_check( 'DeepSeek runs at most max_queries_per_topic searches', is_array( $res ) && 2 === count( $GLOBALS['CAPTURED_REQUESTS'] ) && 2 === count( $res['queries_run'] ?? [] ) && [ 'one', 'two' ] === ( $res['queries_run'] ?? [] ) );
+    rws_check( 'DeepSeek runs all supplied queries above the guidance query cap', is_array( $res ) && 3 === count( $GLOBALS['CAPTURED_REQUESTS'] ) && 3 === count( $res['queries_run'] ?? [] ) && [ 'one', 'two', 'three' ] === ( $res['queries_run'] ?? [] ) );
 
     // E3. Errors: 402/400 not retried; 429 retried; fetch refusal is non-fatal.
     foreach ( [ 400 => 'deepseek_search_bad_request', 401 => 'deepseek_search_unauthorized', 402 => 'deepseek_search_insufficient_balance', 403 => 'deepseek_search_forbidden', 413 => 'deepseek_search_payload_too_large' ] as $http => $code ) {
@@ -862,12 +862,12 @@ $GLOBALS['OPTIONS_STORE'] = array_merge( [ 'presshub_ai_configured_providers' =>
     'presshub_ai_research_min_source_languages' => '2',
 ] );
 $val_queries = PressHub_AI_Web_Search::validate_settings( [ 'presshub_ai_research_max_queries_per_topic' => '1' ] );
-rws_check( 'settings refuse queries per topic below the number of search languages', ! empty( $val_queries['presshub_ai_research_max_queries_per_topic'] ) );
+rws_check( 'settings accept queries per topic below languages as guidance', [] === $val_queries );
 $val_min = PressHub_AI_Web_Search::validate_settings( [ 'presshub_ai_research_search_languages' => [ 'el', 'en' ], 'presshub_ai_research_min_source_languages' => '3' ] );
-rws_check( 'settings refuse min source languages above the number of search languages', ! empty( $val_min['presshub_ai_research_min_source_languages'] ) );
+rws_check( 'settings accept min source languages above languages as guidance', [] === $val_min );
 rws_check( 'valid search language/query/min language values have no error', [] === PressHub_AI_Web_Search::validate_settings( [ 'presshub_ai_research_search_languages' => [ 'el', 'en' ], 'presshub_ai_research_max_queries_per_topic' => '2', 'presshub_ai_research_min_source_languages' => '2' ] ) );
 $r = rws_ajax_save( 'daily-briefing', [ 'presshub_ai_research_max_queries_per_topic' => '1', 'presshub_ai_research_search_languages' => [ 'el', 'en', 'tr' ] ] );
-rws_check( 'save refuses queries per topic below languages before writing', is_array( $r ) && false === $r['success'] && ! empty( $r['data']['field_errors']['presshub_ai_research_max_queries_per_topic'] ) && '3' === (string) get_option( 'presshub_ai_research_max_queries_per_topic' ) );
+rws_check( 'save accepts queries per topic below languages as guidance', is_array( $r ) && true === $r['success'] && '1' === (string) get_option( 'presshub_ai_research_max_queries_per_topic' ) );
 $r = rws_ajax_save( 'daily-briefing', [ 'presshub_ai_research_search_languages' => [ 'el', 'en' ], 'presshub_ai_research_max_queries_per_topic' => '2', 'presshub_ai_research_min_source_languages' => '2', 'presshub_ai_research_max_sources_per_website' => '3', 'presshub_ai_research_extra_search_languages' => '0' ] );
 rws_check( 'save accepts valid multilingual search settings', is_array( $r ) && true === $r['success'] && [ 'el', 'en' ] === get_option( 'presshub_ai_research_search_languages' ) && '3' === (string) get_option( 'presshub_ai_research_max_sources_per_website' ) && '0' === (string) get_option( 'presshub_ai_research_extra_search_languages' ) );
 
@@ -919,7 +919,7 @@ if ( class_exists( 'PressHub_AI_Web_Search' ) && class_exists( 'PressHub_AI_Rese
             [ 'uri' => 'https://93.184.216.34/unknown', 'title' => '12345' ],
         ], 'Mixed answer', [ 'query' ] );
     };
-    $gres = PressHub_AI_Web_Search::search( [ [ 'query' => 'query', 'language' => 'el', 'reason' => '' ] ], [ 'max_queries' => 1 ] );
+    $gres = PressHub_AI_Web_Search::search( [ [ 'query' => 'ελληνική έρευνα', 'language' => 'el', 'reason' => '' ] ], [ 'max_queries' => 1 ] );
     $glangs = [];
     if ( is_array( $gres ) ) {
         foreach ( (array) ( $gres['sources'] ?? [] ) as $src ) { $glangs[ $src['url'] ?? '' ] = $src['language'] ?? ''; }

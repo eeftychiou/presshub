@@ -270,7 +270,7 @@ $result = $RA::run_now( $date );
 $state = $RA::get_run_state( $date );
 $fb_post = (int) ( $state['topics'][0]['post_id'] ?? 0 );
 $approval_emails_fb = array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['message'] ?? '' ), 'presshub_approval=' ); } );
-e2e_check( 'orchestrator failure stops loudly with no fallback to single-writer or team', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 'failed' === ( $state['topics'][0]['status'] ?? '' ) && empty( $state['topics'][0]['fallback'] ) && '' === (string) get_post_meta( $fb_post, '_presshub_research_article_fallback', true ) && empty( $approval_emails_fb ) && 0 === count( $A::get_tokens( $fb_post ) ) );
+e2e_check( 'orchestrator failure stops loudly (editor question) with no fallback to single-writer or team', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && in_array( (string) ( $state['topics'][0]['status'] ?? '' ), [ 'waiting_question', 'failed' ], true ) && ! empty( $state['topics'][0]['question_id'] ) && empty( $state['topics'][0]['fallback'] ) && '' === (string) get_post_meta( $fb_post, '_presshub_research_article_fallback', true ) && empty( $approval_emails_fb ) && 0 === count( $A::get_tokens( $fb_post ) ) );
 
 // ---------------------------------------------------------------------
 // 3. Retired team/status options no longer bypass orchestrator or auto-publish.

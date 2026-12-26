@@ -311,12 +311,12 @@ $reset_world();
 $GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'dup', 'same-key' ), $topic( 'dup2', 'same-key' ) ] ), $answer( [] , 'Ήσυχη μέρα χωρίς νέο θέμα.' ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
 rt_check( 'duplicate story keys rejected as invalid, retry quiet day accepted', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && false !== stripos( $res['reason'] ?? '', 'Ήσυχη' ) && 2 === ( $res['calls'] ?? 0 ) );
-// More topics than the count setting are trimmed to the count and logged.
+// More topics than the guidance count are not clipped: the Orchestrator decides.
 $reset_world();
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_count'] = 1;
 $GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'one', 'one' ), $topic( 'two', 'two' ) ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-rt_check( 'more topics than count are trimmed to the setting', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === count( $res['topics'] ) && 'one' === $res['topics'][0]['slug'] );
+rt_check( 'more topics than count guidance are all kept without clipping', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 2 === count( $res['topics'] ) && 'one' === $res['topics'][0]['slug'] && 'two' === $res['topics'][1]['slug'] && [] === ( $res['excluded'] ?? null ) );
 
 // ---------------------------------------------------------------------
 // 2e. #485: a saved old topic prompt is upgraded or fails loudly.
@@ -416,20 +416,19 @@ rt_check( 'whats_new equal to the earlier angle is not a new development', true 
 $old_case = [ [ 'date' => '2026-12-01', 'topic_key' => 'x', 'story_key' => 'x', 'title' => 'Παλιό', 'angle' => 'Γωνία', 'post_id' => 1 ] ];
 rt_check( 'entry outside dedup window is not a repeat', false === $TS::check_repeat( $topic( 'x', 'x' ), '2026-12-20', 14, $old_case )['repeat'] );
 rt_check( 'entry inside dedup window is a repeat', true === $TS::check_repeat( $topic( 'x', 'x' ), '2026-12-15', 14, $old_case )['repeat'] );
-// 3f. Selection with a repeat answer retries once, then accepts a new development.
+// 3f. Repeat-window guidance: a repeat is accepted on the first call and the Orchestrator decides.
 $reset_world();
 $make_dossier( '2026-12-20' );
 $GLOBALS['OPTIONS_STORE'][ $TS::LEDGER_OPTION ] = [ [ 'date' => '2026-12-18', 'topic_key' => 'road-changes', 'story_key' => 'road-changes', 'title' => 'Παλιό θέμα δρόμων', 'angle' => 'Παλιά γωνία', 'whats_new' => '', 'post_id' => 9 ] ];
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes-2', 'road-changes' ) ] ), $answer( [ $topic( 'road-changes-2', 'road-changes', 'Νέο: ψηφίστηκε το πρόγραμμα έργων.' ) ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes-2', 'road-changes' ) ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-rt_check( 'repeat answer retried once and new development accepted', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && 'Νέο: ψηφίστηκε το πρόγραμμα έργων.' === ( $res['topics'][0]['whats_new'] ?? '' ) );
-rt_check( 'repeat rejection reason recorded', ! empty( $res['rejections'] ) );
-// All repeat answers -> no topics, reason repeat.
+rt_check( 'repeat-window match is accepted on the first call with no rejection or retry', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 1 === count( $res['topics'] ?? [] ) && 'road-changes' === ( $res['topics'][0]['story_key'] ?? '' ) && empty( $res['rejections'] ) );
+// All repeat topics are still returned as guidance (no forced quiet day).
 $reset_world();
 $GLOBALS['OPTIONS_STORE'][ $TS::LEDGER_OPTION ] = [ [ 'date' => '2026-12-18', 'topic_key' => 'road-changes', 'story_key' => 'road-changes', 'title' => 'Παλιό', 'angle' => 'Παλιά', 'whats_new' => '', 'post_id' => 9 ] ];
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes-2', 'road-changes' ) ] ), $answer( [ $topic( 'road-changes-2', 'road-changes' ) ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes-2', 'road-changes' ) ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-rt_check( 'all repeat answers leave no topics with plain reason', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && [] === ( $res['topics'] ?? null ) && false !== stripos( $res['reason'] ?? '', 'repeat' ) && 2 === ( $res['calls'] ?? 0 ) );
+rt_check( 'all repeat topics are accepted as guidance without forcing no topics', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 1 === count( $res['topics'] ?? [] ) && empty( $res['rejections'] ) );
 // Quiet day with no topics is accepted on the first call.
 $reset_world();
 $GLOBALS['JT_QUEUE'] = [ $answer( [], 'No suitable new topic today.' ) ];
@@ -513,26 +512,23 @@ $reset_world();
 $make_dossier( '2026-12-20' );
 $add_other_story();
 $multi = $topic( 'mixed', 'road-changes', '', [ 'matched_dossier_keys' => [ 'road-changes', 'israel-visit' ] ] );
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $multi ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $multi ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
-rt_check( 'topic tied to more than one dossier story gets one retry with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'more than one dossier story' ) );
+rt_check( 'topic tied to more than one dossier story is accepted as guidance on the first call', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && [ 'road-changes', 'israel-visit' ] === ( $res['topics'][0]['matched_dossier_keys'] ?? [] ) && empty( $res['rejections'] ) );
 $reset_world();
 $make_dossier( '2026-12-20' );
 $add_other_story();
 $bad_query = $topic( 'road-changes', 'road-changes', '', [ 'web_queries' => [ [ 'query' => 'Πρόγραμμα εκδηλώσεων στη Λεμεσό', 'language' => 'el', 'reason' => '' ], [ 'query' => 'UN succession talks in Geneva', 'language' => 'en', 'reason' => '' ], [ 'query' => 'Lefkoşa yollar trafik düzenlemesi', 'language' => 'tr', 'reason' => '' ] ] ] );
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $bad_query ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $bad_query ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
-rt_check( 'a search term that does not mention the story is rejected with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'does not mention the story' ) );
+rt_check( 'a search term that does not mention the story is accepted as one-story guidance', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 3 === count( $res['topics'][0]['web_queries'] ?? [] ) && empty( $res['rejections'] ) );
 $reset_world();
 $make_dossier( '2026-12-20' );
 $add_other_story();
 $bad_question = $topic( 'road-changes', 'road-changes', '', [ 'key_questions' => [ 'Τι σημαίνει η επίσκεψη του Κόμπου στο Ισραήλ;', 'Ερώτηση 2;', 'Ερώτηση 3;' ] ] );
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $bad_question ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $bad_question ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
-rt_check( 'a question naming a person from another story of the day is rejected with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'another dossier story' ) );
+rt_check( 'a question naming a person from another story of the day is accepted as one-story guidance', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 3 === count( $res['topics'][0]['key_questions'] ?? [] ) && empty( $res['rejections'] ) );
 // An entity shared with another story (present in the chosen story too) is not a reason to reject.
 $d_shared = $D::load( '2026-12-20' );
 $d_shared['stories']['israel-visit']['summary'] = 'Ο Κωνσταντίνος Κόμπος πραγματοποίησε επαφές στο Ισραήλ για την Κύπρο.';
@@ -544,25 +540,22 @@ $shared_question = $topic( 'road-changes', 'road-changes', '', [
 $GLOBALS['JT_QUEUE'] = [ $answer( [ $shared_question ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
 rt_check( 'a shared name from another story does not reject a topic that names it too', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) );
-// Final attempt keeps the valid slot, drops the rejected slot and records why (for the Hub).
+// One-story heuristics no longer drop a rejected slot: both proposed topics are kept for the Orchestrator.
 $reset_world();
 $make_dossier( '2026-12-20' );
 $add_other_story();
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_count'] = 2;
 $multi_pair = $topic( 'mixed', 'mixed-story', '', [ 'matched_dossier_keys' => [ 'road-changes', 'israel-visit' ] ] );
-$GLOBALS['JT_QUEUE'] = [
-    $answer( [ $topic( 'road-changes', 'road-changes' ), $multi_pair ] ),
-    $answer( [ $topic( 'road-changes', 'road-changes' ), $multi_pair ] ),
-];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ), $multi_pair ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-rt_check( 'rejected slot gets no article after one retry and keeps its reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === count( $res['topics'] ?? [] ) && 'road-changes' === ( $res['topics'][0]['slug'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && ! empty( $res['rejected_slots'] ) && false !== stripos( (string) ( $res['rejected_slots'][0]['reason'] ?? '' ), 'more than one dossier story' ) );
-// All rejected twice -> no topics, reason kept for the Hub, never filler.
+rt_check( 'one-story heuristic topics are both kept on the first call without rejected slots', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 2 === count( $res['topics'] ?? [] ) && empty( $res['rejected_slots'] ) && empty( $res['rejections'] ) );
+// All story-heuristic topics are accepted as guidance, never filler or forced no_topics.
 $reset_world();
 $make_dossier( '2026-12-20' );
 $add_other_story();
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $multi ] ), $answer( [ $multi ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $multi ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-rt_check( 'all rejected story topics leave no topics with the reason and no filler', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && [] === ( $res['topics'] ?? null ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( (string) ( $res['reason'] ?? '' ), 'more than one dossier story' ) && ! empty( $res['rejected_slots'] ) );
+rt_check( 'a multi-story topic is selected on the first call with no rejection', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 1 === count( $res['topics'] ?? [] ) && empty( $res['rejections'] ) );
 // English and Turkish key names count as mentioning the story.
 $reset_world();
 $make_dossier( '2026-12-20' );
@@ -581,16 +574,15 @@ $GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ) ] )
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
 $req_body = json_decode( (string) $GLOBALS['JT_REQUESTS'][0]['body'], true );
 $user_prompt = (string) ( $req_body['contents'][0]['parts'][0]['text'] ?? '' );
-rt_check( 'topic user prompt states required search languages and allowed extra languages', false !== stripos( $user_prompt, 'Required search languages: el, en, tr' ) && false !== stripos( $user_prompt, 'ar' ) && false !== stripos( $user_prompt, 'he' ) );
-// Missing one required search language is rejected with one retry.
+rt_check( 'topic user prompt states preferred search languages and allowed extra languages as guidance', false !== stripos( $user_prompt, 'Preferred (encouraged) search languages: el, en, tr' ) && false !== stripos( $user_prompt, 'guidance' ) && false !== stripos( $user_prompt, 'ar' ) && false !== stripos( $user_prompt, 'he' ) );
+// Language mix is guidance: missing Turkish query is accepted on the first call.
 $reset_world();
 $make_dossier( '2026-12-20' );
 $missing_tr = $topic( 'road-changes', 'road-changes' );
 $missing_tr['web_queries'] = array_slice( $missing_tr['web_queries'], 0, 2 );
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $missing_tr ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $missing_tr ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
-rt_check( 'missing required search language is rejected and retried with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'search language' ) && false !== stripos( $retry_text, 'tr' ) );
+rt_check( 'missing preferred search language is accepted on the first call as language-mix guidance', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 2 === count( $res['topics'][0]['web_queries'] ?? [] ) && empty( $res['rejections'] ) );
 // The hidden cap of 4 queries is removed: 5 queries work when the setting is 6.
 $reset_world();
 $make_dossier( '2026-12-20' );
@@ -611,27 +603,25 @@ $GLOBALS['JT_QUEUE'] = [ $answer( [ $extra_q ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
 $last_q = $res['topics'][0]['web_queries'][3] ?? [];
 rt_check( 'extra-language query is allowed with its language and reason recorded', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 'ar' === ( $last_q['language'] ?? '' ) && 'Η ιστορία αφορά τη Μέση Ανατολή' === ( $last_q['reason'] ?? '' ) );
-// Extra language without a reason is rejected with a retry.
+// Extra language without a reason is accepted as guidance.
 $reset_world();
 $make_dossier( '2026-12-20' );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_queries_per_topic'] = 4;
 $no_reason = $topic( 'road-changes', 'road-changes' );
 $no_reason['web_queries'][] = [ 'query' => 'Λευκωσία δρόμοι أخبار', 'language' => 'ar', 'reason' => '' ];
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $no_reason ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $no_reason ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
-rt_check( 'extra-language query needs a reason, retried with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'reason' ) );
-// Extra language is refused when the setting is off.
+rt_check( 'extra-language query without a reason is accepted on the first call', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 4 === count( $res['topics'][0]['web_queries'] ?? [] ) && empty( $res['rejections'] ) );
+// Extra language remains accepted as guidance even when the prompt preference is off.
 $reset_world();
 $make_dossier( '2026-12-20' );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_queries_per_topic'] = 4;
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_extra_search_languages'] = 0;
 $off_extra = $topic( 'road-changes', 'road-changes' );
 $off_extra['web_queries'][] = [ 'query' => 'Λευκωσία δρόμοι أخبار', 'language' => 'ar', 'reason' => 'Η ιστορία αφορά τη Μέση Ανατολή' ];
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $off_extra ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $off_extra ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
-rt_check( 'extra-language query is rejected when other relevant languages are off', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'other relevant languages are off' ) );
+rt_check( 'extra-language query is accepted even when other relevant languages are discouraged in the prompt', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 4 === count( $res['topics'][0]['web_queries'] ?? [] ) && empty( $res['rejections'] ) );
 // Unknown language code is rejected.
 $reset_world();
 $make_dossier( '2026-12-20' );

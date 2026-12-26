@@ -1739,8 +1739,8 @@ class PressHub_AI_Research_Articles {
         $html  = '<div class="presshub-orchestrator-rounds" id="presshub-orchestrator-rounds-' . (int) $post_id . '">';
         $html .= '<p class="presshub-orchestrator-usage"><strong>' . esc_html__( 'Orchestrator usage:', 'presshub-ai-editor' ) . '</strong> ';
         $html .= esc_html( sprintf(
-            /* translators: 1: article turns, 2: article turn limit, 3: round turns, 4: round turn limit, 5: round searches, 6: search limit, 7: loop limit, 8: article cost, 9: article cost limit, 10: day cost, 11: day cost limit */
-            __( 'turns %1$d/%2$d on this article, %3$d/%4$d in the round; searches %5$d/%6$d in the round; revision loops up to %7$d per round; estimated cost $%8$.2f/$%9$.2f on the article and $%10$.2f/$%11$.2f today.', 'presshub-ai-editor' ),
+            /* translators: 1: article turns, 2: article turn limit, 3: round turns, 4: round turn limit, 5: round searches, 6: search guidance, 7: loop limit, 8: article cost, 9: article cost limit, 10: day cost, 11: day cost limit */
+            __( 'turns %1$d/%2$d on this article, %3$d/%4$d in the round; searches %5$d in the round (guidance %6$d); revision loops up to %7$d per round; estimated cost $%8$.2f/$%9$.2f on the article and $%10$.2f/$%11$.2f today.', 'presshub-ai-editor' ),
             (int) $usage['article_turns'],
             (int) $article_limit,
             (int) $usage['round_turns'],

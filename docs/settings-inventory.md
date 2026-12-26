@@ -268,7 +268,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_briefing_podcast_prompt_3_conversational_news_reporting` | Briefing podcast prompt 3 conversational news reporting | string |  | ai / briefing |  |
 | `presshub_ai_podcast_show_notes_enabled` | Podcast show notes | integer |  | ai / briefing | checkbox |
 | `presshub_ai_podcast_lead_enabled` | Podcast lead story text | integer |  | ai / briefing | checkbox |
-| `presshub_ai_journalist_team_max_human_questions` | Maximum questions to human editors per article | integer | questions | ai / briefing |  |
+| `presshub_ai_journalist_team_max_human_questions` | Questions to human editors per article (guidance) | integer | questions | ai / briefing |  |
 | `presshub_ai_journalist_team_human_answer_wait_min` | Wait for a human answer | integer | minutes | ai / briefing |  |
 | `presshub_ai_journalist_team_approval_wait_hours` | Approval wait | integer | hours | ai / briefing |  |
 | `presshub_ai_research_articles_enabled` | Enable daily research articles | integer |  | ai / briefing | checkbox |
@@ -293,25 +293,25 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_journalist_team_prompt_legal_reviewer` | Legal Reviewer instructions | string |  | ai / briefing |  |
 | `presshub_ai_journalist_team_prompt_seo_editor` | SEO Editor instructions | string |  | ai / briefing |  |
 | `presshub_ai_research_search_mode` | Web search provider | string |  | ai / briefing |  |
-| `presshub_ai_research_max_queries_per_topic` | Web search queries per topic | integer | queries | ai / briefing |  |
+| `presshub_ai_research_max_queries_per_topic` | Search query guidance per topic | integer | queries | ai / briefing |  |
 | `presshub_ai_research_orchestrator_max_turns_per_article` | Orchestrator turns per article | integer | turns | ai / briefing |  |
 | `presshub_ai_research_orchestrator_max_turns_per_round` | Orchestrator turns per approval round | integer | turns | ai / briefing |  |
 | `presshub_ai_research_max_cost_per_article` | Orchestrator estimated cost limit per article (USD) | number | USD | ai / briefing |  |
 | `presshub_ai_research_max_cost_per_day` | Orchestrator estimated cost limit per day (USD) | number | USD | ai / briefing |  |
 | `presshub_ai_research_academic_search_enabled` | Academic search | integer |  | ai / briefing | checkbox |
-| `presshub_ai_research_round_max_searches` | Maximum searches per approval round | integer | searches | ai / briefing |  |
+| `presshub_ai_research_round_max_searches` | Search guidance per approval round | integer | searches | ai / briefing |  |
 | `presshub_ai_research_round_max_loops` | Maximum revision loops per approval round | integer | loops | ai / briefing |  |
 | `presshub_ai_research_approvers` | Research approvers | array |  | ai / briefing |  |
-| `presshub_ai_research_max_sources_per_topic` | External sources kept per topic | integer | sources | ai / briefing |  |
-| `presshub_ai_research_search_languages` | Web search languages | array |  | ai / briefing |  |
-| `presshub_ai_research_extra_search_languages` | Also search other relevant languages | integer |  | ai / briefing | checkbox |
-| `presshub_ai_research_max_sources_per_website` | Maximum sources per website | integer | sources | ai / briefing |  |
-| `presshub_ai_research_min_source_languages` | Minimum source languages per topic | integer | languages | ai / briefing |  |
+| `presshub_ai_research_max_sources_per_topic` | Source guidance per topic | integer | sources | ai / briefing |  |
+| `presshub_ai_research_search_languages` | Preferred web search languages | array |  | ai / briefing |  |
+| `presshub_ai_research_extra_search_languages` | Encourage other relevant languages | integer |  | ai / briefing | checkbox |
+| `presshub_ai_research_max_sources_per_website` | Source guidance per website | integer | sources | ai / briefing |  |
+| `presshub_ai_research_min_source_languages` | Preferred source languages per topic | integer | languages | ai / briefing |  |
 | `presshub_ai_research_deepseek_fetch_top` | Full pages fetched per topic (DeepSeek Search API only) | integer | pages | ai / briefing |  |
-| `presshub_ai_research_articles_count` | Research articles per day | integer | articles | ai / briefing |  |
-| `presshub_ai_research_articles_dedup_days` | Do not repeat a research topic for (days) | integer | days | ai / briefing |  |
-| `presshub_ai_research_articles_min_words` | Article minimum length (words) | integer | words | ai / briefing |  |
-| `presshub_ai_research_articles_max_words` | Article maximum length (words) | integer | words | ai / briefing |  |
+| `presshub_ai_research_articles_count` | Research articles per day (guidance) | integer | articles | ai / briefing |  |
+| `presshub_ai_research_articles_dedup_days` | Repeat-window guidance for research topics (days) | integer | days | ai / briefing |  |
+| `presshub_ai_research_articles_min_words` | Preferred article minimum length (words) | integer | words | ai / briefing |  |
+| `presshub_ai_research_articles_max_words` | Preferred article maximum length (words) | integer | words | ai / briefing |  |
 | `presshub_ai_research_topic_prompt` | Topic chooser instructions | string |  | ai / briefing |  |
 | `presshub_ai_research_principles` | Editorial principles | string |  | ai / briefing |  |
 | `presshub_ai_research_principles_max_chars` | Principles characters sent to the Orchestrator | integer | characters | ai / briefing |  |

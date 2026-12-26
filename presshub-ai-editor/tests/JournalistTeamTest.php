@@ -540,7 +540,7 @@ jt_check( 'bad link and fake quote fail their own checks on an otherwise valid d
 $by_name = [];
 foreach ( $bad_checks as $c ) { $by_name[ $c['name'] ] = $c; }
 jt_check( 'bad link fails links check', false === $by_name['links']['passed'] );
-jt_check( 'bad draft fails the one-story sections check', isset( $by_name['sections'] ) && false === $by_name['sections']['passed'] );
+jt_check( 'bad draft gets one-story section guidance warnings, not a hard stop', isset( $by_name['sections'] ) && true === $by_name['sections']['passed'] && false !== stripos( implode( ' ', (array) ( $by_name['sections']['warnings'] ?? [] ) ), 'section' ) );
 // #460: every section heading belongs to the story, every section cites a source, at least two sections.
 $req_sections = $base_request();
 $valid_map = json_decode( $valid_article( $req_sections ), true );
@@ -548,17 +548,17 @@ $no_cite = $valid_map;
 $no_cite['body'] = '<h2>Νέες κυκλοφοριακές ρυθμίσεις</h2><p>Κείμενο με πηγή. <a href="https://news.example.cy/road-changes">Πρώτη πηγή</a></p><h2>Αντιδράσεις κατοίκων</h2><p>Κείμενο χωρίς πηγή.</p>';
 $nc = [];
 foreach ( $P::run_final_checks( $no_cite, $req_sections ) as $c ) { $nc[ $c['name'] ] = $c; }
-jt_check( 'a section without a source fails the sections check', isset( $nc['sections'] ) && false === $nc['sections']['passed'] && false !== stripos( $nc['sections']['reason'], 'cites no verified source' ) );
+jt_check( 'a section without a source gets a section guidance warning, not a hard stop', isset( $nc['sections'] ) && true === $nc['sections']['passed'] && false !== stripos( implode( ' ', (array) ( $nc['sections']['warnings'] ?? [] ) ), 'cites no verified source' ) );
 $other_story = $valid_map;
 $other_story['body'] = '<h2>Νέες κυκλοφοριακές ρυθμίσεις</h2><p>Κείμενο με πηγή. <a href="https://news.example.cy/road-changes">Πρώτη πηγή</a></p><h2>Περιφερειακές κινήσεις στο Ισραήλ και ο ρόλος των ΗΠΑ</h2><p>Κείμενο. <a href="https://news.example.cy/city-response">Δεύτερη πηγή</a></p>';
 $os = [];
 foreach ( $P::run_final_checks( $other_story, $req_sections ) as $c ) { $os[ $c['name'] ] = $c; }
-jt_check( 'a section heading from another story fails the sections check', isset( $os['sections'] ) && false === $os['sections']['passed'] && false !== stripos( $os['sections']['reason'], 'does not belong to the story' ) );
+jt_check( 'a section heading from another story gets a one-story guidance warning, not a hard stop', isset( $os['sections'] ) && true === $os['sections']['passed'] && false !== stripos( implode( ' ', (array) ( $os['sections']['warnings'] ?? [] ) ), 'does not mention the story' ) );
 $one_section = $valid_map;
 $one_section['body'] = '<h2>Νέες κυκλοφοριακές ρυθμίσεις</h2><p>Κείμενο. <a href="https://news.example.cy/road-changes">Πρώτη πηγή</a> <a href="https://news.example.cy/city-response">Δεύτερη πηγή</a></p>';
 $one = [];
 foreach ( $P::run_final_checks( $one_section, $req_sections ) as $c ) { $one[ $c['name'] ] = $c; }
-jt_check( 'a draft with fewer than two sections fails the sections check', isset( $one['sections'] ) && false === $one['sections']['passed'] && false !== stripos( $one['sections']['reason'], 'at least two sections' ) );
+jt_check( 'a draft with fewer than two sections gets a structure guidance warning, not a hard stop', isset( $one['sections'] ) && true === $one['sections']['passed'] && false !== stripos( implode( ' ', (array) ( $one['sections']['warnings'] ?? [] ) ), 'at least two sections' ) );
 $vs = [];
 foreach ( $P::run_final_checks( $valid_for_checks, $req_sections ) as $c ) { $vs[ $c['name'] ] = $c; }
 jt_check( 'the valid fixture passes the sections check', isset( $vs['sections'] ) && true === $vs['sections']['passed'] );
@@ -576,7 +576,7 @@ $no_heads = $valid_for_checks;
 $no_heads['body'] = '<p>Κείμενο χωρίς υποεπικεφαλίδες. <a href="https://news.example.cy/road-changes">Πρώτη πηγή</a> <a href="https://news.example.cy/city-response">Δεύτερη πηγή</a></p>';
 $no_heads_checks = [];
 foreach ( $P::run_final_checks( $no_heads, $req_sections ) as $c ) { $no_heads_checks[ $c['name'] ] = $c; }
-jt_check( 'a draft with no subheadings still fails structure and sections checks', isset( $no_heads_checks['structure'], $no_heads_checks['sections'] ) && false === $no_heads_checks['structure']['passed'] && false === $no_heads_checks['sections']['passed'] );
+jt_check( 'a draft with no subheadings gets structure and section guidance warnings, not hard stops', isset( $no_heads_checks['structure'], $no_heads_checks['sections'] ) && true === $no_heads_checks['structure']['passed'] && true === $no_heads_checks['sections']['passed'] && false !== stripos( implode( ' ', (array) ( $no_heads_checks['structure']['warnings'] ?? [] ) ), 'subheading' ) && false !== stripos( implode( ' ', (array) ( $no_heads_checks['sections']['warnings'] ?? [] ) ), 'section' ) );
 jt_check( 'bad quote fails quotes check', false === $by_name['quotes']['passed'] );
 // #519: «…» used for Greek house-style terms is not a quotation; attributed invented words still fail.
 $house_terms_draft = [ 'body' => '<p>Η «κυβέρνηση» στα κατεχόμενα ανακοίνωσε μέτρα. Η «εκλογική» διαδικασία και η «αντιπροεδρία της κυβέρνησης» αναφέρθηκαν, ενώ η «Βουλή» και τα «υπουργεία» συζητήθηκαν.</p>' ];
@@ -600,8 +600,8 @@ $real_quote_draft = [ 'body' => '<p>Ο υπουργός δήλωσε: «Η δη�
 $real_quote_check = $R::check_quotes( $real_quote_draft, $req_sections );
 jt_check( 'real quoted passage that matches a verified source passes quotes check', isset( $real_quote_check['passed'] ) && true === $real_quote_check['passed'] );
 jt_check( 'unsafe code removed by filtering check', true === $by_name['unsafe_code']['passed'] && false === stripos( $P::last_filtered_body(), '<script' ) );
-jt_check( 'short draft fails length check', false === $by_name['length']['passed'] );
-jt_check( 'missing subheadings fails structure check', false === $by_name['structure']['passed'] );
+jt_check( 'short draft gets a length guidance warning, not a hard stop', true === $by_name['length']['passed'] && false !== stripos( implode( ' ', (array) ( $by_name['length']['warnings'] ?? [] ) ), 'words' ) );
+jt_check( 'missing subheadings gets structure guidance warning', true === $by_name['structure']['passed'] && false !== stripos( implode( ' ', (array) ( $by_name['structure']['warnings'] ?? [] ) ), 'subheading' ) );
 // Done cannot be accepted when final check fails: Editor review says done twice with bad draft -> fails.
 $reset_provider();
 $GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 1;
@@ -610,20 +610,20 @@ foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $
 }
 $req = $base_request();
 $answers = $answers_for( $req );
-$bad_article = wp_json_encode( [ 'headline' => 'Τίτλος', 'summary' => 'Σύνοψη', 'body' => '<p>«Ψεύτικο απόσπασμα»</p>', 'source_ids' => [ $req['verified_sources'][0]['id'], $req['verified_sources'][1]['id'] ] ], JSON_UNESCAPED_UNICODE );
+$bad_article = wp_json_encode( [ 'headline' => 'Τίτλος', 'summary' => 'Σύνοψη', 'body' => '<p>Ο υπουργός δήλωσε: «Ψεύτικο απόσπασμα».</p>', 'source_ids' => [ $req['verified_sources'][0]['id'], $req['verified_sources'][1]['id'] ] ], JSON_UNESCAPED_UNICODE );
 $done = wp_json_encode( [ 'decision' => 'done', 'reason' => 'Έτοιμο.', 'instructions' => '', 'question' => '' ], JSON_UNESCAPED_UNICODE );
 $decision_revise = wp_json_encode( [ 'decision' => 'revise', 'reason' => 'Αποτυχία ελέγχων.', 'instructions' => 'Διόρθωσε.' ], JSON_UNESCAPED_UNICODE );
 $queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_article, $done, $decision_revise ] );
 $out = $P::run( $req );
-jt_check( 'done refused when code final checks fail', 'failed' === ( $out['status'] ?? '' ) && ( false !== stripos( $out['reason'] ?? '', 'refused' ) || false !== stripos( $out['reason'] ?? '', 'Maximum drafting' ) ) && false !== stripos( $out['reason'] ?? '', 'sections' ) );
+jt_check( 'done refused when a hard final check fails (fake quote)', 'failed' === ( $out['status'] ?? '' ) && ( false !== stripos( $out['reason'] ?? '', 'refused' ) || false !== stripos( $out['reason'] ?? '', 'Maximum drafting' ) ) && false !== stripos( $out['reason'] ?? '', 'quotes' ) );
 // #460: the team gets one revision for a failed section check; then the topic fails visibly.
 $GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 2;
 $bad_sections_data = json_decode( $valid_article( $req ), true );
-$bad_sections_data['body'] = str_replace( 'Αντιδράσεις κατοίκων', 'Περιφερειακές κινήσεις στο Ισραήλ και ο ρόλος των ΗΠΑ', $bad_sections_data['body'] );
+$bad_sections_data['body'] = str_replace( 'Αντιδράσεις κατοίκων', 'Περιφερειακές κινήσεις στο Ισραήλ και ο ρόλος των ΗΠΑ', $bad_sections_data['body'] ) . '<p>Ο υπουργός δήλωσε: «Ψεύτικο απόσπασμα».</p>';
 $bad_sections_json = wp_json_encode( $bad_sections_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 $queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_sections_json, $done, $decision_revise, $bad_sections_json, $done, $decision_revise ] );
 $out2 = $P::run( $req );
-jt_check( 'team path revises a failed section draft once then fails visibly', 'failed' === ( $out2['status'] ?? '' ) && false !== stripos( $out2['reason'] ?? '', 'does not belong to the story' ) && false !== stripos( $out2['reason'] ?? '', 'Maximum drafting' ) );
+jt_check( 'team path revises a hard-failed draft once then fails visibly', 'failed' === ( $out2['status'] ?? '' ) && false !== stripos( $out2['reason'] ?? '', 'quotes' ) && false !== stripos( $out2['reason'] ?? '', 'Maximum drafting' ) );
 // #461: source-only objection at max_drafting_rounds gets one source-only writer repair step.
 $GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 1;
 $bad_sources_data = json_decode( $valid_article( $req ), true );

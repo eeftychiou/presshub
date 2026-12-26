@@ -415,7 +415,7 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
             }
         }
     }
-    rev_check( 'dossier max_items cut is recorded when no dossier story is named', $cap_cut );
+    rev_check( 'no dossier max_items cut or drop when no dossier story is named (per-kind cap guidance)', false === $cap_cut && is_array( $cap_pack ) && 6 === count( array_filter( (array) ( $cap_pack['sources'] ?? [] ), static function ( $s ) { return 'dossier_story' === ( $s['source_type'] ?? '' ); } ) ) );
     PressHub_AI_Knowledge_Cuts::clear_pending();
 
     // C2. Safe-fetch enrichment for web sources without content, and D11 two-source minimum.
@@ -471,7 +471,7 @@ if ( class_exists( 'PressHub_AI_Research_Evidence' ) && class_exists( 'PressHub_
     ] );
     $GLOBALS['CAPTURED_GETS'] = [];
     $bad = $E::build( $topic2, [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
-    rev_check( 'fewer than two usable external sources fails the evidence pack loudly', is_wp_error( $bad ) && 'research_insufficient_sources' === $bad->get_error_code() );
+    rev_check( 'one usable external source is allowed (no hard floor) with a guidance warning', is_array( $bad ) && 1 === count( array_filter( (array) ( $bad['verified_sources'] ?? [] ), static function ( $s ) { return 'web_search' === ( $s['source_type'] ?? '' ); } ) ) && false !== stripos( wp_json_encode( $bad['warnings'] ?? [] ), 'Orchestrator decides' ) );
     unset( $GLOBALS['GET_RESPONSE_FILTER'] );
 
     // C3. Missing provider/key fails loudly and is not silently replaced by internal evidence.
@@ -729,9 +729,9 @@ if ( is_array( $pack462 ) ) {
         if ( 'web' === ( $s['kind'] ?? '' ) ) { $web462[ $s['ref'] ] = $s; }
     }
     $web_urls = array_column( array_values( $web462 ), 'url' );
-    rev_check( 'sources are picked in language turns up to the sources limit', 4 === count( $web462 ) && count( array_intersect( [ 'https://www.gr-site.test/a', 'https://gr-site.test/b', 'https://other.gr.test/d', 'https://en-site.test/e' ], $web_urls ) ) === 4 );
-    rev_check( 'a source over the per-website cap is dropped and recorded', ! in_array( 'https://www.gr-site.test/c', $web_urls, true ) && in_array( 'website_cap', array_column( (array) ( $pack462['search']['dropped'] ?? [] ), 'reason' ), true ) );
-    rev_check( 'www host and bare host count as the same website', 2 === count( array_filter( $web_urls, static function ( $u ) { return false !== strpos( (string) $u, 'gr-site.test' ); } ) ) );
+    rev_check( 'all safe web sources are kept above the guidance source cap', 5 === count( $web462 ) && count( array_intersect( [ 'https://www.gr-site.test/a', 'https://gr-site.test/b', 'https://www.gr-site.test/c', 'https://other.gr.test/d', 'https://en-site.test/e' ], $web_urls ) ) === 5 );
+    rev_check( 'sources over the per-website guidance cap are not dropped', in_array( 'https://www.gr-site.test/c', $web_urls, true ) && ! in_array( 'website_cap', array_column( (array) ( $pack462['search']['dropped'] ?? [] ), 'reason' ), true ) );
+    rev_check( 'www host and bare host still share one website key and all three are kept', 3 === count( array_filter( $web_urls, static function ( $u ) { return false !== strpos( (string) $u, 'gr-site.test' ); } ) ) && PressHub_AI_Web_Search::site_key( 'https://www.gr-site.test/a' ) === PressHub_AI_Web_Search::site_key( 'https://gr-site.test/b' ) );
     rev_check( 'web sources carry their language', in_array( 'el', array_column( array_values( $web462 ), 'language' ), true ) && in_array( 'en', array_column( array_values( $web462 ), 'language' ), true ) );
     $warn_langs = array_column( (array) ( $pack462['search']['warnings'] ?? [] ), 'language' );
     rev_check( 'an empty required language gives a visible warning', in_array( 'tr', $warn_langs, true ) );
@@ -771,7 +771,7 @@ $GLOBALS['CAPTURE_FILTER'] = $ev462_search( [
 ] );
 $GLOBALS['GET_RESPONSE_FILTER'] = $ev462_get();
 $fail462 = $E::build( $ev462_topic( $ev462_default_queries ), [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
-rev_check( 'fewer source languages than the minimum fails the topic with a visible reason', is_wp_error( $fail462 ) && 'research_insufficient_source_languages' === $fail462->get_error_code() && false !== stripos( $fail462->get_error_message(), 'languages' ) );
+rev_check( 'fewer source languages than the guidance target continues with a visible note', is_array( $fail462 ) && false !== stripos( wp_json_encode( $fail462['search']['warnings'] ?? [] ), 'language mix' ) );
 
 // 7d. #527: the writer is asked to cite each language it was given, but a
 // missing citation language is a warning now, not a stop; Πηγές is still built.
@@ -958,7 +958,7 @@ $draft463_bad = $draft463;
 $draft463_bad['body'] = '<h2>Α</h2><p><a href="https://news.example/w1">1</a></p><h2>Β</h2><p><a href="https://news.example/arch1">3</a> <a href="https://x.example/post/1">4</a></p>';
 $draft463_bad['source_ids'] = [ 'web1', 'arch1', 'soc1' ];
 list( $piges463_bad_chk ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft463_bad, $req463 );
-rev_check( 'writer: own articles and social posts never count toward the two outside web sources', empty( $piges463_bad_chk['passed'] ) && false !== stripos( (string) ( $piges463_bad_chk['reason'] ?? '' ), 'outside web sources' ) );
+rev_check( 'writer: own articles and social posts are supplementary and one outside source is allowed without a hard floor', ! empty( $piges463_bad_chk['passed'] ) );
 
 $fetch::set_resolver( null );
 

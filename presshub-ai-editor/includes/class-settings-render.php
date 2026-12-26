@@ -1182,27 +1182,27 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_search_mode_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_search_languages"><?php echo esc_html__( 'Web search languages', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_search_languages"><?php echo esc_html__( 'Preferred web search languages', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_search_languages_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_extra_search_languages"><?php echo esc_html__( 'Also search other relevant languages', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_extra_search_languages"><?php echo esc_html__( 'Encourage other relevant languages', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_extra_search_languages_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_max_queries_per_topic"><?php echo esc_html__( 'Web search queries per topic', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_max_queries_per_topic"><?php echo esc_html__( 'Search query guidance per topic', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_max_queries_per_topic_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_max_sources_per_topic"><?php echo esc_html__( 'External sources kept per topic', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_max_sources_per_topic"><?php echo esc_html__( 'Source guidance per topic', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_max_sources_per_topic_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_max_sources_per_website"><?php echo esc_html__( 'Maximum sources per website', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_max_sources_per_website"><?php echo esc_html__( 'Source guidance per website', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_max_sources_per_website_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_min_source_languages"><?php echo esc_html__( 'Minimum source languages per topic', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_min_source_languages"><?php echo esc_html__( 'Preferred source languages per topic', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_min_source_languages_field(); ?></td>
                             </tr>
                             <tr>
@@ -1234,19 +1234,19 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_academic_search_enabled_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_articles_count"><?php echo esc_html__( 'Research articles per day', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_articles_count"><?php echo esc_html__( 'Research articles per day (guidance)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_articles_count_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_articles_dedup_days"><?php echo esc_html__( 'Do not repeat a research topic for (days)', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_articles_dedup_days"><?php echo esc_html__( 'Repeat-window guidance for research topics (days)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_articles_dedup_days_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_articles_min_words"><?php echo esc_html__( 'Article minimum length (words)', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_articles_min_words"><?php echo esc_html__( 'Preferred article minimum length (words)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_articles_min_words_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_articles_max_words"><?php echo esc_html__( 'Article maximum length (words)', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_articles_max_words"><?php echo esc_html__( 'Preferred article maximum length (words)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_articles_max_words_field(); ?></td>
                             </tr>
                             <tr>
@@ -1254,7 +1254,7 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_articles_category_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_round_max_searches"><?php echo esc_html__( 'Maximum searches per approval round', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_round_max_searches"><?php echo esc_html__( 'Search guidance per approval round', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_round_max_searches_field(); ?></td>
                             </tr>
                             <tr>
@@ -1347,7 +1347,7 @@ class PressHub_AI_Settings_Render {
             <table class="form-table" role="presentation">
                 <tbody>
                     <tr>
-                        <th scope="row"><label for="presshub_ai_journalist_team_max_human_questions"><?php echo esc_html__( 'Maximum questions to human editors per article', 'presshub-ai-editor' ); ?></label></th>
+                        <th scope="row"><label for="presshub_ai_journalist_team_max_human_questions"><?php echo esc_html__( 'Questions to human editors per article (guidance)', 'presshub-ai-editor' ); ?></label></th>
                         <td><?php $this->render_journalist_team_max_human_questions_field(); ?></td>
                     </tr>
                     <tr>
@@ -1409,7 +1409,7 @@ class PressHub_AI_Settings_Render {
         $option = 'presshub_ai_journalist_team_max_human_questions';
         ?>
         <input type="number" min="0" max="3" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_journalist_max_human_questions() ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Questions the AI Editor may ask human editors during drafting for one article (0 to 3). 0 turns asking off, and one question may wait at a time. Default: 1.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Guidance, not a hard limit: prefer up to this many questions to human editors per article (0 to 3). One question may wait at a time as workflow safety. Default: 1.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -1427,7 +1427,7 @@ class PressHub_AI_Settings_Render {
         $option = 'presshub_ai_research_round_max_searches';
         ?>
         <input type="number" min="0" max="6" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_research_round_max_searches() ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Searches the Research Orchestrator may dispatch during one approval-comment round (0 to 6). Default: 2.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Guidance, not a hard limit: about how many searches the Research Orchestrator should dispatch during one approval-comment round (0 to 6). Cost and turn caps still apply. Default: 2.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -5189,7 +5189,7 @@ class PressHub_AI_Settings_Render {
                 <?php echo esc_html( $labels[ $code ] ?? $code ); ?>
             </label>
         <?php endforeach; ?>
-        <p class="description"><?php echo esc_html__( 'Languages every research topic searches at least once, each in native terms. Default: Greek, English and Turkish.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Guidance, not a hard limit: preferred languages to search across in native terms. Default: Greek, English and Turkish.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -5201,7 +5201,7 @@ class PressHub_AI_Settings_Render {
         <input type="hidden" name="<?php echo esc_attr( $option ); ?>" value="0" />
         <label for="<?php echo esc_attr( $option ); ?>">
             <input type="checkbox" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="1" <?php checked( true, $enabled ); ?> />
-            <?php echo esc_html__( 'Allow spare searches in another relevant language when the story concerns that country; its reason is recorded.', 'presshub-ai-editor' ); ?>
+            <?php echo esc_html__( 'Guidance, not a hard limit: encourage spare searches in another relevant language when the story concerns that country; a reason is helpful but not required.', 'presshub-ai-editor' ); ?>
         </label>
         <p class="description"><?php echo esc_html__( 'Extra languages: Arabic, Hebrew, French, German, Russian, Spanish, Italian, Chinese. Default: on.', 'presshub-ai-editor' ); ?></p>
         <?php
@@ -5213,7 +5213,7 @@ class PressHub_AI_Settings_Render {
         $value  = PressHub_AI_Settings_Storage::get_research_max_sources_per_website();
         ?>
         <input type="number" min="1" max="6" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Most web sources kept from one website (1 to 6); www. and the bare host count as one website. Default: 2.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Guidance, not a hard limit: aim for about this many sources from one website (1 to 6); www. and the bare host count as one. Sources are not dropped for exceeding it. Default: 2.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -5223,7 +5223,7 @@ class PressHub_AI_Settings_Render {
         $value  = PressHub_AI_Settings_Storage::get_research_min_source_languages();
         ?>
         <input type="number" min="1" max="3" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Fewer source languages than this fail the topic with a visible reason (1 to 3; not higher than the selected Web search languages). Default: 1.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Guidance, not a hard limit: aim for at least this many source languages per topic (1 to 3). Fewer is a principle/note, never a topic failure. Default: 1.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -5233,7 +5233,7 @@ class PressHub_AI_Settings_Render {
         $value  = PressHub_AI_Settings_Storage::get_research_max_queries_per_topic();
         ?>
         <input type="number" min="1" max="6" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Most search queries PressHub runs for one topic (1 to 6); at least the number of selected Web search languages. Default: 3.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Guidance, not a hard limit: about how many search queries to run for one topic (1 to 6). Queries above it are not rejected or clipped. Default: 3.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -5243,7 +5243,7 @@ class PressHub_AI_Settings_Render {
         $value  = PressHub_AI_Settings_Storage::get_research_max_sources_per_topic();
         ?>
         <input type="number" min="2" max="12" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Most web sources kept for one topic after merging and ranking (2 to 12). Default: 6.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Guidance, not a hard limit: aim for about this many external sources per topic (2 to 12). Sources are not dropped for exceeding it. Default: 6.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -5345,7 +5345,7 @@ class PressHub_AI_Settings_Render {
         $value  = PressHub_AI_Settings_Storage::get_research_articles_count();
         ?>
         <input type="number" min="1" max="5" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'How many research articles the daily run may choose per day (1 to 5). Fewer are allowed on a quiet day. Default: 2.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Guidance, not a hard limit: about how many research articles to choose per day (1 to 5). Fewer are allowed on a quiet day and extra topics are not clipped. Default: 2.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -5355,7 +5355,7 @@ class PressHub_AI_Settings_Render {
         $value  = PressHub_AI_Settings_Storage::get_research_articles_dedup_days();
         ?>
         <input type="number" min="1" max="60" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'How many days a story key from an earlier research article is a repeat unless the topic names a concrete new development (1 to 60). Default: 14.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Guidance, not a hard limit: how many days a story key from an earlier research article is treated as a repeat unless the topic names a concrete new development (1 to 60). The Orchestrator decides and may note a departure. Default: 14.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -5365,7 +5365,7 @@ class PressHub_AI_Settings_Render {
         $value  = PressHub_AI_Settings_Storage::get_research_articles_min_words();
         ?>
         <input type="number" min="300" max="1500" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Minimum number of words in a finished research article (300 to 1,500). Must be less than the maximum. Default: 450.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Guidance, not a hard limit: preferred minimum length in words for a research article (300 to 1,500). Must be less than the maximum; leaving the range is a departure note, not a stop. Default: 450.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -5375,7 +5375,7 @@ class PressHub_AI_Settings_Render {
         $value  = PressHub_AI_Settings_Storage::get_research_articles_max_words();
         ?>
         <input type="number" min="400" max="3000" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Maximum number of words in a finished research article (400 to 3,000). Must be greater than the minimum. Default: 900.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Guidance, not a hard limit: preferred maximum length in words for a research article (400 to 3,000). Must be greater than the minimum; leaving the range is a departure note, not a stop. Default: 900.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

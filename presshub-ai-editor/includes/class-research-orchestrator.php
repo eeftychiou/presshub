@@ -1371,25 +1371,12 @@ class PressHub_AI_Research_Orchestrator {
             $before_id  = self::latest_token_log_id();
             $is_search_tool = in_array( $tool, [ 'web_search', 'academic_search', 'fetch_source', 'memory_recall', 'archive_search' ], true );
             if ( ! empty( $context['is_approval_round'] ) && $is_search_tool ) {
-                $searches_used = (int) ( $usage['round_searches'] ?? 0 );
-                $max_searches  = (int) ( $limits['round_max_searches'] ?? 2 );
-                if ( $searches_used >= $max_searches ) {
-                    if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
-                        PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, 'approval round searches', 'max_items', $max_searches, $searches_used + 1 );
-                    }
-                    $execution = [
-                        'ok'      => false,
-                        'error'   => sprintf( __( 'Approval-round search limit (%d) reached; cannot run another search.', 'presshub-ai-editor' ), $max_searches ),
-                        'payload' => [],
-                    ];
-                } else {
-                    $usage['round_searches'] = $searches_used + 1;
-                    self::save_usage( $post_id, $date, $usage );
-                    $execution = self::execute_tool( $tool, $args, $context, $result_id );
-                }
-            } else {
-                $execution = self::execute_tool( $tool, $args, $context, $result_id );
+                // #536 slice 3: the approval-round search cap is guidance shown
+                // in the view, not a hard refusal (cost/turn caps still apply).
+                $usage['round_searches'] = (int) ( $usage['round_searches'] ?? 0 ) + 1;
+                self::save_usage( $post_id, $date, $usage );
             }
+            $execution = self::execute_tool( $tool, $args, $context, $result_id );
             $blocked = empty( $execution['ok'] );
             if ( ! $blocked && is_array( $execution['payload'] ?? null ) ) {
                 if ( 'worker_role' === $tool && is_array( $execution['payload']['parsed'] ?? null ) ) {
@@ -1940,6 +1927,7 @@ class PressHub_AI_Research_Orchestrator {
             'opened_payloads' => $opened,
             'tools'           => self::tool_catalog(),
             'editorial_principles' => self::editorial_principles_for_view(),
+            'guidance'        => self::guidance(),
             'limits'          => [
                 'turns_article_used'   => $usage['article_turns'],
                 'turns_article_limit'  => max( 0, (int) $limits['max_turns_per_article'] ) + max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ),
@@ -1947,7 +1935,6 @@ class PressHub_AI_Research_Orchestrator {
                 'turns_round_used'     => $usage['round_turns'],
                 'turns_round_limit'    => $limits['max_turns_per_round'],
                 'round_searches_used'  => (int) ( $usage['round_searches'] ?? 0 ),
-                'round_max_searches'   => (int) ( $limits['round_max_searches'] ?? 2 ),
                 'cost_article_usd'     => round( (float) $usage['cost_article_usd'], 4 ),
                 'cost_article_limit'   => $limits['max_cost_per_article'],
                 'cost_day_usd'         => round( (float) $usage['cost_day_usd'], 4 ),
@@ -1999,6 +1986,33 @@ class PressHub_AI_Research_Orchestrator {
             $text = PressHub_AI_Knowledge_Cuts::clip_material( self::ACTION, $text, $limit, 'editorial principles', '…' );
         }
         return $text;
+    }
+
+    /**
+     * #536 slice 3: editorial guidance settings passed to the Orchestrator and
+     * review view as guidance, never as hard caps (hard limits stay in
+     * limits()/code checks).
+     */
+    private static function guidance(): array {
+        if ( ! class_exists( 'PressHub_AI_Settings_Storage' ) ) {
+            return [];
+        }
+        return [
+            'note'                          => 'Editorial guidance only, never a hard limit: weigh these for the story and explain departures in the note to approvers.',
+            'daily_topic_count'             => (int) PressHub_AI_Settings_Storage::get_research_articles_count(),
+            'max_queries_per_topic'         => (int) PressHub_AI_Settings_Storage::get_research_max_queries_per_topic(),
+            'max_sources_per_topic'         => (int) PressHub_AI_Settings_Storage::get_research_max_sources_per_topic(),
+            'max_sources_per_website'       => (int) PressHub_AI_Settings_Storage::get_research_max_sources_per_website(),
+            'repeat_window_days'            => (int) PressHub_AI_Settings_Storage::get_research_articles_dedup_days(),
+            'search_languages'              => array_values( (array) PressHub_AI_Settings_Storage::get_research_search_languages() ),
+            'extra_search_languages_enabled'=> (bool) PressHub_AI_Settings_Storage::get_research_extra_search_languages(),
+            'extra_search_languages'        => array_values( (array) PressHub_AI_Settings_Storage::research_extra_search_languages() ),
+            'min_source_languages'          => (int) PressHub_AI_Settings_Storage::get_research_min_source_languages(),
+            'max_human_questions'           => (int) PressHub_AI_Settings_Storage::get_journalist_max_human_questions(),
+            'round_max_searches'            => (int) PressHub_AI_Settings_Storage::get_research_round_max_searches(),
+            'min_words'                     => (int) PressHub_AI_Settings_Storage::get_research_articles_min_words(),
+            'max_words'                     => (int) PressHub_AI_Settings_Storage::get_research_articles_max_words(),
+        ];
     }
 
     private static function decide( array $view, array $context, array $options ) {
@@ -2082,6 +2096,7 @@ class PressHub_AI_Research_Orchestrator {
             ],
             'checks'     => $checks,
             'warnings'   => $warnings,
+            'guidance'   => self::guidance(),
         ];
         $user = wp_json_encode( $view, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
         if ( ! is_string( $user ) ) {
@@ -2487,9 +2502,10 @@ class PressHub_AI_Research_Orchestrator {
 
     /**
      * #475 (S2c): Run one orchestrated approval-comment round.
-     * Enforces round_max_searches and round_max_loops, sorts comments,
-     * produces a per-comment report, and sends the article without any
-     * unfound element when searches return nothing (D8 Q3).
+     * Passes round_max_searches as Orchestrator guidance (#536 slice 3),
+     * enforces the hard round_max_loops loop cap, sorts comments, produces a
+     * per-comment report, and sends the article without any unfound element
+     * when searches return nothing (D8 Q3).
      */
     public static function run_approval_round( array $context, array $options = [] ) {
         $post_id = max( 0, (int) ( $context['post_id'] ?? 0 ) );
@@ -2540,7 +2556,6 @@ class PressHub_AI_Research_Orchestrator {
             }
         }
         $draft_out = is_array( $run_out ) && isset( $run_out['draft'] ) && is_array( $run_out['draft'] ) ? $run_out['draft'] : null;
-        $max_searches = (int) ( $limits['round_max_searches'] ?? 2 );
 
         $report = [];
         foreach ( $sorted as $c ) {
@@ -2562,10 +2577,8 @@ class PressHub_AI_Research_Orchestrator {
                 $entry['searches_tried'] = $searches_tried;
                 if ( empty( $sources_added ) ) {
                     $entry['status'] = 'not_done';
-                    if ( 0 === $max_searches ) {
-                        $entry['reason'] = __( 'Searches are disabled for approval rounds (max searches is 0); the article was sent without this element.', 'presshub-ai-editor' );
-                    } elseif ( $search_failures > 0 || $search_limited ) {
-                        $entry['reason'] = __( 'No citable public sources were found (some searches failed or were skipped); the article was sent without this element.', 'presshub-ai-editor' );
+                    if ( $search_failures > 0 || $search_limited ) {
+                        $entry['reason'] = __( 'No citable public sources were found (some searches failed or hit a cost/turn cap); the article was sent without this element.', 'presshub-ai-editor' );
                     } else {
                         $entry['reason'] = __( 'No citable public sources were found; the article was sent without this element.', 'presshub-ai-editor' );
                     }
