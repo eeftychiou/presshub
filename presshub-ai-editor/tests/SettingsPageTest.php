@@ -387,6 +387,10 @@ class SettingsPageTest
             'presshub_ai_research_articles_enabled',
             'presshub_ai_research_trigger_fallback_min',
             'presshub_ai_research_articles_category',
+            // #533 — reader-facing AI-assistance note and named sign-off.
+            'presshub_ai_research_ai_note_enabled',
+            'presshub_ai_research_ai_note_template',
+            'presshub_ai_research_ai_note_page_id',
             // #428/#430 slice 1 — AI journalist team settings, prompts, model rows and Corrections budget.
             'presshub_ai_journalist_team_prompt_editor',
             'presshub_ai_journalist_team_prompt_researcher',

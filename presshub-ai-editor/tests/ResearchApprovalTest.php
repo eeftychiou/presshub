@@ -792,6 +792,108 @@ $queue_openai( [ $good_qa ] );
 $warn_cc = $A::submit_corrected( $warn_post, $warn_tok, 'Διορθωμένος τίτλος', $valid_corrected_body(), 9 );
 rap_check( '#527 a corrected version that needs no language warning clears the warning meta', ! is_wp_error( $warn_cc ) && '' === (string) get_post_meta( $warn_post, '_presshub_research_article_warnings', true ) );
 
+// ---------------------------------------------------------------------
+// #533: reader-facing AI-assistance note and named journalist sign-off.
+// ---------------------------------------------------------------------
+$GLOBALS['MOCK_USERS'][10]->allcaps[ PressHub_Capabilities::briefing() ] = true;
+$has_note_methods = method_exists( $S, 'get_research_ai_note_enabled' ) && method_exists( $S, 'get_research_ai_note_template' ) && method_exists( $S, 'get_research_ai_note_page_id' ) && method_exists( $S, 'sanitize_research_ai_note_template' ) && method_exists( $S, 'sanitize_research_ai_note_page_id' );
+$note_opts = [ 'presshub_ai_research_ai_note_enabled', 'presshub_ai_research_ai_note_template', 'presshub_ai_research_ai_note_page_id' ];
+$reset_world();
+$all533 = PressHub_Settings_Registry::all();
+$note_entries_ok = true;
+foreach ( $note_opts as $opt ) {
+    $e = $all533[ $opt ] ?? null;
+    if ( ! is_array( $e ) || 'active' !== ( $e['status'] ?? '' ) || empty( $e['rendered'] ) || 'daily-briefing' !== PressHub_Settings_Sections::section_of( $opt ) ) {
+        $note_entries_ok = false;
+    }
+}
+rap_check( '#533 three AI note settings are registered active and rendered in daily-briefing', $has_note_methods && $note_entries_ok && 0 === (int) ( $all533['presshub_ai_research_ai_note_enabled']['default'] ?? -1 ) && 0 === (int) ( $all533['presshub_ai_research_ai_note_page_id']['default'] ?? -1 ) );
+rap_check( '#533 AI note switch defaults off and page defaults to none', $has_note_methods && false === $S::get_research_ai_note_enabled() && 0 === $S::get_research_ai_note_page_id() );
+$note_asset = method_exists( 'PressHub_AI_Prompt_Loader', 'get_research_ai_note_template' ) ? PressHub_AI_Prompt_Loader::get_research_ai_note_template() : '';
+rap_check( '#533 default note template comes from the asset with editors, date and page placeholders', $has_note_methods && '' !== trim( $note_asset ) && false !== strpos( $note_asset, '{editors}' ) && false !== strpos( $note_asset, '{date}' ) && false !== strpos( $note_asset, '{ai_page_link}' ) && trim( $note_asset ) === $S::get_research_ai_note_template() );
+rap_check( '#533 note template sanitizer trims, bounds length and getter uses a saved template', $has_note_methods && 'Δικό μας {editors}' === $S::sanitize_research_ai_note_template( '  Δικό μας {editors}  ' ) && 2000 === strlen( $S::sanitize_research_ai_note_template( str_repeat( 'a', 2500 ) ) ) );
+update_option( 'presshub_ai_research_ai_note_template', 'Δικό μας {editors} {date}' );
+$saved_note_template = $has_note_methods ? $S::get_research_ai_note_template() : '';
+update_option( 'presshub_ai_research_ai_note_template', '' );
+$empty_note_template = $has_note_methods ? $S::get_research_ai_note_template() : '';
+rap_check( '#533 saved template is used and an empty template falls back to the asset default', 'Δικό μας {editors} {date}' === $saved_note_template && '' !== trim( $note_asset ) && trim( $note_asset ) === trim( $empty_note_template ) );
+rap_check( '#533 page id sanitizer clamps missing and negative values to 0 and keeps a page id', $has_note_methods && 0 === $S::sanitize_research_ai_note_page_id( 'abc' ) && 0 === $S::sanitize_research_ai_note_page_id( -5 ) && 77 === $S::sanitize_research_ai_note_page_id( '77' ) );
+
+$reset_world();
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Πώς χρησιμοποιούμε την τεχνητή νοημοσύνη' ];
+$GLOBALS['POSTS_STORE'][78] = [ 'ID' => 78, 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Πρόχειρη σελίδα' ];
+$GLOBALS['GET_POSTS_RESULT'] = [ 77, 78 ];
+$page_missing_err = PressHub_AI_Research_Articles::validate_settings( [ 'presshub_ai_research_ai_note_page_id' => 999 ] );
+$page_draft_err   = PressHub_AI_Research_Articles::validate_settings( [ 'presshub_ai_research_ai_note_page_id' => 78 ] );
+rap_check( '#533 AI-use page validation refuses missing and unpublished pages and accepts 0 or a published page', ! empty( $page_missing_err['presshub_ai_research_ai_note_page_id'] ?? '' ) && ! empty( $page_draft_err['presshub_ai_research_ai_note_page_id'] ?? '' ) && [] === PressHub_AI_Research_Articles::validate_settings( [ 'presshub_ai_research_ai_note_page_id' => 0 ] ) && [] === PressHub_AI_Research_Articles::validate_settings( [ 'presshub_ai_research_ai_note_page_id' => 77 ] ) );
+$note_settings_html = presshub_test_render_section( 'daily-briefing' );
+rap_check( '#533 switch, template and page fields render in Daily Briefing with Load default template and the published page', false !== strpos( $note_settings_html, 'name="presshub_ai_research_ai_note_enabled"' ) && false !== strpos( $note_settings_html, 'name="presshub_ai_research_ai_note_template"' ) && false !== strpos( $note_settings_html, 'Load default template' ) && false !== strpos( $note_settings_html, 'name="presshub_ai_research_ai_note_page_id"' ) && false !== strpos( $note_settings_html, 'Πώς χρησιμοποιούμε την τεχνητή νοημοσύνη' ) );
+
+// Switch off: publishing is unchanged and no note is added.
+$reset_world();
+$off_post = $make_ready_post();
+$A::start_approval( $off_post );
+$off_tok = $raw_token_from_emails();
+$off_res = $A::approve( $off_post, $off_tok, 9 );
+$off_content = (string) ( $GLOBALS['POSTS_STORE'][ $off_post ]['post_content'] ?? '' );
+rap_check( '#533 switch off leaves publishing unchanged and adds no AI note', is_array( $off_res ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $off_post ]['post_status'] ?? '' ) && false === strpos( $off_content, 'presshub-ai-note' ) && empty( get_post_meta( $off_post, '_presshub_research_ai_note', true ) ) );
+
+// Switch on with two approvers and an AI-use page.
+$reset_world( [ 'presshub_ai_research_approvers' => [ 9, 10 ], 'presshub_ai_research_ai_note_enabled' => 1, 'presshub_ai_research_ai_note_page_id' => 77, 'presshub_ai_research_articles_stagger_min' => 0 ] );
+$GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Πώς χρησιμοποιούμε την τεχνητή νοημοσύνη' ];
+$on_post = $make_ready_post();
+$GLOBALS['SENT_EMAILS'] = [];
+$A::start_approval( $on_post );
+$tokens_by_email = [];
+foreach ( (array) $GLOBALS['SENT_EMAILS'] as $note_mail ) {
+    if ( preg_match( '/presshub_approval=([A-Za-z0-9_\-%]+)/', (string) ( $note_mail['message'] ?? '' ), $nm ) ) {
+        $tokens_by_email[ (string) ( $note_mail['to'] ?? '' ) ] = rawurldecode( $nm[1] );
+    }
+}
+$partial_on = $A::approve( $on_post, $tokens_by_email['approver@example.test'] ?? '', 9 );
+$on_partial_content = (string) ( $GLOBALS['POSTS_STORE'][ $on_post ]['post_content'] ?? '' );
+rap_check( '#533 note is not added before every approver approves', 'awaiting_other_approvers' === ( $partial_on['outcome'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $on_post ]['post_status'] ?? '' ) && false === strpos( $on_partial_content, 'presshub-ai-note' ) && empty( get_post_meta( $on_post, '_presshub_research_ai_note', true ) ) );
+$fin_on = $A::approve( $on_post, $tokens_by_email['other@example.test'] ?? '', 10 );
+$on_content = (string) ( $GLOBALS['POSTS_STORE'][ $on_post ]['post_content'] ?? '' );
+$on_meta = get_post_meta( $on_post, '_presshub_research_ai_note', true );
+$on_names = is_array( $on_meta ) ? array_column( (array) ( $on_meta['editors'] ?? [] ), 'name' ) : [];
+$note_pos = strpos( $on_content, 'presshub-ai-note' );
+$piges_pos = strpos( $on_content, '<h2>Πηγές</h2>' );
+rap_check( '#533 publishing with the switch on adds the note before Πηγές with all approver names and approval date', is_array( $fin_on ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $on_post ]['post_status'] ?? '' ) && false !== $note_pos && false !== $piges_pos && $note_pos < $piges_pos && false !== strpos( $on_content, 'τεχνητής νοημοσύνης του PressHub' ) && false !== strpos( $on_content, 'Approval Editor, Other Editor' ) && is_array( $on_meta ) && false !== strpos( $on_content, (string) ( $on_meta['date'] ?? 'MISSING-DATE' ) ) );
+rap_check( '#533 note record stores names, date, version, page and escaped link', is_array( $on_meta ) && [ 'Approval Editor', 'Other Editor' ] === $on_names && 77 === (int) ( $on_meta['page_id'] ?? 0 ) && 'http://example.test/?p=77' === (string) ( $on_meta['page_url'] ?? '' ) && false !== strpos( (string) ( $on_meta['note_html'] ?? '' ), '<a href="http://example.test/?p=77">Πώς χρησιμοποιούμε την τεχνητή νοημοσύνη</a>' ) && 32 === strlen( (string) ( $on_meta['version_hash'] ?? '' ) ) );
+$on_box = $A::render_box( get_post( $on_post ) );
+rap_check( '#533 approval box shows the stored AI note record for editors', false !== strpos( $on_box, 'AI-assistance note on the published article' ) && false !== strpos( $on_box, 'Approval Editor, Other Editor' ) && false !== strpos( $on_box, substr( (string) ( $on_meta['version_hash'] ?? '' ), 0, 8 ) ) );
+
+// No AI-use page: the page line is left out cleanly.
+$reset_world( [ 'presshub_ai_research_ai_note_enabled' => 1, 'presshub_ai_research_ai_note_page_id' => 0 ] );
+$nopage_post = $make_ready_post();
+$A::start_approval( $nopage_post );
+$nopage_tok = $raw_token_from_emails();
+$GLOBALS['SENT_EMAILS'] = [];
+$A::approve( $nopage_post, $nopage_tok, 9 );
+$nopage_content = (string) ( $GLOBALS['POSTS_STORE'][ $nopage_post ]['post_content'] ?? '' );
+rap_check( '#533 no AI-use page keeps the note and drops the page line and placeholders cleanly', false !== strpos( $nopage_content, 'presshub-ai-note' ) && false !== strpos( $nopage_content, 'Approval Editor' ) && false === strpos( $nopage_content, 'Περισσότερα για τη χρήση' ) && false === strpos( $nopage_content, '{ai_page_link}' ) && false === strpos( $nopage_content, '{editors}' ) && false === strpos( $nopage_content, '{date}' ) );
+
+// Custom template text is escaped, not run as HTML.
+$reset_world( [ 'presshub_ai_research_ai_note_enabled' => 1, 'presshub_ai_research_ai_note_template' => 'Έλεγχος: {editors} <b>{date}</b>' ] );
+$custom_post = $make_ready_post();
+$A::start_approval( $custom_post );
+$custom_tok = $raw_token_from_emails();
+$GLOBALS['SENT_EMAILS'] = [];
+$A::approve( $custom_post, $custom_tok, 9 );
+$custom_content = (string) ( $GLOBALS['POSTS_STORE'][ $custom_post ]['post_content'] ?? '' );
+rap_check( '#533 custom note template is HTML-escaped when inserted', false !== strpos( $custom_content, 'Έλεγχος: Approval Editor &lt;b&gt;' ) && false === strpos( $custom_content, '<b>' ) );
+
+// Scheduled approval gets the note when scheduled.
+$reset_world( [ 'presshub_ai_research_ai_note_enabled' => 1, 'presshub_ai_research_ai_note_page_id' => 0, 'presshub_ai_research_articles_stagger_min' => 90 ] );
+$sched_post = $make_ready_post();
+$A::start_approval( $sched_post );
+$sched_tok = $raw_token_from_emails();
+$GLOBALS['SENT_EMAILS'] = [];
+$sched_res = $A::approve( $sched_post, $sched_tok, 9 );
+$sched_content = (string) ( $GLOBALS['POSTS_STORE'][ $sched_post ]['post_content'] ?? '' );
+rap_check( '#533 scheduled approved article gets the note when it is scheduled', is_array( $sched_res ) && 'future' === ( $GLOBALS['POSTS_STORE'][ $sched_post ]['post_status'] ?? '' ) && false !== strpos( $sched_content, 'presshub-ai-note' ) && (int) ( $sched_res['scheduled_slot'] ?? 0 ) > 0 && ! empty( get_post_meta( $sched_post, '_presshub_research_ai_note', true ) ) );
+
 if ( $failures > 0 ) {
     echo "ResearchApprovalTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

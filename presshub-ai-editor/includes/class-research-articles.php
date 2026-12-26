@@ -101,23 +101,66 @@ class PressHub_AI_Research_Articles {
 
     /**
      * Semantic settings check: the research article category must be 0 (site
-     * default) or an existing WordPress category.
+     * default) or an existing WordPress category, and the AI-use page must be
+     * 0 or an existing published WordPress page.
      *
      * @param array $post_data Posted settings values.
      * @return array<string,string> option => error message.
      */
     public static function validate_settings( array $post_data ): array {
-        $key = 'presshub_ai_research_articles_category';
-        if ( ! array_key_exists( $key, $post_data ) ) {
-            return [];
+        $errors = [];
+        $key    = 'presshub_ai_research_articles_category';
+        if ( array_key_exists( $key, $post_data ) ) {
+            $category = class_exists( 'PressHub_AI_Settings_Storage' )
+                ? PressHub_AI_Settings_Storage::sanitize_category_id( $post_data[ $key ] )
+                : max( 0, (int) $post_data[ $key ] );
+            if ( $category > 0 && ! self::category_exists( $category ) ) {
+                $errors[ $key ] = __( 'Choose an existing WordPress category, or 0 for the site default category.', 'presshub-ai-editor' );
+            }
         }
-        $category = class_exists( 'PressHub_AI_Settings_Storage' )
-            ? PressHub_AI_Settings_Storage::sanitize_category_id( $post_data[ $key ] )
-            : max( 0, (int) $post_data[ $key ] );
-        if ( $category > 0 && ! self::category_exists( $category ) ) {
-            return [ $key => __( 'Choose an existing WordPress category, or 0 for the site default category.', 'presshub-ai-editor' ) ];
+        $page_key = 'presshub_ai_research_ai_note_page_id';
+        if ( array_key_exists( $page_key, $post_data ) ) {
+            $page_id = class_exists( 'PressHub_AI_Settings_Storage' )
+                ? PressHub_AI_Settings_Storage::sanitize_research_ai_note_page_id( $post_data[ $page_key ] )
+                : max( 0, (int) $post_data[ $page_key ] );
+            if ( $page_id > 0 && ! self::ai_note_page_exists( $page_id ) ) {
+                $errors[ $page_key ] = __( 'Choose a published WordPress page for the AI-use link, or 0 for none.', 'presshub-ai-editor' );
+            }
         }
-        return [];
+        return $errors;
+    }
+
+    /** #533: whether a page ID is a published WordPress page. */
+    public static function ai_note_page_exists( int $page_id ): bool {
+        if ( $page_id <= 0 || ! function_exists( 'get_post' ) ) {
+            return false;
+        }
+        $page = get_post( $page_id );
+        return $page && 'page' === (string) ( $page->post_type ?? '' ) && 'publish' === (string) ( $page->post_status ?? '' );
+    }
+
+    /** #533: published WordPress pages for the AI-use page picker (id => title). */
+    public static function ai_note_page_options(): array {
+        $pages = [];
+        $raw   = [];
+        if ( function_exists( 'get_pages' ) ) {
+            $raw = get_pages( [ 'post_status' => 'publish', 'sort_column' => 'post_title', 'sort_order' => 'ASC' ] );
+        } elseif ( function_exists( 'get_posts' ) ) {
+            $raw = get_posts( [ 'post_type' => 'page', 'post_status' => 'publish', 'numberposts' => 100, 'orderby' => 'title', 'order' => 'ASC' ] );
+        }
+        foreach ( (array) $raw as $item ) {
+            $id = is_object( $item ) ? (int) ( $item->ID ?? 0 ) : ( is_array( $item ) ? (int) ( $item['ID'] ?? 0 ) : (int) $item );
+            if ( $id <= 0 ) {
+                continue;
+            }
+            $page = function_exists( 'get_post' ) ? get_post( $id ) : ( is_object( $item ) ? $item : null );
+            if ( ! $page || 'page' !== (string) ( $page->post_type ?? '' ) || 'publish' !== (string) ( $page->post_status ?? '' ) ) {
+                continue;
+            }
+            $title         = trim( (string) ( $page->post_title ?? '' ) );
+            $pages[ $id ] = '' !== $title ? $title : '#' . $id;
+        }
+        return $pages;
     }
 
     /** Whether a WordPress category ID exists (no remote calls). */

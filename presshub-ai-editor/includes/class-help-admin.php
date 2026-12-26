@@ -297,6 +297,18 @@ class PressHub_AI_Help_Admin {
         $auto     = self::research_enabled();
         $grace    = method_exists( 'PressHub_AI_Settings_Storage', 'get_research_trigger_fallback_min' ) ? PressHub_AI_Settings_Storage::get_research_trigger_fallback_min() : 45;
         $category = method_exists( 'PressHub_AI_Settings_Storage', 'get_research_articles_category' ) ? PressHub_AI_Settings_Storage::get_research_articles_category() : 0;
+        $note_on  = method_exists( 'PressHub_AI_Settings_Storage', 'get_research_ai_note_enabled' ) ? PressHub_AI_Settings_Storage::get_research_ai_note_enabled() : false;
+        $note_page = method_exists( 'PressHub_AI_Settings_Storage', 'get_research_ai_note_page_id' ) ? PressHub_AI_Settings_Storage::get_research_ai_note_page_id() : 0;
+        $note_page_title = __( 'none', 'presshub-ai-editor' );
+        if ( $note_page > 0 && function_exists( 'get_post' ) ) {
+            $note_page_post = get_post( $note_page );
+            if ( $note_page_post && 'page' === (string) ( $note_page_post->post_type ?? '' ) && 'publish' === (string) ( $note_page_post->post_status ?? '' ) ) {
+                $note_page_title = trim( (string) ( $note_page_post->post_title ?? '' ) );
+                if ( '' === $note_page_title ) {
+                    $note_page_title = '#' . (int) $note_page;
+                }
+            }
+        }
         $html  = self::p( __( 'Daily research articles are original, attributed Greek articles written by PressHub on selected stories. The Research Orchestrator is the only research-article path: it plans on its own frontier model, calls PressHub tools and worker roles, keeps short summaries plus stored full payloads, and sends the finished draft to the configured Research approvers. It never writes the article body itself, invents facts, or bypasses code checks.', 'presshub-ai-editor' ) );
         $html .= self::h3( __( 'How a day works', 'presshub-ai-editor' ) );
         $html .= self::ul( [
@@ -350,6 +362,12 @@ class PressHub_AI_Help_Admin {
             ),
             __( 'After the draft, the same post is prepared as Pending: its featured image flow runs with the research template, automatic SEO refreshes its metadata, internal links are added, Πηγές is rebuilt, and the existing quality gate reviews it. A gate hold or error leaves the post Pending in Held by QA and alerts the editor; nothing publishes on a hold.', 'presshub-ai-editor' ),
             __( 'Every research article goes through the orchestrated approval loop and stays Pending until every active Research approver approves the same version; no old team or single-writer path runs as a fallback. The working post editor shows the Editor approval box when approval applies.', 'presshub-ai-editor' ),
+            sprintf(
+                /* translators: 1: on/off state, 2: chosen AI-use page title or 'none' */
+                __( 'The reader-facing AI-assistance note and named sign-off is %1$s. When on, each newly published approved research article ends with the editable Greek note just before Πηγές, naming every approver who approved that exact version by their display names (never login or email) with the approval date, and linking to the chosen AI-use page (%2$s) when there is one. Turning it off stops adding notes to newly published articles; already published articles are left alone. The wording and the AI-use page are in Settings → Daily Briefing → Research articles.', 'presshub-ai-editor' ),
+                $note_on ? __( 'on', 'presshub-ai-editor' ) : __( 'off', 'presshub-ai-editor' ),
+                $note_page_title
+            ),
         ] );
         $html .= self::h3( __( 'Running and reading it', 'presshub-ai-editor' ) );
         $html .= self::ul( [
