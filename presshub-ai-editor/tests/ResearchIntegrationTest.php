@@ -643,6 +643,52 @@ foreach ( [ 'done', 'held', 'dropped' ] as $terminal_status ) {
     ri_check( "#524 finished topic ({$terminal_status}) is still refused by manual retry", 0 === strpos( $term_redirect, 'wp_safe_redirect:' ) && $terminal_status === ( $term_state['topics'][0]['status'] ?? '' ) && $RA::MAX_ATTEMPTS === (int) ( $term_state['topics'][0]['attempts'] ?? 0 ) && 0 === count( $GLOBALS['RT_REQUESTS'] ) && 0 === $term_overrides );
 }
 
+// #527: a draft missing a source language still finishes; the warning is
+// recorded on the article, shown with check results/approval hand-off and logged.
+$reset_world();
+PressHub_AI_Journalist_History::create_table();
+$warn_date = '2026-12-22';
+$warn_pack = $pack;
+$warn_pack['sources'][0]['language'] = 'en';
+$warn_pack['sources'][1]['language'] = 'tr';
+$warn_pack['sources'][2] = [ 'ref' => 'web:3', 'kind' => 'web', 'source_type' => 'web_search', 'title' => 'Ελληνική πηγή', 'url' => 'https://news.example/el', 'date' => '2026-12-19', 'content' => 'Ελληνικό κείμενο τρίτης πηγής.', 'citable' => true, 'language' => 'el' ];
+$warn_pack['verified_sources'][0]['language'] = 'en';
+$warn_pack['verified_sources'][1]['language'] = 'tr';
+$warn_pack['verified_sources'][2] = [ 'ref' => 'web:3', 'url' => 'https://news.example/el', 'title' => 'Ελληνική πηγή', 'date' => '2026-12-19', 'source_type' => 'web_search', 'kind' => 'web', 'language' => 'el' ];
+$GLOBALS['RT_PACK'] = $warn_pack;
+$warn_log_file = sys_get_temp_dir() . '/presshub-ri-warn-' . uniqid() . '.log';
+file_put_contents( $warn_log_file, '' );
+PressHub_AI_Logger::set_log_file_path( $warn_log_file );
+$seed_state( $warn_date );
+$queue_openai( [ $orch_ready, $article_json( 'Άρθρο χωρίς ελληνική πηγή' ) ] );
+$warn_step = $RA::step( $warn_date );
+$warn_post = (int) ( $warn_step['topics'][0]['post_id'] ?? 0 );
+$warn_meta = (array) get_post_meta( $warn_post, '_presshub_research_article_warnings', true );
+$warn_log  = (string) @file_get_contents( $warn_log_file );
+PressHub_AI_Logger::set_log_file_path( null );
+@unlink( $warn_log_file );
+ri_check( '#527 a draft citing no Greek source still finishes with a warning on the article naming el', is_array( $warn_step ) && 'done' === ( $warn_step['topics'][0]['status'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $warn_post ]['post_status'] ?? '' ) && false !== strpos( implode( ' ', $warn_meta ), 'missing el' ) );
+$warn_hist = PressHub_AI_Journalist_History::versions( $warn_post );
+$warn_checks = [];
+foreach ( $warn_hist as $hv ) {
+    $hd = is_array( $hv['data'] ?? null ) ? $hv['data'] : [];
+    if ( ! empty( $hd['checks'] ) ) {
+        $warn_checks = $hd['checks'];
+    }
+}
+$warn_sources_check = [];
+foreach ( $warn_checks as $wc ) {
+    if ( 'sources' === ( $wc['name'] ?? '' ) ) {
+        $warn_sources_check = $wc;
+    }
+}
+ri_check( '#527 check results carry the warning and the log records it', ! empty( $warn_sources_check['passed'] ) && false !== strpos( implode( ' ', (array) ( $warn_sources_check['warnings'] ?? [] ) ), 'missing el' ) && false !== strpos( $warn_log, '[WARNING]' ) && false !== strpos( $warn_log, 'missing el' ) );
+$warn_pkg = PressHub_AI_Journalist_Approval::approval_package( $warn_post );
+ri_check( '#527 approval hand-off carries the warning naming el', isset( $warn_pkg['warnings'] ) && false !== strpos( implode( ' ', (array) $warn_pkg['warnings'] ), 'missing el' ) );
+$warn_card = $RA::render_hub_card( $warn_date );
+ri_check( '#527 Hub card shows the warning naming el', false !== strpos( $warn_card, '<span class="presshub-research-warning">' . 'The draft cites no verified source in each language it was given: missing el.' ) );
+$GLOBALS['RT_PACK'] = $pack;
+
 // ---------------------------------------------------------------------
 // 9b. #502 slice B: run-side wiring for ANSWER/CONTINUE/WRITE NOW/STOP.
 // ---------------------------------------------------------------------

@@ -745,11 +745,13 @@ class PressHub_AI_Journalist_Research_Profile {
             }
         }
         $missing_langs = array_values( array_diff( array_keys( $required_langs ), array_keys( $cited_langs ) ) );
+        $warnings      = [];
         if ( $missing_langs ) {
-            return [ [
-                'passed' => false,
-                'reason' => sprintf( 'The draft must cite at least one verified source in each language it was given: missing %s.', implode( ', ', $missing_langs ) ),
-            ], '', [] ];
+            // #527: citing each source language is a warning now, never a stop.
+            $warnings[] = sprintf(
+                'The draft cites no verified source in each language it was given: missing %s. The article continues with this warning.',
+                implode( ', ', $missing_langs )
+            );
         }
         $html = '<h2>Πηγές</h2><ul>';
         foreach ( array_keys( $sources ) as $id ) {
@@ -766,7 +768,7 @@ class PressHub_AI_Journalist_Research_Profile {
             $html .= '</li>';
         }
         $html .= '</ul>';
-        return [ [ 'passed' => true, 'reason' => '' ], $html, array_keys( $ids ) ];
+        return [ [ 'passed' => true, 'reason' => '', 'warnings' => $warnings ], $html, array_keys( $ids ) ];
     }
 
     /**

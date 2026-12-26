@@ -47,6 +47,7 @@ class PressHub_AI_Research_Articles {
     const META_LAST_FAILURE = '_presshub_journalist_team_last_failure';
     const META_RECORDS     = '_presshub_generation_record_ids';
     const META_WARNING     = '_presshub_research_article_warning';
+    const META_WARNINGS    = '_presshub_research_article_warnings';
     const META_SCHEDULED_SLOT = '_presshub_research_article_slot';
     const PIPELINE_FIRED_OPTION = 'presshub_ai_research_articles_pipeline_fired';
 
@@ -767,6 +768,16 @@ class PressHub_AI_Research_Articles {
                 return self::failed_topic( $topic, __( 'The Research Orchestrator finished without a draft; no fallback path exists.', 'presshub-ai-editor' ), $post_id, $all_records, 'missing_draft' );
             }
 
+            // #527: a missing per-language citation is a warning, not a stop.
+            $out['warnings'] = is_array( $out['warnings'] ?? null ) ? array_values( array_filter( array_map( 'strval', $out['warnings'] ), 'strlen' ) ) : [];
+            $out['checks']   = is_array( $out['checks'] ?? null ) ? $out['checks'] : [];
+            if ( empty( $out['checks'] ) && class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
+                $lang_check = PressHub_AI_Journalist_Research_Profile::build_piges( $draft, $base_req );
+                if ( is_array( $lang_check[0] ?? null ) && ! empty( $lang_check[0]['warnings'] ) ) {
+                    $out['warnings'] = array_values( (array) $lang_check[0]['warnings'] );
+                }
+            }
+
             update_post_meta( $post_id, '_presshub_research_orchestrator_summary', [
                 'what_it_did'    => array_column( (array) ( $out['summaries'] ?? [] ), 'summary' ),
                 'could_not_find' => [],
@@ -1007,6 +1018,7 @@ class PressHub_AI_Research_Articles {
                 'dev_hash'  => '',
             ] );
         }
+        self::save_article_warnings( $post_id, (array) ( $team_out['warnings'] ?? [] ), [ 'date' => $date, 'topic_key' => $slug ] );
         if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
             PressHub_AI_Journalist_History::begin_internal_write();
         }
@@ -1077,6 +1089,32 @@ class PressHub_AI_Research_Articles {
                     'prompt_versions'       => (array) $prompt_refs,
                 ],
             ] );
+        }
+    }
+
+    /**
+     * #527: record code-check warnings on the article and log them once. An
+     * empty list clears stale warnings (for example after a corrected version).
+     *
+     * @param int      $post_id  Working post ID.
+     * @param string[] $warnings Warning messages.
+     * @param array    $context  Extra log context (date, topic_key, via).
+     */
+    public static function save_article_warnings( int $post_id, array $warnings, array $context = [] ): void {
+        $warnings = array_values( array_unique( array_filter( array_map( 'strval', $warnings ), 'strlen' ) ) );
+        if ( ! $warnings ) {
+            if ( function_exists( 'delete_post_meta' ) ) {
+                delete_post_meta( $post_id, self::META_WARNINGS );
+            }
+            return;
+        }
+        update_post_meta( $post_id, self::META_WARNINGS, $warnings );
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( 'Research article check warnings: ' . implode( ' ', $warnings ), array_merge( [
+                'action'   => 'research_article',
+                'post_id'  => $post_id,
+                'warnings' => $warnings,
+            ], $context ) );
         }
     }
 
@@ -1855,7 +1893,8 @@ class PressHub_AI_Research_Articles {
         $state = self::get_run_state( $date );
         $html  = '<section class="presshub-section-container presshub-research-articles-card" id="presshub-research-articles-card">';
         $html .= '<div class="presshub-section-header"><div class="presshub-section-title-wrap"><h2>📰 ' . esc_html__( 'Research articles', 'presshub-ai-editor' ) . '</h2>';
-        $html .= '<p class="description">' . esc_html__( 'The Research Orchestrator drafts research articles and sends them to the configured approvers. Articles stay Pending; nothing is published automatically.', 'presshub-ai-editor' ) . '</p>';
+        $html .= '<p class="description">' . esc_html__( 'The Research Orchestrator drafts research articles and sends them to the configured approvers. Articles stay Pending; nothing is published automatically.', 'presshub-ai-editor' );
+        $html .= ' ' . esc_html__( 'Check warnings, such as a missing source language, are shown on the topic and do not stop the article.', 'presshub-ai-editor' ) . '</p>';
         $html .= '</div></div>';
 
         $status = $state ? (string) ( $state['status'] ?? 'running' ) : 'not_started';
@@ -1915,6 +1954,15 @@ class PressHub_AI_Research_Articles {
                     $warning = (string) get_post_meta( $pid, self::META_WARNING, true );
                     if ( '' !== $warning ) {
                         $html .= ' — <span class="presshub-research-warning">' . esc_html( $warning ) . '</span>';
+                    }
+                    $check_warnings = get_post_meta( $pid, self::META_WARNINGS, true );
+                    if ( is_array( $check_warnings ) ) {
+                        foreach ( $check_warnings as $check_warning ) {
+                            $check_warning = (string) $check_warning;
+                            if ( '' !== $check_warning ) {
+                                $html .= ' — <span class="presshub-research-warning">' . esc_html( $check_warning ) . '</span>';
+                            }
+                        }
                     }
                 }
                 $topic_stats = is_array( $topic['source_stats'] ?? null ) ? $topic['source_stats'] : (array) ( $topic['evidence_pack']['source_stats'] ?? [] );

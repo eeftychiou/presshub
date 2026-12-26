@@ -1422,9 +1422,10 @@ class PressHub_AI_Journalist_Pipeline {
         $checks = [];
         $add    = static function ( string $name, array $result ) use ( &$checks ): void {
             $checks[] = [
-                'name'   => $name,
-                'passed' => ! empty( $result['passed'] ),
-                'reason' => (string) ( $result['reason'] ?? '' ),
+                'name'     => $name,
+                'passed'   => ! empty( $result['passed'] ),
+                'reason'   => (string) ( $result['reason'] ?? '' ),
+                'warnings' => array_values( array_filter( array_map( 'strval', (array) ( $result['warnings'] ?? [] ) ), 'strlen' ) ),
             ];
         };
 

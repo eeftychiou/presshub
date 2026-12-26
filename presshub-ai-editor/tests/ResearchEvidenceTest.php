@@ -773,26 +773,28 @@ $GLOBALS['GET_RESPONSE_FILTER'] = $ev462_get();
 $fail462 = $E::build( $ev462_topic( $ev462_default_queries ), [ 'date' => '2026-12-20', 'wait_seconds' => 0 ] );
 rev_check( 'fewer source languages than the minimum fails the topic with a visible reason', is_wp_error( $fail462 ) && 'research_insufficient_source_languages' === $fail462->get_error_code() && false !== stripos( $fail462->get_error_message(), 'languages' ) );
 
-// 7d. The writer must cite at least one verified source per language it was given.
+// 7d. #527: the writer is asked to cite each language it was given, but a
+// missing citation language is a warning now, not a stop; Πηγές is still built.
 $req_lang = PressHub_AI_Journalist_Research_Profile::normalize( [
     'verified_sources' => [
         [ 'id' => 'el1', 'title' => 'Ελληνική 1', 'url' => 'https://news.example/a', 'source_type' => 'web_search', 'type' => 'web', 'language' => 'el', 'text' => 'Ελληνικό κείμενο.' ],
-        [ 'id' => 'el2', 'title' => 'Ελληνική 2', 'url' => 'https://news.example/b', 'source_type' => 'web_search', 'type' => 'web', 'language' => 'el', 'text' => 'Ελληνικό κείμενο 2.' ],
         [ 'id' => 'en1', 'title' => 'English 1', 'url' => 'https://news.example/c', 'source_type' => 'web_search', 'type' => 'web', 'language' => 'en', 'text' => 'English text.' ],
+        [ 'id' => 'tr1', 'title' => 'Türkçe 1', 'url' => 'https://news.example/d', 'source_type' => 'web_search', 'type' => 'web', 'language' => 'tr', 'text' => 'Türkçe metin.' ],
     ],
 ] );
-$draft_el_only = [
+$draft_en_tr = [
     'headline' => 'Τίτλος', 'summary' => 'Σύνοψη',
-    'body' => '<h2>Ελληνικά</h2><p><a href="https://news.example/a">1</a></p><h2>Ελληνικά Β</h2><p><a href="https://news.example/b">2</a></p>',
-    'source_ids' => [ 'el1', 'el2' ],
+    'body' => '<h2>English</h2><p><a href="https://news.example/c">3</a></p><h2>Türkçe</h2><p><a href="https://news.example/d">4</a></p>',
+    'source_ids' => [ 'en1', 'tr1' ],
 ];
-list( $piges_lang_chk, $piges_lang_html ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft_el_only, $req_lang );
-rev_check( 'writer draft citing only one language fails the per-language citation check', empty( $piges_lang_chk['passed'] ) && '' === $piges_lang_html && false !== stripos( (string) ( $piges_lang_chk['reason'] ?? '' ), 'language' ) );
-$draft_both = $draft_el_only;
-$draft_both['body'] = '<h2>Ελληνικά</h2><p><a href="https://news.example/a">1</a></p><h2>English</h2><p><a href="https://news.example/c">3</a></p>';
-$draft_both['source_ids'] = [ 'el1', 'en1' ];
-list( $piges_both_chk ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft_both, $req_lang );
-rev_check( 'writer draft citing a source per given language passes', ! empty( $piges_both_chk['passed'] ) );
+list( $piges_lang_chk, $piges_lang_html ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft_en_tr, $req_lang );
+$lang_warnings = implode( ' ', (array) ( $piges_lang_chk['warnings'] ?? [] ) );
+rev_check( 'writer draft citing only English and Turkish passes the sources check with a warning naming el', ! empty( $piges_lang_chk['passed'] ) && false !== strpos( $piges_lang_html, 'https://news.example/c' ) && false !== strpos( $piges_lang_html, 'https://news.example/d' ) && false === strpos( $piges_lang_html, 'https://news.example/a' ) && false !== strpos( $lang_warnings, 'missing el' ) && false === strpos( $lang_warnings, 'missing en' ) && false === strpos( $lang_warnings, 'missing tr' ) );
+$draft_all_langs = $draft_en_tr;
+$draft_all_langs['body'] = '<h2>Ελληνικά</h2><p><a href="https://news.example/a">1</a></p><h2>English</h2><p><a href="https://news.example/c">3</a></p><h2>Türkçe</h2><p><a href="https://news.example/d">4</a></p>';
+$draft_all_langs['source_ids'] = [ 'el1', 'en1', 'tr1' ];
+list( $piges_all_langs_chk ) = PressHub_AI_Journalist_Research_Profile::build_piges( $draft_all_langs, $req_lang );
+rev_check( 'writer draft citing every given language passes with no warning', ! empty( $piges_all_langs_chk['passed'] ) && empty( $piges_all_langs_chk['warnings'] ) );
 $fetch::set_resolver( null );
 
 // ---------------------------------------------------------------------

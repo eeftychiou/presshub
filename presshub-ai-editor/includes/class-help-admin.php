@@ -312,7 +312,7 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: 1: minimum words, 2: maximum words */
-                __( 'The article must be between %1$d and %2$d words, with two to four subheadings. Every link must be on the verified source list, every direct quote must appear word-for-word in a source, and Πηγές is built and checked by code.', 'presshub-ai-editor' ),
+                __( 'The article must be between %1$d and %2$d words, with two to four subheadings. Every link must be on the verified source list, every direct quote must appear word-for-word in a source, and Πηγές is built and checked by code. A draft that cites no verified source for one of the source languages it was given still passes as a warning naming the missing languages, and that warning is shown to the approvers; the minimum source languages per topic defaults to 1 and can be raised in Settings.', 'presshub-ai-editor' ),
                 $min,
                 $max
             ),
@@ -516,7 +516,7 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: 1: queries, 2: sources, 3: fetched pages, 4: memory wait minutes, 5: search languages, 6: min source languages, 7: max sources per website */
-                __( 'Web search and evidence: up to %1$d queries per topic across the required search languages (%5$s), at least 2 usable external sources and at most %2$d, at least %6$d source languages and at most %7$d sources per website, up to %3$d fetched pages (DeepSeek Search API only; Web Tools reads pages inside the model call on deepseek-flash), and a %4$d-minute memory recall wait. Without a usable provider, key or model the run fails loudly; the Setup Check flags it when enabled.', 'presshub-ai-editor' ),
+                __( 'Web search and evidence: up to %1$d queries per topic across the required search languages (%5$s), at least 2 usable external sources and at most %2$d, at least %6$d source languages and at most %7$d sources per website, up to %3$d fetched pages (DeepSeek Search API only; Web Tools reads pages inside the model call on deepseek-flash), and a %4$d-minute memory recall wait. A draft citing no source in one of its source languages continues with a warning naming the missing languages instead of stopping. Without a usable provider, key or model the run fails loudly; the Setup Check flags it when enabled.', 'presshub-ai-editor' ),
                 $queries,
                 $sources,
                 $fetch,
