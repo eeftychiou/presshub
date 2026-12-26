@@ -592,6 +592,12 @@ class PressHub_AI_Journalist_Research_Profile {
         'χθεσ', 'σημερα', 'αυριο', 'επειδη', 'καθως',
     ];
 
+    /** Folded generic document nouns that require an issuing body/name (#531). */
+    const GENERIC_DOCUMENT_WORDS = [
+        'ανακοινωση', 'εκθεση', 'δηλωση', 'δελτιο', 'τυπου', 'αποφαση', 'επιστολη',
+        'αναφορα', 'μελετη', 'ερευνα', 'κειμενο', 'εγγραφο', 'καταγγελια', 'μηνυμα', 'ανακοινωθεν',
+    ];
+
     /**
      * Every «…» span that reads as a quotation (attributed to a speaker by a
      * reporting verb or introduced by a colon) must appear word-for-word in a
@@ -728,9 +734,26 @@ class PressHub_AI_Journalist_Research_Profile {
                 $raw_tokens = array_slice( $raw_tokens, 0, $last_verb );
             }
         }
-        $stopwords = class_exists( 'PressHub_AI_Research_Story_Scope' ) ? PressHub_AI_Research_Story_Scope::STOPWORDS : [];
-        $out       = [];
+        $stopwords     = class_exists( 'PressHub_AI_Research_Story_Scope' ) ? PressHub_AI_Research_Story_Scope::STOPWORDS : [];
+        $out           = [];
+        $skip_next_obj = false;
+        $saw_symfona   = false;
         foreach ( $raw_tokens as $token ) {
+            if ( 'συμφωνα' === $token ) {
+                $saw_symfona = true;
+                continue;
+            }
+            if ( $skip_next_obj ) {
+                if ( in_array( $token, $stopwords, true ) ) {
+                    continue;
+                }
+                $skip_next_obj = false;
+                continue;
+            }
+            if ( empty( $out ) && ! ( $saw_symfona && 'με' === $token ) && in_array( $token, self::ATTRIBUTION_ADJUNCT_STARTERS, true ) ) {
+                $skip_next_obj = true;
+                continue;
+            }
             if ( ! empty( $out ) && in_array( $token, self::ATTRIBUTION_ADJUNCT_STARTERS, true ) ) {
                 break;
             }
@@ -743,7 +766,8 @@ class PressHub_AI_Journalist_Research_Profile {
             }
             $out[] = $token;
         }
-        return array_values( array_unique( $out ) );
+        $named = array_values( array_diff( array_unique( $out ), self::GENERIC_DOCUMENT_WORDS ) );
+        return $named;
     }
 
     /** Whether every identifying speaker/document token appears in the same matching source (#531). */
