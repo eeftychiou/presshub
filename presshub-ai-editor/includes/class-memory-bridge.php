@@ -588,6 +588,33 @@ class PressHub_AI_Memory_Bridge {
     /** Job kinds that carry an editor's correction (handed out before everything else). */
     public const EDITOR_KINDS = [ 'search', 'invalidate', 'forget' ];
 
+    /** Queue the retain of one accepted research lesson (document lesson:<id>). */
+    public static function queue_lesson_retain( int $lesson_id ): bool {
+        if ( $lesson_id <= 0 || ! self::enabled() ) {
+            return false;
+        }
+        $id    = 'retain:lesson:' . $lesson_id;
+        $queue = self::get_queue();
+        if ( isset( $queue[ $id ] ) && empty( $queue[ $id ]['claimed_at'] ) ) {
+            return true;
+        }
+        if ( isset( $queue[ $id ] ) ) {
+            $queue[ $id ]['requeue'] = true; // Out with the worker: complete() queues it again.
+            self::save_queue( $queue );
+            return true;
+        }
+        $queue[ $id ] = [
+            'id'        => $id,
+            'kind'      => 'retain',
+            'source'    => 'lesson',
+            'lesson_id' => $lesson_id,
+            'queued_at' => self::now(),
+            'attempts'  => 0,
+        ];
+        self::save_queue( $queue );
+        return true;
+    }
+
     /** Memories asked for per query of a correction search. */
     public const SEARCH_LIMIT = 20;
 
@@ -669,10 +696,17 @@ class PressHub_AI_Memory_Bridge {
         }
         $id    = 'forget:' . substr( md5( implode( ',', $document_ids ) ), 0, 12 );
         $queue = self::get_queue();
-        // A retain of the same correction still waiting has nothing left to send.
+        // A retain of the same correction/lesson still waiting has nothing left to send.
         foreach ( $document_ids as $doc ) {
             if ( class_exists( 'PressHub_AI_Corrections' ) && PressHub_AI_Corrections::is_correction_document( $doc ) ) {
                 $rid = 'retain:correction:' . substr( $doc, strlen( PressHub_AI_Corrections::DOCUMENT_PREFIX ) );
+                if ( isset( $queue[ $rid ] ) && empty( $queue[ $rid ]['claimed_at'] ) ) {
+                    unset( $queue[ $rid ] );
+                }
+            }
+            if ( class_exists( 'PressHub_AI_Research_Lessons' ) && PressHub_AI_Research_Lessons::is_lesson_document( $doc ) ) {
+                $lid = PressHub_AI_Research_Lessons::lesson_id_from_document( $doc );
+                $rid = 'retain:lesson:' . $lid;
                 if ( isset( $queue[ $rid ] ) && empty( $queue[ $rid ]['claimed_at'] ) ) {
                     unset( $queue[ $rid ] );
                 }
@@ -1266,6 +1300,11 @@ class PressHub_AI_Memory_Bridge {
                 'date'  => (string) ( $job['date'] ?? '' ),
             ];
         }
+        if ( 'retain' === ( $job['kind'] ?? '' ) && 'lesson' === ( $job['source'] ?? '' ) ) {
+            $lesson_id = (int) ( $job['lesson_id'] ?? 0 );
+            $doc       = ( $lesson_id > 0 && class_exists( 'PressHub_AI_Research_Lessons' ) ) ? PressHub_AI_Research_Lessons::document( $lesson_id ) : null;
+            return null === $doc ? null : [ 'documents' => [ $doc ], 'sent' => [] ];
+        }
         if ( 'retain' === ( $job['kind'] ?? '' ) && 'research' === ( $job['source'] ?? '' ) ) {
             $post_id = (int) ( $job['post_id'] ?? 0 );
             $doc     = self::research_document( $post_id );
@@ -1352,6 +1391,17 @@ class PressHub_AI_Memory_Bridge {
             self::log( 'info', sprintf( 'Memory job %s: %d memories invalidated in Hindsight, %d already gone.', $id, count( $done ), count( $missing ) ) );
         } elseif ( 'forget' === $job['kind'] ) {
             self::log( 'info', sprintf( 'Memory job %s: %d documents deleted from Hindsight.', $id, count( (array) ( $job['document_ids'] ?? [] ) ) ) );
+        } elseif ( 'lesson' === ( $job['source'] ?? '' ) ) {
+            $lesson_id = (int) ( $job['lesson_id'] ?? 0 );
+            $status['last_retain'] = self::now();
+            $status['retained']    = (int) ( $status['retained'] ?? 0 ) + 1;
+            if ( ! empty( $job['requeue'] ) && class_exists( 'PressHub_AI_Research_Lessons' ) ) {
+                $lesson = PressHub_AI_Research_Lessons::get_lesson( $lesson_id );
+                if ( is_array( $lesson ) && 'accepted' === (string) ( $lesson['status'] ?? '' ) ) {
+                    self::queue_lesson_retain( $lesson_id );
+                }
+            }
+            self::log( 'info', sprintf( 'Memory job %s: lesson %d mirrored to Hindsight.', $id, $lesson_id ) );
         } elseif ( 'correction' === ( $job['source'] ?? '' ) ) {
             class_exists( 'PressHub_AI_Corrections' ) && PressHub_AI_Corrections::retained( $cid );
             $status['last_retain'] = self::now();

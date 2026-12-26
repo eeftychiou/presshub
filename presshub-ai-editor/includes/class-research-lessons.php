@@ -31,6 +31,7 @@ class PressHub_AI_Research_Lessons {
     const STATUSES     = [ 'pending', 'accepted', 'retired', 'dismissed' ];
     const SOURCE_TYPES = [ 'comment', 'corrected', 'conflict', 'approval_departure', 'manual' ];
 
+    const DOCUMENT_PREFIX       = 'lesson:';
     const LESSON_MAX            = 240;
     const FEEDBACK_MAX          = 500;
     const APPROVAL_SUMMARY_MAX  = 2000;
@@ -54,6 +55,72 @@ class PressHub_AI_Research_Lessons {
         global $wpdb;
         $prefix = isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->prefix ) ? (string) $wpdb->prefix : 'wp_';
         return $prefix . 'presshub_research_lessons';
+    }
+
+    /** Hindsight document id for one lesson: lesson:<id>. */
+    public static function document_id( int $id ): string {
+        return self::DOCUMENT_PREFIX . max( 0, $id );
+    }
+
+    public static function is_lesson_document( string $document_id ): bool {
+        return 1 === preg_match( '/^lesson:\d+$/', $document_id );
+    }
+
+    public static function lesson_id_from_document( string $document_id ): int {
+        return 1 === preg_match( '/^lesson:(\d+)$/', $document_id, $m ) ? (int) $m[1] : 0;
+    }
+
+    /**
+     * An accepted lesson as a Hindsight document (slice 5), null when the local
+     * row is missing or not accepted. Pending, dismissed and retired rows are
+     * never mirrored; the raw source feedback is not copied into Hindsight.
+     *
+     * @return array{document_id: string, content: string, timestamp: string, context: string, metadata: array}|null
+     */
+    public static function document( int $id ): ?array {
+        self::maybe_upgrade();
+        $row = self::get_lesson( $id );
+        if ( ! $row || 'accepted' !== $row['status'] || '' === trim( $row['lesson_text'] ) ) {
+            return null;
+        }
+        $content = "Μάθημα σύνταξης του PressHub (οδηγία σύνταξης προς το Research Orchestrator, όχι πηγή ειδήσεων):\n" . $row['lesson_text'];
+        if ( '' !== $row['principle_label'] ) {
+            $content .= "\nΑρχή: " . $row['principle_label'];
+        }
+        $content .= "\nΠροέλευση: " . self::source_type_label( $row['source_type'] );
+        $when = strtotime( ( '' !== $row['updated_at'] ? $row['updated_at'] : $row['created_at'] ) . ' UTC' );
+        return [
+            'document_id' => self::document_id( $id ),
+            'content'     => $content,
+            'timestamp'   => gmdate( 'Y-m-d\TH:i:s\Z', false === $when ? time() : $when ),
+            'context'     => 'PressHub editor research lesson: editorial guidance, never a news source',
+            'metadata'    => [
+                'source'          => 'research_lesson',
+                'lesson_id'       => $id,
+                'status'          => 'accepted',
+                'source_type'     => $row['source_type'],
+                'principle_label' => $row['principle_label'],
+                'updated_at'      => $row['updated_at'],
+            ],
+        ];
+    }
+
+    private static function mirror_enabled(): bool {
+        return class_exists( 'PressHub_AI_Memory_Bridge' ) && PressHub_AI_Memory_Bridge::enabled();
+    }
+
+    /** Optional background mirror: accepted/edited/restored lessons are queued as one document each. */
+    private static function mirror_retain( int $id ): void {
+        if ( $id > 0 && self::mirror_enabled() && method_exists( 'PressHub_AI_Memory_Bridge', 'queue_lesson_retain' ) ) {
+            PressHub_AI_Memory_Bridge::queue_lesson_retain( $id );
+        }
+    }
+
+    /** Retiring invalidates/deletes the lesson's Hindsight document; never queued when Hindsight is off. */
+    private static function mirror_forget( int $id ): void {
+        if ( $id > 0 && self::mirror_enabled() && method_exists( 'PressHub_AI_Memory_Bridge', 'queue_forget' ) ) {
+            PressHub_AI_Memory_Bridge::queue_forget( [ self::document_id( $id ) ] );
+        }
     }
 
     public static function create_table(): void {
@@ -427,6 +494,7 @@ class PressHub_AI_Research_Lessons {
         }
         $id = (int) $wpdb->insert_id;
         self::audit( 'research_lesson_created', $id, [ 'status' => 'accepted', 'source_type' => 'manual' ] );
+        self::mirror_retain( $id );
         return $id;
     }
 
@@ -458,6 +526,7 @@ class PressHub_AI_Research_Lessons {
             return new WP_Error( 'research_lesson_update_failed', __( 'The lesson could not be saved.', 'presshub-ai-editor' ) );
         }
         self::audit( 'research_lesson_accepted', $id, [ 'status' => 'accepted', 'source_type' => $row['source_type'], 'post_id' => $row['post_id'], 'round' => $row['round'] ] );
+        self::mirror_retain( $id );
         return true;
     }
 
@@ -496,6 +565,7 @@ class PressHub_AI_Research_Lessons {
             return new WP_Error( 'research_lesson_update_failed', __( 'The lesson could not be saved.', 'presshub-ai-editor' ) );
         }
         self::audit( 'research_lesson_edited', $id, [ 'status' => 'accepted' ] );
+        self::mirror_retain( $id );
         return true;
     }
 
@@ -514,6 +584,7 @@ class PressHub_AI_Research_Lessons {
             return new WP_Error( 'research_lesson_update_failed', __( 'The lesson could not be retired.', 'presshub-ai-editor' ) );
         }
         self::audit( 'research_lesson_retired', $id, [ 'status' => 'retired' ] );
+        self::mirror_forget( $id );
         return true;
     }
 
@@ -536,6 +607,7 @@ class PressHub_AI_Research_Lessons {
             return new WP_Error( 'research_lesson_update_failed', __( 'The lesson could not be restored.', 'presshub-ai-editor' ) );
         }
         self::audit( 'research_lesson_restored', $id, [ 'status' => 'accepted' ] );
+        self::mirror_retain( $id );
         return true;
     }
 
@@ -757,6 +829,11 @@ class PressHub_AI_Research_Lessons {
         echo '<div class="wrap presshub-research-lessons-wrap" id="presshub-research-lessons-page">';
         echo '<h1>' . esc_html( class_exists( 'PressHub_Admin_Menu' ) ? PressHub_Admin_Menu::page_title( __( 'Research lessons', 'presshub-ai-editor' ) ) : __( 'PressHub — Research lessons', 'presshub-ai-editor' ) ) . '</h1>';
         echo '<p>' . esc_html__( 'Lessons learned from editors. Approver comments, corrected versions, conflicts and approved departures wait here as pending feedback; only lessons an editor accepts reach the Research Orchestrator as editorial guidance. Pending, dismissed and retired rows are never sent.', 'presshub-ai-editor' ) . '</p>';
+        if ( self::mirror_enabled() ) {
+            echo '<p class="description presshub-lessons-hindsight">' . esc_html__( 'Long-term memory (Hindsight) is on: accepted lessons are mirrored in the background as lesson:<id> documents; retired lessons are removed there. The mirror never feeds the Orchestrator prompt or hard checks, and nothing waits on Hindsight.', 'presshub-ai-editor' ) . '</p>';
+        } else {
+            echo '<p class="description presshub-lessons-hindsight">' . esc_html__( 'Long-term memory (Hindsight) is off: accepted lessons stay only in this local table; no Hindsight job is queued or waited on.', 'presshub-ai-editor' ) . '</p>';
+        }
         // Read-only notices from the redirect; no state changes.
         if ( isset( $_GET['presshub_lessons_message'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only redirect notice.
             echo '<div class="notice notice-success"><p>' . esc_html__( 'Research lesson saved.', 'presshub-ai-editor' ) . '</p></div>';
