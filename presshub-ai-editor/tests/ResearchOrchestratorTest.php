@@ -629,7 +629,6 @@ $GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
     if ( $next instanceof WP_Error ) { return $next; }
     return ro_gemini_ok( (string) $next );
 };
-<<<<<<< HEAD
 $req532 = PressHub_AI_Journalist_Research_Profile::sample_work_request();
 $p532   = 'Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης με φάσεις έργων και καθημερινή ενημέρωση. ';
 $body532 = '<p>' . str_repeat( $p532, 12 ) . '</p>'
@@ -770,8 +769,6 @@ $saved_sum_934 = get_post_meta( 934, '_presshub_research_orchestrator_summary', 
 ro_check( '#532 run_approval_round keeps reviews and code_checks_ok in orchestrator summary', is_array( $app_round ) && 'completed' === ( $saved_sum_934['reviews']['fact_check']['status'] ?? '' ) && 'completed' === ( $saved_sum_934['reviews']['legal_review']['status'] ?? '' ) && true === ( $saved_sum_934['code_checks_ok'] ?? false ) );
 
 // #531: writer_round_draft() gives the Writer one bounded revision when code checks fail (e.g. quote speaker).
-=======
->>>>>>> 53d7687 (fix(research): reject location/generic-doc attributions and fix #531 test fixtures)
 $req531 = PressHub_AI_Journalist_Research_Profile::sample_work_request();
 $p531   = 'Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης με φάσεις έργων και καθημερινή ενημέρωση των πολιτών και των εμπόρων. ';
 $body_base531 = '<p>' . str_repeat( $p531, 8 ) . '</p>'
