@@ -101,6 +101,23 @@ foreach ( [ 'editor', 'researcher', 'investigator', 'writer', 'fact_checker', 'c
     jt_check( "prompt getter returns asset for {$slug}", trim( $T::role_prompt( $slug ) ) === trim( (string) file_get_contents( $file ) ) );
 }
 
+// #518: prompt defaults keep HTML tag names (stored prompts must not lose <h2>/<h3>), and
+// the writer prompt names both accepted heading tags in the text sent to the model.
+$writer_asset_text = (string) file_get_contents( dirname( __DIR__ ) . '/assets/prompts/journalist_team/writer.txt' );
+jt_check( 'writer prompt asset names h2 and h3 heading tags and keeps HTML examples', false !== strpos( $writer_asset_text, '<h2>' ) && false !== strpos( $writer_asset_text, '<h3>' ) && false !== strpos( $writer_asset_text, '<p>' ) && false !== strpos( $writer_asset_text, '<date>' ) );
+$SS = 'PressHub_AI_Settings_Storage';
+jt_check( 'journalist prompt sanitizer keeps HTML tag names', false !== strpos( $SS::sanitize_journalist_prompt( 'Use <h2> and <h3> heading elements with <p> paragraphs.' ), '<h2>' ) && false !== strpos( $SS::sanitize_journalist_prompt( 'Use <h2> and <h3> heading elements with <p> paragraphs.' ), '<h3>' ) );
+jt_check( 'research topic prompt sanitizer keeps HTML tag names', false !== strpos( $SS::sanitize_research_topic_prompt( 'Use <h2> and <h3> headings.' ), '<h2>' ) );
+$legacy_writer_text = (string) file_get_contents( __DIR__ . '/fixtures/journalist-writer-prompt-2.143.txt' );
+jt_check( 'legacy degraded writer prompt is recognised', method_exists( $T, 'is_legacy_journalist_prompt' ) && $T::is_legacy_journalist_prompt( 'presshub_ai_journalist_team_prompt_writer', $legacy_writer_text ) );
+update_option( 'presshub_ai_journalist_team_prompt_writer', $legacy_writer_text );
+$upgraded_writer = $T::role_prompt( 'writer' );
+jt_check( 'unedited legacy writer prompt upgrades to the asset with heading tags', false !== strpos( $upgraded_writer, '<h3>' ) && false !== strpos( (string) get_option( 'presshub_ai_journalist_team_prompt_writer' ), '<h3>' ) );
+update_option( 'presshub_ai_journalist_team_prompt_writer', $legacy_writer_text . "\nEdited by the editor." );
+$edited_writer = $T::role_prompt( 'writer' );
+jt_check( 'edited writer prompt is kept and not overwritten', false !== strpos( $edited_writer, 'Edited by the editor.' ) && false === strpos( $edited_writer, '<h3>' ) );
+delete_option( 'presshub_ai_journalist_team_prompt_writer' );
+
 // Shared guidance budgets gained the eight role entries.
 $expected_budgets = [
     'journalist_editor'           => [ 2000, 2000, 2000, 2000 ],
@@ -287,6 +304,17 @@ jt_check( 'final check order recorded', array_column( $out['checks'], 'name' ) =
 jt_check( 'all final checks passed', ! in_array( false, array_column( $out['checks'], 'passed' ), true ) );
 jt_check( 'preview result has seo suggestions', is_array( $out['seo'] ?? null ) && 'kykloforiakes-rythmiseis' === ( $out['seo']['slug'] ?? '' ) );
 jt_check( 'preview result has no requests/approval token', [] === ( $out['requests'] ?? null ) && ! isset( $out['approval_token'] ) );
+$writer_system_sent = '';
+foreach ( $GLOBALS['JT_REQUESTS'] as $jreq ) {
+    $jargs = isset( $jreq[1] ) && is_array( $jreq[1] ) ? $jreq[1] : $jreq;
+    $jbody = json_decode( (string) ( $jargs['body'] ?? '{}' ), true );
+    $jsys  = (string) ( $jbody['systemInstruction']['parts'][0]['text'] ?? '' );
+    if ( false !== strpos( $jsys, 'You are the Writer on PressHub' ) ) {
+        $writer_system_sent = $jsys;
+        break;
+    }
+}
+jt_check( 'writer system prompt sent to the model names h2 and h3 heading tags', false !== strpos( $writer_system_sent, '<h2>' ) && false !== strpos( $writer_system_sent, '<h3>' ) && false !== strpos( $writer_system_sent, '<p>' ) );
 
 // 3b. Specialists off: 6 calls, no specialist kinds.
 $reset_provider();
@@ -534,6 +562,21 @@ jt_check( 'a draft with fewer than two sections fails the sections check', isset
 $vs = [];
 foreach ( $P::run_final_checks( $valid_for_checks, $req_sections ) as $c ) { $vs[ $c['name'] ] = $c; }
 jt_check( 'the valid fixture passes the sections check', isset( $vs['sections'] ) && true === $vs['sections']['passed'] );
+$h3_valid = $valid_for_checks;
+$h3_valid['body'] = str_replace( [ '<h2>', '</h2>' ], [ '<h3>', '</h3>' ], $h3_valid['body'] );
+$h3_checks = [];
+foreach ( $P::run_final_checks( $h3_valid, $req_sections ) as $c ) { $h3_checks[ $c['name'] ] = $c; }
+jt_check( 'a draft with two h3 subheadings passes structure and sections checks', isset( $h3_checks['structure'], $h3_checks['sections'] ) && true === $h3_checks['structure']['passed'] && true === $h3_checks['sections']['passed'] );
+$mixed_heads = $valid_for_checks;
+$mixed_heads['body'] = preg_replace( '/<h2>(Αντιδράσεις κατοίκων)<\/h2>/', '<h3>$1</h3>', $mixed_heads['body'] );
+$mixed_checks = [];
+foreach ( $P::run_final_checks( $mixed_heads, $req_sections ) as $c ) { $mixed_checks[ $c['name'] ] = $c; }
+jt_check( 'a draft mixing h2 and h3 subheadings passes structure and sections checks', isset( $mixed_checks['structure'], $mixed_checks['sections'] ) && true === $mixed_checks['structure']['passed'] && true === $mixed_checks['sections']['passed'] );
+$no_heads = $valid_for_checks;
+$no_heads['body'] = '<p>Κείμενο χωρίς υποεπικεφαλίδες. <a href="https://news.example.cy/road-changes">Πρώτη πηγή</a> <a href="https://news.example.cy/city-response">Δεύτερη πηγή</a></p>';
+$no_heads_checks = [];
+foreach ( $P::run_final_checks( $no_heads, $req_sections ) as $c ) { $no_heads_checks[ $c['name'] ] = $c; }
+jt_check( 'a draft with no subheadings still fails structure and sections checks', isset( $no_heads_checks['structure'], $no_heads_checks['sections'] ) && false === $no_heads_checks['structure']['passed'] && false === $no_heads_checks['sections']['passed'] );
 jt_check( 'bad quote fails quotes check', false === $by_name['quotes']['passed'] );
 jt_check( 'unsafe code removed by filtering check', true === $by_name['unsafe_code']['passed'] && false === stripos( $P::last_filtered_body(), '<script' ) );
 jt_check( 'short draft fails length check', false === $by_name['length']['passed'] );
