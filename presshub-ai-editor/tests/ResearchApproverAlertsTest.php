@@ -185,9 +185,58 @@ $log_text = (string) PressHub_AI_Logger::get_recent_logs();
 raa_check( 'INFO log line recorded when stop email sent', false !== strpos( $log_text, '[INFO]' ) && false !== strpos( $log_text, 'approver' ) );
 
 global $wpdb;
-$audit_rows = $wpdb->tables['wp_presshub_ai_audit_log'] ?? [];
+$audit_rows = $wpdb->tables['wp_presshub_ai_audit_logs'] ?? [];
 $audit_events = array_column( $audit_rows, 'event_type' );
 raa_check( 'audit event recorded for article stop alert', in_array( 'research_article_stopped_emailed', $audit_events, true ) );
+
+// ---------------------------------------------------------------------
+// 2b. Real Orchestrator::escalate() stop path: sends exactly 1 alert
+//     email to all approvers (skip_email prevents duplicate question mail).
+// ---------------------------------------------------------------------
+$reset( [ 1, 3 ] );
+$esc_post_id = 3315;
+$GLOBALS['POSTS_STORE'][ $esc_post_id ] = [
+    'ID'           => $esc_post_id,
+    'post_type'    => 'post',
+    'post_status'  => 'pending',
+    'post_title'   => 'Orchestrator Stop Title',
+    'post_content' => 'SOURCE_BODY_LEAK_GUARD',
+];
+$esc_method = new ReflectionMethod( 'PressHub_AI_Research_Orchestrator', 'escalate' );
+$esc_method->setAccessible( true );
+$esc_out = $esc_method->invoke(
+    null,
+    [
+        'post_id'   => $esc_post_id,
+        'date'      => '2026-12-26',
+        'topic_key' => 'kypriako-stop',
+        'title'     => 'Orchestrator Stop Title',
+        'round'     => 1,
+        'attempt'   => 1,
+    ],
+    [
+        'article_turns'    => 3,
+        'round_turns'      => 3,
+        'cost_article_usd' => 0.012,
+        'cost_day_usd'     => 0.012,
+    ],
+    [ 'max_turns_per_article' => 12 ],
+    'code_checks_failed',
+    'Draft failed subheadings check.',
+    [
+        'checks' => [
+            [ 'name' => 'subheadings', 'passed' => false, 'reason' => 'Expected at least 2 headings.' ],
+            [ 'name' => 'links', 'passed' => true, 'reason' => '' ],
+        ],
+    ],
+    [],
+    [],
+    []
+);
+raa_check( 'escalate() opens question and returns needs_editors', 'needs_editors' === ( $esc_out['status'] ?? '' ) && (int) ( $esc_out['question_id'] ?? 0 ) > 0 );
+raa_check( 'escalate() sends exactly one email (skip_email active)', 1 === count( $GLOBALS['SENT_EMAILS'] ) );
+$esc_mail = $GLOBALS['SENT_EMAILS'][0] ?? [];
+raa_check( 'escalate() email goes to both approvers with failed check and draft link', [ 'approver1@example.test', 'approver3@example.test' ] === ( $esc_mail['to'] ?? [] ) && false !== strpos( (string) ( $esc_mail['message'] ?? '' ), 'Expected at least 2 headings.' ) && false !== strpos( (string) ( $esc_mail['message'] ?? '' ), 'post.php?post=3315&action=edit' ) );
 
 // ---------------------------------------------------------------------
 // 3. Failed day run: save_run_state with status=failed emails all
