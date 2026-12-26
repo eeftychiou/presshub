@@ -498,7 +498,7 @@ $reset_world( [ 'presshub_ai_research_round_max_loops' => 2 ] );
 $post_id = $make_ready_post();
 $A::start_approval( $post_id );
 $tok1 = $raw_token_from_emails();
-$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'revise with writer', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'revise with writer', 'issues' => [], 'open_doubts' => [], 'waivers' => [ 'fact_check' => [ 'waived' => true, 'reason' => 'Test fixture' ], 'legal_review' => [ 'waived' => true, 'reason' => 'Test fixture' ] ] ], JSON_UNESCAPED_UNICODE );
 $article_v2 = $article_json( 'Διορθωμένος τίτλος v2' );
 $queue_openai( [ $orch_ready, $article_v2, $review_none, $good_qa ] );
 $GLOBALS['SENT_EMAILS'] = [];
@@ -894,6 +894,48 @@ $GLOBALS['SENT_EMAILS'] = [];
 $sched_res = $A::approve( $sched_post, $sched_tok, 9 );
 $sched_content = (string) ( $GLOBALS['POSTS_STORE'][ $sched_post ]['post_content'] ?? '' );
 rap_check( '#533 scheduled approved article gets the note when it is scheduled', is_array( $sched_res ) && 'future' === ( $GLOBALS['POSTS_STORE'][ $sched_post ]['post_status'] ?? '' ) && false !== strpos( $sched_content, 'presshub-ai-note' ) && (int) ( $sched_res['scheduled_slot'] ?? 0 ) > 0 && ! empty( get_post_meta( $sched_post, '_presshub_research_ai_note', true ) ) );
+
+// ---------------------------------------------------------------------
+// #532: approval hand-off shows legal setting, fact-check/legal results and pre-publish checklist.
+// ---------------------------------------------------------------------
+$reset_world();
+$handoff_post = $make_ready_post();
+update_post_meta( $handoff_post, '_presshub_research_orchestrator_summary', [
+    'what_it_did'    => [ 'Searched and drafted.' ],
+    'code_checks_ok' => true,
+    'reviews'        => [
+        'fact_check'   => [ 'status' => 'completed', 'blocking_count' => 0, 'non_blocking_count' => 1, 'summary' => 'All 4 claims verified.' ],
+        'legal_review' => [ 'status' => 'completed', 'risk' => 'low', 'recommend_human_review' => false, 'right_of_reply_status' => 'included', 'summary' => 'Reply included.' ],
+    ],
+] );
+$handoff_pkg = $A::approval_package( $handoff_post );
+$qs_item = null;
+foreach ( (array) ( $handoff_pkg['pre_publish_checklist'] ?? [] ) as $chk_item ) {
+    if ( 'quotes_sources' === ( $chk_item['key'] ?? '' ) ) { $qs_item = $chk_item; }
+}
+rap_check( '#532 approval package includes legal_setting, reviews and 5-item pre_publish_checklist', 'alert' === ( $handoff_pkg['legal_setting']['action'] ?? '' ) && 'completed' === ( $handoff_pkg['reviews']['fact_check']['status'] ?? '' ) && 5 === count( (array) ( $handoff_pkg['pre_publish_checklist'] ?? [] ) ) && is_array( $qs_item ) && true === ( $qs_item['done'] ?? false ) );
+$GLOBALS['SENT_EMAILS'] = [];
+$A::start_approval( $handoff_post );
+$handoff_mail = (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' );
+$handoff_box  = $A::render_box( get_post( $handoff_post ) );
+rap_check( '#532 approval email and box show legal setting, fact-check/legal summaries, plain RoR label and pre-publish checklist', false !== strpos( $handoff_mail, 'QA legal setting: alert' ) && false !== strpos( $handoff_mail, 'Fact-check: Completed (0 blocking, 1 non-blocking) — All 4 claims verified.' ) && false !== strpos( $handoff_mail, 'right of reply: Response included' ) && false !== strpos( $handoff_mail, 'human review recommended: no' ) && false !== strpos( $handoff_mail, 'Pre-publish checklist' ) && false !== strpos( $handoff_box, 'QA legal setting: alert' ) && false !== strpos( $handoff_box, 'Pre-publish checklist' ) );
+
+// Without code_checks_ok, quotes_sources checklist item stays unchecked even when sources exist.
+update_post_meta( $handoff_post, '_presshub_research_orchestrator_summary', [
+    'what_it_did'    => [ 'Searched and drafted.' ],
+    'code_checks_ok' => false,
+    'reviews'        => [
+        'fact_check'   => [ 'status' => 'completed', 'blocking_count' => 0, 'non_blocking_count' => 0, 'summary' => 'Verified.' ],
+        'legal_review' => [ 'status' => 'completed', 'risk' => 'low', 'recommend_human_review' => false, 'right_of_reply_status' => 'sought_no_reply', 'summary' => 'Sought.' ],
+    ],
+] );
+$handoff_pkg2 = $A::approval_package( $handoff_post );
+$qs_item2 = null;
+foreach ( (array) ( $handoff_pkg2['pre_publish_checklist'] ?? [] ) as $chk_item ) {
+    if ( 'quotes_sources' === ( $chk_item['key'] ?? '' ) ) { $qs_item2 = $chk_item; }
+}
+$handoff_box2 = $A::render_box( get_post( $handoff_post ) );
+rap_check( '#532 quotes_sources requires verified code checks and sought_no_reply renders plain label', is_array( $qs_item2 ) && false === ( $qs_item2['done'] ?? true ) && false !== strpos( $handoff_box2, 'right of reply: Response sought' ) );
 
 if ( $failures > 0 ) {
     echo "ResearchApprovalTest: FAIL ({$failures} of {$checks} checks failed)\n";

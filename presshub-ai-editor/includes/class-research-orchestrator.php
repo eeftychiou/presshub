@@ -1096,6 +1096,7 @@ class PressHub_AI_Research_Orchestrator {
         $draft_dirty  = false;
         $written_checks   = [];
         $written_warnings = [];
+        $role_reviews     = [ 'fact_checker' => null, 'legal_reviewer' => null ];
         $prompt_refs  = [];
         $blocked_calls = 0;
         $last_blocked_error = '';
@@ -1125,6 +1126,34 @@ class PressHub_AI_Research_Orchestrator {
                     $records
                 );
             }
+            $reviews = [];
+            if ( ! empty( $context['request'] ) && is_array( $context['request'] ) && class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
+                $rev_check = self::ensure_required_reviews(
+                    $written['draft'],
+                    $context,
+                    [ 'fact_checker' => null, 'legal_reviewer' => null ],
+                    [],
+                    $usage,
+                    $limits,
+                    $records,
+                    $prompt_refs,
+                    false
+                );
+                if ( empty( $rev_check['ok'] ) ) {
+                    return self::escalate(
+                        $context,
+                        $usage,
+                        $limits,
+                        (string) ( $rev_check['code'] ?? 'review_blocking_findings' ),
+                        (string) ( $rev_check['reason'] ?? __( 'Fact-check or legal review blocked this draft.', 'presshub-ai-editor' ) ),
+                        (array) ( $rev_check['details'] ?? [] ),
+                        $summaries,
+                        $events,
+                        $records
+                    );
+                }
+                $reviews = (array) ( $rev_check['reviews'] ?? [] );
+            }
             self::log_and_audit( 'info', 'Research Orchestrator stopped: ready', [
                 'action'       => self::ACTION,
                 'post_id'      => $post_id,
@@ -1143,6 +1172,7 @@ class PressHub_AI_Research_Orchestrator {
                 'draft'         => $written['draft'],
                 'checks'        => (array) ( $written['checks'] ?? [] ),
                 'warnings'      => (array) ( $written['warnings'] ?? [] ),
+                'reviews'       => $reviews,
                 'issues'        => [],
                 'open_doubts'   => [],
                 'context'       => $context,
@@ -1159,13 +1189,13 @@ class PressHub_AI_Research_Orchestrator {
             $pre = self::limit_stop( $usage, $limits );
             if ( null !== $pre ) {
                 if ( 'max_turns_per_round' === (string) ( $pre['code'] ?? '' ) && self::can_draft_round_one( $context, $round ) ) {
-                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened );
+                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
                 }
                 return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
             }
             if ( $blocked_calls >= self::MAX_BLOCKED_TOOL_CALLS ) {
                 if ( self::can_draft_round_one( $context, $round ) ) {
-                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened );
+                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
                 }
                 return self::escalate(
                     $context,
@@ -1186,7 +1216,7 @@ class PressHub_AI_Research_Orchestrator {
             }
             // #503: reserve the last turns of round 1 for the first draft.
             if ( self::can_draft_round_one( $context, $round ) && ! $draft_dirty && (int) $usage['round_turns'] >= max( 1, (int) $limits['max_turns_per_round'] - self::DRAFT_RESERVE_TURNS ) ) {
-                return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened );
+                return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
             }
 
             $usage['article_turns']++;
@@ -1269,6 +1299,27 @@ class PressHub_AI_Research_Orchestrator {
                     $latest_draft = $written['draft'];
                     $written_checks   = (array) ( $written['checks'] ?? [] );
                     $written_warnings = (array) ( $written['warnings'] ?? [] );
+                    $role_reviews     = [ 'fact_checker' => null, 'legal_reviewer' => null ];
+                    $context['qa_gate'] = null;
+                }
+                $waivers = is_array( $plan['waivers'] ?? null ) ? $plan['waivers'] : [];
+                $reviews = [];
+                if ( 'ready' === $decision && is_array( $latest_draft ) && ! empty( $context['request'] ) && is_array( $context['request'] ) && class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
+                    $rev_check = self::ensure_required_reviews( $latest_draft, $context, $role_reviews, $waivers, $usage, $limits, $records, $prompt_refs );
+                    if ( empty( $rev_check['ok'] ) ) {
+                        return self::escalate(
+                            $context,
+                            $usage,
+                            $limits,
+                            (string) ( $rev_check['code'] ?? 'review_blocking_findings' ),
+                            (string) ( $rev_check['reason'] ?? __( 'Fact-check or legal review blocked this draft.', 'presshub-ai-editor' ) ),
+                            (array) ( $rev_check['details'] ?? [] ),
+                            $summaries,
+                            $events,
+                            $records
+                        );
+                    }
+                    $reviews = (array) ( $rev_check['reviews'] ?? [] );
                 }
                 self::log_and_audit( 'info', 'Research Orchestrator stopped: ' . $decision, [
                     'action'  => self::ACTION,
@@ -1286,6 +1337,7 @@ class PressHub_AI_Research_Orchestrator {
                     'draft'         => $latest_draft,
                     'checks'        => $written_checks,
                     'warnings'      => $written_warnings,
+                    'reviews'       => $reviews,
                     'issues'        => array_values( array_map( 'strval', (array) ( $plan['issues'] ?? [] ) ) ),
                     'open_doubts'   => array_values( array_map( 'strval', (array) ( $plan['open_doubts'] ?? [] ) ) ),
                     'context'       => $context,
@@ -1340,9 +1392,16 @@ class PressHub_AI_Research_Orchestrator {
             }
             $blocked = empty( $execution['ok'] );
             if ( ! $blocked && is_array( $execution['payload'] ?? null ) ) {
-                if ( 'worker_role' === $tool && is_array( $execution['payload']['parsed'] ?? null ) && isset( $execution['payload']['parsed']['body'] ) ) {
-                    $latest_draft = $execution['payload']['parsed'];
-                    $draft_dirty  = true;
+                if ( 'worker_role' === $tool && is_array( $execution['payload']['parsed'] ?? null ) ) {
+                    $w_role = sanitize_key( (string) ( $args['role'] ?? '' ) );
+                    if ( isset( $execution['payload']['parsed']['body'] ) ) {
+                        $latest_draft = $execution['payload']['parsed'];
+                        $draft_dirty  = true;
+                        $role_reviews = [ 'fact_checker' => null, 'legal_reviewer' => null ];
+                        $context['qa_gate'] = null;
+                    } elseif ( in_array( $w_role, [ 'fact_checker', 'legal_reviewer' ], true ) ) {
+                        $role_reviews[ $w_role ] = $execution['payload']['parsed'];
+                    }
                     if ( ! empty( $execution['payload']['generation_record_id'] ) ) {
                         $records[] = (int) $execution['payload']['generation_record_id'];
                     }
@@ -1352,6 +1411,10 @@ class PressHub_AI_Research_Orchestrator {
                 } elseif ( 'code_checks' === $tool && is_array( $execution['payload']['draft'] ?? null ) ) {
                     $latest_draft = $execution['payload']['draft'];
                     $draft_dirty  = true;
+                    $role_reviews = [ 'fact_checker' => null, 'legal_reviewer' => null ];
+                    $context['qa_gate'] = null;
+                } elseif ( 'publish_gate_review' === $tool && ! empty( $execution['ok'] ) && is_array( $execution['payload'] ?? null ) ) {
+                    $context['qa_gate'] = $execution['payload'];
                 }
             }
 
@@ -1463,7 +1526,7 @@ class PressHub_AI_Research_Orchestrator {
             $post = self::limit_stop( $usage, $limits );
             if ( null !== $post ) {
                 if ( 'max_turns_per_round' === (string) ( $post['code'] ?? '' ) && self::can_draft_round_one( $context, $round ) ) {
-                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened );
+                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
                 }
                 return self::escalate( $context, $usage, $limits, $post['code'], $post['message'], $post['details'], $summaries, $events, $records );
             }
@@ -1558,10 +1621,174 @@ class PressHub_AI_Research_Orchestrator {
     }
 
     /**
+     * #532: ensure fact_checker and legal_reviewer have run on the current draft,
+     * or have an explicit reasoned waiver (legal review cannot be waived when
+     * an allegation is present).
+     *
+     * Normal `ready` enforces `limit_stop()` (`$enforce_turn_limit = true`).
+     * Bounded exception paths (`force_draft` WRITE NOW human override and
+     * `round_one_draft_result` system-reserved end-of-round draft) pass
+     * `$enforce_turn_limit = false` so they still enforce `cost_limit_stop()`
+     * and record turns/cost in `usage` without being blocked by the turn cap.
+     */
+    private static function ensure_required_reviews( array $draft, array $context, array $role_reviews, array $waivers, array &$usage, array $limits, array &$records, array &$prompt_refs, bool $enforce_turn_limit = true ): array {
+        $request = (array) ( $context['request'] ?? [] );
+        $post_id = max( 0, (int) ( $context['post_id'] ?? 0 ) );
+        $date    = (string) ( $context['date'] ?? '' );
+        $round   = max( 1, (int) ( $context['round'] ?? 1 ) );
+        $has_allegation_ctx = ! empty( $context['has_allegation'] )
+            || ! empty( $context['qa_gate']['has_allegation'] )
+            || ! empty( $draft['has_allegation'] );
+        if ( ! $has_allegation_ctx && $post_id > 0 && class_exists( 'PressHub_AI_Publish_Gate' ) && function_exists( 'get_post_meta' ) ) {
+            $stored_gate = get_post_meta( $post_id, PressHub_AI_Publish_Gate::META_REVIEW, true );
+            if ( is_array( $stored_gate ) && ! empty( $stored_gate['has_allegation'] ) ) {
+                $has_allegation_ctx = true;
+            }
+        }
+        $out     = [];
+        $roles   = [
+            'fact_checker'   => 'fact_check',
+            'legal_reviewer' => 'legal_review',
+        ];
+        foreach ( $roles as $role => $waiver_key ) {
+            $parsed = is_array( $role_reviews[ $role ] ?? null ) ? $role_reviews[ $role ] : null;
+            $waived = is_array( $waivers[ $waiver_key ] ?? null ) ? $waivers[ $waiver_key ] : [];
+            $w_flag = ! empty( $waived['waived'] );
+            $w_why  = sanitize_text_field( trim( (string) ( $waived['reason'] ?? '' ) ) );
+
+            if ( null === $parsed && $w_flag && '' !== $w_why ) {
+                if ( 'legal_reviewer' === $role && $has_allegation_ctx ) {
+                    $w_flag = false;
+                } else {
+                    $out[ $waiver_key ] = [
+                        'status'        => 'waived',
+                        'waiver_reason' => $w_why,
+                        'summary'       => '',
+                    ];
+                    continue;
+                }
+            }
+            if ( null === $parsed ) {
+                $stop = self::cost_limit_stop( $usage, $limits );
+                if ( null !== $stop ) {
+                    return [ 'ok' => false, 'code' => $stop['code'], 'reason' => $stop['message'], 'details' => $stop['details'] ];
+                }
+                if ( $enforce_turn_limit ) {
+                    $turn_stop = self::limit_stop( $usage, $limits );
+                    if ( null !== $turn_stop ) {
+                        return [ 'ok' => false, 'code' => $turn_stop['code'], 'reason' => $turn_stop['message'], 'details' => $turn_stop['details'] ];
+                    }
+                }
+                $usage['article_turns']++;
+                $usage['round_turns']++;
+                self::save_usage( $post_id, $date, $usage );
+                $before_id = self::latest_token_log_id();
+                $res = PressHub_AI_Journalist_Pipeline::run_single_role( $role, $request, [
+                    'round' => $round,
+                    'draft' => $draft,
+                ] );
+                $cost_delta = self::cost_from_token_logs_since( $before_id );
+                if ( $cost_delta > 0 ) {
+                    $usage['cost_article_usd'] += $cost_delta;
+                    $usage['cost_day_usd']     += $cost_delta;
+                    self::save_usage( $post_id, $date, $usage );
+                }
+                if ( is_wp_error( $res ) ) {
+                    return [ 'ok' => false, 'code' => $res->get_error_code(), 'reason' => $res->get_error_message(), 'details' => [] ];
+                }
+                if ( ! empty( $res['generation_record_id'] ) ) {
+                    $records[] = (int) $res['generation_record_id'];
+                }
+                if ( ! empty( $res['prompt_version_ref'] ) ) {
+                    $prompt_refs[] = $res['prompt_version_ref'];
+                }
+                if ( empty( $res['ok'] ) || ! is_array( $res['parsed'] ?? null ) ) {
+                    return [
+                        'ok'      => false,
+                        'code'    => (string) ( $res['code'] ?? ( $role . '_failed' ) ),
+                        'reason'  => (string) ( $res['reason'] ?? __( 'Required review role failed.', 'presshub-ai-editor' ) ),
+                        'details' => [],
+                    ];
+                }
+                $parsed = $res['parsed'];
+            }
+            if ( 'fact_checker' === $role ) {
+                $blocking = 0;
+                $non_blk  = 0;
+                $reasons  = [];
+                foreach ( (array) ( $parsed['ledger'] ?? [] ) as $item ) {
+                    if ( ! is_array( $item ) ) {
+                        continue;
+                    }
+                    if ( ! empty( $item['blocking'] ) ) {
+                        $blocking++;
+                        $reasons[] = (string) ( $item['claim'] ?? $item['note'] ?? '' );
+                    } else {
+                        $non_blk++;
+                    }
+                }
+                $out['fact_check'] = [
+                    'status'             => 'completed',
+                    'summary'            => sanitize_text_field( (string) ( $parsed['summary'] ?? '' ) ),
+                    'blocking_count'     => $blocking,
+                    'non_blocking_count' => $non_blk,
+                    'waiver_reason'      => '',
+                ];
+                if ( $blocking > 0 ) {
+                    return [
+                        'ok'      => false,
+                        'code'    => 'review_blocking_findings',
+                        'reason'  => 'Fact-Checker reported blocking findings: ' . implode( '; ', array_filter( $reasons ) ),
+                        'details' => [ 'role' => 'fact_checker', 'reviews' => $out ],
+                    ];
+                }
+            } else {
+                $blocking = 0;
+                $reasons  = [];
+                foreach ( (array) ( $parsed['findings'] ?? [] ) as $item ) {
+                    if ( is_array( $item ) && ! empty( $item['blocking'] ) ) {
+                        $blocking++;
+                        $reasons[] = (string) ( $item['reason'] ?? $item['passage'] ?? '' );
+                    }
+                }
+                $has_allegation = ! empty( $parsed['has_allegation'] );
+                $ror_raw        = sanitize_key( (string) ( $parsed['right_of_reply_status'] ?? 'not_applicable' ) );
+                $ror_status     = in_array( $ror_raw, [ 'not_applicable', 'included', 'sought_no_reply', 'missing' ], true ) ? $ror_raw : 'not_applicable';
+                $out['legal_review'] = [
+                    'status'                 => 'completed',
+                    'risk'                   => sanitize_key( (string) ( $parsed['risk'] ?? 'low' ) ),
+                    'recommend_human_review' => ! empty( $parsed['recommend_human_review'] ),
+                    'has_allegation'         => $has_allegation,
+                    'right_of_reply_status'  => $ror_status,
+                    'summary'                => sanitize_text_field( (string) ( $parsed['summary'] ?? '' ) ),
+                    'blocking_count'         => $blocking,
+                    'waiver_reason'          => '',
+                ];
+                if ( $blocking > 0 || ! empty( $parsed['recommend_human_review'] ) || ( $has_allegation && 'missing' === $ror_status ) ) {
+                    if ( $blocking > 0 ) {
+                        $why = 'Legal Reviewer reported blocking findings: ' . implode( '; ', array_filter( $reasons ) );
+                    } elseif ( $has_allegation && 'missing' === $ror_status ) {
+                        $why = __( 'Article contains a named allegation without a right of reply or note that one was sought.', 'presshub-ai-editor' );
+                    } else {
+                        $why = __( 'Legal Reviewer recommended human review before publishing.', 'presshub-ai-editor' );
+                    }
+                    return [
+                        'ok'      => false,
+                        'code'    => 'review_blocking_findings',
+                        'reason'  => $why,
+                        'details' => [ 'role' => 'legal_reviewer', 'reviews' => $out ],
+                    ];
+                }
+            }
+        }
+        return [ 'ok' => true, 'reviews' => $out ];
+    }
+
+    /**
      * Finish round 1 with a draft produced with the current evidence, before
      * the per-round turn limit can escalate without one (#503).
      */
-    private static function round_one_draft_result( array $context, array $usage, array $limits, array $summaries, array $events, array $records, array $prompt_refs, ?array $latest_draft, bool $draft_dirty, array $opened ): array {
+    private static function round_one_draft_result( array $context, array $usage, array $limits, array $summaries, array $events, array $records, array $prompt_refs, ?array $latest_draft, bool $draft_dirty, array $opened, array $role_reviews = [] ): array {
         $post_id = max( 0, (int) ( $context['post_id'] ?? 0 ) );
         $date    = (string) ( $context['date'] ?? '' );
         $round   = max( 1, (int) ( $context['round'] ?? 1 ) );
@@ -1595,6 +1822,26 @@ class PressHub_AI_Research_Orchestrator {
             $draft = $written['draft'];
             $written_checks   = (array) ( $written['checks'] ?? [] );
             $written_warnings = (array) ( $written['warnings'] ?? [] );
+            $role_reviews     = [ 'fact_checker' => null, 'legal_reviewer' => null ];
+            $context['qa_gate'] = null;
+        }
+        $reviews = [];
+        if ( is_array( $draft ) && ! empty( $context['request'] ) && is_array( $context['request'] ) && class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
+            $rev_check = self::ensure_required_reviews( $draft, $context, $role_reviews, [], $usage, $limits, $records, $prompt_refs, false );
+            if ( empty( $rev_check['ok'] ) ) {
+                return self::escalate(
+                    $context,
+                    $usage,
+                    $limits,
+                    (string) ( $rev_check['code'] ?? 'review_blocking_findings' ),
+                    (string) ( $rev_check['reason'] ?? __( 'Fact-check or legal review blocked this draft.', 'presshub-ai-editor' ) ),
+                    (array) ( $rev_check['details'] ?? [] ),
+                    $summaries,
+                    $events,
+                    $records
+                );
+            }
+            $reviews = (array) ( $rev_check['reviews'] ?? [] );
         }
         self::log_and_audit( 'info', 'Research Orchestrator stopped: ready', [
             'action'       => self::ACTION,
@@ -1613,6 +1860,7 @@ class PressHub_AI_Research_Orchestrator {
             'draft'         => $draft,
             'checks'        => $written_checks,
             'warnings'      => $written_warnings,
+            'reviews'       => $reviews,
             'issues'        => [],
             'open_doubts'   => [],
             'context'       => $context,
@@ -2352,6 +2600,15 @@ class PressHub_AI_Research_Orchestrator {
             ] );
         }
 
+        $prev_summary = $post_id > 0 ? get_post_meta( $post_id, '_presshub_research_orchestrator_summary', true ) : [];
+        $prev_summary = is_array( $prev_summary ) ? $prev_summary : [];
+        $round_reviews = is_array( $run_out ) && ! empty( $run_out['reviews'] )
+            ? (array) $run_out['reviews']
+            : ( is_array( $prev_summary['reviews'] ?? null ) ? $prev_summary['reviews'] : [] );
+        $round_checks = is_array( $run_out ) && ! empty( $run_out['checks'] ) ? (array) $run_out['checks'] : [];
+        $round_code_ok = ! empty( $round_checks )
+            ? empty( array_filter( $round_checks, static function ( $c ) { return is_array( $c ) && empty( $c['passed'] ); } ) )
+            : ! empty( $prev_summary['code_checks_ok'] );
         if ( $post_id > 0 ) {
             update_post_meta( $post_id, '_presshub_research_orchestrator_summary', [
                 'what_it_did'    => array_column( $summaries, 'summary' ),
@@ -2360,6 +2617,8 @@ class PressHub_AI_Research_Orchestrator {
                 }, $report ), 'strlen' ) ),
                 'open_doubts'    => is_array( $run_out ) ? (array) ( $run_out['open_doubts'] ?? [] ) : [],
                 'usage'          => is_array( $run_out ) ? (array) ( $run_out['usage'] ?? [] ) : [],
+                'reviews'        => $round_reviews,
+                'code_checks_ok' => $round_code_ok,
             ] );
         }
 
@@ -2373,6 +2632,7 @@ class PressHub_AI_Research_Orchestrator {
             'summaries'             => $summaries,
             'checks'                => is_array( $run_out ) ? (array) ( $run_out['checks'] ?? [] ) : [],
             'warnings'              => is_array( $run_out ) ? (array) ( $run_out['warnings'] ?? [] ) : [],
+            'reviews'               => $round_reviews,
             'generation_record_ids' => is_array( $run_out ) ? (array) ( $run_out['generation_record_ids'] ?? [] ) : [],
             'prompt_version_refs'   => is_array( $run_out ) ? (array) ( $run_out['prompt_version_refs'] ?? [] ) : [],
         ];

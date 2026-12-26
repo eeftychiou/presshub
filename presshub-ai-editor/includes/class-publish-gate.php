@@ -137,8 +137,9 @@ class PressHub_AI_Publish_Gate {
      * exist yet.
      */
     public static function review_content( string $content, string $context, string $trigger ): array {
-        $context = self::context( $context );
-        $gate    = self::run( $content, $context, 0, null );
+        $is_research = in_array( $context, [ 'research_article', 'research' ], true );
+        $context     = self::context( $context );
+        $gate        = self::run( $content, $context, 0, null, $is_research );
         $gate['trigger']      = $trigger;
         $gate['content_hash'] = md5( trim( $content ) );
         return $gate;
@@ -669,7 +670,10 @@ class PressHub_AI_Publish_Gate {
      *               plus score / feedback / libel_risk / legal_concerns for the
      *               scorecard meta and older readers.
      */
-    public static function run( string $content, string $context, int $post_id, ?array $seo_input ): array {
+    public static function run( string $content, string $context, int $post_id, ?array $seo_input, bool $is_research = false ): array {
+        if ( ! $is_research && $post_id > 0 && function_exists( 'get_post_meta' ) ) {
+            $is_research = '' !== (string) get_post_meta( $post_id, '_presshub_research_article_date', true );
+        }
         $seo_enabled = null !== $seo_input && PressHub_AI_Settings_Storage::get_seo_review_enabled() && class_exists( 'PressHub_AI_SEO' );
         $seo_checks  = $seo_enabled ? PressHub_AI_SEO::run_checks( $seo_input ) : null;
 
@@ -711,25 +715,27 @@ class PressHub_AI_Publish_Gate {
 
         $checks = [
             'editorial' => 'trending' === $context ? [ 'result' => 'skip' ] : self::editorial_check( $eval ),
-            'legal'     => self::legal_check( $eval, $raw ),
+            'legal'     => self::legal_check( $eval, $raw, $context, $is_research ),
             'seo'       => $seo,
         ];
 
         $verdict = self::verdict( $checks );
 
         return [
-            'verdict'        => $verdict,
-            'context'        => $context,
-            'checks'         => $checks,
-            'error'          => $eval['error'],
-            'reviewed_at'    => gmdate( 'c' ),
-            'content_md5'    => md5( trim( $content ) ),
-            'score'          => (int) $eval['score'],
-            'feedback'       => (string) $eval['feedback'],
-            'libel_risk'     => (string) ( $checks['legal']['risk'] ?? $eval['libel_risk'] ),
-            'legal_concerns' => (string) $eval['legal_concerns'],
-            'passed'         => ! in_array( $verdict, [ 'hold', 'error' ], true ),
-            'seo_fixed'      => $seo_fixed,
+            'verdict'               => $verdict,
+            'context'               => $context,
+            'checks'                => $checks,
+            'error'                 => $eval['error'],
+            'reviewed_at'           => gmdate( 'c' ),
+            'content_md5'           => md5( trim( $content ) ),
+            'score'                 => (int) $eval['score'],
+            'feedback'              => (string) $eval['feedback'],
+            'libel_risk'            => (string) ( $checks['legal']['risk'] ?? $eval['libel_risk'] ),
+            'legal_concerns'        => (string) $eval['legal_concerns'],
+            'has_allegation'        => ! empty( $checks['legal']['has_allegation'] ),
+            'right_of_reply_status' => (string) ( $checks['legal']['right_of_reply_status'] ?? 'not_applicable' ),
+            'passed'                => ! in_array( $verdict, [ 'hold', 'error' ], true ),
+            'seo_fixed'             => $seo_fixed,
         ] + ( $seo_fixed ? [ 'seo_input_after_fix' => $seo_input ] : [] );
     }
 
@@ -777,14 +783,14 @@ class PressHub_AI_Publish_Gate {
         ];
     }
 
-    private static function legal_check( array $eval, array $raw ): array {
+    private static function legal_check( array $eval, array $raw, string $context = '', bool $is_research = false ): array {
         $action = PressHub_AI_Settings_Storage::get_qa_legal_action();
         if ( 'off' === $action ) {
-            return [ 'result' => 'skip', 'action' => 'off' ];
+            return [ 'result' => 'skip', 'action' => 'off', 'has_allegation' => false, 'right_of_reply_status' => 'not_applicable', 'right_of_reply_hold' => false ];
         }
         $fail_risk = PressHub_AI_Settings_Storage::get_qa_legal_fail_risk();
         if ( null !== $eval['error'] ) {
-            return [ 'result' => 'error', 'action' => $action, 'fail_risk' => $fail_risk ];
+            return [ 'result' => 'error', 'action' => $action, 'fail_risk' => $fail_risk, 'has_allegation' => false, 'right_of_reply_status' => 'not_applicable', 'right_of_reply_hold' => false ];
         }
 
         $issues = self::legal_issues( (array) ( $raw['legal_issues'] ?? [] ) );
@@ -797,13 +803,27 @@ class PressHub_AI_Publish_Gate {
         }
         $fails = self::risk_rank( $risk ) >= self::risk_rank( 'medium' === $fail_risk ? 'Medium' : 'High' );
 
+        // #532 Option A: targeted hold for research articles with a named allegation and
+        // a missing right of reply, even when the global legal action is alert.
+        $has_allegation = ! empty( $raw['has_allegation'] );
+        $ror_raw        = sanitize_key( (string) ( $raw['right_of_reply_status'] ?? 'not_applicable' ) );
+        $ror_status     = in_array( $ror_raw, [ 'not_applicable', 'included', 'sought_no_reply', 'missing' ], true ) ? $ror_raw : 'not_applicable';
+        $ror_hold       = ( $is_research && 'post' === $context && $has_allegation && 'missing' === $ror_status );
+        if ( $ror_hold ) {
+            $fails  = true;
+            $action = 'hold';
+        }
+
         return [
-            'result'    => $fails ? 'fail' : 'pass',
-            'action'    => $action,
-            'risk'      => $risk,
-            'fail_risk' => $fail_risk,
-            'concerns'  => (string) ( $eval['legal_concerns'] ?? '' ),
-            'issues'    => $issues,
+            'result'                => $fails ? 'fail' : 'pass',
+            'action'                => $action,
+            'risk'                  => $risk,
+            'fail_risk'             => $fail_risk,
+            'concerns'              => (string) ( $eval['legal_concerns'] ?? '' ),
+            'issues'                => $issues,
+            'has_allegation'        => $has_allegation,
+            'right_of_reply_status' => $ror_status,
+            'right_of_reply_hold'   => $ror_hold,
         ];
     }
 

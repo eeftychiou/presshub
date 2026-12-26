@@ -210,7 +210,7 @@ $article_body = static function (): string {
 $article_json = static function ( string $headline = 'Αλλαγές στους δρόμους της πόλης', string $lead = '' ) use ( $article_body ): string {
     return wp_json_encode( [ 'headline' => $headline, 'summary' => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο με φάσεις έργων και αλλαγές στα λεωφορεία.', 'body' => $lead . $article_body(), 'source_ids' => [ 'web1', 'web2' ] ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 };
-$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'Έτοιμο.', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'Έτοιμο.', 'issues' => [], 'open_doubts' => [], 'waivers' => [ 'fact_check' => [ 'waived' => true, 'reason' => 'Test fixture' ], 'legal_review' => [ 'waived' => true, 'reason' => 'Test fixture' ] ] ], JSON_UNESCAPED_UNICODE );
 $good_qa = wp_json_encode( [ 'score' => 92, 'feedback' => 'Έτοιμο.', 'libel_risk' => 'Low', 'legal_concerns' => 'None identified', 'legal_issues' => [], 'seo' => [ 'seo_score' => 90, 'focus_keyphrase' => 'κυκλοφορία', 'summary' => 'Καλό.', 'suggestions' => [], 'suggested_tags' => [], 'suggested_meta_description' => '' ] ], JSON_UNESCAPED_UNICODE );
 $review1 = wp_json_encode( [ 'departures' => [
     [ 'principle' => 'Sources and corroboration', 'note' => 'Only one official filing & figures were available.' ],
@@ -546,7 +546,7 @@ $rev_body = $article_json( 'Αναθεωρημένος τίτλος', '<p>REVISI
 $queue_openai( $review_supported ? [ $rev_body, $review3, $good_qa ] : [ $rev_body, $good_qa ] );
 $method = new ReflectionMethod( $A, 'run_comments_revision' );
 $method->setAccessible( true );
-$rev_res = $method->invoke( null, $mpost, 'Άλλαξε την εισαγωγή', 9, 1, [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Άλλαξε την εισαγωγή' ] ], [ 'decide' => static function () { return [ 'decision' => 'ready', 'reason' => 'revised', 'issues' => [], 'open_doubts' => [] ]; } ] );
+$rev_res = $method->invoke( null, $mpost, 'Άλλαξε την εισαγωγή', 9, 1, [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Άλλαξε την εισαγωγή' ] ], [ 'decide' => static function () { return [ 'decision' => 'ready', 'reason' => 'revised', 'issues' => [], 'open_doubts' => [], 'waivers' => [ 'fact_check' => [ 'waived' => true, 'reason' => 'Test fixture' ], 'legal_review' => [ 'waived' => true, 'reason' => 'Test fixture' ] ] ]; } ] );
 $mrr = $review_requests();
 $mnotes = get_post_meta( $mpost, '_presshub_research_principle_notes', true );
 rpr_check( 'comment revision runs a fresh review on the revised draft and replaces current notes', ! is_wp_error( $rev_res ) && 1 === count( $mrr ) && false !== strpos( (string) ( $mrr[0]['view']['draft']['body'] ?? '' ), 'REVISION_MARKER' ) && is_array( $mnotes ) && 1 === count( $mnotes ) && 'Languages' === ( $mnotes[0]['principle'] ?? '' ) );

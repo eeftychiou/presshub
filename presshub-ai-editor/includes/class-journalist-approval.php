@@ -598,7 +598,12 @@ class PressHub_AI_Journalist_Approval {
         $info  = self::current_version_info( $post_id );
         $req   = self::request_for_post( $post_id );
         $sources = [];
-        foreach ( (array) ( $req['sources'] ?? [] ) as $s ) {
+        $raw_sources = ! empty( $req['sources'] ) && is_array( $req['sources'] )
+            ? $req['sources']
+            : ( ! empty( $req['verified_sources'] ) && is_array( $req['verified_sources'] )
+                ? $req['verified_sources']
+                : ( (array) ( $req['evidence_pack']['sources'] ?? [] ) ) );
+        foreach ( $raw_sources as $s ) {
             if ( ! is_array( $s ) ) {
                 continue;
             }
@@ -617,6 +622,39 @@ class PressHub_AI_Journalist_Approval {
         $orch_meta = is_array( $orch_meta ) ? $orch_meta : [];
         $warnings  = (array) get_post_meta( $post_id, PressHub_AI_Research_Articles::META_WARNINGS, true );
         $warnings  = array_values( array_filter( array_map( 'strval', $warnings ), 'strlen' ) );
+        $legal_action    = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_qa_legal_action() : 'alert';
+        $legal_fail_risk = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_qa_legal_fail_risk() : 'high';
+        $reviews         = is_array( $orch_meta['reviews'] ?? null ) ? $orch_meta['reviews'] : [];
+        $fc              = is_array( $reviews['fact_check'] ?? null ) ? $reviews['fact_check'] : [];
+        $lr              = is_array( $reviews['legal_review'] ?? null ) ? $reviews['legal_review'] : [];
+        $ror             = (string) ( $lr['right_of_reply_status'] ?? 'not_applicable' );
+        $checklist       = [
+            [
+                'key'   => 'fact_check',
+                'label' => __( 'Fact-check completed (or waiver reason accepted)', 'presshub-ai-editor' ),
+                'done'  => in_array( (string) ( $fc['status'] ?? '' ), [ 'completed', 'waived' ], true ),
+            ],
+            [
+                'key'   => 'legal_review',
+                'label' => __( 'Legal review completed (or waiver reason accepted) and legal action setting noted', 'presshub-ai-editor' ),
+                'done'  => in_array( (string) ( $lr['status'] ?? '' ), [ 'completed', 'waived' ], true ),
+            ],
+            [
+                'key'   => 'right_of_reply',
+                'label' => __( 'Allegations & right of reply: response included or sought/noted (or N/A)', 'presshub-ai-editor' ),
+                'done'  => 'missing' !== $ror,
+            ],
+            [
+                'key'   => 'quotes_sources',
+                'label' => __( 'Quotes & sources: quotes attributed and Πηγές verified', 'presshub-ai-editor' ),
+                'done'  => ! empty( $sources ) && ! empty( $orch_meta['code_checks_ok'] ),
+            ],
+            [
+                'key'   => 'editorial_sign_off',
+                'label' => __( 'Editorial sign-off: ready to publish under human accountability', 'presshub-ai-editor' ),
+                'done'  => true,
+            ],
+        ];
         return [
             'post_id'        => $post_id,
             'round'          => (int) ( $state['round'] ?? 0 ),
@@ -627,6 +665,12 @@ class PressHub_AI_Journalist_Approval {
             'body'           => $post ? (string) $post->post_content : '',
             'sources'        => $sources,
             'warnings'       => $warnings,
+            'legal_setting'  => [
+                'action'    => $legal_action,
+                'fail_risk' => $legal_fail_risk,
+            ],
+            'reviews'        => $reviews,
+            'pre_publish_checklist' => $checklist,
             'orchestrator'   => [
                 'what_it_did'    => (array) ( $orch_meta['what_it_did'] ?? [] ),
                 'could_not_find' => (array) ( $orch_meta['could_not_find'] ?? [] ),
@@ -978,6 +1022,7 @@ class PressHub_AI_Journalist_Approval {
             ? $package['principles']
             : ( class_exists( 'PressHub_AI_Research_Principles' ) ? PressHub_AI_Research_Principles::for_approvers( $post_id ) : [] );
         $body .= self::principles_html( is_array( $email_principles ) ? $email_principles : [] );
+        $body .= self::review_handoff_html( $package );
         $body .= '<p><a href="' . esc_url( $links['approve'] ) . '">' . esc_html__( 'Approve and publish', 'presshub-ai-editor' ) . '</a> · <a href="' . esc_url( $links['comments'] ) . '">' . esc_html__( 'Send comments', 'presshub-ai-editor' ) . '</a> · <a href="' . esc_url( $links['corrected'] ) . '">' . esc_html__( 'Submit a corrected version', 'presshub-ai-editor' ) . '</a></p>';
         if ( $reply_on ) {
             $body .= '<p>' . esc_html__( 'Reply code: ', 'presshub-ai-editor' ) . esc_html( $reply_code ) . '</p>';
@@ -2578,6 +2623,7 @@ class PressHub_AI_Journalist_Approval {
             }
             $html .= '</ul></div>';
         }
+        $html .= self::review_handoff_html( self::approval_package( $post_id, $state ) );
         $ai_note = get_post_meta( $post_id, self::META_AI_NOTE, true );
         if ( is_array( $ai_note ) && ! empty( $ai_note['editors'] ) ) {
             $note_names = array_values( array_filter( array_map( static function ( $entry ) {
@@ -2826,5 +2872,75 @@ class PressHub_AI_Journalist_Approval {
                 PressHub_AI_Journalist_History::record_contribution( $row );
             }
         }
+    }
+
+    /** #532: Render legal setting, fact-check/legal results and pre-publish checklist. */
+    private static function review_handoff_html( array $package ): string {
+        $legal_setting = is_array( $package['legal_setting'] ?? null ) ? $package['legal_setting'] : [];
+        $reviews       = is_array( $package['reviews'] ?? null ) ? $package['reviews'] : [];
+        $fc            = is_array( $reviews['fact_check'] ?? null ) ? $reviews['fact_check'] : [];
+        $lr            = is_array( $reviews['legal_review'] ?? null ) ? $reviews['legal_review'] : [];
+        $checklist     = is_array( $package['pre_publish_checklist'] ?? null ) ? $package['pre_publish_checklist'] : [];
+
+        $html  = '<div class="presshub-approval-review-handoff">';
+        $html .= '<p><strong>' . esc_html__( 'Fact-check, legal & pre-publish checklist', 'presshub-ai-editor' ) . '</strong></p><ul>';
+        $html .= '<li>' . esc_html( sprintf(
+            /* translators: 1: action, 2: fail risk */
+            __( 'QA legal setting: %1$s (fail risk: %2$s)', 'presshub-ai-editor' ),
+            (string) ( $legal_setting['action'] ?? 'alert' ),
+            (string) ( $legal_setting['fail_risk'] ?? 'high' )
+        ) ) . '</li>';
+        if ( 'waived' === (string) ( $fc['status'] ?? '' ) ) {
+            $html .= '<li>' . esc_html( sprintf( /* translators: %s: waiver reason */ __( 'Fact-check: Waived — %s', 'presshub-ai-editor' ), (string) ( $fc['waiver_reason'] ?? '' ) ) ) . '</li>';
+        } elseif ( 'completed' === (string) ( $fc['status'] ?? '' ) ) {
+            $html .= '<li>' . esc_html( sprintf(
+                /* translators: 1: blocking count, 2: non-blocking count, 3: summary */
+                __( 'Fact-check: Completed (%1$d blocking, %2$d non-blocking) — %3$s', 'presshub-ai-editor' ),
+                (int) ( $fc['blocking_count'] ?? 0 ),
+                (int) ( $fc['non_blocking_count'] ?? 0 ),
+                (string) ( $fc['summary'] ?? '' )
+            ) ) . '</li>';
+        } else {
+            $html .= '<li>' . esc_html__( 'Fact-check: Not recorded', 'presshub-ai-editor' ) . '</li>';
+        }
+        if ( 'waived' === (string) ( $lr['status'] ?? '' ) ) {
+            $html .= '<li>' . esc_html( sprintf( /* translators: %s: waiver reason */ __( 'Legal review: Waived — %s', 'presshub-ai-editor' ), (string) ( $lr['waiver_reason'] ?? '' ) ) ) . '</li>';
+        } elseif ( 'completed' === (string) ( $lr['status'] ?? '' ) ) {
+            $ror_labels = [
+                'included'        => __( 'Response included', 'presshub-ai-editor' ),
+                'sought_no_reply' => __( 'Response sought', 'presshub-ai-editor' ),
+                'missing'         => __( 'Missing', 'presshub-ai-editor' ),
+                'not_applicable'  => __( 'Not applicable', 'presshub-ai-editor' ),
+            ];
+            $ror_key    = (string) ( $lr['right_of_reply_status'] ?? 'not_applicable' );
+            $ror_label  = $ror_labels[ $ror_key ] ?? __( 'Not applicable', 'presshub-ai-editor' );
+            $human_flag = ! empty( $lr['recommend_human_review'] )
+                ? __( 'yes', 'presshub-ai-editor' )
+                : __( 'no', 'presshub-ai-editor' );
+            $html .= '<li>' . esc_html( sprintf(
+                /* translators: 1: risk, 2: right of reply label, 3: human review recommended, 4: summary */
+                __( 'Legal review: Completed (risk: %1$s, right of reply: %2$s, human review recommended: %3$s) — %4$s', 'presshub-ai-editor' ),
+                (string) ( $lr['risk'] ?? 'low' ),
+                $ror_label,
+                $human_flag,
+                (string) ( $lr['summary'] ?? '' )
+            ) ) . '</li>';
+        } else {
+            $html .= '<li>' . esc_html__( 'Legal review: Not recorded', 'presshub-ai-editor' ) . '</li>';
+        }
+        $html .= '</ul>';
+        if ( $checklist ) {
+            $html .= '<p><strong>' . esc_html__( 'Pre-publish checklist', 'presshub-ai-editor' ) . '</strong></p><ul>';
+            foreach ( $checklist as $item ) {
+                if ( ! is_array( $item ) ) {
+                    continue;
+                }
+                $mark  = ! empty( $item['done'] ) ? '[x] ' : '[ ] ';
+                $html .= '<li>' . esc_html( $mark . (string) ( $item['label'] ?? '' ) ) . '</li>';
+            }
+            $html .= '</ul>';
+        }
+        $html .= '</div>';
+        return $html;
     }
 }

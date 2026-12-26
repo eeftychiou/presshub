@@ -228,7 +228,7 @@ $raw_token_from_emails = static function (): string {
 $reset_world();
 $t0 = 1800000000;
 $A::set_now( $t0 );
-$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'draft with writer', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'draft with writer', 'issues' => [], 'open_doubts' => [], 'waivers' => [ 'fact_check' => [ 'waived' => true, 'reason' => 'Test fixture' ], 'legal_review' => [ 'waived' => true, 'reason' => 'Test fixture' ] ] ], JSON_UNESCAPED_UNICODE );
 $queue_openai( [ $topic_ans, $orch_ready, $article_json, $review_none, $good_qa ] );
 $result = $RA::run_now( $date );
 $state = $RA::get_run_state( $date );

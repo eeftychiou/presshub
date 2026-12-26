@@ -341,7 +341,7 @@ rp_check( 'category 0 leaves the post on the site default (no post_category)', i
 //    approval; shared publish slot helper skips taken slots; D17 image
 //    failure keeps Pending with a recorded warning.
 // ---------------------------------------------------------------------
-$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'ready', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
+$orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'ready', 'issues' => [], 'open_doubts' => [], 'waivers' => [ 'fact_check' => [ 'waived' => true, 'reason' => 'Test fixture' ], 'legal_review' => [ 'waived' => true, 'reason' => 'Test fixture' ] ] ], JSON_UNESCAPED_UNICODE );
 $reset_world( [ 'presshub_ai_research_articles_stagger_min' => 90 ] );
 $seed_state( $date );
 $queue_openai( [ $orch_ready, $article_json( 'Άρθρο με αναμονή έγκρισης' ) ] );

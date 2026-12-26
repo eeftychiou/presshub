@@ -391,8 +391,13 @@ $GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] = 'gemini-2.5-pro
 $GLOBALS['POST_META_STORE'][77] = [];
 $GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
 $writer_requests = [];
-$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( &$writer_requests, $draft_req, $draft_article ) {
+$ro_fc_ok = wp_json_encode( [ 'summary' => 'Verified.', 'ledger' => [] ] );
+$ro_lr_ok = wp_json_encode( [ 'risk' => 'low', 'has_allegation' => false, 'right_of_reply_status' => 'not_applicable', 'summary' => 'OK.', 'recommend_human_review' => false, 'findings' => [] ] );
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( &$writer_requests, $draft_req, $draft_article, $ro_fc_ok, $ro_lr_ok ) {
+    $idx = count( $writer_requests );
     $writer_requests[] = $args;
+    if ( 1 === $idx ) { return ro_gemini_ok( $ro_fc_ok ); }
+    if ( 2 === $idx ) { return ro_gemini_ok( $ro_lr_ok ); }
     return ro_gemini_ok( $draft_article( $draft_req ) );
 };
 $round_calls = 0;
@@ -404,8 +409,8 @@ $run = $O::run(
     } ]
 );
 $forced_draft = $run['draft'] ?? null;
-ro_check( 'round 1 drafts with the evidence before the turn limit is reached', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 6 === $round_calls && 6 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 6 === (int) ( $run['usage']['article_turns'] ?? 0 ) && is_array( $forced_draft ) && '' !== (string) ( $forced_draft['headline'] ?? '' ) && false !== strpos( (string) ( $forced_draft['full_html'] ?? '' ), '<h2>Πηγές</h2>' ) );
-ro_check( 'the round-1 forced draft runs the writer role and logs a forced_draft event', 1 === count( $writer_requests ) && 1 === count( array_filter( (array) ( $run['events'] ?? [] ), static function ( $e ) {
+ro_check( 'round 1 drafts with the evidence before the turn limit is reached', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 6 === $round_calls && 8 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 8 === (int) ( $run['usage']['article_turns'] ?? 0 ) && is_array( $forced_draft ) && '' !== (string) ( $forced_draft['headline'] ?? '' ) && false !== strpos( (string) ( $forced_draft['full_html'] ?? '' ), '<h2>Πηγές</h2>' ) );
+ro_check( 'the round-1 forced draft runs the writer role and logs a forced_draft event', 3 === count( $writer_requests ) && 1 === count( array_filter( (array) ( $run['events'] ?? [] ), static function ( $e ) {
     return 'forced_draft' === (string) ( $e['decision'] ?? '' );
 } ) ) && ! is_array( get_post_meta( 77, $O::NOTICE_META, true ) ) );
 $orchestrator_writer_args = isset( $writer_requests[0][1] ) && is_array( $writer_requests[0][1] ) ? $writer_requests[0][1] : $writer_requests[0];
@@ -421,8 +426,11 @@ $GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] = 'gemini-2.5-pro
 $GLOBALS['POST_META_STORE'][77] = [];
 $GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
 $blocked_writer_requests = [];
-$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( &$blocked_writer_requests, $draft_req, $draft_article ) {
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( &$blocked_writer_requests, $draft_req, $draft_article, $ro_fc_ok, $ro_lr_ok ) {
+    $idx = count( $blocked_writer_requests );
     $blocked_writer_requests[] = $args;
+    if ( 1 === $idx ) { return ro_gemini_ok( $ro_fc_ok ); }
+    if ( 2 === $idx ) { return ro_gemini_ok( $ro_lr_ok ); }
     return ro_gemini_ok( $draft_article( $draft_req ) );
 };
 $refused_attempts = 0;
@@ -436,7 +444,7 @@ $run = $O::run(
         return [ 'decision' => 'continue', 'reason' => 'keep calling refused tool', 'assignment' => [ 'tool' => 'test_refuse', 'reason' => 'refused', 'args' => [] ] ];
     } ]
 );
-ro_check( 'a model that keeps calling a refused tool is capped and round 1 still drafts with the evidence', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && $O::MAX_BLOCKED_TOOL_CALLS === $refused_attempts && 0 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 1 === count( $blocked_writer_requests ) && is_array( $run['draft'] ?? null ) && ! is_array( get_post_meta( 77, $O::NOTICE_META, true ) ) );
+ro_check( 'a model that keeps calling a refused tool is capped and round 1 still drafts with the evidence', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && $O::MAX_BLOCKED_TOOL_CALLS === $refused_attempts && 2 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 3 === count( $blocked_writer_requests ) && is_array( $run['draft'] ?? null ) && ! is_array( get_post_meta( 77, $O::NOTICE_META, true ) ) );
 
 // The per-round limit itself (max 1 turn) still drafts in round 1 instead of escalating.
 ro_reset();
@@ -446,8 +454,11 @@ $GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] = 'gemini-2.5-pro
 $GLOBALS['POST_META_STORE'][77] = [];
 $GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
 $limit_writer_requests = [];
-$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( &$limit_writer_requests, $draft_req, $draft_article ) {
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( &$limit_writer_requests, $draft_req, $draft_article, $ro_fc_ok, $ro_lr_ok ) {
+    $idx = count( $limit_writer_requests );
     $limit_writer_requests[] = $args;
+    if ( 1 === $idx ) { return ro_gemini_ok( $ro_fc_ok ); }
+    if ( 2 === $idx ) { return ro_gemini_ok( $ro_lr_ok ); }
     return ro_gemini_ok( $draft_article( $draft_req ) );
 };
 $limit_calls = 0;
@@ -458,7 +469,7 @@ $run = $O::run(
         return [ 'decision' => 'continue', 'reason' => 'one tool turn', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'more', 'args' => [ 'value' => 'x' ] ] ];
     } ]
 );
-ro_check( 'the round-1 per-round limit still drafts with the writer instead of escalating', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 1 === $limit_calls && 1 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 1 === count( $limit_writer_requests ) && is_array( $run['draft'] ?? null ) && ! is_array( get_post_meta( 77, $O::NOTICE_META, true ) ) );
+ro_check( 'the round-1 per-round limit still drafts with the writer instead of escalating', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 1 === $limit_calls && 3 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 3 === count( $limit_writer_requests ) && is_array( $run['draft'] ?? null ) && ! is_array( get_post_meta( 77, $O::NOTICE_META, true ) ) );
 
 // ---------------------------------------------------------------------
 // 5. Cost limits per article and per day.
@@ -605,6 +616,157 @@ $ask_run = $O::run( [ 'post_id' => 88, 'date' => '2026-12-21', 'round' => 1, 'to
 $ask_qid = (int) ( $ask_run['question_id'] ?? 0 );
 $ask_row = $ask_qid > 0 ? PressHub_AI_Journalist_Questions::get_question( $ask_qid ) : null;
 ro_check( '#502 B ask_human tool pauses the orchestrator as a waiting question with context post/date/topic', is_array( $ask_run ) && 'needs_editors' === ( $ask_run['status'] ?? '' ) && $ask_qid > 0 && 1 === $ask_calls && is_array( $ask_row ) && 88 === (int) ( $ask_row['post_id'] ?? 0 ) && '2026-12-21' === ( $ask_row['date'] ?? '' ) && 'ask-tool' === ( $ask_row['topic_key'] ?? '' ) && 'pending' === ( $ask_row['status'] ?? '' ) );
+
+// #532: required fact-check and legal review run automatically before ready (unless explicitly waived).
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider'] = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model']    = 'gemini-2.5-pro';
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
+    $captured = is_array( $args ) && isset( $args[1] ) ? $args[1] : $args;
+    $captured['url'] = is_array( $args ) ? (string) ( $args[0] ?? '' ) : '';
+    $GLOBALS['RO_REQUESTS'][] = $captured;
+    $next = array_shift( $GLOBALS['RO_QUEUE'] );
+    if ( $next instanceof WP_Error ) { return $next; }
+    return ro_gemini_ok( (string) $next );
+};
+$req532 = PressHub_AI_Journalist_Research_Profile::sample_work_request();
+$p532   = 'Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης με φάσεις έργων και καθημερινή ενημέρωση. ';
+$body532 = '<p>' . str_repeat( $p532, 12 ) . '</p>'
+    . '<h2>Νέες κυκλοφοριακές ρυθμίσεις</h2><p>' . str_repeat( $p532, 12 ) . ' <a href="https://news.example.cy/road-changes">Πρώτη</a></p>'
+    . '<h2>Αντιδράσεις κατοίκων</h2><p>' . str_repeat( $p532, 12 ) . ' <a href="https://news.example.cy/city-response">Δεύτερη</a></p>';
+$draft532 = wp_json_encode( [
+    'headline'   => 'Αλλαγές στους δρόμους της Λευκωσίας',
+    'summary'    => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.',
+    'body'       => $body532,
+    'source_ids' => [ 's1', 's2' ],
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+$fc_ok_532 = wp_json_encode( [ 'summary' => 'All claims verified.', 'ledger' => [ [ 'claim' => 'Traffic changes', 'source_id' => 's1', 'status' => 'passed', 'blocking' => false, 'note' => 'Verified' ] ] ] );
+$lr_ok_532 = wp_json_encode( [ 'risk' => 'low', 'has_allegation' => false, 'right_of_reply_status' => 'not_applicable', 'summary' => 'No legal risk.', 'recommend_human_review' => false, 'findings' => [] ] );
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532, $fc_ok_532, $lr_ok_532 ];
+$run532 = $O::run(
+    [ 'post_id' => 91, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'req-reviews', 'goal' => 'Test required reviews', 'request' => $req532 ],
+    [ 'decide' => static function () {
+        return [ 'decision' => 'ready', 'reason' => 'Draft ready' ];
+    } ]
+);
+ro_check( '#532 orchestrator auto-runs fact_checker and legal_reviewer before ready and preserves RoR fields', is_array( $run532 ) && 'ready' === ( $run532['status'] ?? '' ) && 3 === count( $GLOBALS['RO_REQUESTS'] ) && 'completed' === ( $run532['reviews']['fact_check']['status'] ?? '' ) && 'completed' === ( $run532['reviews']['legal_review']['status'] ?? '' ) && false === ( $run532['reviews']['legal_review']['has_allegation'] ?? true ) && 'not_applicable' === ( $run532['reviews']['legal_review']['right_of_reply_status'] ?? '' ) && (int) ( $run532['usage']['article_turns'] ?? 0 ) >= 3 );
+
+$lr_missing_ror = wp_json_encode( [ 'risk' => 'medium', 'has_allegation' => true, 'right_of_reply_status' => 'missing', 'summary' => 'Missing reply.', 'recommend_human_review' => false, 'findings' => [] ] );
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532, $fc_ok_532, $lr_missing_ror ];
+$run532_block = $O::run(
+    [ 'post_id' => 92, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'req-reviews-ror', 'goal' => 'Test missing RoR block', 'request' => $req532 ],
+    [ 'decide' => static function () {
+        return [ 'decision' => 'ready', 'reason' => 'Draft ready' ];
+    } ]
+);
+ro_check( '#532 orchestrator stops when legal_reviewer flags allegation with missing right of reply', is_array( $run532_block ) && 'needs_editors' === ( $run532_block['status'] ?? '' ) && 'review_blocking_findings' === ( $run532_block['reason_code'] ?? '' ) );
+
+$lr_human_rev = wp_json_encode( [ 'risk' => 'medium', 'has_allegation' => false, 'right_of_reply_status' => 'not_applicable', 'summary' => 'Needs editor eye.', 'recommend_human_review' => true, 'findings' => [] ] );
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532, $fc_ok_532, $lr_human_rev ];
+$run532_human = $O::run(
+    [ 'post_id' => 920, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'req-reviews-human', 'goal' => 'Test recommend_human_review block', 'request' => $req532 ],
+    [ 'decide' => static function () {
+        return [ 'decision' => 'ready', 'reason' => 'Draft ready' ];
+    } ]
+);
+ro_check( '#532 orchestrator stops when legal_reviewer sets recommend_human_review=true', is_array( $run532_human ) && 'needs_editors' === ( $run532_human['status'] ?? '' ) && 'review_blocking_findings' === ( $run532_human['reason_code'] ?? '' ) );
+
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532 ];
+$run532_waived = $O::run(
+    [ 'post_id' => 93, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'req-reviews-waive', 'goal' => 'Test waivers', 'request' => $req532 ],
+    [ 'decide' => static function () {
+        return [
+            'decision' => 'ready',
+            'reason'   => 'Draft ready',
+            'waivers'  => [
+                'fact_check'   => [ 'waived' => true, 'reason' => 'Purely factual municipal schedule.' ],
+                'legal_review' => [ 'waived' => true, 'reason' => 'No allegations or private data.' ],
+            ],
+        ];
+    } ]
+);
+ro_check( '#532 explicit reasoned waivers are recorded without extra calls', is_array( $run532_waived ) && 'ready' === ( $run532_waived['status'] ?? '' ) && 1 === count( $GLOBALS['RO_REQUESTS'] ) && 'waived' === ( $run532_waived['reviews']['fact_check']['status'] ?? '' ) && 'Purely factual municipal schedule.' === ( $run532_waived['reviews']['fact_check']['waiver_reason'] ?? '' ) && 'waived' === ( $run532_waived['reviews']['legal_review']['status'] ?? '' ) );
+
+// Legal review cannot be waived when stored QA gate flags an allegation.
+update_post_meta( 930, PressHub_AI_Publish_Gate::META_REVIEW, [ 'has_allegation' => true ] );
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532, $lr_ok_532 ];
+$run532_nowaive = $O::run(
+    [ 'post_id' => 930, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'req-reviews-nowaive', 'goal' => 'Test allegation blocks legal waiver', 'request' => $req532 ],
+    [ 'decide' => static function () {
+        return [
+            'decision' => 'ready',
+            'reason'   => 'Draft ready',
+            'waivers'  => [
+                'fact_check'   => [ 'waived' => true, 'reason' => 'Purely factual.' ],
+                'legal_review' => [ 'waived' => true, 'reason' => 'Try to waive.' ],
+            ],
+        ];
+    } ]
+);
+ro_check( '#532 legal waiver is rejected when QA gate flags allegation', is_array( $run532_nowaive ) && 'ready' === ( $run532_nowaive['status'] ?? '' ) && 2 === count( $GLOBALS['RO_REQUESTS'] ) && 'waived' === ( $run532_nowaive['reviews']['fact_check']['status'] ?? '' ) && 'completed' === ( $run532_nowaive['reviews']['legal_review']['status'] ?? '' ) );
+
+// force_draft (WRITE NOW) and round_one_draft_result also enforce required reviews.
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532, $fc_ok_532, $lr_ok_532 ];
+$run532_force = $O::run(
+    [ 'post_id' => 931, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'req-reviews-force', 'goal' => 'Test force_draft reviews', 'force_draft' => true, 'request' => $req532 ]
+);
+ro_check( '#532 force_draft runs required reviews before returning ready', is_array( $run532_force ) && 'ready' === ( $run532_force['status'] ?? '' ) && 3 === count( $GLOBALS['RO_REQUESTS'] ) && 'completed' === ( $run532_force['reviews']['fact_check']['status'] ?? '' ) && 'completed' === ( $run532_force['reviews']['legal_review']['status'] ?? '' ) );
+
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532, $fc_ok_532, $lr_ok_532 ];
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 3;
+$run532_reserve = $O::run(
+    [ 'post_id' => 932, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'req-reviews-reserve', 'goal' => 'Test round 1 reserve reviews', 'request' => $req532 ],
+    [ 'decide' => static function () {
+        return [ 'decision' => 'continue', 'reason' => 'echo', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'x', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+ro_check( '#532 round_one_draft_result runs required reviews before returning ready', is_array( $run532_reserve ) && 'ready' === ( $run532_reserve['status'] ?? '' ) && 3 === count( $GLOBALS['RO_REQUESTS'] ) && 'completed' === ( $run532_reserve['reviews']['fact_check']['status'] ?? '' ) && 'completed' === ( $run532_reserve['reviews']['legal_review']['status'] ?? '' ) );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 8;
+
+// Turn limit stops ensure_required_reviews when no turns remain for unwaived reviews.
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532 ];
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 1;
+$run532_turncap = $O::run(
+    [ 'post_id' => 933, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'req-reviews-turncap', 'goal' => 'Test turn cap on reviews', 'request' => $req532 ],
+    [ 'decide' => static function () {
+        return [ 'decision' => 'ready', 'reason' => 'Draft ready' ];
+    } ]
+);
+ro_check( '#532 turn limit stops missing reviews instead of bypassing turn budget', is_array( $run532_turncap ) && 'needs_editors' === ( $run532_turncap['status'] ?? '' ) && 'max_turns_per_article' === ( $run532_turncap['reason_code'] ?? '' ) );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 16;
+
+// Orchestrator prompt documents waivers and legal-allegation restriction.
+$orch_prompt_text = $O::system_prompt();
+ro_check( '#532 orchestrator prompt exposes waivers contract and allegation restriction', false !== strpos( $orch_prompt_text, '"waivers"' ) && false !== strpos( $orch_prompt_text, 'legal_review' ) );
+
+// Approval round preserves/carries reviews in _presshub_research_orchestrator_summary.
+$GLOBALS['POSTS_STORE'][934] = [ 'ID' => 934, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'T', 'post_content' => $body532 ];
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $draft532, $fc_ok_532, $lr_ok_532 ];
+$app_round = $O::run_approval_round(
+    [
+        'post_id'         => 934,
+        'date'            => '2026-12-26',
+        'round'           => 2,
+        'topic_key'       => 'req-reviews-round',
+        'goal'            => 'Revise draft',
+        'request'         => $req532,
+        'pooled_comments' => [ [ 'comment_id' => 'c1', 'kind' => 'editorial', 'text' => 'Tighten intro', 'approvers' => [ 9 ] ] ],
+    ],
+    [
+        'decide' => static function () { return [ 'decision' => 'ready', 'reason' => 'Revised' ]; },
+    ]
+);
+$saved_sum_934 = get_post_meta( 934, '_presshub_research_orchestrator_summary', true );
+ro_check( '#532 run_approval_round keeps reviews and code_checks_ok in orchestrator summary', is_array( $app_round ) && 'completed' === ( $saved_sum_934['reviews']['fact_check']['status'] ?? '' ) && 'completed' === ( $saved_sum_934['reviews']['legal_review']['status'] ?? '' ) && true === ( $saved_sum_934['code_checks_ok'] ?? false ) );
 
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";

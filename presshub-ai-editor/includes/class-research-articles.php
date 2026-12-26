@@ -836,11 +836,17 @@ class PressHub_AI_Research_Articles {
                     $review_version_hash
                 );
             }
+            $out_checks     = isset( $out['checks'] ) && is_array( $out['checks'] ) ? $out['checks'] : [];
+            $code_checks_ok = ! empty( $out_checks ) && empty( array_filter( $out_checks, static function ( $c ) {
+                return is_array( $c ) && empty( $c['passed'] );
+            } ) );
             update_post_meta( $post_id, '_presshub_research_orchestrator_summary', [
                 'what_it_did'    => array_column( (array) ( $out['summaries'] ?? [] ), 'summary' ),
                 'could_not_find' => [],
                 'open_doubts'    => (array) ( $out['open_doubts'] ?? [] ),
                 'usage'          => (array) ( $out['usage'] ?? [] ),
+                'reviews'        => (array) ( $out['reviews'] ?? [] ),
+                'code_checks_ok' => $code_checks_ok,
             ] );
             self::save_draft( $post_id, $date, $topic, $draft, $pack, $all_records, $prompt_refs, $path, false, '', $out );
             if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {

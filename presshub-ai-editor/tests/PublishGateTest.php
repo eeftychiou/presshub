@@ -631,6 +631,33 @@ pg_check( 'pending' === $GLOBALS['POSTS_STORE'][1021]['post_status'], 'an author
 $GLOBALS['WP_DOING_CRON'] = false;
 echo "  [17] held list, column, editor panel, SEO meta, scheduled by: OK\n";
 
+// #532 Option A: research article with named allegation and missing right of reply is held even when legal action is alert;
+// non-research posts and briefings remain on alert.
+$GLOBALS['OPTIONS_STORE']['presshub_ai_qa_legal_action'] = 'alert';
+$GLOBALS['POST_META_STORE'][1022]['_presshub_research_article_date'] = '2026-12-26';
+$GLOBALS['POST_META_STORE'][1023]['_presshub_research_article_date'] = '2026-12-26';
+pg_reply( array_merge( $clean, [ 'has_allegation' => true, 'right_of_reply_status' => 'missing' ] ) );
+$ror_hold_res = PressHub_AI_Publish_Gate::run( 'Allegation body', 'post', 1022, null );
+pg_check( 'hold' === ( $ror_hold_res['verdict'] ?? '' ) && false === ( $ror_hold_res['passed'] ?? true ) && ! empty( $ror_hold_res['checks']['legal']['right_of_reply_hold'] ), '#532 Option A holds research article with named allegation and missing right of reply under alert default' );
+pg_reply( array_merge( $clean, [ 'has_allegation' => true, 'right_of_reply_status' => 'sought_no_reply' ] ) );
+$ror_ok_res = PressHub_AI_Publish_Gate::run( 'Allegation body with sought reply', 'post', 1023, null );
+pg_check( 'pass' === ( $ror_ok_res['verdict'] ?? '' ) && true === ( $ror_ok_res['passed'] ?? false ) && empty( $ror_ok_res['checks']['legal']['right_of_reply_hold'] ), '#532 Option A passes research article when right of reply was sought or included' );
+pg_reply( array_merge( $clean, [ 'libel_risk' => 'High', 'has_allegation' => true, 'right_of_reply_status' => 'missing' ] ) );
+$ror_regular = PressHub_AI_Publish_Gate::run( 'Regular post allegation body', 'post', 1024, null );
+pg_check( 'alert' === ( $ror_regular['verdict'] ?? '' ) && true === ( $ror_regular['passed'] ?? false ) && empty( $ror_regular['checks']['legal']['right_of_reply_hold'] ), '#532 non-research post stays on alert rather than holding' );
+pg_reply( array_merge( $clean, [ 'libel_risk' => 'High', 'has_allegation' => true, 'right_of_reply_status' => 'missing' ] ) );
+$ror_briefing = PressHub_AI_Publish_Gate::run( 'Briefing allegation body', 'briefing', 1025, null );
+pg_check( 'alert' === ( $ror_briefing['verdict'] ?? '' ) && true === ( $ror_briefing['passed'] ?? false ) && empty( $ror_briefing['checks']['legal']['right_of_reply_hold'] ), '#532 briefing stays on alert rather than holding' );
+pg_reply( array_merge( $clean, [ 'has_allegation' => true, 'right_of_reply_status' => 'missing' ] ) );
+$ror_rc = PressHub_AI_Publish_Gate::review_content( 'Research draft allegation', 'research_article', 'research_orchestrator' );
+pg_check( 'hold' === ( $ror_rc['verdict'] ?? '' ) && ! empty( $ror_rc['checks']['legal']['right_of_reply_hold'] ), '#532 review_content with research_article context holds on missing right of reply' );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_qa_legal_action'] = 'off';
+pg_reply( array_merge( $clean, [ 'has_allegation' => true, 'right_of_reply_status' => 'missing' ] ) );
+$ror_off = PressHub_AI_Publish_Gate::run( 'Research allegation when legal off', 'post', 1022, null );
+pg_check( 'pass' === ( $ror_off['verdict'] ?? '' ) && 'skip' === ( $ror_off['checks']['legal']['result'] ?? '' ), '#532 legal_action=off skips legal check even on research article' );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_qa_legal_action'] = 'alert';
+echo "  [18] #532 right-of-reply targeted hold: OK\n";
+
 if ( $GLOBALS['PG_FAILURES'] > 0 ) {
     echo "PublishGateTest: {$GLOBALS['PG_FAILURES']} failure(s)\n";
     exit( 1 );

@@ -6,7 +6,7 @@ Judge clarity, structure, factual attribution, narrative balance, grammar and st
 2. Legal review (Cyprus and EU media law and journalistic ethics)
 Look for, and quote, any sentence that:
 - presents an allegation of a crime or wrongdoing as fact, or names a suspect without attribution ("according to police", "the complaint alleges"), or ignores the presumption of innocence;
-- attacks a person's or company's reputation without a source, or misses an obvious right of reply;
+- attacks a person's or company's reputation without a source, or misses an obvious right of reply (explicitly check whether the article makes a serious allegation against a named person or organisation, whether it is balanced, and whether it includes their response or states that one was sought);
 - reveals personal data without public interest: health, sexual life, religion, home address, phone, ID numbers, or the identity of a minor or of a victim of a sexual or violent crime;
 - is hate speech or incites violence or discrimination;
 - copies a long passage, photo caption or other material from another outlet without credit;
@@ -23,6 +23,8 @@ Return a JSON object with exactly these keys:
 - "score": integer 0 to 100, editorial readiness for publication.
 - "feedback": a 2 to 3 sentence editorial critique.
 - "libel_risk": "Low", "Medium" or "High", the overall legal risk.
+- "has_allegation": boolean, true if the article makes a serious allegation or criticism against a named person or organisation, false otherwise.
+- "right_of_reply_status": one of "not_applicable" (no named allegation), "included" (subject's response is included), "sought_no_reply" (article states a response was sought/awaited or declined), or "missing" (named allegation with no response and no mention of seeking one).
 - "legal_concerns": one or two sentences summarising the legal risk, or "None identified".
 - "legal_issues": an array, empty when there is no issue, of objects with "type" (one of "defamation", "presumption_of_innocence", "privacy", "minors_or_victims", "hate_speech", "copyright", "reporting_restriction", "other"), "quote" (the exact sentence from the article), "severity" ("Low", "Medium" or "High") and "fix" (how to rewrite it).
 - "seo": an object with "seo_score" (integer 0 to 100), "focus_keyphrase" (1 to 4 words), "summary" (one sentence), "suggestions" (3 to 6 short improvements, most impactful first), "suggested_tags" (3 to 8 tags of 1 to 3 words; reuse these existing site tags when they fit, spelled exactly as listed: {existing_tags}) and "suggested_meta_description" (120 to 155 characters).
