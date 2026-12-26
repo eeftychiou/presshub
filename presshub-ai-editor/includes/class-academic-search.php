@@ -260,12 +260,8 @@ class PressHub_AI_Academic_Search {
             }
         };
 
-        $max_queries = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_max_queries_per_topic() : 3;
-        $supplied    = count( $entries );
-        $send        = array_slice( $entries, 0, max( 1, $max_queries ) );
-        if ( count( $send ) < $supplied ) {
-            $cut( 'academic search queries', 'max_items', max( 1, $max_queries ), $supplied );
-        }
+        // #536 slice 3: the query cap is editorial guidance, not a hard clip.
+        $send = $entries;
 
         $query_parts = [];
         $query_limit = ( class_exists( 'PressHub_AI_Web_Search' ) && defined( 'PressHub_AI_Web_Search::MAX_QUERY_CHARS' ) ) ? (int) PressHub_AI_Web_Search::MAX_QUERY_CHARS : 10000;
@@ -285,22 +281,20 @@ class PressHub_AI_Academic_Search {
         }
         $query_text = implode( ' OR ', $query_parts );
 
-        $max_sources  = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_max_sources_per_topic() : 6;
-        $max_per_site = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_max_sources_per_website() : 2;
-        $max_sources  = max( 1, min( 12, (int) $max_sources ) );
-        $max_per_site = max( 1, min( 6, (int) $max_per_site ) );
-
+        // #536 slice 3: source caps are guidance for the Orchestrator, not
+        // editorial drops; fetch up to the technical page ceiling.
+        $fetch_limit    = 12;
         $raw            = [];
         $source_errors  = [];
         $warnings       = [];
-        $openalex       = self::fetch_openalex( $query_text, $max_sources, $config, $filters );
+        $openalex       = self::fetch_openalex( $query_text, $fetch_limit, $config, $filters );
         if ( is_wp_error( $openalex ) ) {
             $source_errors[] = $openalex;
             $warnings[]      = [ 'source' => 'openalex', 'code' => $openalex->get_error_code(), 'message' => $openalex->get_error_message() ];
         } else {
             $raw = array_merge( $raw, $openalex );
         }
-        $crossref = self::fetch_crossref( $query_text, $max_sources, $config, $filters );
+        $crossref = self::fetch_crossref( $query_text, $fetch_limit, $config, $filters );
         if ( is_wp_error( $crossref ) ) {
             $source_errors[] = $crossref;
             $warnings[]      = [ 'source' => 'crossref', 'code' => $crossref->get_error_code(), 'message' => $crossref->get_error_message() ];
@@ -416,28 +410,10 @@ class PressHub_AI_Academic_Search {
 
         $sources          = [];
         $verified         = [];
-        $site_counts      = [];
-        $site_needed      = [];
-        $venue_over       = 0;
-        $max_cap_over     = 0;
-        $eligible_count   = count( $eligible );
         $source_chars     = ( class_exists( 'PressHub_AI_Research_Evidence' ) && defined( 'PressHub_AI_Research_Evidence::WEB_SOURCE_CHARS' ) ) ? (int) PressHub_AI_Research_Evidence::WEB_SOURCE_CHARS : 6000;
         $ref_index        = 0;
         foreach ( $eligible as $cand ) {
-            if ( count( $sources ) >= $max_sources ) {
-                $max_cap_over++;
-                $drop( $cand, 'max_sources' );
-                continue;
-            }
-            $site = self::site_key( $cand );
-            $site_needed[ $site ] = (int) ( $site_needed[ $site ] ?? 0 ) + 1;
-            if ( ( $site_counts[ $site ] ?? 0 ) >= $max_per_site ) {
-                $venue_over++;
-                $drop( $cand, 'website_cap' );
-                continue;
-            }
-            $site_counts[ $site ] = (int) ( $site_counts[ $site ] ?? 0 ) + 1;
-            $ref                  = 'academic:' . ( ++$ref_index );
+            $ref = 'academic:' . ( ++$ref_index );
             $content              = (string) $cand['abstract'];
             $content_len          = function_exists( 'mb_strlen' ) ? mb_strlen( $content ) : strlen( $content );
             if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
@@ -490,17 +466,6 @@ class PressHub_AI_Academic_Search {
                 'year'        => $source['year'],
                 'origin'      => $source['origin'],
             ];
-        }
-
-        if ( $max_cap_over > 0 ) {
-            $cut( 'academic sources', 'max_items', $max_sources, $eligible_count );
-        }
-        if ( $venue_over > 0 ) {
-            $needed_site = $max_per_site;
-            foreach ( $site_needed as $n ) {
-                $needed_site = max( $needed_site, (int) $n );
-            }
-            $cut( 'academic sources per website', 'max_items', $max_per_site, $needed_site );
         }
 
         if ( empty( $sources ) && empty( $source_errors ) ) {

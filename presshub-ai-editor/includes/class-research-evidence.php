@@ -22,9 +22,10 @@
  * so the preview command can show it; nothing is dropped silently. Dossier
  * quotes are checked word-for-word against their source with
  * PressHub_AI_Daily_Dossier::is_verbatim() and a quote that is not found is
- * dropped and counted. Fewer than two usable external sources (verified URL
- * with page text) fails the topic loudly (D11); a missing search provider or
- * key propagates its WP_Error with no fallback to internal material.
+ * dropped and counted. #536 slice 3: fewer than two usable external sources
+ * and fewer source languages than the guidance target are visible guidance
+ * warnings, never a topic failure (no hard floor); a missing search provider
+ * or key still propagates its WP_Error with no fallback to internal material.
  *
  * @package PressHub_AI_Editor
  * @since 2.120.0
@@ -39,7 +40,7 @@ class PressHub_AI_Research_Evidence {
     /** Knowledge_Cuts action and generation record action of the writer call. */
     const ACTION = 'research_article';
 
-    /** D11: fewer usable external sources fails the topic. */
+    /** Legacy threshold used only for a non-blocking guidance warning (#536 slice 3; no hard floor). */
     const MIN_EXTERNAL_SOURCES = 2;
 
     /**
@@ -494,9 +495,9 @@ class PressHub_AI_Research_Evidence {
             ];
         }
 
-        // Turns by language, at most N per website, up to the sources limit.
-        $max_web        = PressHub_AI_Settings_Storage::get_research_max_sources_per_topic();
-        $max_per_site   = PressHub_AI_Settings_Storage::get_research_max_sources_per_website();
+        // #536 slice 3: language-balanced ordering stays helpful, but the
+        // source caps and per-website cap are editorial guidance, not drops.
+        // Only hard rules (safe URL, page text, citable allowlist) drop sources.
         $selected_langs = PressHub_AI_Settings_Storage::get_research_search_languages();
         $extra_langs    = PressHub_AI_Settings_Storage::research_extra_search_languages();
         $query_langs    = [];
@@ -538,80 +539,23 @@ class PressHub_AI_Research_Evidence {
             }
         }
         $sort_group( $unknown );
-        $selected        = [];
-        $site_counts     = [];
-        $selection_drops = [];
-        $max_site_needed = [];
-        foreach ( $candidates as $cand ) {
-            $site = PressHub_AI_Web_Search::site_key( (string) $cand['url'] );
-            $max_site_needed[ $site ] = ( $max_site_needed[ $site ] ?? 0 ) + 1;
-        }
-        while ( count( $selected ) < $max_web ) {
+        $ordered = [];
+        while ( true ) {
             $picked = false;
             foreach ( $turn_langs as $lang ) {
-                if ( count( $selected ) >= $max_web ) {
-                    break;
-                }
-                while ( ! empty( $groups[ $lang ] ) ) {
-                    $cand = array_shift( $groups[ $lang ] );
-                    $site = PressHub_AI_Web_Search::site_key( (string) $cand['url'] );
-                    if ( ( $site_counts[ $site ] ?? 0 ) >= $max_per_site ) {
-                        $selection_drops[] = PressHub_AI_Web_Search::dropped_entry( $cand, 'website_cap' );
-                        continue;
-                    }
-                    $site_counts[ $site ] = ( $site_counts[ $site ] ?? 0 ) + 1;
-                    $selected[]           = $cand;
-                    $picked               = true;
-                    break;
+                if ( ! empty( $groups[ $lang ] ) ) {
+                    $ordered[] = array_shift( $groups[ $lang ] );
+                    $picked    = true;
                 }
             }
             if ( ! $picked ) {
                 break;
             }
         }
-        while ( count( $selected ) < $max_web && ! empty( $unknown ) ) {
-            $cand = array_shift( $unknown );
-            $site = PressHub_AI_Web_Search::site_key( (string) $cand['url'] );
-            if ( ( $site_counts[ $site ] ?? 0 ) >= $max_per_site ) {
-                $selection_drops[] = PressHub_AI_Web_Search::dropped_entry( $cand, 'website_cap' );
-                continue;
-            }
-            $site_counts[ $site ] = ( $site_counts[ $site ] ?? 0 ) + 1;
-            $selected[]           = $cand;
-        }
-        $leftover = 0;
-        foreach ( $groups as $list ) {
-            foreach ( $list as $cand ) {
-                $selection_drops[] = PressHub_AI_Web_Search::dropped_entry( $cand, 'max_sources' );
-                $leftover++;
-            }
-        }
-        foreach ( $unknown as $cand ) {
-            $selection_drops[] = PressHub_AI_Web_Search::dropped_entry( $cand, 'max_sources' );
-            $leftover++;
-        }
-        $website_cap_drops = array_values( array_filter( $selection_drops, static function ( $d ) {
-            return 'website_cap' === ( $d['reason'] ?? '' );
-        } ) );
-        if ( $website_cap_drops ) {
-            $needed = $max_per_site + 1;
-            foreach ( $max_site_needed as $count ) {
-                if ( $count > $needed ) {
-                    $needed = $count;
-                }
-            }
-            $cuts[] = [ 'item' => 'web sources per website', 'reason' => 'website_cap', 'limit' => $max_per_site, 'needed' => $needed ];
-            if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
-                PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, 'web sources per website', 'max_items', $max_per_site, $needed );
-            }
-        }
-        if ( $leftover > 0 ) {
-            $needed = count( $selected ) + $leftover;
-            $cuts[] = [ 'item' => 'web sources', 'reason' => 'max_sources', 'limit' => $max_web, 'needed' => $needed ];
-            if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
-                PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, 'web sources', 'max_items', $max_web, $needed );
-            }
-        }
+        $selected        = array_merge( $ordered, $unknown );
+        $selection_drops = [];
+        $leftover        = 0;
+        $website_cap_drops = [];
         $web_index = 0;
         foreach ( $selected as $cand ) {
             $url     = (string) $cand['url'];
@@ -700,47 +644,39 @@ class PressHub_AI_Research_Evidence {
             return in_array( (string) ( $s['kind'] ?? '' ), [ 'web', 'academic' ], true ) && '' !== (string) ( $s['content'] ?? '' );
         } ) );
         if ( $external_usable < self::MIN_EXTERNAL_SOURCES ) {
-            self::log( 'error', 'Research evidence: fewer than two usable external sources; the topic cannot proceed.', [
-                'action'     => self::ACTION,
-                'date'       => $date,
-                'topic_key'  => $slug,
-                'usable'     => $external_usable,
-                'required'   => self::MIN_EXTERNAL_SOURCES,
-                'warnings'   => $search_warnings,
-            ] );
-            return new WP_Error(
-                'research_insufficient_sources',
-                sprintf(
-                    /* translators: 1: usable sources found, 2: required minimum */
-                    __( 'Research articles need at least %2$d usable external sources with page text; found %1$d.', 'presshub-ai-editor' ),
-                    $external_usable,
-                    self::MIN_EXTERNAL_SOURCES
-                ),
-                [ 'usable' => $external_usable, 'required' => self::MIN_EXTERNAL_SOURCES ]
+            // #536 slice 3: no hard floor; the principles review may report a departure.
+            $message = sprintf(
+                /* translators: %d: usable sources found */
+                __( 'Fewer than two usable outside sources were found (%d); the Orchestrator decides how many outside sources to use.', 'presshub-ai-editor' ),
+                (int) $external_usable
             );
+            $search_warnings[] = [ 'language' => '', 'reason' => 'fewer_than_two_external', 'message' => $message ];
+            self::log( 'info', 'Research evidence: fewer than two usable external sources; continuing as editorial guidance.', [
+                'action'    => self::ACTION,
+                'date'      => $date,
+                'topic_key' => $slug,
+                'usable'    => $external_usable,
+            ] );
         }
         $min_languages = PressHub_AI_Settings_Storage::get_research_min_source_languages();
         $found_langs   = array_values( array_keys( array_filter( $language_counts ) ) );
         if ( count( $found_langs ) < $min_languages ) {
-            self::log( 'error', 'Research evidence: fewer source languages than the minimum; the topic cannot proceed.', [
-                'action'     => self::ACTION,
-                'date'       => $date,
-                'topic_key'  => $slug,
-                'languages'  => $found_langs,
-                'required'   => $min_languages,
-                'warnings'   => $search_warnings,
-            ] );
-            return new WP_Error(
-                'research_insufficient_source_languages',
-                sprintf(
-                    /* translators: 1: languages found, 2: minimum languages, 3: found language codes */
-                    __( 'Research articles need sources in at least %2$d languages; found %1$d (%3$s).', 'presshub-ai-editor' ),
-                    count( $found_langs ),
-                    $min_languages,
-                    $found_langs ? implode( ', ', $found_langs ) : 'none'
-                ),
-                [ 'languages' => $found_langs, 'required' => $min_languages, 'warnings' => $search_warnings ]
+            // #536 slice 3: language mix is guidance in the prompt, never a stop.
+            $message = sprintf(
+                /* translators: 1: languages found, 2: guidance target languages, 3: found language codes */
+                __( 'Sources were found in %1$d language(s) (%3$s); the guidance target is %2$d. The Orchestrator decides the language mix.', 'presshub-ai-editor' ),
+                count( $found_langs ),
+                $min_languages,
+                $found_langs ? implode( ', ', $found_langs ) : 'none'
             );
+            $search_warnings[] = [ 'language' => '', 'reason' => 'fewer_source_languages', 'message' => $message ];
+            self::log( 'info', 'Research evidence: fewer source languages than the guidance target; continuing.', [
+                'action'    => self::ACTION,
+                'date'      => $date,
+                'topic_key' => $slug,
+                'languages' => $found_langs,
+                'guidance'  => $min_languages,
+            ] );
         }
 
         // ------------------------------------------------------------------
@@ -786,12 +722,6 @@ class PressHub_AI_Research_Evidence {
                 usort( $candidates, static function ( $a, $b ) {
                     return ( $b['prio'] <=> $a['prio'] ) ?: ( $a['order'] <=> $b['order'] );
                 } );
-                $needed = count( $candidates );
-                if ( $needed > self::DOSSIER_MAX ) {
-                    self::note_max( 'dossier stories', self::DOSSIER_MAX, $needed, $cuts );
-                    self::stat_drop( $source_stats, 'dossier', 'max_items', $needed - self::DOSSIER_MAX );
-                    $candidates = array_slice( $candidates, 0, self::DOSSIER_MAX );
-                }
                 $dossier_items = (array) ( $dossier['items'] ?? [] );
                 foreach ( $candidates as $cand ) {
                     $story   = $cand['story'];
@@ -875,12 +805,6 @@ class PressHub_AI_Research_Evidence {
                 usort( $press, static function ( $a, $b ) {
                     return strcmp( (string) $b['date'], (string) $a['date'] ) ?: ( $a['order'] <=> $b['order'] );
                 } );
-                $needed = count( $press );
-                if ( $needed > self::PRESS_MAX ) {
-                    self::note_max( 'press releases', self::PRESS_MAX, $needed, $cuts );
-                    self::stat_drop( $source_stats, 'press_release', 'max_items', $needed - self::PRESS_MAX );
-                    $press = array_slice( $press, 0, self::PRESS_MAX );
-                }
                 foreach ( $press as $pr ) {
                     $content  = self::clip( $pr['body'], self::INTERNAL_SOURCE_CHARS, 'press release ' . $pr['ref'], $cuts );
                     $sources[] = [
@@ -920,12 +844,6 @@ class PressHub_AI_Research_Evidence {
             usort( $matches, static function ( $a, $b ) {
                 return (int) ( $b['ingested_ts'] ?? 0 ) <=> (int) ( $a['ingested_ts'] ?? 0 );
             } );
-            $needed = count( $matches );
-            if ( $needed > self::DOCUMENTS_MAX ) {
-                self::note_max( 'documents', self::DOCUMENTS_MAX, $needed, $cuts );
-                self::stat_drop( $source_stats, 'document', 'max_items', $needed - self::DOCUMENTS_MAX );
-                $matches = array_slice( $matches, 0, self::DOCUMENTS_MAX );
-            }
             foreach ( $matches as $doc ) {
                 $id   = (string) ( $doc['id'] ?? '' );
                 $body = isset( $doc['text'] ) && '' !== trim( (string) $doc['text'] )
@@ -1010,12 +928,6 @@ class PressHub_AI_Research_Evidence {
             usort( $matches, static function ( $a, $b ) {
                 return ( $b['score'] <=> $a['score'] ) ?: ( (int) $b['ts'] <=> (int) $a['ts'] );
             } );
-            if ( count( $matches ) > self::SOCIAL_MAX ) {
-                $over = count( $matches ) - self::SOCIAL_MAX;
-                self::note_max( 'social posts', self::SOCIAL_MAX, count( $matches ), $cuts );
-                self::stat_drop( $source_stats, 'social', 'max_items', $over );
-                $matches = array_slice( $matches, 0, self::SOCIAL_MAX );
-            }
             foreach ( $matches as $match ) {
                 $post    = $match['post'];
                 $id      = (string) ( $post['id'] ?? '' );
@@ -1058,12 +970,6 @@ class PressHub_AI_Research_Evidence {
                 $key = isset( $item['key'] ) && is_scalar( $item['key'] ) && '' !== (string) $item['key'] ? (string) $item['key'] : ( is_string( $ik ) && '' !== $ik ? $ik : 'item-' . $index );
                 $matches[] = [ 'key' => $key, 'text' => $text, 'platform' => self::clean( (string) ( $item['platform'] ?? '' ) ), 'url' => trim( (string) ( $item['url'] ?? '' ) ), 'created_ts' => (int) ( $item['created_ts'] ?? 0 ) ];
                 $index++;
-            }
-            if ( count( $matches ) > self::TRENDING_MAX ) {
-                $over = count( $matches ) - self::TRENDING_MAX;
-                self::note_max( 'trending signals', self::TRENDING_MAX, count( $matches ), $cuts );
-                self::stat_drop( $source_stats, 'trending', 'max_items', $over );
-                $matches = array_slice( $matches, 0, self::TRENDING_MAX );
             }
             foreach ( $matches as $it ) {
                 $content = self::clip( $it['text'], self::INTERNAL_SOURCE_CHARS, 'trending signal ' . $it['key'], $cuts );
@@ -1110,12 +1016,6 @@ class PressHub_AI_Research_Evidence {
             $memories    = PressHub_AI_Memory_Bridge::research_memories( $date, $memory_keys, self::ACTION, $memory_cuts );
             foreach ( $memory_cuts as $mc ) {
                 $cuts[] = $mc;
-            }
-            $needed = count( $memories );
-            if ( $needed > self::MEMORY_MAX ) {
-                self::note_max( 'memories', self::MEMORY_MAX, $needed, $cuts );
-                self::stat_drop( $source_stats, 'memory', 'max_items', $needed - self::MEMORY_MAX );
-                $memories = array_slice( $memories, 0, self::MEMORY_MAX );
             }
             foreach ( $memories as $i => $memory ) {
                 $text = self::clean( (string) ( $memory['text'] ?? '' ) );
@@ -1203,11 +1103,6 @@ class PressHub_AI_Research_Evidence {
                 }
                 $matches[] = $c;
             }
-            if ( count( $matches ) > self::CORRECTIONS_MAX ) {
-                self::note_max( 'corrections', self::CORRECTIONS_MAX, count( $matches ), $cuts );
-                self::stat_drop( $source_stats, 'correction', 'max_items', count( $matches ) - self::CORRECTIONS_MAX );
-                $matches = array_slice( $matches, 0, self::CORRECTIONS_MAX );
-            }
             foreach ( $matches as $c ) {
                 $id     = (string) ( $c['id'] ?? '' );
                 $fact   = trim( (string) ( $c['fact'] ?? '' ) );
@@ -1249,11 +1144,6 @@ class PressHub_AI_Research_Evidence {
                     continue;
                 }
                 $matches[] = $entry;
-            }
-            if ( count( $matches ) > self::LEDGER_MAX ) {
-                self::note_max( 'recent research ledger entries', self::LEDGER_MAX, count( $matches ), $cuts );
-                self::stat_drop( $source_stats, 'ledger', 'max_items', count( $matches ) - self::LEDGER_MAX );
-                $matches = array_slice( $matches, 0, self::LEDGER_MAX );
             }
             foreach ( $matches as $entry ) {
                 $edate = (string) ( $entry['date'] ?? '' );
@@ -1545,12 +1435,6 @@ class PressHub_AI_Research_Evidence {
                 ?: strcmp( (string) $b['date'], (string) $a['date'] )
                 ?: ( (int) $b['id'] <=> (int) $a['id'] );
         } );
-        $needed = count( $candidates );
-        if ( $needed > self::ARCHIVE_MAX ) {
-            self::note_max( 'archive posts', self::ARCHIVE_MAX, $needed, $cuts );
-            self::stat_drop( $stats, 'archive', 'max_items', $needed - self::ARCHIVE_MAX );
-            $candidates = array_slice( $candidates, 0, self::ARCHIVE_MAX );
-        }
         return $candidates;
     }
 

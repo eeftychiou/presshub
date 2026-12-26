@@ -349,8 +349,8 @@ if ( is_array( $out ) ) {
     $urls = array_column( $out['sources'], 'url' );
     $dois = array_column( $out['sources'], 'doi' );
     ac_check( 'makes one request per configured source per call', 2 === count( $GLOBALS['CAPTURED_GETS'] ?? [] ) && false !== strpos( ac_request_url( 0 ), 'api.openalex.org/works' ) && false !== strpos( ac_request_url( 1 ), 'api.crossref.org/works' ) );
-    ac_check( 'OpenAlex request carries search, key, mailto and bounded per-page', 'climate policy' === ( ac_request_query( 0 )['search'] ?? '' ) && 'oa-test-secret-key-0001' === ( ac_request_query( 0 )['api_key'] ?? '' ) && 'newsroom@example.test' === ( ac_request_query( 0 )['mailto'] ?? '' ) && (string) $S::get_research_max_sources_per_topic() === (string) ( ac_request_query( 0 )['per-page'] ?? '' ) );
-    ac_check( 'Crossref request carries query, mailto and bounded rows', 'climate policy' === ( ac_request_query( 1 )['query'] ?? '' ) && 'newsroom@example.test' === ( ac_request_query( 1 )['mailto'] ?? '' ) && (string) $S::get_research_max_sources_per_topic() === (string) ( ac_request_query( 1 )['rows'] ?? '' ) );
+    ac_check( 'OpenAlex request carries search, key, mailto and bounded per-page', 'climate policy' === ( ac_request_query( 0 )['search'] ?? '' ) && 'oa-test-secret-key-0001' === ( ac_request_query( 0 )['api_key'] ?? '' ) && 'newsroom@example.test' === ( ac_request_query( 0 )['mailto'] ?? '' ) && '12' === (string) ( ac_request_query( 0 )['per-page'] ?? '' ) );
+    ac_check( 'Crossref request carries query, mailto and bounded rows', 'climate policy' === ( ac_request_query( 1 )['query'] ?? '' ) && 'newsroom@example.test' === ( ac_request_query( 1 )['mailto'] ?? '' ) && '12' === (string) ( ac_request_query( 1 )['rows'] ?? '' ) );
     ac_check( 'DOI duplicate is dropped and kept once (OpenAlex origin)', 2 === count( $out['sources'] ) && 1 === count( array_filter( $dois, static function ( $d ) { return '10.1234/alpha' === $d; } ) ) && in_array( '10.5555/gamma', $dois, true ) );
     $first = $out['sources'][0] ?? [];
     ac_check( 'academic source keeps title, authors, year, venue, DOI, language and academic type', 'Climate policy in small islands' === ( $first['title'] ?? '' ) && [ 'Ada Lovelace', 'Nikos Test' ] === ( $first['authors'] ?? [] ) && 2024 === (int) ( $first['year'] ?? 0 ) && 'Journal of Tests' === ( $first['venue'] ?? '' ) && '10.1234/alpha' === ( $first['doi'] ?? '' ) && 'en' === ( $first['language'] ?? '' ) && 'academic' === ( $first['source_type'] ?? '' ) && 'academic' === ( $first['kind'] ?? '' ) );
@@ -440,17 +440,17 @@ $capped = $A::search( [
     [ 'query' => 'climate policy', 'language' => 'en' ],
     [ 'query' => 'second query', 'language' => 'en' ],
 ] );
-ac_check( 'query cap cuts extra queries and records the cut', is_array( $capped ) && 2 === count( $GLOBALS['CAPTURED_GETS'] ?? [] ) && 'climate policy' === ( ac_request_query( 0 )['search'] ?? '' ) && 1 === count( array_filter( (array) $capped['cuts'], static function ( $c ) { return 'max_items' === ( $c['reason'] ?? '' ) && false !== strpos( (string) ( $c['item'] ?? '' ), 'queries' ); } ) ) );
-ac_check( 'source cap keeps only the configured count and records the dropped reason/cut', is_array( $capped ) && 2 === count( $capped['sources'] ) && 1 === (int) ( $capped['source_stats']['academic']['reasons']['max_sources'] ?? 0 ) && 1 === count( array_filter( (array) $capped['cuts'], static function ( $c ) { return 'max_items' === ( $c['reason'] ?? '' ) && 2 === (int) ( $c['limit'] ?? 0 ); } ) ) );
+ac_check( 'query cap is guidance: all queries are combined without a query cut', is_array( $capped ) && 2 === count( $GLOBALS['CAPTURED_GETS'] ?? [] ) && false !== strpos( (string) ( ac_request_query( 0 )['search'] ?? '' ), 'climate policy OR second query' ) && 0 === count( array_filter( (array) $capped['cuts'], static function ( $c ) { return 'max_items' === ( $c['reason'] ?? '' ) && false !== strpos( (string) ( $c['item'] ?? '' ), 'queries' ); } ) ) );
+ac_check( 'source cap is guidance: all eligible sources are kept without max_sources drops/cuts', is_array( $capped ) && 3 === count( $capped['sources'] ) && 0 === (int) ( $capped['source_stats']['academic']['reasons']['max_sources'] ?? 0 ) && 0 === count( array_filter( (array) $capped['cuts'], static function ( $c ) { return 'max_items' === ( $c['reason'] ?? '' ) && false !== strpos( (string) ( $c['item'] ?? '' ), 'sources' ); } ) ) );
 if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
     PressHub_AI_Knowledge_Cuts::start_call( 'research_orchestrator' );
     $lm = PressHub_AI_Knowledge_Cuts::last_material();
-    ac_check( 'limit cuts are noted for the orchestrator call in Knowledge_Cuts with valid reasons', is_array( $lm ) && count( $lm ) >= 2 && ( static function ( array $rows ) {
+    ac_check( 'any remaining technical cuts for the orchestrator call use valid reasons', ( null === $lm || is_array( $lm ) ) && ( static function ( array $rows ) {
         foreach ( $rows as $r ) {
             if ( ! in_array( $r['reason'] ?? '', PressHub_AI_Knowledge_Cuts::REASONS, true ) ) { return false; }
         }
         return true;
-    } )( $lm ) );
+    } )( (array) $lm ) );
 }
 ac_check( 'result cuts use only valid Knowledge_Cuts reasons', is_array( $capped ) && ( static function ( array $cuts ) {
     foreach ( $cuts as $c ) {
@@ -478,7 +478,7 @@ for ( $i = 1; $i <= 3; $i++ ) {
 }
 $GLOBALS['GET_RESPONSE_FILTER'] = ac_filter( ac_openalex_ok( $same_venue ), ac_crossref_ok( [] ) );
 $per_site = $A::search( [ [ 'query' => 'venue cap', 'language' => 'en' ] ] );
-ac_check( 'per-venue cap keeps one per venue and records website_cap drops/cut', is_array( $per_site ) && 1 === count( $per_site['sources'] ) && 2 === (int) ( $per_site['source_stats']['academic']['reasons']['website_cap'] ?? 0 ) && ! empty( array_filter( (array) $per_site['cuts'], static function ( $c ) { return 'max_items' === ( $c['reason'] ?? '' ) && 1 === (int) ( $c['limit'] ?? 0 ); } ) ) );
+ac_check( 'per-venue cap is guidance: all same-venue sources are kept without website_cap drops/cuts', is_array( $per_site ) && 3 === count( $per_site['sources'] ) && 0 === (int) ( $per_site['source_stats']['academic']['reasons']['website_cap'] ?? 0 ) && 0 === count( array_filter( (array) $per_site['cuts'], static function ( $c ) { return 'max_items' === ( $c['reason'] ?? '' ) && false !== strpos( (string) ( $c['item'] ?? '' ), 'website' ); } ) ) );
 
 // Abstract clipping and filters.
 ac_reset();

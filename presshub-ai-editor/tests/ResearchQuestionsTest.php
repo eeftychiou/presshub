@@ -252,7 +252,7 @@ $Q::create_table();
 rq_check( 'question table uses presshub_ prefix', false !== strpos( $Q::table(), 'presshub_journalist_team_questions' ) );
 $r = $Q::ask( [ 'post_id' => 10, 'work_key' => $date . ':roads', 'date' => $date, 'topic_key' => 'roads', 'question' => 'Ερώτηση;', 'reason' => 'Λόγος', 'blocking' => true ] );
 global $wpdb;
-rq_check( 'max 0 refuses a question with no request rows and no email', is_wp_error( $r ) && 'questions_disabled' === $r->get_error_code() && 0 === count( $wpdb->tables[ $Q::table() ] ?? [] ) && 0 === count( $GLOBALS['SENT_EMAILS'] ) && 0 === count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) { return PressHub_AI_Journalist_Questions::TIMEOUT_HOOK === ( $e['hook'] ?? '' ); } ) ) );
+rq_check( 'max 0 is guidance: a question is still created with email and timeout', is_array( $r ) && ! empty( $r['id'] ) && 1 === count( $wpdb->tables[ $Q::table() ] ?? [] ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 1 === count( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) { return PressHub_AI_Journalist_Questions::TIMEOUT_HOOK === ( $e['hook'] ?? '' ); } ) ) );
 
 $reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 1 ] );
 $ask_args = [
@@ -272,7 +272,7 @@ rq_check( 'one waiting question enforced', is_wp_error( $q2 ) && 'question_waiti
 // Resolve first and allow a second only when max allows it; max 1 rejects a second even after answering.
 $wpdb->update( $Q::table(), [ 'status' => 'answered' ], [ 'id' => $q1['id'] ] );
 $q3 = $Q::ask( array_merge( $ask_args, [ 'question' => 'Τρίτη ερώτηση;' ] ) );
-rq_check( 'max questions per article enforced after the first is answered', is_wp_error( $q3 ) && 'question_limit' === $q3->get_error_code() && 1 === count( $wpdb->tables[ $Q::table() ] ?? [] ) );
+rq_check( 'max questions per article is guidance: a second question is allowed after the first is answered', is_array( $q3 ) && ! empty( $q3['id'] ) && 2 === count( $wpdb->tables[ $Q::table() ] ?? [] ) && 2 === $Q::count_questions( $date . ':roads', 10 ) );
 // Email falls back to admin_email when the editor notification email is empty.
 $reset_world( [ 'presshub_ai_qa_editor_email' => '', 'admin_email' => 'site-admin@example.test' ] );
 $q = $Q::ask( $ask_args );
@@ -484,7 +484,7 @@ $req = $R::sample_work_request();
 $req['mode'] = 'team';
 $req['post_id'] = 10;
 $out = $P::run( $req );
-rq_check( 'questions 0 turns Editor ask_human into a failure with no request rows or emails', 'failed' === ( $out['status'] ?? '' ) && 0 === count( $wpdb->tables[ $Q::table() ] ?? [] ) && 0 === count( $GLOBALS['SENT_EMAILS'] ) && 0 === count( $GLOBALS['SCHEDULED_EVENTS'] ) );
+rq_check( 'questions 0 is guidance: Editor ask_human handback creates one request, email and timeout', 'handback' === ( $out['status'] ?? '' ) && 'question' === ( $out['code'] ?? '' ) && 1 === count( $wpdb->tables[ $Q::table() ] ?? [] ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 1 === count( $GLOBALS['SCHEDULED_EVENTS'] ) );
 $reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 1 ] );
 $queue_openai( [ $plan_ans, $research_ans, $invest_ans, $ask_ans() ] );
 $out = $P::run( $R::sample_work_request() ); // preview mode

@@ -275,18 +275,16 @@ class PressHub_AI_Journalist_Questions {
     // ------------------------------------------------------------------
 
     /**
-     * Create one question request, enforce the per-article max and one waiting
-     * question, send the alert email and schedule the timeout.
+     * Create one question request: one pending question at a time and the
+     * wait/timeout workflow remain safety mechanics. The per-article maximum
+     * setting is editorial guidance shown to the Orchestrator (#536 slice 3),
+     * not a hard refusal here.
      *
      * @return array|WP_Error Question row or WP_Error.
      */
     public static function ask( array $args ) {
         global $wpdb;
         self::ensure_table();
-        $max = PressHub_AI_Settings_Storage::get_journalist_max_human_questions();
-        if ( $max <= 0 ) {
-            return new WP_Error( 'questions_disabled', __( 'Questions to human editors are turned off (maximum 0 per article).', 'presshub-ai-editor' ) );
-        }
         $date      = isset( $args['date'] ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', (string) $args['date'] ) ? (string) $args['date'] : ( function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', self::now() ) : gmdate( 'Y-m-d', self::now() ) );
         $topic_key = sanitize_title( (string) ( $args['topic_key'] ?? '' ) );
         $work_key  = (string) ( $args['work_key'] ?? ( $date . ':' . $topic_key ) );
@@ -303,9 +301,6 @@ class PressHub_AI_Journalist_Questions {
             if ( ( $post_id > 0 && (int) $row['post_id'] === $post_id ) || ( '' !== $work_key && (string) $row['work_key'] === $work_key ) ) {
                 return new WP_Error( 'question_waiting', __( 'One question may wait for a human editor at a time; the team question is still open.', 'presshub-ai-editor' ) );
             }
-        }
-        if ( self::count_questions( $work_key, $post_id ) >= $max ) {
-            return new WP_Error( 'question_limit', sprintf( /* translators: %d: max questions */ __( 'The maximum number of questions to human editors for this article has been reached (%d).', 'presshub-ai-editor' ), $max ) );
         }
         $blocking = array_key_exists( 'blocking', $args ) ? ( ! empty( $args['blocking'] ) && 'false' !== $args['blocking'] && '0' !== $args['blocking'] ) : true;
         $choices  = [];

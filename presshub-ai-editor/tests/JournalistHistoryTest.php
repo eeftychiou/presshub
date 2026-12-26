@@ -332,7 +332,7 @@ $run_fb = $RA::run_topic( '2026-12-20', $topic_fb );
 $fb_rec = $H::record_version( [ 'post_id' => $post_fb, 'kind' => 'system_fallback', 'author_type' => 'system', 'role' => 'single_writer', 'title' => 'Θέμα fallback', 'content' => '<p>System content</p>' ] );
 $fb_versions = $H::versions( $post_fb );
 $fb_row = end( $fb_versions );
-jh_check( 'orchestrator invalid plans fail with no fallback and system_fallback record_version moves pointer', ! is_wp_error( $run_fb ) && 'failed' === ( $run_fb['status'] ?? '' ) && empty( $run_fb['fallback'] ) && is_array( $fb_rec ) && 'system_fallback' === $fb_row['kind'] && 'system' === $fb_row['author_type'] && (int) $fb_row['id'] === (int) $H::current_version( $post_fb )['id'] );
+jh_check( 'orchestrator invalid plans stop for editors with no fallback and system_fallback record_version moves pointer', ! is_wp_error( $run_fb ) && 'waiting_question' === ( $run_fb['status'] ?? '' ) && ! empty( $run_fb['question_id'] ) && empty( $run_fb['fallback'] ) && is_array( $fb_rec ) && 'system_fallback' === $fb_row['kind'] && 'system' === $fb_row['author_type'] && (int) $fb_row['id'] === (int) $H::current_version( $post_fb )['id'] );
 
 // ---------------------------------------------------------------------
 // 6. Team history box, compare UI, restore form, Hub link, permissions.

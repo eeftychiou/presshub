@@ -312,7 +312,7 @@ if ( $recs ) {
 }
 wt_check( 'successful Web Tools call logs no ERROR', false === strpos( (string) file_get_contents( $log_file ), '[ERROR]' ) );
 
-// A query cut made by the queries-per-topic limit is sent capped and recorded.
+// #536 slice 3: the per-topic query cap is guidance; all queries reach Web Tools without a cut.
 $wt_store( [ 'presshub_ai_research_max_queries_per_topic' => '1' ] );
 wt_reset_tables();
 file_put_contents( $log_file, '' );
@@ -323,10 +323,10 @@ $GLOBALS['CAPTURE_FILTER'] = static function ( $existing, $req ) use ( &$cap_bod
     $cap_body = (string) ( $req[1]['body'] ?? '' );
     return $fixture_cap['response'];
 };
-PressHub_AI_Web_Search::search( [ 'first query', 'second query' ], [ 'max_queries' => 1 ] );
+PressHub_AI_Web_Search::search( [ 'first query', 'second query' ] );
 $cap_json = json_decode( $cap_body, true );
 $cap_user = (string) ( $cap_json['messages'][1]['content'] ?? '' );
-wt_check( 'queries cut by the per-topic limit are recorded and only the kept query reaches Web Tools', false !== strpos( $cap_user, 'first query' ) && false === strpos( $cap_user, 'second query' ) && false !== strpos( (string) file_get_contents( $log_file ), 'Web search queries clipped' ) && false !== strpos( (string) file_get_contents( $log_file ), 'query_cap' ) );
+wt_check( 'queries above the guidance per-topic cap are not cut and all reach Web Tools', false !== strpos( $cap_user, 'first query' ) && false !== strpos( $cap_user, 'second query' ) && false === strpos( (string) file_get_contents( $log_file ), 'query_cap' ) );
 
 // ---------------------------------------------------------------------
 // D. Errors: missing key/wrong model fail before HTTP; no retry on

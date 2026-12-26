@@ -330,7 +330,7 @@ $seed_state( $date );
 $queue_openai( [ 'not json one', 'not json two' ] );
 $step = $RA::step( $date );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-ri_check( 'orchestrator failure fails loudly with no fallback to single-writer or team', 'failed' === ( $step['topics'][0]['status'] ?? '' ) && empty( $step['topics'][0]['fallback'] ) && '' === (string) get_post_meta( $post_id, '_presshub_research_article_fallback', true ) );
+ri_check( 'orchestrator failure stops loudly for editors (question) with no fallback to single-writer or team', in_array( 'waiting_question', [ (string) ( $step['topics'][0]['status'] ?? '' ), 'failed' ], true ) && empty( $step['topics'][0]['fallback'] ) && '' === (string) get_post_meta( $post_id, '_presshub_research_article_fallback', true ) );
 ri_check( 'failed topic post stays draft and unpublished', $post_id > 0 && 'draft' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
 ri_check( 'failed orchestrator leaves no pending/published post', 0 === count( array_filter( $GLOBALS['POSTS_STORE'], static function ( $p ) { return in_array( $p['post_status'] ?? '', [ 'pending', 'publish', 'future' ], true ); } ) ) );
 
@@ -408,6 +408,8 @@ ri_check( 'QA pass sends no Held by QA email', empty( $GLOBALS['SENT_EMAILS'] ) 
 
 // Other topics carry on after one topic fails (single-writer path).
 $reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_journalist_team_max_human_questions' => 0 ] );
+PressHub_AI_Journalist_Questions::create_table();
+PressHub_AI_Journalist_Questions::ask( [ 'post_id' => 0, 'work_key' => $date . ':roads', 'date' => $date, 'topic_key' => 'roads', 'question' => 'Pending question;', 'reason' => 'Pending', 'blocking' => false, 'skip_email' => true ] );
 $topic_b = array_merge( $topic, [ 'slug' => 'water', 'topic_key' => 'water', 'story_key' => 'water', 'title' => 'Νερό στην πόλη' ] );
 $seed_state( $date );
 $state_two = $RA::get_run_state( $date );
@@ -530,7 +532,7 @@ $_POST = [];
 $state_retry = $RA::get_run_state( $date );
 ri_check( 'Hub Retry failed topic retries the same post and audits/redirects', 0 === strpos( $redirect, 'wp_safe_redirect:' ) && $audit_after > $audit_before && 'done' === ( $state_retry['topics'][0]['status'] ?? '' ) && $failed_post === (int) ( $state_retry['topics'][0]['post_id'] ?? 0 ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $failed_post ]['post_status'] ?? '' ) && 1 === count( $GLOBALS['POSTS_STORE'] ) );
 
-// #460: a topic slot rejected by the one-story check gets no article and its reason shows on the Hub.
+// #536 slice 3: the one-story heuristic no longer drops a topic slot; both topics reach the Orchestrator and the Hub shows both.
 $reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_research_topic_prompt' => '' ] );
 $mixed_topic = [
     'slug' => 'mixed', 'title' => 'Ανάμεικτο θέμα', 'angle' => 'Δύο ιστορίες μαζί', 'story_key' => 'mixed-story',
@@ -539,7 +541,7 @@ $mixed_topic = [
     'matched_dossier_keys' => [ 'roads', 'israel-visit' ], 'matched_entities' => [ 'Δήμος' ], 'whats_new' => '', 'suggested_category' => 'Τοπικά',
 ];
 $mixed_answer = wp_json_encode( [ 'topics' => [ json_decode( $topic_answer, true )['topics'][0], $mixed_topic ], 'reason' => '' ], JSON_UNESCAPED_UNICODE );
-$queue_openai( [ $mixed_answer, $mixed_answer, $orch_ready, $article_json( 'Run now article' ) ] );
+$queue_openai( [ $mixed_answer, $orch_ready, $article_json( 'Run now article' ), $orch_ready, $article_json( 'Run now mixed article' ) ] );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_count'] = 2;
 $GLOBALS['NONCE_VALID'] = true;
 $_POST = [ '_wpnonce' => 'valid', 'date' => $date ];
@@ -548,7 +550,7 @@ $r = $RA::run_now( $date );
 $_POST = [];
 $state_mixed = $RA::get_run_state( $date );
 $card_mixed  = $RA::render_hub_card( $date );
-ri_check( 'rejected slot gets no article and the Hub shows the reason', is_array( $r ) && 'done' === ( $r['status'] ?? '' ) && 1 === count( $r['topics'] ?? [] ) && 'roads' === ( $r['topics'][0]['slug'] ?? '' ) && ! empty( $state_mixed['rejections'] ) && false !== stripos( (string) ( $state_mixed['rejections'][0]['reason'] ?? '' ), 'more than one dossier story' ) && false !== stripos( $card_mixed, 'more than one dossier story' ) && false !== stripos( $card_mixed, 'Ανάμεικτο θέμα' ) );
+ri_check( 'multi-story heuristic topic is not rejected: both slots run and the Hub shows them', is_array( $r ) && 2 === count( $r['topics'] ?? [] ) && 'mixed' === ( $r['topics'][1]['slug'] ?? '' ) && empty( $state_mixed['rejections'] ) && false !== stripos( $card_mixed, 'Ανάμεικτο θέμα' ) && false === stripos( $card_mixed, 'more than one dossier story' ) );
 
 // Hub card renders controls and statuses.
 $card = $RA::render_hub_card( $date );
@@ -822,7 +824,7 @@ $GLOBALS['RT_REQUESTS'] = [];
 $cap_step2 = $RA::step( $cap_date );
 $cap_pending2 = $Q::get_pending( (int) $cap_post );
 $cap_rows = $Q::get_for_post( (int) $cap_post );
-ri_check( '#502 B max-questions cap stops without a new question', ! is_wp_error( $cap_cont ) && is_array( $cap_step2 ) && 'failed' === ( $cap_step2['topics'][0]['status'] ?? '' ) && 0 === count( $cap_pending2 ) && 1 === count( $cap_rows ) && 0 === count( $GLOBALS['RT_REQUESTS'] ) && false !== stripos( (string) ( $cap_step2['topics'][0]['error'] ?? '' ), 'turn limit' ) );
+ri_check( '#502 B max-questions guidance allows another escalation question after the first is answered', ! is_wp_error( $cap_cont ) && is_array( $cap_step2 ) && 'waiting_question' === ( $cap_step2['topics'][0]['status'] ?? '' ) && 1 === count( $cap_pending2 ) && 2 === count( $cap_rows ) && 0 === count( $GLOBALS['RT_REQUESTS'] ) );
 
 // ---------------------------------------------------------------------
 // 10. Pruning: active approval marker keeps run state; terminal state pruned.

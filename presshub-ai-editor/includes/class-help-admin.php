@@ -314,23 +314,23 @@ class PressHub_AI_Help_Admin {
         $html .= self::ul( [
             sprintf(
                 /* translators: %d: topics per day */
-                __( 'The topic chooser proposes up to %d topics for the day. Each topic becomes one working post for its date and topic key; a retry, review or correction updates that same post and never creates a duplicate.', 'presshub-ai-editor' ),
+                __( 'The topic chooser proposes up to %d topics for the day as daily-count guidance; extra topics are not clipped and a quiet day may choose fewer or none. Each topic becomes one working post for its date and topic key; a retry, review or correction updates that same post and never creates a duplicate.', 'presshub-ai-editor' ),
                 $count
             ),
             sprintf(
                 /* translators: %d: days */
-                __( 'A story key already used by an earlier research article in the last %d days is rejected unless the topic names a concrete new development. Stories that only appeared in the morning briefing are not excluded.', 'presshub-ai-editor' ),
+                __( 'Repeat-window guidance: a story key already used by an earlier research article in the last %d days is weighed by the Orchestrator, who decides whether a follow-up is justified and may note a departure to approvers; stories that only appeared in the morning briefing are not treated as repeats.', 'presshub-ai-editor' ),
                 $dedup
             ),
             sprintf(
                 /* translators: 1: minimum words, 2: maximum words */
-                __( 'The article must be between %1$d and %2$d words, with two to four subheadings. Every link must be on the verified source list, every direct quote must appear word-for-word in a source, and Πηγές is built and checked by code. A draft that cites no verified source for one of the source languages it was given still passes as a warning naming the missing languages, and that warning is shown to the approvers; the minimum source languages per topic defaults to 1 and can be raised in Settings.', 'presshub-ai-editor' ),
+                __( 'Length (%1$d to %2$d words) and two to four subheadings are editorial guidance shown with the principles, never hard stops. Hard code checks stay binding: every link must be on the verified source list, every direct quote must appear word-for-word in a source, Πηγές is built and checked by code, safe URLs/code, query/plan contracts, cost/turn/loop caps, the QA gate and human approval. A draft citing no verified source for one of its source languages gets a non-blocking warning naming the missing languages; source count and language mix are principles/guidance, not floors.', 'presshub-ai-editor' ),
                 $min,
                 $max
             ),
             sprintf(
                 /* translators: 1: search queries, 2: top sources, 3: fetched pages, 4: memory wait, 5: search languages, 6: extra languages on/off, 7: max sources per website, 8: min source languages */
-                __( 'The evidence pack runs up to %1$d web search queries, at least one per required search language (%5$s) in native terms; extra relevant languages are %6$s, with a reason recorded for every spare query. It keeps up to %2$d usable external sources picked in turns by language, at most %7$d per website, requires sources in at least %8$d languages (fewer fails the topic; an empty language gives a visible warning), fetches up to %3$d top pages (DeepSeek Search API only) while checking public addresses, and waits up to %4$d minutes for long-term memory recall. With memory off or nothing cached, it reads exactly what it read before.', 'presshub-ai-editor' ),
+                __( 'The evidence pack uses the preferred search languages (%5$s) and extra relevant languages (%6$s) as language-mix guidance, not a hard per-language requirement (a reason for extra languages is helpful guidance); about %1$d queries per topic is guidance too. Source and website caps (guidance %2$d per topic, %7$d per website) and the source-language guidance (%8$d) are passed to the Orchestrator and never drop sources: only hard rules (safe URL, page text, citable allowlist) drop sources, and a missing language or few sources is a visible warning/departure note, never a topic stop. It fetches up to %3$d top pages (DeepSeek Search API only) while checking public addresses and waits up to %4$d minutes for long-term memory recall; without a usable provider, key or model the run fails loudly. With memory off or nothing cached, it reads exactly what it read before.', 'presshub-ai-editor' ),
                 $queries,
                 $sources,
                 $fetch,
@@ -355,7 +355,7 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: 1: academic search on/off state, 2: max academic sources per topic, 3: max per venue */
-                __( 'Academic search is %1$s. When on and its connection (OpenAlex API key and contact email in Settings → Connections → Academic search) is valid, the Research Orchestrator may call the academic_search tool: one request each to OpenAlex and Crossref per call, results merged and deduplicated by DOI, every link checked by the safe-link guard (only public https links become citable), at most %2$d academic sources per search with at most %3$d from one venue, and every drop or limit cut recorded. While it is off the tool refuses loudly and web search is unchanged; Setup Check reports a missing or invalid academic connection while it is on.', 'presshub-ai-editor' ),
+                __( 'Academic search is %1$s. When on and its connection (OpenAlex API key and contact email in Settings → Connections → Academic search) is valid, the Research Orchestrator may call the academic_search tool: one request each to OpenAlex and Crossref per call, results merged and deduplicated by DOI, every link checked by the safe-link guard (only public https links become citable); about %2$d academic sources per search with about %3$d from one venue is editorial guidance passed to the Orchestrator, not a cap that drops sources or clips queries (unsafe links and duplicate DOIs are still dropped and recorded). While it is off the tool refuses loudly and web search is unchanged; Setup Check reports a missing or invalid academic connection while it is on.', 'presshub-ai-editor' ),
                 PressHub_AI_Settings_Storage::get_research_academic_search_enabled() ? __( 'on', 'presshub-ai-editor' ) : __( 'off', 'presshub-ai-editor' ),
                 PressHub_AI_Settings_Storage::get_research_max_sources_per_topic(),
                 PressHub_AI_Settings_Storage::get_research_max_sources_per_website()
@@ -458,7 +458,7 @@ class PressHub_AI_Help_Admin {
         $html .= self::ul( [
             sprintf(
                 /* translators: 1: max questions, 2: wait minutes */
-                __( 'Each article can ask up to %1$d human questions (0 turns asking off) and waits up to %2$d minutes for an answer. Only one question per article can be waiting at a time.', 'presshub-ai-editor' ),
+                __( 'The per-article question maximum (%1$d) is editorial guidance shown to the Orchestrator, not a hard refusal (0 means prefer no questions). One pending question at a time and the %2$d-minute answer wait/timer remain workflow safety.', 'presshub-ai-editor' ),
                 $max,
                 $wait
             ),
@@ -493,7 +493,7 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: 1: wait hours, 2: revision loops, 3: searches per round */
-                __( 'Approval wait: %1$d hours (1 to 168). Maximum revision loops per round: %2$d (1 to 5). Maximum searches per round: %3$d (0 to 6). Each review round sends a fresh email and new per-approver tokens; old tokens stop working.', 'presshub-ai-editor' ),
+                __( 'Approval wait: %1$d hours (1 to 168). Maximum revision loops per round: %2$d (1 to 5), a hard loop cap. Approval-round search guidance: %3$d (0 to 6), shown to the Orchestrator and never a hard refusal (cost and turn caps still apply). Each review round sends a fresh email and new per-approver tokens; old tokens stop working.', 'presshub-ai-editor' ),
                 $wait,
                 $loops,
                 $searches
@@ -524,11 +524,11 @@ class PressHub_AI_Help_Admin {
         $max     = PressHub_AI_Settings_Storage::get_research_articles_max_words();
         $count   = PressHub_AI_Settings_Storage::get_research_articles_count();
         $dedup   = PressHub_AI_Settings_Storage::get_research_articles_dedup_days();
-        $html  = self::p( __( 'Research has hard limits at every layer. When a limit leaves out or shortens material that would otherwise reach the AI, the cut is recorded, never silent: the evidence pack returns its cuts list, the generation record lists what was left out under "Left out because of limits" with the limit and room needed, and the log notes it.', 'presshub-ai-editor' ) );
+        $html  = self::p( __( 'Research separates hard limits enforced in code from editorial principles and guidance the Orchestrator weighs (reclassified in 2.143.28). Hard limits always stop or hold the article and can never be waived by a principle, lesson or model answer: verified links/source allowlist, exact quotations, no invented facts/quotes/people, Πηγές built from verified sources, safe URLs/page text/unsafe code, query syntax/script/language-tag match, plan/tool allowlist, blocked-tool guard, cost/turn/loop caps, the QA gate, human approval and security. Soft rules (one story, outside-source and language mix, length, structure, sections/per-section links, repeat window, daily topic count, query/source/search guidance and human-question maximum) are principles/guidance: they do not stop, reject, clip or drop, they are shown to the topic chooser/Orchestrator, and departures are explained in the note to approvers. When a technical context limit shortens material that would otherwise reach the AI, the cut is recorded, never silent: the evidence pack returns its cuts list, the generation record lists what was left out under "Left out because of limits" with the limit and room needed, and the log notes it.', 'presshub-ai-editor' ) );
         $html .= self::ul( [
             sprintf(
                 /* translators: 1: count, 2: dedup days, 3: min words, 4: max words */
-                __( 'Day and article: up to %1$d topics per day, a %2$d-day repeat window for story keys, and %3$d to %4$d words with two to four subheadings. Invalid or unusable topics are never filled with filler.', 'presshub-ai-editor' ),
+                __( 'Editorial guidance, never a hard stop or clip: about %1$d topics per day (quiet days are allowed and extra topics are not clipped), a %2$d-day repeat window for story keys (the Orchestrator decides whether a follow-up is justified and notes departures), and about %3$d to %4$d words with two to four subheadings. Invalid or unusable topics are never filled with filler.', 'presshub-ai-editor' ),
                 $count,
                 $dedup,
                 $min,
@@ -536,7 +536,7 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: 1: queries, 2: sources, 3: fetched pages, 4: memory wait minutes, 5: search languages, 6: min source languages, 7: max sources per website */
-                __( 'Web search and evidence: up to %1$d queries per topic across the required search languages (%5$s), at least 2 usable external sources and at most %2$d, at least %6$d source languages and at most %7$d sources per website, up to %3$d fetched pages (DeepSeek Search API only; Web Tools reads pages inside the model call on deepseek-flash), and a %4$d-minute memory recall wait. A draft citing no source in one of its source languages continues with a warning naming the missing languages instead of stopping. Without a usable provider, key or model the run fails loudly; the Setup Check flags it when enabled.', 'presshub-ai-editor' ),
+                __( 'Web search and evidence hard limits: each query must be non-empty, use a supported language tag and match that language\'s script; a failed provider/key/model stops loudly (no fallback to internal material); only safe URLs with usable page text on the citable allowlist become sources; dossier quotes are checked word-for-word; up to %3$d fetched top pages (DeepSeek Search API only; Web Tools reads pages inside the model call on deepseek-flash) and a %4$d-minute memory recall wait are technical bounds. Guidance only (never stop/clip/drop): about %1$d queries per topic, about %2$d external sources per topic and %7$d per website, preferred search languages (%5$s) and extra languages, and about %6$d source languages. A draft citing no source in one of its source languages or finding few sources/source languages continues with a warning/departure note instead of stopping; the Setup Check flags a missing/invalid provider when enabled.', 'presshub-ai-editor' ),
                 $queries,
                 $sources,
                 $fetch,
@@ -547,7 +547,7 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: 1: turns per article, 2: turns per round, 3: cost per article, 4: cost per day, 5: searches per round, 6: revision loops per round, 7: result retention days */
-                __( 'Research Orchestrator: at most %1$d turns per article and %2$d turns per approval round (productive turns; refused or failed tool calls do not use a turn), estimated cost ceilings of $%3$.2f per article and $%4$.2f per day (0 disables a ceiling), %5$d searches and %6$d revision loops per approval round, and stored tool results kept for %7$d days before the daily clean-up prunes them. Limits are enforced by code, not left to the model; malformed plans get one repair retry then fail loudly, and round 1 reserves its last two turns to draft with the writer from the current evidence. When the orchestrator is stuck, unsure or reaches a limit it stops and reports why to the human editors and approvers.', 'presshub-ai-editor' ),
+                __( 'Research Orchestrator hard limits: at most %1$d turns per article and %2$d turns per approval round (productive turns; refused or failed tool calls do not use a turn), estimated cost ceilings of $%3$.2f per article and $%4$.2f per day (0 disables a ceiling), and at most %6$d revision loops per approval round. About %5$d searches per approval round is guidance shown to the Orchestrator, not a hard refusal (cost/turn caps still apply). Stored tool results are kept for %7$d days before the daily clean-up prunes them. Hard limits are enforced by code, not left to the model; malformed plans get one repair retry then fail loudly, and round 1 reserves its last two turns to draft with the writer from the current evidence. When the orchestrator is stuck, unsure or reaches a hard limit it stops and reports why to the human editors and approvers.', 'presshub-ai-editor' ),
                 PressHub_AI_Settings_Storage::get_research_orchestrator_max_turns_per_article(),
                 PressHub_AI_Settings_Storage::get_research_orchestrator_max_turns_per_round(),
                 PressHub_AI_Settings_Storage::get_research_max_cost_per_article(),
@@ -558,7 +558,7 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: 1: web source chars, 2: internal source chars, 3: memory source chars, 4: dossier cap, 5: press cap, 6: documents cap, 7: social cap, 8: trending cap, 9: memory cap, 10: archive cap, 11: ledger cap */
-                __( 'Evidence pack cuts: web source text is clipped to %1$d characters, internal source text to %2$d and memory source text to %3$d. Item caps are dossier %4$d, press %5$d, documents %6$d, social %7$d, trending %8$d, memory %9$d, archive %10$d and recent-ledger %11$d. Dossier quotes are re-checked word-for-word; a quote not found is dropped and counted.', 'presshub-ai-editor' ),
+                __( 'Evidence pack technical context cuts: web source text is clipped to %1$d characters, internal source text to %2$d and memory source text to %3$d; these clips are recorded cuts. Per-kind cap numbers (dossier %4$d, press %5$d, documents %6$d, social %7$d, trending %8$d, memory %9$d, archive %10$d, recent-ledger %11$d) are editorial guidance passed to the Orchestrator and no longer drop items. Dossier quotes are re-checked word-for-word; a quote not found is dropped and counted.', 'presshub-ai-editor' ),
                 PressHub_AI_Research_Evidence::WEB_SOURCE_CHARS,
                 PressHub_AI_Research_Evidence::INTERNAL_SOURCE_CHARS,
                 PressHub_AI_Research_Evidence::MEMORY_SOURCE_CHARS,
@@ -580,7 +580,7 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: 1: approval wait hours, 2: revision loops per round, 3: searches per round, 4: spacing minutes, 5: human questions, 6: question wait minutes */
-                __( 'Approval and publishing: approval wait is %1$d hours, at most %2$d revision loops and %3$d searches per approval round, and approved articles are spaced by %4$d minutes (0 publishes immediately). Up to %5$d human questions with a %6$d-minute answer wait are allowed per article. Approvals never backdate a slot and never skip a gate, a valid approver or a current token; timeouts leave the post Pending.', 'presshub-ai-editor' ),
+                __( 'Approval and publishing: approval wait is %1$d hours, at most %2$d revision loops per approval round (hard loop cap), approval-round search guidance is %3$d (not a hard refusal; cost/turn caps apply), and approved articles are spaced by %4$d minutes (0 publishes immediately). Human-question guidance is about %5$d per article with a %6$d-minute answer wait; one pending question at a time remains workflow safety. Approvals never backdate a slot and never skip a gate, a valid approver or a current token; timeouts leave the post Pending.', 'presshub-ai-editor' ),
                 PressHub_AI_Settings_Storage::get_journalist_approval_wait_hours(),
                 PressHub_AI_Settings_Storage::get_research_round_max_loops(),
                 PressHub_AI_Settings_Storage::get_research_round_max_searches(),
@@ -596,7 +596,7 @@ class PressHub_AI_Help_Admin {
             ),
             sprintf(
                 /* translators: %d: characters */
-                __( 'Principles departure review: one bounded review call runs after the hard code checks and before the quality gate/approval hand-off, as part of the Orchestrator turns and cost limits; it makes no call when a hard cost or turn limit is already reached. The article draft body sent for review is clipped to at most %d characters and the cut is recorded under "Left out because of limits" (Material) with its log line. The review returns at most 6 departures; malformed entries are dropped with a warning. Notes are stored on the version and shown to approvers; a failed review leaves a visible warning and never stops the article.', 'presshub-ai-editor' ),
+                __( 'Principles departure review: one bounded review call runs after the hard code checks and before the quality gate/approval hand-off, subject to the Orchestrator cost limits; it makes no call when a hard cost or turn limit is already reached. The article draft body sent for review is clipped to at most %d characters and the cut is recorded under "Left out because of limits" (Material) with its log line. The review returns at most 6 departures; malformed entries are dropped with a warning. Notes are stored on the version and shown to approvers; a failed review leaves a visible warning and never stops the article.', 'presshub-ai-editor' ),
                 PressHub_AI_Settings_Storage::get_research_principles_review_chars()
             ),
         ] );

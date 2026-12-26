@@ -346,9 +346,9 @@ ro_check( 'refused tool results stay visible in summaries and events', 5 === cou
     return ! empty( $e['blocked'] );
 } ) ) );
 
-// A search refused by the approval-round search limit also does not cost a turn.
+// Approval-round search guidance setting does not refuse searches.
 ro_reset();
-$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 2;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round'] = 4;
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_round_max_searches'] = 1;
 $GLOBALS['GET_POSTS_RESULT'] = [];
 $GLOBALS['POSTS_STORE'][77] = [ 'ID' => 77, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Draft', 'post_content' => '' ];
@@ -363,7 +363,7 @@ $run = $O::run(
         return [ 'decision' => 'ready', 'reason' => 'done', 'issues' => [], 'open_doubts' => [] ];
     } ]
 );
-ro_check( 'a search refused by the approval-round limit does not exhaust the round', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 3 === $search_decisions && 2 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 1 === (int) ( $run['usage']['round_searches'] ?? 0 ) );
+ro_check( 'approval-round search guidance does not refuse the second search', is_array( $run ) && 'ready' === ( $run['status'] ?? '' ) && 3 === $search_decisions && 3 === (int) ( $run['usage']['round_turns'] ?? 0 ) && 2 === (int) ( $run['usage']['round_searches'] ?? 0 ) && false === stripos( wp_json_encode( $run['summaries'] ?? [] ), 'search limit' ) );
 
 // Round 1 with a real request/evidence pack drafts before the turn limit.
 $draft_req = PressHub_AI_Journalist_Research_Profile::sample_work_request();
@@ -600,7 +600,7 @@ $round_out = $O::run_approval_round( [
         return [ 'decision' => 'ready', 'reason' => 'done' ];
     },
 ] );
-ro_check( 'approval round enforces round_max_searches and reports cannot_do + not_done when nothing found', is_array( $round_out ) && false === ( $round_out['summaries'][1]['ok'] ?? true ) && false !== stripos( (string) ( $round_out['summaries'][1]['error'] ?? '' ), 'limit' ) && 'not_done' === ( $round_out['comment_report'][0]['status'] ?? '' ) && 'not_done' === ( $round_out['comment_report'][1]['status'] ?? '' ) );
+ro_check( 'approval round treats search guidance as non-blocking and reports cannot_do + not_done when nothing found', is_array( $round_out ) && 3 === $step && false === stripos( wp_json_encode( $round_out['summaries'] ?? [] ), 'Approval-round search limit' ) && 'not_done' === ( $round_out['comment_report'][0]['status'] ?? '' ) && 'not_done' === ( $round_out['comment_report'][1]['status'] ?? '' ) );
 
 $over_loop = $O::run_approval_round( [ 'post_id' => 88, 'date' => '2026-12-23', 'round' => 3, 'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten intro.' ] ] ] );
 ro_check( 'approval round stops loudly when round exceeds round_max_loops', is_wp_error( $over_loop ) && 'approval_round_limit' === $over_loop->get_error_code() );

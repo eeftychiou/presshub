@@ -676,8 +676,10 @@ class PressHub_AI_Journalist_Research_Profile {
 
     /**
      * Πηγές consistency and construction. Code builds Πηγές from the cited
-     * verified sources; the Writer must leave Πηγές to code and at least two
-     * usable external sources are required.
+     * verified sources; the Writer must leave Πηγές to code. The number of
+     * outside sources is an editorial principle (no hard floor): every cited
+     * source must be on the verified list and Πηγές is code-built, but fewer
+     * than two outside sources do not stop the article.
      *
      * @return array{0:array,1:string,2:string[]} [ check, piges_html, cited_ids ].
      */
@@ -689,15 +691,6 @@ class PressHub_AI_Journalist_Research_Profile {
         $body    = (string) ( $draft['body'] ?? '' );
         if ( preg_match( '/<h[1-4][^>]*>\s*Πηγές\s*<\/h[1-4]>/iu', $body ) || preg_match( '/(^|\n)\s*#{1,4}\s*Πηγές\s*(\n|$)/u', $body ) ) {
             return [ [ 'passed' => false, 'reason' => 'The Writer must leave Πηγές to code.' ], '', [] ];
-        }
-        $verified_count = 0;
-        foreach ( $sources as $source ) {
-            if ( preg_match( '#^https?://#i', (string) ( $source['url'] ?? '' ) ) && self::is_external_web_source( $source ) ) {
-                $verified_count++;
-            }
-        }
-        if ( $verified_count < 2 ) {
-            return [ [ 'passed' => false, 'reason' => 'Fewer than two usable outside web sources; own articles, social posts and memory do not count.' ], '', [] ];
         }
         $ids = [];
         foreach ( (array) ( $draft['source_ids'] ?? [] ) as $id ) {
@@ -720,15 +713,6 @@ class PressHub_AI_Journalist_Research_Profile {
                     $ids[ $id ] = true;
                 }
             }
-        }
-        $cited_web = 0;
-        foreach ( array_keys( $ids ) as $cited_id ) {
-            if ( isset( $sources[ $cited_id ] ) && self::is_external_web_source( $sources[ $cited_id ] ) ) {
-                $cited_web++;
-            }
-        }
-        if ( $cited_web < 2 ) {
-            return [ [ 'passed' => false, 'reason' => 'The draft cites fewer than two outside web sources; own articles, social posts and memory do not count.' ], '', [] ];
         }
         $supported_langs = class_exists( 'PressHub_AI_Web_Search' )
             ? PressHub_AI_Web_Search::supported_languages()
@@ -789,10 +773,14 @@ class PressHub_AI_Journalist_Research_Profile {
         return [ trim( (string) $body ), $body !== $before ];
     }
 
-    /** Configured word-count check (default 450–900 words). */
+    /**
+     * Word-count guidance (default 450–900 words). Length is an editorial
+     * principle, never a hard stop: outside the range returns passed true with
+     * a guidance warning the Orchestrator/principles review can weigh and note.
+     */
     public static function check_length( $draft, array $request ): array {
         if ( ! is_array( $draft ) ) {
-            return [ 'passed' => false, 'reason' => 'No draft to measure.' ];
+            return [ 'passed' => true, 'reason' => '', 'warnings' => [ 'No draft to measure for the word-count guidance.' ] ];
         }
         $min   = (int) ( $request['min_words'] ?? self::MIN_WORDS );
         $max   = (int) ( $request['max_words'] ?? self::MAX_WORDS );
@@ -801,41 +789,38 @@ class PressHub_AI_Journalist_Research_Profile {
             ? (int) PressHub_AI_Context_Estimator::utf8_word_count( $text )
             : str_word_count( $text );
         if ( $count < $min || $count > $max ) {
-            return [ 'passed' => false, 'reason' => sprintf( 'The draft has %d words; the configured range is %d–%d.', $count, $min, $max ) ];
+            return [ 'passed' => true, 'reason' => '', 'warnings' => [ sprintf( 'The draft has %d words; the length guidance range is %d–%d words.', $count, $min, $max ) ] ];
         }
-        return [ 'passed' => true, 'reason' => '' ];
+        return [ 'passed' => true, 'reason' => '', 'warnings' => [] ];
     }
 
     /**
-     * One-story section check (#455 slice 1, #460): every section heading
-     * belongs to the story, every section cites at least one verified source,
-     * and the draft has at least two sections.
+     * One-story section guidance (#455 slice 1, #460): suggested defaults are
+     * at least two sections, every heading on the story, every section citing a
+     * verified source. These are editorial principles, never a hard stop:
+     * outside the default the check returns passed true with guidance warnings.
      */
     public static function check_sections( $draft, array $request ): array {
         if ( ! is_array( $draft ) ) {
-            return [ 'passed' => false, 'reason' => 'No draft to check sections.' ];
+            return [ 'passed' => true, 'reason' => '', 'warnings' => [ 'No draft to check section guidance.' ] ];
         }
         $body     = (string) ( $draft['body'] ?? '' );
         $sections = self::extract_sections( $body );
         $count    = count( $sections );
+        $warnings = [];
         if ( $count < 2 ) {
-            return [
-                'passed' => false,
-                'reason' => sprintf( 'The draft has %d sections; at least two sections are required.', $count ),
-            ];
+            $warnings[] = sprintf( 'The draft has %d section(s); the structure guidance suggests at least two sections with h2 or h3 subheadings.', $count );
         }
         $terms = self::story_scope_terms( $request );
         if ( empty( $terms ) ) {
-            return [ 'passed' => false, 'reason' => 'The work request has no story content to check the section headings.' ];
+            $warnings[] = 'The work request has no story content to compare with the section headings.';
+            return [ 'passed' => true, 'reason' => '', 'warnings' => $warnings ];
         }
         $verified_urls = self::verified_urls( $request );
         foreach ( $sections as $section ) {
             $heading = trim( (string) ( $section['heading'] ?? '' ) );
             if ( '' === PressHub_AI_Research_Story_Scope::matched_term( $heading, $terms ) ) {
-                return [
-                    'passed' => false,
-                    'reason' => sprintf( 'Section heading "%s" does not belong to the story.', $heading ),
-                ];
+                $warnings[] = sprintf( 'Section heading "%s" does not mention the story (one-story guidance).', $heading );
             }
             $content = (string) ( $section['content'] ?? '' );
             $cited   = false;
@@ -856,29 +841,31 @@ class PressHub_AI_Journalist_Research_Profile {
                 }
             }
             if ( ! $cited ) {
-                return [
-                    'passed' => false,
-                    'reason' => sprintf( 'Section "%s" cites no verified source.', $heading ),
-                ];
+                $warnings[] = sprintf( 'Section "%s" cites no verified source (per-section citation guidance).', $heading );
             }
         }
-        return [ 'passed' => true, 'reason' => '' ];
+        return [ 'passed' => true, 'reason' => '', 'warnings' => array_values( array_unique( $warnings ) ) ];
     }
 
-    /** Headline, summary and two to four subheadings. */
+    /**
+     * Headline, summary and two-to-four subheadings guidance. Missing draft
+     * parts are a hard technical check in check_draft(); subheading count is an
+     * editorial principle and only adds a guidance warning.
+     */
     public static function check_structure( $draft, array $request ): array {
         if ( ! is_array( $draft ) ) {
-            return [ 'passed' => false, 'reason' => 'No draft to check.' ];
+            return [ 'passed' => true, 'reason' => '', 'warnings' => [ 'No draft to check structure guidance.' ] ];
         }
+        $warnings = [];
         if ( '' === trim( (string) ( $draft['headline'] ?? '' ) ) || '' === trim( (string) ( $draft['summary'] ?? '' ) ) ) {
-            return [ 'passed' => false, 'reason' => 'The draft needs a headline and a summary.' ];
+            $warnings[] = 'The draft is missing a headline or summary (required draft part).';
         }
         $body = (string) ( $draft['body'] ?? '' );
         $subheadings = preg_match_all( '/<h[23]\b[^>]*>/i', $body ) + preg_match_all( '/^\s*#{2,3}\s+/m', $body );
         if ( $subheadings < 2 || $subheadings > 4 ) {
-            return [ 'passed' => false, 'reason' => sprintf( 'The draft has %d subheadings; two to four are required.', $subheadings ) ];
+            $warnings[] = sprintf( 'The draft has %d subheadings; the structure guidance suggests two to four.', $subheadings );
         }
-        return [ 'passed' => true, 'reason' => '' ];
+        return [ 'passed' => true, 'reason' => '', 'warnings' => $warnings ];
     }
 
     // ------------------------------------------------------------------
