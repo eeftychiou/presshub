@@ -205,7 +205,7 @@ $fixture_body = static function ( array $req ): string {
         $src = $sources[ $i ] ?? $sources[0];
         $body .= '<h2>' . $heading . '</h2><p>' . str_repeat( $p, 2 ) . ' <a href="' . esc_url( $src['url'] ) . '">' . esc_html( $src['title'] ) . '</a>.</p>';
     }
-    $body .= '<p>Ο εκπρόσωπος δήλωσε: «' . $q . '» και παρέπεμψε στις σχετικές ανακοινώσεις.</p>';
+    $body .= '<p>Η δημοτική αρχή ανέφερε: «' . $q . '» και παρέπεμψε στις σχετικές ανακοινώσεις.</p>';
     return '<p>' . str_repeat( $p, 3 ) . '</p>' . $body;
 };
 $valid_article = static function ( array $req, string $headline = 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο' ) use ( $fixture_body ): string {
