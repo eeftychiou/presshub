@@ -620,6 +620,12 @@ jt_check( '#531 generic document noun without issuing body fails quotes check', 
 $named_doc_draft = [ 'body' => '<p>Η ανακοίνωση της δημοτικής αρχής ανέφερε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $named_doc_check = $R::check_quotes( $named_doc_draft, $req_sections );
 jt_check( '#531 named document with issuing body matching source passes quotes check', isset( $named_doc_check['passed'] ) && true === $named_doc_check['passed'] );
+$plural_generic_doc_draft = [ 'body' => '<p>Οι ανακοινώσεις ανέφεραν: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$plural_generic_doc_check = $R::check_quotes( $plural_generic_doc_draft, $req_sections );
+jt_check( '#531 plural generic document noun without issuing body fails quotes check', isset( $plural_generic_doc_check['passed'] ) && false === $plural_generic_doc_check['passed'] && false !== stripos( $plural_generic_doc_check['reason'], 'no named speaker or document' ) );
+$media_generic_draft = [ 'body' => '<p>Τα μέσα ενημέρωσης ανέφεραν: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
+$media_generic_check = $R::check_quotes( $media_generic_draft, $req_sections );
+jt_check( '#531 generic media attribution without named outlet fails quotes check', isset( $media_generic_check['passed'] ) && false === $media_generic_check['passed'] && false !== stripos( $media_generic_check['reason'], 'no named speaker or document' ) );
 $bare_verb_quote_draft = [ 'body' => '<p>Δήλωσε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $bare_verb_quote_check = $R::check_quotes( $bare_verb_quote_draft, $req_sections );
 jt_check( '#531 bare reporting verb without named speaker fails quotes check', isset( $bare_verb_quote_check['passed'] ) && false === $bare_verb_quote_check['passed'] && false !== stripos( $bare_verb_quote_check['reason'], 'no named speaker or document' ) );

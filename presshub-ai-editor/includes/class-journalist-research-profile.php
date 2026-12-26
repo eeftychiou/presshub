@@ -576,11 +576,16 @@ class PressHub_AI_Journalist_Research_Profile {
         'διατυπωσε', 'διατυπωσαν',
     ];
 
-    /** Folded vague/generic words that do not name a speaker or document (#531). */
+    /** Folded vague/generic words or stems (>= 4 chars) that do not name a speaker or document (#531). */
     const VAGUE_ATTRIBUTION_WORDS = [
-        'πηγη', 'πηγεσ', 'κυκλοι', 'κυκλουσ', 'πληροφοριεσ', 'αναφορεσ', 'δημοσιευματα',
-        'κατοικοι', 'πολιτεσ', 'εμποροι', 'ανθρωποι', 'φορεισ', 'παραγοντεσ', 'αξιωματουχοι',
-        'αρμοδιοι', 'ειδικοι', 'παρατηρητεσ', 'αναλυτεσ', 'επικριτεσ', 'εργαζομενοι', 'μελη', 'ομαδεσ',
+        'πηγη', 'πηγησ', 'πηγεσ', 'πηγων',
+        'κυκλοι', 'κυκλουσ', 'κυκλων',
+        'πληροφορι', 'δημοσιευμ',
+        'κατοικ', 'πολιτεσ', 'πολιτων', 'εμπορ', 'ανθρωπ',
+        'φορεασ', 'φορεισ', 'φορεων',
+        'παραγοντ', 'αξιωματουχ', 'αρμοδι', 'ειδικ', 'παρατηρητ', 'αναλυτ', 'επικριτ',
+        'εργαζομεν', 'μελη', 'μελων', 'ομαδα', 'ομαδεσ', 'ομαδων',
+        'μεσα', 'μεσων', 'μμε', 'τυποσ', 'τυπου', 'ενημερωσ', 'δημοσιογραφ',
         'ιδιοσ', 'ιδια', 'εξησ', 'ακολουθωσ', 'παρακατω', 'συμφωνα', 'σχετικα',
         'επισησ', 'χθεσ', 'σημερα', 'αυριο', 'οπωσ', 'ενω', 'λεγεται', 'εκτιμαται',
     ];
@@ -592,10 +597,10 @@ class PressHub_AI_Journalist_Research_Profile {
         'χθεσ', 'σημερα', 'αυριο', 'επειδη', 'καθως',
     ];
 
-    /** Folded generic document nouns that require an issuing body/name (#531). */
+    /** Folded generic document nouns/stems that require an issuing body/name (#531). */
     const GENERIC_DOCUMENT_WORDS = [
-        'ανακοινωση', 'εκθεση', 'δηλωση', 'δελτιο', 'τυπου', 'αποφαση', 'επιστολη',
-        'αναφορα', 'μελετη', 'ερευνα', 'κειμενο', 'εγγραφο', 'καταγγελια', 'μηνυμα', 'ανακοινωθεν',
+        'ανακοινωσ', 'εκθεσ', 'δηλωσ', 'δελτι', 'τυπου', 'αποφασ', 'επιστολ',
+        'αναφορ', 'μελετ', 'ερευν', 'κειμεν', 'εγγραφ', 'καταγγελι', 'μηνυμ',
     ];
 
     /**
@@ -757,7 +762,7 @@ class PressHub_AI_Journalist_Research_Profile {
             if ( ! empty( $out ) && in_array( $token, self::ATTRIBUTION_ADJUNCT_STARTERS, true ) ) {
                 break;
             }
-            if ( in_array( $token, $stopwords, true ) || in_array( $token, self::QUOTE_REPORTING_VERBS, true ) || in_array( $token, self::VAGUE_ATTRIBUTION_WORDS, true ) ) {
+            if ( in_array( $token, $stopwords, true ) || in_array( $token, self::QUOTE_REPORTING_VERBS, true ) || self::token_matches_list( $token, self::VAGUE_ATTRIBUTION_WORDS ) ) {
                 continue;
             }
             $len = function_exists( 'mb_strlen' ) ? mb_strlen( $token, 'UTF-8' ) : strlen( $token );
@@ -766,8 +771,27 @@ class PressHub_AI_Journalist_Research_Profile {
             }
             $out[] = $token;
         }
-        $named = array_values( array_diff( array_unique( $out ), self::GENERIC_DOCUMENT_WORDS ) );
+        $named = [];
+        foreach ( array_unique( $out ) as $token ) {
+            if ( ! self::token_matches_list( $token, self::GENERIC_DOCUMENT_WORDS ) ) {
+                $named[] = $token;
+            }
+        }
         return $named;
+    }
+
+    /** Whether $token matches an entry in $list (exact, or prefix match for >= 5-char stems) (#531). */
+    private static function token_matches_list( string $token, array $list ): bool {
+        foreach ( $list as $entry ) {
+            if ( $token === $entry ) {
+                return true;
+            }
+            $elen = function_exists( 'mb_strlen' ) ? mb_strlen( $entry, 'UTF-8' ) : strlen( $entry );
+            if ( $elen >= 5 && 0 === strpos( $token, $entry ) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether every identifying speaker/document token appears in the same matching source (#531). */
