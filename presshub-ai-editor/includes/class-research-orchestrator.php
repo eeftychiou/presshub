@@ -1691,6 +1691,7 @@ class PressHub_AI_Research_Orchestrator {
             'human_answers'   => array_values( (array) ( $context['human_answers'] ?? [] ) ),
             'opened_payloads' => $opened,
             'tools'           => self::tool_catalog(),
+            'editorial_principles' => self::editorial_principles_for_view(),
             'limits'          => [
                 'turns_article_used'   => $usage['article_turns'],
                 'turns_article_limit'  => max( 0, (int) $limits['max_turns_per_article'] ) + max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ),
@@ -1730,6 +1731,26 @@ class PressHub_AI_Research_Orchestrator {
             $view['sorted_comments'] = $context['sorted_comments'];
         }
         return $view;
+    }
+
+    /**
+     * #536 slice 1: editorial principles text for the Orchestrator view,
+     * clipped to the configured character budget with the cut recorded.
+     */
+    private static function editorial_principles_for_view(): string {
+        $text = class_exists( 'PressHub_AI_Settings_Storage' )
+            ? PressHub_AI_Settings_Storage::get_research_principles()
+            : '';
+        if ( '' === $text ) {
+            return '';
+        }
+        $limit = class_exists( 'PressHub_AI_Settings_Storage' )
+            ? PressHub_AI_Settings_Storage::get_research_principles_max_chars()
+            : 4000;
+        if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+            $text = PressHub_AI_Knowledge_Cuts::clip_material( self::ACTION, $text, $limit, 'editorial principles', '…' );
+        }
+        return $text;
     }
 
     private static function decide( array $view, array $context, array $options ) {
@@ -1787,6 +1808,7 @@ class PressHub_AI_Research_Orchestrator {
                     'inputs' => [
                         'summaries' => count( (array) ( $view['summaries'] ?? [] ) ),
                         'tools'     => count( (array) ( $view['tools'] ?? [] ) ),
+                        'editorial_principles_chars' => function_exists( 'mb_strlen' ) ? mb_strlen( (string) ( $view['editorial_principles'] ?? '' ) ) : strlen( (string) ( $view['editorial_principles'] ?? '' ) ),
                     ],
                     'post_id' => (int) ( $context['post_id'] ?? 0 ),
                 ]

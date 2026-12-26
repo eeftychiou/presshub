@@ -355,6 +355,8 @@ class SettingsPageTest
             'presshub_ai_research_articles_min_words',
             'presshub_ai_research_articles_max_words',
             'presshub_ai_research_topic_prompt',
+            'presshub_ai_research_principles',
+            'presshub_ai_research_principles_max_chars',
             'presshub_ai_research_writer_provider',
             'presshub_ai_research_writer_model',
             'presshub_ai_research_writer_temperature',

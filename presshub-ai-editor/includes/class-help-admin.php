@@ -569,6 +569,11 @@ class PressHub_AI_Help_Admin {
                 PressHub_AI_Settings_Storage::get_journalist_human_answer_wait_min()
             ),
             __( 'Prompt and input limits: the topic chooser and worker role prompts are the saved prompt versions; shared editorial guidance (agenda, people, policy fiches, fact checks, Corrections) follows the live budgets in the task table above. Every call records the model, provider, prompt version, inputs, cuts and response in the Generation records inspector. The retired old team and single-writer settings are deleted by the 2.143.0 settings clean-up release after a saved copy and report.', 'presshub-ai-editor' ),
+            sprintf(
+                /* translators: %d: characters */
+                __( 'Editorial principles: the Research Orchestrator reads the saved Editorial principles document on every call, clipped to at most %d characters. The principles are guidance the Orchestrator weighs; they never override the hard code checks. When the text is longer than the budget, the cut is recorded under "Left out because of limits" and logged. Leave the field empty to use the built-in prompt asset.', 'presshub-ai-editor' ),
+                PressHub_AI_Settings_Storage::get_research_principles_max_chars()
+            ),
         ] );
         return self::section( 'research-limits', $html );
     }

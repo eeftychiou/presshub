@@ -32,7 +32,9 @@ foreach ( PressHub_Settings_Registry::all() as $key => $e ) {
     // A prompt or template text (default from an asset file), not settings that
     // merely mention prompts: the prompt debug switch, the image prompt model and
     // provider, or the template choosers.
-    $is_text_asset = ( false !== strpos( $key, 'prompt' ) || false !== strpos( $key, 'template' ) )
+    // #536 slice 1: the editorial principles document is seeded from a prompt
+    // asset (rule 7.3), even though its key does not contain "prompt".
+    $is_text_asset = ( false !== strpos( $key, 'prompt' ) || false !== strpos( $key, 'template' ) || 'presshub_ai_research_principles' === $key )
         && ! preg_match( '/(_model|_provider|_image_template|^presshub_ai_debug_prompts)$/', $key );
     if ( 'array' === ( $e['type'] ?? '' ) || $is_text_asset ) {
         continue;

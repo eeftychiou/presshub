@@ -1274,6 +1274,14 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_topic_prompt_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_principles"><?php echo esc_html__( 'Editorial principles', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_principles_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_principles_max_chars"><?php echo esc_html__( 'Principles characters sent to the Orchestrator', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_principles_max_chars_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><?php echo esc_html__( 'Web research model', 'presshub-ai-editor' ); ?></th>
 
                                 <td><?php echo $this->model_line( 'research_search' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?></td>
@@ -5367,6 +5375,39 @@ class PressHub_AI_Settings_Render {
             <button type="button" class="button button-secondary presshub-reset-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default=""><?php echo esc_html__( 'Clear', 'presshub-ai-editor' ); ?></button>
         </p>
         <p class="description"><?php echo esc_html__( 'Editable system prompt for the research article topic chooser, with numbered history, comparison and restore. Empty uses the built-in default from the prompt asset.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #536 slice 1: editorial principles for the Research Orchestrator (asset default, editable, plain text). */
+    public function render_research_principles_field() {
+        $option  = 'presshub_ai_research_principles';
+        $value   = (string) get_option( $option, '' );
+        $default = '';
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        try {
+            $default = PressHub_AI_Prompt_Loader::get_research_editorial_principles();
+        } catch ( \Throwable $e ) {
+            $default = '';
+        }
+        ?>
+        <textarea name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" rows="10" class="large-text code" placeholder="<?php echo esc_attr__( 'Leave empty to use the built-in editorial principles...', 'presshub-ai-editor' ); ?>"><?php echo esc_textarea( $value ); ?></textarea>
+        <p>
+            <button type="button" class="button button-secondary presshub-show-default-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default="<?php echo esc_attr( $default ); ?>"><?php echo esc_html__( 'Load default template', 'presshub-ai-editor' ); ?></button>
+            <button type="button" class="button button-secondary presshub-reset-prompt" data-target="<?php echo esc_attr( $option ); ?>" data-default=""><?php echo esc_html__( 'Clear', 'presshub-ai-editor' ); ?></button>
+        </p>
+        <p class="description"><?php echo esc_html__( 'Plain-text editorial guidance the Research Orchestrator weighs on every call. It never overrides the hard code checks. Empty uses the built-in default from the prompt asset.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #536 slice 1: character budget for the editorial principles sent to the Orchestrator (500-10000, default 4000). */
+    public function render_research_principles_max_chars_field() {
+        $option = 'presshub_ai_research_principles_max_chars';
+        $value  = PressHub_AI_Settings_Storage::get_research_principles_max_chars();
+        ?>
+        <input type="number" min="500" max="10000" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Most characters of the editorial principles sent to the Research Orchestrator on each call (500 to 10,000). Longer text is cut and the cut is recorded. Default: 4,000.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
