@@ -891,6 +891,11 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 4000,
         ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_principles_review_chars', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_principles_review_chars' ],
+            'type'              => 'integer',
+            'default'           => 12000,
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_writer_provider', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
             'type'              => 'string',
@@ -6341,6 +6346,17 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_research_principles_max_chars(): int {
         return self::sanitize_research_principles_max_chars( get_option( 'presshub_ai_research_principles_max_chars', 4000 ) );
+    }
+
+    /** Article characters reviewed against the principles (2000-30000, default 12000). */
+    public static function sanitize_research_principles_review_chars( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        $n     = is_numeric( $value ) ? (int) $value : 12000;
+        return max( 2000, min( 30000, $n ) );
+    }
+
+    public static function get_research_principles_review_chars(): int {
+        return self::sanitize_research_principles_review_chars( get_option( 'presshub_ai_research_principles_review_chars', 12000 ) );
     }
 
     /** Seed editorial principles from assets/prompts/research/editorial_principles.txt when never saved. */

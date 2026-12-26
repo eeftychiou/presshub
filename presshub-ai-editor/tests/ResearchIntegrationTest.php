@@ -387,7 +387,8 @@ $reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_qa_enab
 $GLOBALS['MOCK_WP_MAIL_CB'] = static function ( $to, $subject, $message, $headers ) { $GLOBALS['SENT_EMAILS'][] = [ 'to' => $to, 'subject' => $subject, 'message' => $message ]; return true; };
 $seed_state( $date );
 $low_qa = wp_json_encode( [ 'score' => 20, 'feedback' => 'Δεν είναι έτοιμο.', 'libel_risk' => 'Low', 'legal_concerns' => 'None identified', 'legal_issues' => [], 'seo' => [ 'seo_score' => 50, 'focus_keyphrase' => 'κυκλοφορία', 'summary' => '', 'suggestions' => [], 'suggested_tags' => [], 'suggested_meta_description' => '' ] ], JSON_UNESCAPED_UNICODE );
-$queue_openai( [ $orch_ready, $article_json( 'Άρθρο για QA hold' ), $low_qa ] );
+$review_none = wp_json_encode( [ 'departures' => [] ], JSON_UNESCAPED_UNICODE );
+$queue_openai( [ $orch_ready, $article_json( 'Άρθρο για QA hold' ), $review_none, $low_qa ] );
 $step = $RA::step( $date );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
 ri_check( 'QA hold marks the topic held and post marker held', 'held' === ( $step['topics'][0]['status'] ?? '' ) && 'held' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) );
@@ -399,7 +400,7 @@ $reset_world( [ 'presshub_ai_qa_enabled' => 1, 'presshub_ai_seo_review_enabled' 
 $GLOBALS['SENT_EMAILS'] = [];
 $seed_state( $date );
 $good_qa = wp_json_encode( [ 'score' => 92, 'feedback' => 'Έτοιμο.', 'libel_risk' => 'Low', 'legal_concerns' => 'None identified', 'legal_issues' => [], 'seo' => [ 'seo_score' => 90, 'focus_keyphrase' => 'κυκλοφορία', 'summary' => 'Καλό.', 'suggestions' => [], 'suggested_tags' => [], 'suggested_meta_description' => '' ] ], JSON_UNESCAPED_UNICODE );
-$queue_openai( [ $orch_ready, $article_json( 'Άρθρο για QA pass' ), $good_qa ] );
+$queue_openai( [ $orch_ready, $article_json( 'Άρθρο για QA pass' ), $review_none, $good_qa ] );
 $step = $RA::step( $date );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
 ri_check( 'QA pass finishes the same post Pending with target cleared', 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && '' === (string) get_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, true ) );

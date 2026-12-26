@@ -1294,6 +1294,10 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_principles_max_chars_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_principles_review_chars"><?php echo esc_html__( 'Article characters reviewed against the principles', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_principles_review_chars_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><?php echo esc_html__( 'Web research model', 'presshub-ai-editor' ); ?></th>
 
                                 <td><?php echo $this->model_line( 'research_search' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?></td>
@@ -5471,6 +5475,16 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="500" max="10000" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'Most characters of the editorial principles sent to the Research Orchestrator on each call (500 to 10,000). Longer text is cut and the cut is recorded. Default: 4,000.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #536 slice 2: character budget for the article draft reviewed against the principles (2000-30000, default 12000). */
+    public function render_research_principles_review_chars_field() {
+        $option = 'presshub_ai_research_principles_review_chars';
+        $value  = PressHub_AI_Settings_Storage::get_research_principles_review_chars();
+        ?>
+        <input type="number" min="2000" max="30000" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Most characters of the article draft reviewed against the editorial principles (2,000 to 30,000). Longer drafts are cut for the review and the cut is recorded. Default: 12,000.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

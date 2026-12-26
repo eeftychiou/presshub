@@ -635,7 +635,39 @@ class PressHub_AI_Journalist_Approval {
             ],
             'comment_report' => (array) ( $state['comment_report'] ?? [] ),
             'conflicts'      => (array) ( $state['conflicts'] ?? [] ),
+            'principles'     => class_exists( 'PressHub_AI_Research_Principles' ) ? PressHub_AI_Research_Principles::for_approvers( $post_id ) : [],
         ];
+    }
+
+    /** HTML block shown to approvers in the approval email and approval box (#536 slice 2). */
+    private static function principles_html( array $principles ): string {
+        $html  = '<div class="presshub-approval-principles">';
+        $html .= '<p><strong>' . esc_html__( 'Notes on editorial principles', 'presshub-ai-editor' ) . '</strong></p>';
+        if ( ! empty( $principles['failed'] ) ) {
+            $error = trim( (string) ( $principles['error'] ?? '' ) );
+            if ( '' === $error ) {
+                $error = __( 'The principles review did not complete.', 'presshub-ai-editor' );
+            }
+            $html .= '<p class="presshub-approval-error">' . esc_html( sprintf( /* translators: %s: error */ __( 'Principles review did not complete: %s', 'presshub-ai-editor' ), $error ) ) . '</p>';
+        } elseif ( ! empty( $principles['departures'] ) && is_array( $principles['departures'] ) ) {
+            $html .= '<ul class="presshub-principles-departures">';
+            foreach ( $principles['departures'] as $departure ) {
+                if ( ! is_array( $departure ) ) {
+                    continue;
+                }
+                $principle = (string) ( $departure['principle'] ?? '' );
+                $note      = (string) ( $departure['note'] ?? '' );
+                if ( '' === $principle && '' === $note ) {
+                    continue;
+                }
+                $html .= '<li><strong>' . esc_html__( 'Departure from an editorial principle', 'presshub-ai-editor' ) . '</strong> — <em>' . esc_html( $principle ) . '</em>: ' . esc_html( $note ) . '</li>';
+            }
+            $html .= '</ul>';
+        } else {
+            $html .= '<p>' . esc_html__( 'No departures from editorial principles.', 'presshub-ai-editor' ) . '</p>';
+        }
+        $html .= '</div>';
+        return $html;
     }
 
     /**
@@ -942,6 +974,10 @@ class PressHub_AI_Journalist_Approval {
             }
             $body .= '</ul>';
         }
+        $email_principles = is_array( $package['principles'] ?? null ) && ! empty( $package['principles'] )
+            ? $package['principles']
+            : ( class_exists( 'PressHub_AI_Research_Principles' ) ? PressHub_AI_Research_Principles::for_approvers( $post_id ) : [] );
+        $body .= self::principles_html( is_array( $email_principles ) ? $email_principles : [] );
         $body .= '<p><a href="' . esc_url( $links['approve'] ) . '">' . esc_html__( 'Approve and publish', 'presshub-ai-editor' ) . '</a> · <a href="' . esc_url( $links['comments'] ) . '">' . esc_html__( 'Send comments', 'presshub-ai-editor' ) . '</a> · <a href="' . esc_url( $links['corrected'] ) . '">' . esc_html__( 'Submit a corrected version', 'presshub-ai-editor' ) . '</a></p>';
         if ( $reply_on ) {
             $body .= '<p>' . esc_html__( 'Reply code: ', 'presshub-ai-editor' ) . esc_html( $reply_code ) . '</p>';
@@ -1962,6 +1998,22 @@ class PressHub_AI_Journalist_Approval {
             $title   = sanitize_text_field( (string) ( $draft['headline'] ?? $post->post_title ) );
             $content = wp_kses_post( (string) ( $draft['body'] ?? '' ) . (string) ( $draft['piges'] ?? '' ) );
             $summary = sanitize_textarea_field( (string) ( $draft['summary'] ?? '' ) );
+            if ( class_exists( 'PressHub_AI_Research_Principles' ) ) {
+                $review_topic = [
+                    'title' => (string) ( $request['brief']['title'] ?? '' ),
+                    'angle' => (string) ( $request['brief']['angle'] ?? '' ),
+                ];
+                PressHub_AI_Research_Principles::review_draft(
+                    $post_id,
+                    $date,
+                    max( 1, (int) $comment_round ),
+                    [ 'headline' => $title, 'summary' => $summary, 'body' => (string) ( $draft['body'] ?? '' ) ],
+                    $review_topic,
+                    (array) ( $out['checks'] ?? [] ),
+                    (array) ( $out['warnings'] ?? [] ),
+                    md5( $content )
+                );
+            }
             if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
                 PressHub_AI_Journalist_History::begin_internal_write();
             }
@@ -1980,14 +2032,14 @@ class PressHub_AI_Journalist_Approval {
                     'post_id' => $post_id, 'kind' => 'version', 'author_type' => 'ai_role', 'role' => 'orchestrator',
                     'round' => (int) $comment_round,
                     'title' => $title, 'content' => $content,
-                    'data' => [
+                    'data' => array_merge( [
                         'action' => 'comments_revision', 'summary' => $summary,
                         'source_ids' => (array) ( $draft['source_ids'] ?? [] ),
                         'comment_round' => (int) $comment_round,
                         'approval_comments' => $comments,
                         'comment_report' => $comment_report,
                         'generation_record_ids' => $all_records,
-                    ],
+                    ], class_exists( 'PressHub_AI_Research_Principles' ) ? PressHub_AI_Research_Principles::version_data( $post_id ) : [] ),
                 ] );
             }
             $gate = PressHub_AI_Research_Articles::prepare_post( $post_id, 'orchestrator', $date, [], $all_records, (array) ( $out['prompt_version_refs'] ?? [] ), false, '' );
@@ -2051,6 +2103,26 @@ class PressHub_AI_Journalist_Approval {
             'via'  => 'corrected',
         ] );
         $content = $clean_body . $piges_html;
+        if ( class_exists( 'PressHub_AI_Research_Principles' ) ) {
+            $review_topic = [
+                'title' => (string) ( $request['brief']['title'] ?? '' ),
+                'angle' => (string) ( $request['brief']['angle'] ?? '' ),
+            ];
+            PressHub_AI_Research_Principles::review_draft(
+                $post_id,
+                (string) get_post_meta( $post_id, '_presshub_research_article_date', true ),
+                max( 1, (int) ( $state['round'] ?? 1 ) ),
+                [ 'headline' => $title, 'summary' => $summary, 'body' => $clean_body ],
+                $review_topic,
+                [
+                    [ 'name' => 'links', 'passed' => true, 'reason' => '' ],
+                    [ 'name' => 'quotes', 'passed' => true, 'reason' => '' ],
+                    [ 'name' => 'sources', 'passed' => true, 'reason' => '' ],
+                ],
+                (array) ( $piges_check['warnings'] ?? [] ),
+                md5( $content )
+            );
+        }
         self::set_marker( $post_id, 'corrected_pending_gate' );
         $state['approval_state'] = 'corrected_pending_gate';
         $state['error']          = '';
@@ -2069,7 +2141,7 @@ class PressHub_AI_Journalist_Approval {
             PressHub_AI_Journalist_History::record_version( [
                 'post_id' => $post_id, 'kind' => 'corrected_version', 'author_type' => 'human', 'user_id' => $user_id, 'role' => 'approval_editor',
                 'round' => (int) $state['round'], 'title' => $title, 'content' => $content,
-                'data' => [ 'action' => 'corrected_version', 'summary' => $summary, 'source_ids' => $cited_ids, 'comment_round' => (int) $state['comment_round'], 'via' => $via ],
+                'data' => array_merge( [ 'action' => 'corrected_version', 'summary' => $summary, 'source_ids' => $cited_ids, 'comment_round' => (int) $state['comment_round'], 'via' => $via ], class_exists( 'PressHub_AI_Research_Principles' ) ? PressHub_AI_Research_Principles::version_data( $post_id ) : [] ),
             ] );
             PressHub_AI_Journalist_History::record_approval( $post_id, 'approval_answer', [
                 'round' => (int) $state['round'], 'approval_state' => 'corrected_pending_gate', 'approval_editor' => $user_id, 'user_id' => $user_id,
@@ -2236,6 +2308,9 @@ class PressHub_AI_Journalist_Approval {
             return;
         }
         self::invalidate_tokens( $post_id, $reason );
+        if ( class_exists( 'PressHub_AI_Research_Principles' ) ) {
+            PressHub_AI_Research_Principles::clear_for_post( $post_id );
+        }
         $state['approval_state'] = 'expired';
         $state['error']          = __( 'The article changed by hand after approval was requested; outstanding approval links and the old gate result are invalid until final checks and the QA gate run again.', 'presshub-ai-editor' );
         self::save_state( $post_id, $state );
@@ -2281,6 +2356,27 @@ class PressHub_AI_Journalist_Approval {
             'via'  => 'recheck',
         ] );
         $new_content = $body_clean . $piges_html;
+        if ( class_exists( 'PressHub_AI_Research_Principles' ) ) {
+            $review_topic = [
+                'title' => (string) ( $request['brief']['title'] ?? '' ),
+                'angle' => (string) ( $request['brief']['angle'] ?? '' ),
+            ];
+            $recheck_state = self::get_state( $post_id );
+            PressHub_AI_Research_Principles::review_draft(
+                $post_id,
+                (string) get_post_meta( $post_id, '_presshub_research_article_date', true ),
+                max( 1, (int) ( $recheck_state['round'] ?? 1 ) ),
+                [ 'headline' => $title, 'summary' => (string) $post->post_excerpt, 'body' => $body_clean ],
+                $review_topic,
+                [
+                    [ 'name' => 'links', 'passed' => true, 'reason' => '' ],
+                    [ 'name' => 'quotes', 'passed' => true, 'reason' => '' ],
+                    [ 'name' => 'sources', 'passed' => true, 'reason' => '' ],
+                ],
+                (array) ( $piges_ok['warnings'] ?? [] ),
+                md5( $new_content )
+            );
+        }
         if ( $new_content !== $content ) {
             if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
                 PressHub_AI_Journalist_History::begin_internal_write();
@@ -2500,6 +2596,10 @@ class PressHub_AI_Journalist_Approval {
             }
             $html .= '</div>';
         }
+        $box_principles = class_exists( 'PressHub_AI_Research_Principles' ) ? PressHub_AI_Research_Principles::for_approvers( $post_id ) : [];
+        if ( ! empty( $box_principles['reviewed'] ) || ! empty( $box_principles['failed'] ) || ! empty( $box_principles['departures'] ) ) {
+            $html .= self::principles_html( $box_principles );
+        }
         if ( ! $is_approver ) {
             $html .= '<p class="description">' . esc_html__( 'Only the chosen Approval Editor can approve, comment or submit a corrected version. You are viewing this box read-only.', 'presshub-ai-editor' ) . '</p>';
         } elseif ( '' !== $token && ! $token_ok ) {
@@ -2620,6 +2720,23 @@ class PressHub_AI_Journalist_Approval {
                 if ( '' !== $hub_warning ) {
                     $line .= ' — <span class="presshub-research-warning">' . esc_html( $hub_warning ) . '</span>';
                 }
+            }
+            $hub_principles = class_exists( 'PressHub_AI_Research_Principles' ) ? PressHub_AI_Research_Principles::for_approvers( $post_id ) : [];
+            if ( ! empty( $hub_principles['failed'] ) ) {
+                $hub_error = trim( (string) ( $hub_principles['error'] ?? '' ) );
+                if ( '' === $hub_error ) {
+                    $hub_error = __( 'The principles review did not complete.', 'presshub-ai-editor' );
+                }
+                $line .= ' — <span class="presshub-approval-error">' . esc_html( sprintf( /* translators: %s: error */ __( 'Principles review did not complete: %s', 'presshub-ai-editor' ), $hub_error ) ) . '</span>';
+            } elseif ( ! empty( $hub_principles['departures'] ) && is_array( $hub_principles['departures'] ) ) {
+                foreach ( $hub_principles['departures'] as $hub_departure ) {
+                    if ( ! is_array( $hub_departure ) ) {
+                        continue;
+                    }
+                    $line .= ' — <span class="presshub-principles-note">' . esc_html( sprintf( /* translators: 1: principle, 2: note */ __( 'Departure from an editorial principle — %1$s: %2$s', 'presshub-ai-editor' ), (string) ( $hub_departure['principle'] ?? '' ), (string) ( $hub_departure['note'] ?? '' ) ) ) . '</span>';
+                }
+            } elseif ( ! empty( $hub_principles['reviewed'] ) ) {
+                $line .= ' — ' . esc_html__( 'No departures from editorial principles.', 'presshub-ai-editor' );
             }
             $line .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $post_id . '&action=edit#presshub-approval' ) ) . '">' . esc_html__( 'Approval box', 'presshub-ai-editor' ) . '</a>';
             if ( 'awaiting_approval' === (string) $state['approval_state'] && (int) $state['round'] > 0 ) {

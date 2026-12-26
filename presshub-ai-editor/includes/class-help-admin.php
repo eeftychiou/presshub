@@ -505,6 +505,7 @@ class PressHub_AI_Help_Admin {
                 $stagger
             ),
             __( 'Approval mailbox replies: configured Research approvers can also reply to the approval email from a separate dedicated approval mailbox login (Connections → Approval mailbox, off by default; never the Press inbox or the QA alert email setting). The email carries a single-use reply code, Reply-To and Message-ID; a reply acts only when the sender and Reply-To exactly equal an active approver email, the reply code matches a current unused unexpired round, thread headers match, SPF/DKIM/DMARC do not fail, the body is plain text with no attachments or forwards, and exactly one marker is present: APPROVE, COMMENTS: or CORRECTED VERSION:. Rejected replies are logged, change nothing and send a short notice to use the secure link; secure links remain authoritative and fallback, and a mailbox read failure only logs a warning.', 'presshub-ai-editor' ),
+            __( 'Notes on editorial principles: after the hard checks pass and before the quality gate and approval hand-off, one bounded principles review call runs on the Orchestrator model. The approval email, approval box and Daily Briefing Hub research row show each departure with its principle label and note (at most 6, label max 80 and note max 300 characters, plain text); with no departures they say "No departures from editorial principles." A corrected version or comment revision runs a fresh review and replaces the current notes, while each version keeps its own notes in Team history. If the review fails or is skipped at a cost/turn cap, the article continues and approvers see "Principles review did not complete: …"; the review never stops an article and never overrides a hard code check.', 'presshub-ai-editor' ),
         ] );
         return self::section( 'approval', $html );
     }
@@ -591,6 +592,11 @@ class PressHub_AI_Help_Admin {
                 /* translators: %d: characters */
                 __( 'Editorial principles: the Research Orchestrator reads the saved Editorial principles document on every call, clipped to at most %d characters. The principles are guidance the Orchestrator weighs; they never override the hard code checks. When the text is longer than the budget, the cut is recorded under "Left out because of limits" and logged. Leave the field empty to use the built-in prompt asset.', 'presshub-ai-editor' ),
                 PressHub_AI_Settings_Storage::get_research_principles_max_chars()
+            ),
+            sprintf(
+                /* translators: %d: characters */
+                __( 'Principles departure review: one bounded review call runs after the hard code checks and before the quality gate/approval hand-off, as part of the Orchestrator turns and cost limits; it makes no call when a hard cost or turn limit is already reached. The article draft body sent for review is clipped to at most %d characters and the cut is recorded under "Left out because of limits" (Material) with its log line. The review returns at most 6 departures; malformed entries are dropped with a warning. Notes are stored on the version and shown to approvers; a failed review leaves a visible warning and never stops the article.', 'presshub-ai-editor' ),
+                PressHub_AI_Settings_Storage::get_research_principles_review_chars()
             ),
         ] );
         return self::section( 'research-limits', $html );

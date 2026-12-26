@@ -81,6 +81,8 @@ class PressHub_AI_Journalist_History {
         '_presshub_research_article_fallback',
         '_presshub_research_article_fallback_reason',
         '_presshub_journalist_team_approval',
+        '_presshub_research_principle_notes',
+        '_presshub_research_principle_review',
     ];
 
     public static function now(): int {
@@ -1059,11 +1061,11 @@ class PressHub_AI_Journalist_History {
             'role'        => 'preparation',
             'title'       => $title,
             'content'     => $content,
-            'data'        => [
+            'data'        => array_merge( [
                 'action'   => 'preparation',
                 'summary'  => (string) ( $post->post_excerpt ?? '' ),
                 'previous_version_id' => $current ? (int) $current['id'] : 0,
-            ],
+            ], class_exists( 'PressHub_AI_Research_Principles' ) ? PressHub_AI_Research_Principles::version_data( $post_id ) : [] ),
         ] );
     }
 

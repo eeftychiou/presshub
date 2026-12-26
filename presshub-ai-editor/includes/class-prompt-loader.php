@@ -231,4 +231,15 @@ class PressHub_AI_Prompt_Loader {
         return self::load( 'research/ai_note.txt' );
     }
 
+    /**
+     * Built-in principles review system prompt for daily research articles
+     * (#536 slice 2). The prompt asset lives in
+     * assets/prompts/research/principles_review.txt.
+     *
+     * @return string Loaded prompt template.
+     */
+    public static function get_research_principles_review_prompt(): string {
+        return self::load( 'research/principles_review.txt' );
+    }
+
 }
