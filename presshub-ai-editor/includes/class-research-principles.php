@@ -10,7 +10,7 @@
  * A failed review never stops the article; it stores a visible warning.
  *
  * @package PressHub_AI_Editor
- * @since 2.143.22 (#536 slice 2)
+ * @since 2.143.24 (#536 slice 2)
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
