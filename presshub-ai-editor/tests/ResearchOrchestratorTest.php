@@ -408,6 +408,10 @@ ro_check( 'round 1 drafts with the evidence before the turn limit is reached', i
 ro_check( 'the round-1 forced draft runs the writer role and logs a forced_draft event', 1 === count( $writer_requests ) && 1 === count( array_filter( (array) ( $run['events'] ?? [] ), static function ( $e ) {
     return 'forced_draft' === (string) ( $e['decision'] ?? '' );
 } ) ) && ! is_array( get_post_meta( 77, $O::NOTICE_META, true ) ) );
+$orchestrator_writer_args = isset( $writer_requests[0][1] ) && is_array( $writer_requests[0][1] ) ? $writer_requests[0][1] : $writer_requests[0];
+$orchestrator_writer_body = json_decode( (string) ( $orchestrator_writer_args['body'] ?? '{}' ), true );
+$orchestrator_writer_system = (string) ( $orchestrator_writer_body['systemInstruction']['parts'][0]['text'] ?? '' );
+ro_check( 'the writer prompt sent to the model names the heading tags (h2 and h3)', false !== strpos( $orchestrator_writer_system, '<h2>' ) && false !== strpos( $orchestrator_writer_system, '<h3>' ) && false !== strpos( $orchestrator_writer_system, '<p>' ) );
 
 // A model that only calls a refused tool is capped by code and still reaches a draft.
 ro_reset();

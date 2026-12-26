@@ -788,9 +788,9 @@ class PressHub_AI_Journalist_Research_Profile {
             return [ 'passed' => false, 'reason' => 'The draft needs a headline and a summary.' ];
         }
         $body = (string) ( $draft['body'] ?? '' );
-        $h2   = preg_match_all( '/<h2\b[^>]*>/i', $body ) + preg_match_all( '/^\s*##\s+/m', $body );
-        if ( $h2 < 2 || $h2 > 4 ) {
-            return [ 'passed' => false, 'reason' => sprintf( 'The draft has %d subheadings; two to four are required.', $h2 ) ];
+        $subheadings = preg_match_all( '/<h[23]\b[^>]*>/i', $body ) + preg_match_all( '/^\s*#{2,3}\s+/m', $body );
+        if ( $subheadings < 2 || $subheadings > 4 ) {
+            return [ 'passed' => false, 'reason' => sprintf( 'The draft has %d subheadings; two to four are required.', $subheadings ) ];
         }
         return [ 'passed' => true, 'reason' => '' ];
     }
@@ -861,18 +861,18 @@ class PressHub_AI_Journalist_Research_Profile {
     }
 
     /**
-     * Sections under <h2> headings (or leading markdown ## headings).
+     * Sections under <h2> or <h3> headings (or markdown ## / ### headings).
      * Each item is [ 'heading' => string, 'content' => string ].
      *
      * @return array<int,array{heading:string,content:string}>
      */
     private static function extract_sections( string $body ): array {
         $sections = [];
-        if ( preg_match_all( '/<h2\b[^>]*>.*?<\/h2>/is', $body ) ) {
-            $parts   = preg_split( '/(<h2\b[^>]*>.*?<\/h2>)/is', $body, -1, PREG_SPLIT_DELIM_CAPTURE );
+        if ( preg_match_all( '/<h[23]\b[^>]*>.*?<\/h[23]>/is', $body ) ) {
+            $parts   = preg_split( '/(<h[23]\b[^>]*>.*?<\/h[23]>)/is', $body, -1, PREG_SPLIT_DELIM_CAPTURE );
             $current = null;
             foreach ( (array) $parts as $part ) {
-                if ( preg_match( '/^<h2\b[^>]*>(.*?)<\/h2>$/is', (string) $part, $m ) ) {
+                if ( preg_match( '/^<h[23]\b[^>]*>(.*?)<\/h[23]>$/is', (string) $part, $m ) ) {
                     if ( null !== $current ) {
                         $sections[] = $current;
                     }
@@ -889,7 +889,7 @@ class PressHub_AI_Journalist_Research_Profile {
         $lines   = preg_split( '/\r\n|\r|\n/', $body ) ?: [];
         $current = null;
         foreach ( $lines as $line ) {
-            if ( preg_match( '/^\s*##\s+(.+)$/', (string) $line, $m ) ) {
+            if ( preg_match( '/^\s*#{2,3}\s+(.+)$/', (string) $line, $m ) ) {
                 if ( null !== $current ) {
                     $sections[] = $current;
                 }

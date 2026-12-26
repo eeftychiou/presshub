@@ -141,14 +141,68 @@ class PressHub_AI_Journalist_Team {
             : PressHub_AI_Settings_Storage::get_switch( (string) $def['switch_option'] );
     }
 
+    /**
+     * sha256 hashes of earlier shipped role prompt defaults (trimmed, LF line
+     * endings). An unedited stored copy of one is upgraded to the current asset;
+     * an edited prompt is kept (design principle 7.3).
+     *
+     * @var array<string,string[]>
+     */
+    const LEGACY_PROMPT_HASHES = [
+        // #518: writer prompt as stored before 2.144.0 (WordPress
+        // sanitize_textarea_field stripped the HTML tag names, and the raw
+        // asset hash covers installs where the sanitizer did not run).
+        'presshub_ai_journalist_team_prompt_writer' => [
+            'b178266be0ffccf9cf87487c962772849deb0dcf9240af8f85ba9a037804d03d',
+            '14611bec944ee98310fe4f656daa921d8269739b5b46b1958a2c2ae517b1fbe8',
+        ],
+    ];
+
+    /** Whether a stored role prompt is an unedited earlier built-in default. */
+    public static function is_legacy_journalist_prompt( string $option, string $prompt ): bool {
+        $hashes = self::LEGACY_PROMPT_HASHES[ $option ] ?? [];
+        if ( empty( $hashes ) ) {
+            return false;
+        }
+        $normalized = trim( str_replace( [ "\r\n", "\r" ], "\n", $prompt ) );
+        return in_array( hash( 'sha256', $normalized ), $hashes, true );
+    }
+
+    /** Replace an unedited old role prompt default with its current asset and log it. */
+    private static function upgrade_legacy_journalist_prompt( string $role, string $option, string $stored ): string {
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        $default = PressHub_AI_Prompt_Loader::get_journalist_prompt( $role );
+        update_option( $option, $default );
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( 'Saved journalist role prompt was an unedited older built-in default; upgraded to the current default.', [
+                'option'       => $option,
+                'role'         => $role,
+                'stored_hash'  => md5( trim( str_replace( [ "\r\n", "\r" ], "\n", $stored ) ) ),
+                'current_hash' => md5( trim( str_replace( [ "\r\n", "\r" ], "\n", $default ) ) ),
+            ] );
+        }
+        $fresh = get_option( $option, $default );
+        return is_string( $fresh ) && '' !== trim( $fresh ) ? $fresh : $default;
+    }
+
     /** The role's active prompt: stored text when non-empty, else its asset default. */
     public static function role_prompt( string $role ): string {
         $def = self::role( $role );
         if ( empty( $def ) ) {
             return '';
         }
-        $stored = get_option( (string) $def['prompt_option'], '' );
+        $option = (string) $def['prompt_option'];
+        $stored = get_option( $option, '' );
         if ( is_string( $stored ) && '' !== trim( $stored ) ) {
+            if ( self::is_legacy_journalist_prompt( $option, $stored ) ) {
+                try {
+                    return self::upgrade_legacy_journalist_prompt( $role, $option, $stored );
+                } catch ( \Throwable $e ) {
+                    return $stored;
+                }
+            }
             return $stored;
         }
         if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
@@ -172,6 +226,12 @@ class PressHub_AI_Journalist_Team {
                     continue;
                 }
                 update_option( $option, $default );
+            } elseif ( is_string( $current ) && self::is_legacy_journalist_prompt( $option, $current ) ) {
+                try {
+                    self::upgrade_legacy_journalist_prompt( $slug, $option, $current );
+                } catch ( \Throwable $e ) {
+                    // Keep the stored prompt if the asset cannot be read.
+                }
             }
         }
     }

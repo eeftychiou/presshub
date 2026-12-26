@@ -6085,9 +6085,25 @@ class PressHub_AI_Settings_Storage {
         return self::sanitize_category_id( get_option( 'presshub_ai_research_articles_category', 0 ) );
     }
 
+    /**
+     * Prompt text fields are plain text; empty means use the built-in asset.
+     * HTML tag names such as <h2> and <p> are part of the instructions and must
+     * survive sanitising, so this does not call sanitize_textarea_field().
+     */
+    public static function sanitize_editorial_prompt_text( $value ): string {
+        if ( ! is_scalar( $value ) ) {
+            return '';
+        }
+        $text = (string) wp_unslash( $value );
+        if ( function_exists( 'wp_check_invalid_utf8' ) ) {
+            $text = wp_check_invalid_utf8( $text );
+        }
+        return trim( (string) $text );
+    }
+
     /** Prompt text fields are textarea text; empty means use the built-in asset. */
     public static function sanitize_journalist_prompt( $value ): string {
-        return is_scalar( $value ) ? (string) sanitize_textarea_field( wp_unslash( $value ) ) : '';
+        return self::sanitize_editorial_prompt_text( $value );
     }
 
     // ------------------------------------------------------------------
@@ -6140,7 +6156,7 @@ class PressHub_AI_Settings_Storage {
 
     /** Topic chooser prompt text; an empty value uses the built-in asset. */
     public static function sanitize_research_topic_prompt( $value ): string {
-        return is_scalar( $value ) ? (string) sanitize_textarea_field( wp_unslash( $value ) ) : '';
+        return self::sanitize_editorial_prompt_text( $value );
     }
 
     /**
@@ -6220,7 +6236,7 @@ class PressHub_AI_Settings_Storage {
     // ------------------------------------------------------------------
 
     public static function sanitize_research_writer_prompt( $value ): string {
-        return is_scalar( $value ) ? (string) sanitize_textarea_field( wp_unslash( $value ) ) : '';
+        return self::sanitize_editorial_prompt_text( $value );
     }
 
 }
