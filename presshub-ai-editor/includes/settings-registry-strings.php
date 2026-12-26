@@ -882,7 +882,7 @@ __( 'Allow spare searches in an extra language from the fixed list (Arabic, Hebr
 __( 'Maximum sources per website', 'presshub-ai-editor' );
 __( 'Most web sources kept from one website for a research topic (1 to 6). www. and the bare host count as one website. Default: 2.', 'presshub-ai-editor' );
 __( 'Minimum source languages per topic', 'presshub-ai-editor' );
-__( 'Fewer source languages than this fail the research topic with a visible reason (1 to 3; must not be higher than the number of selected Web search languages). Default: 2.', 'presshub-ai-editor' );
+__( 'Fewer source languages than this fail the research topic with a visible reason (1 to 3; must not be higher than the number of selected Web search languages). Default: 1.', 'presshub-ai-editor' );
 __( 'Full pages fetched per topic (DeepSeek Search API only)', 'presshub-ai-editor' );
 __( 'How many of the top web sources one topic reads through the DeepSeek Fetch API when the DeepSeek Search API is chosen (0 to 5). Gemini Search Grounding and DeepSeek Web Tools do not use this. Default: 3.', 'presshub-ai-editor' );
 __( 'Web research provider', 'presshub-ai-editor' );

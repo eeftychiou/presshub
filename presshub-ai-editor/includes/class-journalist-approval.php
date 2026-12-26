@@ -614,6 +614,8 @@ class PressHub_AI_Journalist_Approval {
         }
         $orch_meta = get_post_meta( $post_id, '_presshub_research_orchestrator_summary', true );
         $orch_meta = is_array( $orch_meta ) ? $orch_meta : [];
+        $warnings  = (array) get_post_meta( $post_id, PressHub_AI_Research_Articles::META_WARNINGS, true );
+        $warnings  = array_values( array_filter( array_map( 'strval', $warnings ), 'strlen' ) );
         return [
             'post_id'        => $post_id,
             'round'          => (int) ( $state['round'] ?? 0 ),
@@ -623,6 +625,7 @@ class PressHub_AI_Journalist_Approval {
             'summary'        => $post ? (string) $post->post_excerpt : '',
             'body'           => $post ? (string) $post->post_content : '',
             'sources'        => $sources,
+            'warnings'       => $warnings,
             'orchestrator'   => [
                 'what_it_did'    => (array) ( $orch_meta['what_it_did'] ?? [] ),
                 'could_not_find' => (array) ( $orch_meta['could_not_find'] ?? [] ),
@@ -923,6 +926,13 @@ class PressHub_AI_Journalist_Approval {
         }
         if ( ! empty( $package['comment_report'] ) ) {
             $body .= self::comment_report_html( (array) $package['comment_report'], [ 'title' => __( 'Round comment report:', 'presshub-ai-editor' ) ] );
+        }
+        if ( ! empty( $package['warnings'] ) ) {
+            $body .= '<p><strong>' . esc_html__( 'Warnings from the checks:', 'presshub-ai-editor' ) . '</strong></p><ul>';
+            foreach ( (array) $package['warnings'] as $warning ) {
+                $body .= '<li>' . esc_html( (string) $warning ) . '</li>';
+            }
+            $body .= '</ul>';
         }
         if ( ! empty( $package['conflicts'] ) ) {
             $body .= '<p><strong>' . esc_html__( 'Conflicting requests (paused for approvers to decide):', 'presshub-ai-editor' ) . '</strong></p><ul>';
@@ -1905,6 +1915,10 @@ class PressHub_AI_Journalist_Approval {
         if ( $errors ) {
             return self::corrected_failed( $post_id, $title, $clean_body, $summary, $state, $user_id, implode( ' ', array_filter( $errors ) ), false );
         }
+        PressHub_AI_Research_Articles::save_article_warnings( $post_id, (array) ( $piges_check['warnings'] ?? [] ), [
+            'date' => (string) get_post_meta( $post_id, '_presshub_research_article_date', true ),
+            'via'  => 'corrected',
+        ] );
         $content = $clean_body . $piges_html;
         self::set_marker( $post_id, 'corrected_pending_gate' );
         $state['approval_state'] = 'corrected_pending_gate';
@@ -2131,6 +2145,10 @@ class PressHub_AI_Journalist_Approval {
             self::corrected_held_notify( $post_id, implode( ' ', array_filter( $errors ) ) );
             return;
         }
+        PressHub_AI_Research_Articles::save_article_warnings( $post_id, (array) ( $piges_ok['warnings'] ?? [] ), [
+            'date' => (string) get_post_meta( $post_id, '_presshub_research_article_date', true ),
+            'via'  => 'recheck',
+        ] );
         $new_content = $body_clean . $piges_html;
         if ( $new_content !== $content ) {
             if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
@@ -2324,6 +2342,15 @@ class PressHub_AI_Journalist_Approval {
         if ( ! empty( $state['email_error'] ) ) {
             $html .= '<p class="presshub-approval-error">' . esc_html( sprintf( /* translators: %s: error */ __( 'Approval email not sent: %s', 'presshub-ai-editor' ), (string) $state['email_error'] ) ) . '</p>';
         }
+        $box_warnings = (array) get_post_meta( $post_id, PressHub_AI_Research_Articles::META_WARNINGS, true );
+        $box_warnings = array_values( array_filter( array_map( 'strval', $box_warnings ), 'strlen' ) );
+        if ( $box_warnings ) {
+            $html .= '<div class="presshub-approval-warnings"><p><strong>' . esc_html__( 'Warnings from the checks:', 'presshub-ai-editor' ) . '</strong></p><ul>';
+            foreach ( $box_warnings as $warning ) {
+                $html .= '<li>' . esc_html( $warning ) . '</li>';
+            }
+            $html .= '</ul></div>';
+        }
         if ( ! $is_approver ) {
             $html .= '<p class="description">' . esc_html__( 'Only the chosen Approval Editor can approve, comment or submit a corrected version. You are viewing this box read-only.', 'presshub-ai-editor' ) . '</p>';
         } elseif ( '' !== $token && ! $token_ok ) {
@@ -2438,6 +2465,12 @@ class PressHub_AI_Journalist_Approval {
             }
             if ( ! empty( $state['email_error'] ) ) {
                 $line .= ' — ' . esc_html( sprintf( /* translators: %s: error */ __( 'email not sent: %s', 'presshub-ai-editor' ), (string) $state['email_error'] ) );
+            }
+            foreach ( (array) get_post_meta( $post_id, PressHub_AI_Research_Articles::META_WARNINGS, true ) as $hub_warning ) {
+                $hub_warning = trim( (string) $hub_warning );
+                if ( '' !== $hub_warning ) {
+                    $line .= ' — <span class="presshub-research-warning">' . esc_html( $hub_warning ) . '</span>';
+                }
             }
             $line .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $post_id . '&action=edit#presshub-approval' ) ) . '">' . esc_html__( 'Approval box', 'presshub-ai-editor' ) . '</a>';
             if ( 'awaiting_approval' === (string) $state['approval_state'] && (int) $state['round'] > 0 ) {

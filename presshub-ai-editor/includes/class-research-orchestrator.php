@@ -1094,6 +1094,8 @@ class PressHub_AI_Research_Orchestrator {
         $seq          = 0;
         $latest_draft = is_array( $context['draft'] ?? null ) ? $context['draft'] : null;
         $draft_dirty  = false;
+        $written_checks   = [];
+        $written_warnings = [];
         $prompt_refs  = [];
         $blocked_calls = 0;
         $last_blocked_error = '';
@@ -1139,6 +1141,8 @@ class PressHub_AI_Research_Orchestrator {
                 'reason_code'   => 'ready',
                 'reason'        => __( 'Human editor chose WRITE NOW; drafted with the current evidence.', 'presshub-ai-editor' ),
                 'draft'         => $written['draft'],
+                'checks'        => (array) ( $written['checks'] ?? [] ),
+                'warnings'      => (array) ( $written['warnings'] ?? [] ),
                 'issues'        => [],
                 'open_doubts'   => [],
                 'context'       => $context,
@@ -1263,6 +1267,8 @@ class PressHub_AI_Research_Orchestrator {
                         );
                     }
                     $latest_draft = $written['draft'];
+                    $written_checks   = (array) ( $written['checks'] ?? [] );
+                    $written_warnings = (array) ( $written['warnings'] ?? [] );
                 }
                 self::log_and_audit( 'info', 'Research Orchestrator stopped: ' . $decision, [
                     'action'  => self::ACTION,
@@ -1278,6 +1284,8 @@ class PressHub_AI_Research_Orchestrator {
                     'reason_code'   => $decision,
                     'reason'        => (string) ( $plan['reason'] ?? '' ),
                     'draft'         => $latest_draft,
+                    'checks'        => $written_checks,
+                    'warnings'      => $written_warnings,
                     'issues'        => array_values( array_map( 'strval', (array) ( $plan['issues'] ?? [] ) ) ),
                     'open_doubts'   => array_values( array_map( 'strval', (array) ( $plan['open_doubts'] ?? [] ) ) ),
                     'context'       => $context,
@@ -1535,7 +1543,18 @@ class PressHub_AI_Research_Orchestrator {
                 'details' => [ 'checks' => $checks ],
             ];
         }
-        return [ 'ok' => true, 'draft' => PressHub_AI_Journalist_Pipeline::finalize_draft( $w_draft ) ];
+        $warnings = [];
+        foreach ( $checks as $check ) {
+            foreach ( (array) ( $check['warnings'] ?? [] ) as $warning ) {
+                $warnings[] = (string) $warning;
+            }
+        }
+        return [
+            'ok'       => true,
+            'draft'    => PressHub_AI_Journalist_Pipeline::finalize_draft( $w_draft ),
+            'checks'   => $checks,
+            'warnings' => array_values( array_unique( array_filter( $warnings, 'strlen' ) ) ),
+        ];
     }
 
     /**
@@ -1556,6 +1575,8 @@ class PressHub_AI_Research_Orchestrator {
             'forced'     => true,
         ];
         $draft = is_array( $latest_draft ) ? $latest_draft : null;
+        $written_checks   = [];
+        $written_warnings = [];
         if ( ! $draft_dirty || ! is_array( $draft ) ) {
             $written = self::writer_round_draft( $context, $latest_draft, $records, $prompt_refs );
             if ( empty( $written['ok'] ) ) {
@@ -1572,6 +1593,8 @@ class PressHub_AI_Research_Orchestrator {
                 );
             }
             $draft = $written['draft'];
+            $written_checks   = (array) ( $written['checks'] ?? [] );
+            $written_warnings = (array) ( $written['warnings'] ?? [] );
         }
         self::log_and_audit( 'info', 'Research Orchestrator stopped: ready', [
             'action'       => self::ACTION,
@@ -1588,6 +1611,8 @@ class PressHub_AI_Research_Orchestrator {
             'reason_code'   => 'ready',
             'reason'        => $reason,
             'draft'         => $draft,
+            'checks'        => $written_checks,
+            'warnings'      => $written_warnings,
             'issues'        => [],
             'open_doubts'   => [],
             'context'       => $context,

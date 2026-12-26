@@ -5191,7 +5191,7 @@ class PressHub_AI_Settings_Render {
         $value  = PressHub_AI_Settings_Storage::get_research_min_source_languages();
         ?>
         <input type="number" min="1" max="3" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'Fewer source languages than this fail the topic with a visible reason (1 to 3; not higher than the selected Web search languages). Default: 2.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Fewer source languages than this fail the topic with a visible reason (1 to 3; not higher than the selected Web search languages). Default: 1.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

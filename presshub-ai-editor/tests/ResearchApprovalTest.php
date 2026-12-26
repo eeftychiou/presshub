@@ -768,6 +768,30 @@ $GLOBALS['OPTIONS_STORE'] = [ 'presshub_ai_research_articles_enabled' => 1, 'pre
 $setup_msgs = implode( ' | ', array_column( PressHub_Setup_Check::problems(), 'text' ) );
 rap_check( 'Setup Check flags missing research approvers when research articles enabled', false !== stripos( $setup_msgs, 'approver' ) );
 
+// ---------------------------------------------------------------------
+// #527: code-check warnings (a missing source language) show in the
+// approval hand-off: package, email, approval box and Hub approval section.
+// ---------------------------------------------------------------------
+$reset_world();
+$warn_post = $make_ready_post();
+$warn_text = 'The draft cites no verified source in each language it was given: missing el. The article continues with this warning.';
+update_post_meta( $warn_post, '_presshub_research_article_warnings', [ $warn_text ] );
+$warn_pkg = $A::approval_package( $warn_post );
+rap_check( '#527 approval package carries the check warning naming el', isset( $warn_pkg['warnings'] ) && is_array( $warn_pkg['warnings'] ) && false !== strpos( implode( ' ', $warn_pkg['warnings'] ), 'missing el' ) );
+$GLOBALS['SENT_EMAILS'] = [];
+$A::start_approval( $warn_post );
+$warn_mail = (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' );
+rap_check( '#527 approval email shows the check warning naming el', false !== strpos( $warn_mail, 'Warnings from the checks' ) && false !== strpos( $warn_mail, 'missing el' ) );
+$warn_box = $A::render_box( get_post( $warn_post ) );
+rap_check( '#527 approval box shows the check warning naming el', false !== strpos( $warn_box, 'Warnings from the checks' ) && false !== strpos( $warn_box, 'missing el' ) );
+$warn_hub = $A::render_hub_section( $date );
+rap_check( '#527 Hub approval section shows the check warning naming el', false !== strpos( $warn_hub, 'missing el' ) );
+$warn_tok = $raw_token_from_emails();
+$GLOBALS['SENT_EMAILS'] = [];
+$queue_openai( [ $good_qa ] );
+$warn_cc = $A::submit_corrected( $warn_post, $warn_tok, 'Διορθωμένος τίτλος', $valid_corrected_body(), 9 );
+rap_check( '#527 a corrected version that needs no language warning clears the warning meta', ! is_wp_error( $warn_cc ) && '' === (string) get_post_meta( $warn_post, '_presshub_research_article_warnings', true ) );
+
 if ( $failures > 0 ) {
     echo "ResearchApprovalTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

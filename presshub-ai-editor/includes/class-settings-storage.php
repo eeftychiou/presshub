@@ -5841,15 +5841,15 @@ class PressHub_AI_Settings_Storage {
         return 0;
     }
 
-    /** Minimum source languages per topic (1-3, default 2). */
+    /** Minimum source languages per topic (1-3, default 1). */
     public static function sanitize_research_min_source_languages( $value ): int {
         $value = is_string( $value ) ? wp_unslash( $value ) : $value;
-        $n     = is_numeric( $value ) ? (int) $value : 2;
+        $n     = is_numeric( $value ) ? (int) $value : 1;
         return max( 1, min( 3, $n ) );
     }
 
     public static function get_research_min_source_languages(): int {
-        return self::sanitize_research_min_source_languages( get_option( 'presshub_ai_research_min_source_languages', 2 ) );
+        return self::sanitize_research_min_source_languages( get_option( 'presshub_ai_research_min_source_languages', 1 ) );
     }
 
     /** Search mode default: Google Gemini Search Grounding. */

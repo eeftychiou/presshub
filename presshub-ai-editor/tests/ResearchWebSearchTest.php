@@ -835,7 +835,7 @@ foreach ( $new_search_options as $opt ) {
 rws_check( 'search languages default is el,en,tr', [ 'el', 'en', 'tr' ] === PressHub_Settings_Registry::default_value( 'presshub_ai_research_search_languages' ) );
 rws_check( 'extra languages default is on', 1 === (int) PressHub_Settings_Registry::default_value( 'presshub_ai_research_extra_search_languages' ) );
 rws_check( 'max sources per website default is 2', 2 === (int) PressHub_Settings_Registry::default_value( 'presshub_ai_research_max_sources_per_website' ) );
-rws_check( 'min source languages default is 2', 2 === (int) PressHub_Settings_Registry::default_value( 'presshub_ai_research_min_source_languages' ) );
+rws_check( 'min source languages default is 1', 1 === (int) PressHub_Settings_Registry::default_value( 'presshub_ai_research_min_source_languages' ) );
 $has_462_methods = method_exists( $S462, 'research_search_languages' ) && method_exists( $S462, 'research_extra_search_languages' ) && method_exists( $S462, 'sanitize_research_search_languages' ) && method_exists( $S462, 'get_research_search_languages' ) && method_exists( $S462, 'sanitize_research_extra_search_languages' ) && method_exists( $S462, 'get_research_extra_search_languages' ) && method_exists( $S462, 'sanitize_research_max_sources_per_website' ) && method_exists( $S462, 'get_research_max_sources_per_website' ) && method_exists( $S462, 'sanitize_research_min_source_languages' ) && method_exists( $S462, 'get_research_min_source_languages' );
 rws_check( 'new search settings have fixed language lists, sanitizers and getters', $has_462_methods );
 if ( $has_462_methods ) {
@@ -843,7 +843,10 @@ if ( $has_462_methods ) {
     rws_check( 'search languages sanitizer keeps known codes in order and defaults when empty', [ 'el', 'en', 'tr' ] === $S462::sanitize_research_search_languages( [ 'tr', 'xx', 'el', 'en' ] ) && [ 'en', 'tr' ] === $S462::sanitize_research_search_languages( [ 'tr', 'en' ] ) && [ 'el', 'en', 'tr' ] === $S462::sanitize_research_search_languages( [] ) && [ 'el', 'en', 'tr' ] === $S462::get_research_search_languages() );
     rws_check( 'extra languages sanitizer is a checkbox and getter defaults on', 1 === $S462::sanitize_research_extra_search_languages( '1' ) && 0 === $S462::sanitize_research_extra_search_languages( '0' ) && true === $S462::get_research_extra_search_languages() );
     rws_check( 'max sources per website clamps 1-6 and defaults to 2', 1 === $S462::sanitize_research_max_sources_per_website( 0 ) && 6 === $S462::sanitize_research_max_sources_per_website( 99 ) && 2 === $S462::sanitize_research_max_sources_per_website( 'abc' ) && 2 === $S462::get_research_max_sources_per_website() );
-    rws_check( 'min source languages clamps 1-3 and defaults to 2', 1 === $S462::sanitize_research_min_source_languages( 0 ) && 3 === $S462::sanitize_research_min_source_languages( 99 ) && 2 === $S462::sanitize_research_min_source_languages( 'abc' ) && 2 === $S462::get_research_min_source_languages() );
+    rws_check( 'min source languages clamps 1-3 and defaults to 1', 1 === $S462::sanitize_research_min_source_languages( 0 ) && 3 === $S462::sanitize_research_min_source_languages( 99 ) && 1 === $S462::sanitize_research_min_source_languages( 'abc' ) && 1 === $S462::get_research_min_source_languages() );
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_research_min_source_languages'] = '2';
+    rws_check( 'a saved min source languages value of 2 is kept', 2 === $S462::get_research_min_source_languages() );
+    unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_research_min_source_languages'] );
 }
 $daily462 = presshub_test_render_section( 'daily-briefing' );
 foreach ( [ 'presshub_ai_research_search_languages', 'presshub_ai_research_max_sources_per_website', 'presshub_ai_research_min_source_languages' ] as $opt ) {
