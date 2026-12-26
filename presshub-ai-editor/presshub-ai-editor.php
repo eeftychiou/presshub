@@ -279,6 +279,8 @@ require_once PRESSHUB_AI_DIR . 'includes/class-research-evidence.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-research-topic-selector.php';
 // #520: email alerts to Research approvers when checks stop a draft or a run fails.
 require_once PRESSHUB_AI_DIR . 'includes/class-research-notifications.php';
+// #536 slice 2: principles departure review and note to approvers.
+require_once PRESSHUB_AI_DIR . 'includes/class-research-principles.php';
 // #473 (S2a): research orchestrator core, tool loop, limits, escalation.
 require_once PRESSHUB_AI_DIR . 'includes/class-research-orchestrator.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-academic-search.php';
