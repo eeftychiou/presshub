@@ -555,13 +555,41 @@ class PressHub_AI_Journalist_Research_Profile {
         return [ 'passed' => true, 'reason' => '' ];
     }
 
-    /** Every «quoted» passage must appear exactly in a verified source text. */
+    /** Reporting verbs that attribute a «…» span to a speaker (folded forms). */
+    const QUOTE_REPORTING_VERBS = [
+        'δηλωσε', 'δηλωσαν', 'δηλωνει', 'δηλωνουν',
+        'ειπε', 'ειπαν', 'λεει', 'λενε',
+        'ανεφερε', 'ανεφεραν', 'αναφερει', 'αναφερουν',
+        'τονισε', 'τονισαν', 'τονιζει', 'τονιζουν',
+        'σημειωσε', 'σημειωσαν', 'σημειωνει', 'σημειωνουν',
+        'προσθεσε', 'προσθεσαν', 'προσθετει', 'προσθετουν',
+        'υποστηριξε', 'υποστηριξαν', 'υποστηριζει', 'υποστηριζουν',
+        'υπογραμμισε', 'υπογραμμισαν', 'υπογραμμιζει', 'υπογραμμιζουν',
+        'επισημανε', 'επισημαναν', 'επισημαινει', 'επισημαινουν',
+        'απαντησε', 'απαντησαν', 'απαντα', 'απαντουν',
+        'εξηγησε', 'εξηγησαν', 'εξηγει', 'εξηγουν',
+        'σχολιασε', 'σχολιασαν', 'σχολιαζει', 'σχολιαζουν',
+        'κατεληξε', 'κατεληξαν', 'ξεκαθαρισε', 'ξεκαθαρισαν',
+        'διαβεβαιωσε', 'διαβεβαιωσαν', 'προειδοποιησε', 'προειδοποιησαν',
+        'ανακοινωσε', 'ανακοινωσαν', 'ανακοινωνει', 'ανακοινωνουν',
+        'γραφει', 'γραφουν', 'εγραψε', 'εγραψαν',
+        'διατυπωσε', 'διατυπωσαν',
+    ];
+
+    /**
+     * Every «…» span that reads as a quotation (attributed to a speaker by a
+     * reporting verb or introduced by a colon) must appear exactly in a
+     * verified source text. House-style terms in «…» (for example
+     * «κυβέρνηση», «εκλογική», «αντιπροεδρία της κυβέρνησης») are not
+     * quotations and are not checked. No word-count limit or style-word list
+     * is used: only the sentence around the span decides.
+     */
     public static function check_quotes( $draft, array $request ): array {
         if ( ! is_array( $draft ) ) {
             return [ 'passed' => true, 'reason' => '' ];
         }
         $plain = wp_strip_all_tags( (string) ( $draft['body'] ?? '' ) );
-        if ( ! preg_match_all( '/«([^»]+)»/u', $plain, $matches ) ) {
+        if ( ! preg_match_all( '/«([^»]+)»/u', $plain, $matches, PREG_OFFSET_CAPTURE ) ) {
             return [ 'passed' => true, 'reason' => '' ];
         }
         $sources = (array) ( $request['verified_sources'] ?? [] );
@@ -570,9 +598,14 @@ class PressHub_AI_Journalist_Research_Profile {
                 $sources[] = [ 'text' => (string) ( $pack_source['content'] ?? $pack_source['text'] ?? '' ) ];
             }
         }
-        foreach ( $matches[1] as $quote ) {
-            $quote = trim( $quote );
+        foreach ( $matches[0] as $i => $full ) {
+            $quote = trim( (string) $matches[1][ $i ][0] );
             if ( '' === $quote ) {
+                continue;
+            }
+            $start = (int) $full[1];
+            $len   = strlen( (string) $full[0] );
+            if ( ! self::quote_is_quotation( $plain, $start, $len ) ) {
                 continue;
             }
             $found = false;
@@ -588,6 +621,57 @@ class PressHub_AI_Journalist_Research_Profile {
             }
         }
         return [ 'passed' => true, 'reason' => '' ];
+    }
+
+    /** Whether the «…» span at $start/$len is attributed to a speaker in its sentence. */
+    private static function quote_is_quotation( string $plain, int $start, int $len ): bool {
+        $before = substr( $plain, 0, $start );
+        $after  = substr( $plain, $start + $len );
+        $sent_start = 0;
+        if ( preg_match_all( '/[.!?;·\n]/u', $before, $mm, PREG_OFFSET_CAPTURE ) && ! empty( $mm[0] ) ) {
+            $last       = end( $mm[0] );
+            $sent_start = (int) $last[1] + strlen( (string) $last[0] );
+        }
+        $sent_end = strlen( $plain );
+        if ( preg_match( '/[.!?;·\n]/u', $after, $m2, PREG_OFFSET_CAPTURE ) ) {
+            $sent_end = $start + $len + (int) $m2[0][1];
+        }
+        $prefix = substr( $plain, $sent_start, $start - $sent_start );
+        $suffix = substr( $plain, $start + $len, $sent_end - ( $start + $len ) );
+
+        // An introducing colon: δήλωσε: «…» / τα εξής: «…».
+        if ( 1 === preg_match( '/:\s*$/u', $prefix ) ) {
+            return true;
+        }
+        // A reporting verb just before the span (allowing a short adverb or
+        // complementiser, never an article/preposition: «κυβέρνηση»).
+        $tokens = class_exists( 'PressHub_AI_Research_Story_Scope' )
+            ? PressHub_AI_Research_Story_Scope::tokens( $prefix )
+            : array_values( array_filter( explode( ' ', function_exists( 'mb_strtolower' ) ? mb_strtolower( $prefix, 'UTF-8' ) : strtolower( $prefix ) ), 'strlen' ) );
+        $stopwords = class_exists( 'PressHub_AI_Research_Story_Scope' ) ? PressHub_AI_Research_Story_Scope::STOPWORDS : [];
+        $checked   = 0;
+        for ( $i = count( $tokens ) - 1; $i >= 0 && $checked < 3; $i--, $checked++ ) {
+            $token = (string) $tokens[ $i ];
+            if ( in_array( $token, self::QUOTE_REPORTING_VERBS, true ) ) {
+                return true;
+            }
+            if ( in_array( $token, [ 'οτι', 'πως', 'να' ], true ) ) {
+                continue;
+            }
+            if ( in_array( $token, $stopwords, true ) ) {
+                break;
+            }
+        }
+        // A reporting verb right after the span: «…», δήλωσε ο υπουργός.
+        if ( preg_match( '/^\s*[,;—–-]\s*([\p{L}]+)/u', $suffix, $sm ) ) {
+            $word = class_exists( 'PressHub_AI_Research_Story_Scope' )
+                ? PressHub_AI_Research_Story_Scope::fold( (string) $sm[1] )
+                : ( function_exists( 'mb_strtolower' ) ? mb_strtolower( (string) $sm[1], 'UTF-8' ) : strtolower( (string) $sm[1] ) );
+            if ( in_array( $word, self::QUOTE_REPORTING_VERBS, true ) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
