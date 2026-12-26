@@ -274,7 +274,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_articles_enabled` | Enable daily research articles | integer |  | ai / briefing | checkbox |
 | `presshub_ai_research_ai_note_enabled` | AI-assistance note on research articles | integer |  | ai / briefing | checkbox |
 | `presshub_ai_research_ai_note_template` | AI-assistance note template | string |  | ai / briefing |  |
-| `presshub_ai_research_ai_note_page_id` | AI-use page | integer |  | ai / briefing |  |
+| `presshub_ai_research_ai_note_page_id` | AI-use page | integer | page | ai / briefing |  |
 | `presshub_ai_research_trigger_fallback_min` | Run without the podcast after (minutes) | integer | minutes | ai / briefing |  |
 | `presshub_ai_research_articles_category` | Research article category | integer | category ID | ai / briefing |  |
 | `presshub_ai_research_articles_stagger_min` | Publish spacing (minutes) | integer | minutes | ai / briefing |  |

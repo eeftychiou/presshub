@@ -5538,6 +5538,7 @@ escort
     'type' => 'integer',
     'rendered' => true,
     'status' => 'active',
+    'unit' => 'page',
     'default' => 0,
   ],
 
