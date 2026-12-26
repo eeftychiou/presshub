@@ -1306,6 +1306,14 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_principles_review_chars_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_lessons_max_count"><?php echo esc_html__( 'Accepted lessons sent to the Orchestrator', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_lessons_max_count_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_lessons_max_chars"><?php echo esc_html__( 'Lesson characters sent to the Orchestrator', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_lessons_max_chars_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><?php echo esc_html__( 'Web research model', 'presshub-ai-editor' ); ?></th>
 
                                 <td><?php echo $this->model_line( 'research_search' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in feature_line(). ?></td>
@@ -5538,6 +5546,26 @@ class PressHub_AI_Settings_Render {
     }
 
     /** #536 slice 2: character budget for the article draft reviewed against the principles (2000-30000, default 12000). */
+    /** #536 slice 4: most accepted lessons considered for one Orchestrator call (1-50, default 20). */
+    public function render_research_lessons_max_count_field() {
+        $option = 'presshub_ai_research_lessons_max_count';
+        $value  = PressHub_AI_Settings_Storage::get_research_lessons_max_count();
+        ?>
+        <input type="number" min="1" max="50" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Most accepted lessons considered for one Research Orchestrator call, newest updated first (1 to 50). Lessons over the limit are recorded as a cut and shown as not sent. Default: 20.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #536 slice 4: character budget for accepted lessons sent to the Orchestrator (200-5000, default 2000). */
+    public function render_research_lessons_max_chars_field() {
+        $option = 'presshub_ai_research_lessons_max_chars';
+        $value  = PressHub_AI_Settings_Storage::get_research_lessons_max_chars();
+        ?>
+        <input type="number" min="200" max="5000" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Character budget for accepted lessons sent to the Research Orchestrator (200 to 5,000). Lessons are included whole until the budget is reached; omitted lessons are recorded as a cut and shown as not sent. Default: 2,000.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
     public function render_research_principles_review_chars_field() {
         $option = 'presshub_ai_research_principles_review_chars';
         $value  = PressHub_AI_Settings_Storage::get_research_principles_review_chars();

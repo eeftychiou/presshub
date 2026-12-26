@@ -896,6 +896,17 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 12000,
         ] );
+        // #536 slice 4: accepted lessons budgets for the Research Orchestrator.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_lessons_max_count', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_lessons_max_count' ],
+            'type'              => 'integer',
+            'default'           => 20,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_lessons_max_chars', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_lessons_max_chars' ],
+            'type'              => 'integer',
+            'default'           => 2000,
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_writer_provider', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
             'type'              => 'string',
@@ -6424,6 +6435,27 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_research_principles_review_chars(): int {
         return self::sanitize_research_principles_review_chars( get_option( 'presshub_ai_research_principles_review_chars', 12000 ) );
+    }
+
+    // #536 slice 4: accepted lessons sent to the Orchestrator (count 1-50 default 20; chars 200-5000 default 2000).
+    public static function sanitize_research_lessons_max_count( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        $n     = is_numeric( $value ) ? (int) $value : 20;
+        return max( 1, min( 50, $n ) );
+    }
+
+    public static function get_research_lessons_max_count(): int {
+        return self::sanitize_research_lessons_max_count( get_option( 'presshub_ai_research_lessons_max_count', 20 ) );
+    }
+
+    public static function sanitize_research_lessons_max_chars( $value ): int {
+        $value = is_scalar( $value ) ? wp_unslash( $value ) : '';
+        $n     = is_numeric( $value ) ? (int) $value : 2000;
+        return max( 200, min( 5000, $n ) );
+    }
+
+    public static function get_research_lessons_max_chars(): int {
+        return self::sanitize_research_lessons_max_chars( get_option( 'presshub_ai_research_lessons_max_chars', 2000 ) );
     }
 
     /** Seed editorial principles from assets/prompts/research/editorial_principles.txt when never saved. */

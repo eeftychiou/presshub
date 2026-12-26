@@ -599,6 +599,12 @@ class PressHub_AI_Help_Admin {
                 __( 'Principles departure review: one bounded review call runs after the hard code checks and before the quality gate/approval hand-off, subject to the Orchestrator cost limits; it makes no call when a hard cost or turn limit is already reached. The article draft body sent for review is clipped to at most %d characters and the cut is recorded under "Left out because of limits" (Material) with its log line. The review returns at most 6 departures; malformed entries are dropped with a warning. Notes are stored on the version and shown to approvers; a failed review leaves a visible warning and never stops the article.', 'presshub-ai-editor' ),
                 PressHub_AI_Settings_Storage::get_research_principles_review_chars()
             ),
+            sprintf(
+                /* translators: 1: max accepted lessons, 2: max lesson characters */
+                __( 'Research lessons: the PressHub → Research lessons screen holds pending feedback from approver comments, corrected versions, conflicts and approved departures, plus lessons an editor writes directly. Only accepted lessons reach the Research Orchestrator (newest updated first, up to %1$d lessons and %2$d characters, whole lessons until the budget is reached); pending, dismissed and retired rows are never sent. Any accepted lesson left out by either limit is recorded as a cut and shown as "Not sent (over limit)". This is a separate structured editorial store (not a setting), audited without lesson text; the two budgets are the settings Accepted lessons sent to the Orchestrator and Lesson characters sent to the Orchestrator. Pending feedback older than 60 days or past 50 rows, and dismissed rows older than 30 days, are pruned with the count recorded.', 'presshub-ai-editor' ),
+                PressHub_AI_Settings_Storage::get_research_lessons_max_count(),
+                PressHub_AI_Settings_Storage::get_research_lessons_max_chars()
+            ),
         ] );
         return self::section( 'research-limits', $html );
     }

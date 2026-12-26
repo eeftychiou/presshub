@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.143.29
+ * Version: 2.143.30
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.143.29' );
+define( 'PRESSHUB_AI_VERSION', '2.143.30' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -299,6 +299,9 @@ require_once PRESSHUB_AI_DIR . 'includes/class-approval-mailbox.php';
 PressHub_AI_Approval_Mailbox::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-research-corrections.php';
 PressHub_AI_Research_Corrections::register_hooks();
+// #536 slice 4: local research lessons store and editor acceptance screen.
+require_once PRESSHUB_AI_DIR . 'includes/class-research-lessons.php';
+PressHub_AI_Research_Lessons::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-fiches-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-help-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-update-backup.php';
@@ -414,6 +417,9 @@ function presshub_ai_activate() {
     PressHub_AI_Journalist_Approval::create_table();
     if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) ) {
         PressHub_AI_Research_Orchestrator::create_table();
+    }
+    if ( class_exists( 'PressHub_AI_Research_Lessons' ) ) {
+        PressHub_AI_Research_Lessons::create_table();
     }
     if ( function_exists( 'presshub_ai_schedule_briefing_crons' ) ) {
         presshub_ai_schedule_briefing_crons();

@@ -1975,6 +1975,10 @@ class PressHub_AI_Research_Articles {
             $html .= ' — ' . esc_html( (string) $state['error'] );
         }
         $html .= '</p>';
+        if ( class_exists( 'PressHub_AI_Research_Lessons' ) ) {
+            $lessons_url = class_exists( 'PressHub_Admin_Menu' ) ? PressHub_Admin_Menu::url( 'presshub-ai-research-lessons' ) : admin_url( 'admin.php?page=presshub-ai-research-lessons' );
+            $html .= '<p class="presshub-research-lessons-link"><a href="' . esc_url( $lessons_url ) . '">' . esc_html__( 'Research lessons', 'presshub-ai-editor' ) . '</a> — ' . esc_html__( 'accept or retire lessons learned from approver feedback. Only accepted lessons reach the Orchestrator as editorial guidance.', 'presshub-ai-editor' ) . '</p>';
+        }
 
         // #476 S3: open one stored tool result payload (read-only, audited).
         if ( isset( $_GET['presshub_orchestrator_result'], $_GET['presshub_orchestrator_post'] ) ) {

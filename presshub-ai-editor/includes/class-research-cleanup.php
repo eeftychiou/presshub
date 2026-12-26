@@ -83,6 +83,10 @@ class PressHub_AI_Research_Cleanup {
         if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'prune_old_results' ) ) {
             PressHub_AI_Research_Orchestrator::prune_old_results();
         }
+        // #536 slice 4: prune old/over-limit pending feedback and old dismissed lessons.
+        if ( class_exists( 'PressHub_AI_Research_Lessons' ) && method_exists( 'PressHub_AI_Research_Lessons', 'prune' ) ) {
+            PressHub_AI_Research_Lessons::prune();
+        }
         return $deleted;
     }
 }

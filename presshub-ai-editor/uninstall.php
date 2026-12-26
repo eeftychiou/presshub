@@ -431,6 +431,12 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         $wpdb->query( "DROP TABLE IF EXISTS `{$presshub_ai_history_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- validated plugin table name.
     }
 
+    // #536 slice 4: drop the research lessons table (prefix presshub_ makes it part of backups).
+    if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->prefix ) && method_exists( $wpdb, 'query' ) ) {
+        $presshub_ai_lessons_table = $wpdb->prefix . 'presshub_research_lessons';
+        $wpdb->query( "DROP TABLE IF EXISTS `{$presshub_ai_lessons_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- validated plugin table name.
+    }
+
     // Belt-and-braces: no scheduled work may survive uninstall.
     wp_clear_scheduled_hook( 'presshub_ai_cleanup_research' );
     wp_clear_scheduled_hook( 'presshub_ai_do_research' );
