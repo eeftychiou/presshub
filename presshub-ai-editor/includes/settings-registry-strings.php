@@ -911,6 +911,8 @@ __( 'Editorial principles', 'presshub-ai-editor' );
 __( 'Plain-text editorial guidance the Research Orchestrator weighs on every call. It never overrides the hard code checks. Leave empty to use the built-in default.', 'presshub-ai-editor' );
 __( 'Principles characters sent to the Orchestrator', 'presshub-ai-editor' );
 __( 'Most characters of the editorial principles sent to the Research Orchestrator on each call (500 to 10,000). Longer text is cut and the cut is recorded. Default: 4,000.', 'presshub-ai-editor' );
+__( 'Article characters reviewed against the principles', 'presshub-ai-editor' );
+__( 'Most characters of the article draft reviewed against the editorial principles (2,000 to 30,000). Longer drafts are cut for the review and the cut is recorded. Default: 12,000.', 'presshub-ai-editor' );
 __( 'Research writer provider', 'presshub-ai-editor' );
 __( 'Which AI provider runs research topic selection and writing. Choose an enabled provider in Connections; an empty provider fails loudly.', 'presshub-ai-editor' );
 __( 'Research writer model', 'presshub-ai-editor' );

@@ -821,6 +821,21 @@ class PressHub_AI_Research_Articles {
                 }
             }
 
+            // #536 slice 2: bounded principles review after the hard code checks
+            // and before the QA gate / approval hand-off. It never stops the article.
+            if ( class_exists( 'PressHub_AI_Research_Principles' ) ) {
+                $review_version_hash = md5( wp_kses_post( (string) ( $draft['body'] ?? '' ) . (string) ( $draft['piges'] ?? '' ) ) );
+                PressHub_AI_Research_Principles::review_draft(
+                    $post_id,
+                    $date,
+                    $round,
+                    $draft,
+                    $topic,
+                    isset( $out['checks'] ) && is_array( $out['checks'] ) ? $out['checks'] : [],
+                    isset( $out['warnings'] ) && is_array( $out['warnings'] ) ? $out['warnings'] : [],
+                    $review_version_hash
+                );
+            }
             update_post_meta( $post_id, '_presshub_research_orchestrator_summary', [
                 'what_it_did'    => array_column( (array) ( $out['summaries'] ?? [] ), 'summary' ),
                 'could_not_find' => [],
@@ -1117,7 +1132,7 @@ class PressHub_AI_Research_Articles {
                 'generation_record_id' => $gen_record,
                 'title'                => $title,
                 'content'              => $content,
-                'data'                 => [
+                'data'                 => array_merge( [
                     'date'                  => $date,
                     'topic_key'             => $slug,
                     'story_key'             => $story,
@@ -1130,7 +1145,7 @@ class PressHub_AI_Research_Articles {
                     'checks'                => (array) ( $team_out['checks'] ?? [] ),
                     'generation_record_ids' => array_values( array_map( 'intval', $records ) ),
                     'prompt_versions'       => (array) $prompt_refs,
-                ],
+                ], class_exists( 'PressHub_AI_Research_Principles' ) ? PressHub_AI_Research_Principles::version_data( $post_id ) : [] ),
             ] );
         }
     }

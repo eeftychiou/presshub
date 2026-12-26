@@ -131,6 +131,7 @@ $invest_ans = wp_json_encode( [ 'summary' => 'Επιβεβαιώνεται.', 'f
 $write_ans = wp_json_encode( [ 'decision' => 'write', 'reason' => 'Αρκετά στοιχεία.', 'instructions' => 'Γράψε.' ], JSON_UNESCAPED_UNICODE );
 $review_done = wp_json_encode( [ 'decision' => 'done', 'reason' => 'Έτοιμο.', 'instructions' => '', 'question' => '' ], JSON_UNESCAPED_UNICODE );
 $good_qa = wp_json_encode( [ 'score' => 92, 'feedback' => 'Έτοιμο.', 'libel_risk' => 'Low', 'legal_concerns' => 'None identified', 'legal_issues' => [], 'seo' => [ 'seo_score' => 90, 'focus_keyphrase' => 'κυκλοφορία', 'summary' => 'Καλό.', 'suggestions' => [], 'suggested_tags' => [], 'suggested_meta_description' => '' ] ], JSON_UNESCAPED_UNICODE );
+$review_none = wp_json_encode( [ 'departures' => [] ], JSON_UNESCAPED_UNICODE );
 $topic_ans = wp_json_encode( [ 'topics' => [ $topic ] ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 
 $GLOBALS['E2E_REQUESTS'] = [];
@@ -228,12 +229,12 @@ $reset_world();
 $t0 = 1800000000;
 $A::set_now( $t0 );
 $orch_ready = wp_json_encode( [ 'decision' => 'ready', 'reason' => 'draft with writer', 'issues' => [], 'open_doubts' => [] ], JSON_UNESCAPED_UNICODE );
-$queue_openai( [ $topic_ans, $orch_ready, $article_json, $good_qa ] );
+$queue_openai( [ $topic_ans, $orch_ready, $article_json, $review_none, $good_qa ] );
 $result = $RA::run_now( $date );
 $state = $RA::get_run_state( $date );
 $post_id = (int) ( $state['topics'][0]['post_id'] ?? 0 );
 $social_tag = get_post_meta( $post_id, '_presshub_social_story', true );
-e2e_check( 'orchestrator path: topic chosen, drafted by orchestrator, prepared and waiting for approval on one working post', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 1 === (int) ( $state['topics'][0]['attempts'] ?? 0 ) && 'done' === ( $state['topics'][0]['status'] ?? '' ) && 'orchestrator' === ( $state['topics'][0]['path'] ?? '' ) && $post_id > 0 && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'awaiting_approval' === ( $A::get_state( $post_id )['approval_state'] ?? '' ) && 1 === count( $A::get_tokens( $post_id ) ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) && 4 === count( $GLOBALS['E2E_REQUESTS'] ) && 1 === $GLOBALS['E2E_PACK_CALLS'] && is_array( $social_tag ) && 'research-roads' === ( $social_tag['story_key'] ?? '' ) );
+e2e_check( 'orchestrator path: topic chosen, drafted by orchestrator, prepared and waiting for approval on one working post', is_array( $result ) && 1 === count( $GLOBALS['WP_INSERTED_POSTS'] ) && 1 === (int) ( $state['topics'][0]['attempts'] ?? 0 ) && 'done' === ( $state['topics'][0]['status'] ?? '' ) && 'orchestrator' === ( $state['topics'][0]['path'] ?? '' ) && $post_id > 0 && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'awaiting_approval' === ( $A::get_state( $post_id )['approval_state'] ?? '' ) && 1 === count( $A::get_tokens( $post_id ) ) && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) && 5 === count( $GLOBALS['E2E_REQUESTS'] ) && 1 === $GLOBALS['E2E_PACK_CALLS'] && is_array( $social_tag ) && 'research-roads' === ( $social_tag['story_key'] ?? '' ) );
 $raw = $raw_token_from_emails();
 $GLOBALS['SENT_EMAILS'] = [];
 $approve = $A::approve( $post_id, $raw, 9 );
@@ -275,7 +276,7 @@ e2e_check( 'orchestrator failure stops loudly with no fallback to single-writer 
 // 3. Retired team/status options no longer bypass orchestrator or auto-publish.
 // ---------------------------------------------------------------------
 $reset_world( [ 'presshub_ai_journalist_team_enabled' => 0, 'presshub_ai_research_articles_enabled' => 0, 'presshub_ai_research_articles_status' => 'publish', 'presshub_ai_research_articles_stagger_min' => 0 ] );
-$queue_openai( [ $topic_ans, $orch_ready, $article_json, $good_qa ] );
+$queue_openai( [ $topic_ans, $orch_ready, $article_json, $review_none, $good_qa ] );
 $result = $RA::run_now( $date );
 $state = $RA::get_run_state( $date );
 $off_post = (int) ( $state['topics'][0]['post_id'] ?? 0 );

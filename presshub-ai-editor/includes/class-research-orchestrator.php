@@ -1760,6 +1760,226 @@ class PressHub_AI_Research_Orchestrator {
         return self::decide_with_model( $view, $context );
     }
 
+    /**
+     * #536 slice 2: one bounded principles review call on the Orchestrator
+     * model/action. It reports departures from the editorial principles and
+     * records cost/turns; it never stops the article. The review view carries
+     * the principles, the draft (body clipped with a recorded cut), hard-check
+     * results, warnings and the topic. Audit/log entries carry ids, counts and
+     * principle labels only (never note or draft text).
+     *
+     * @param array $context {post_id, date, round, draft, topic, checks, warnings, version_hash}
+     * @return array{status:string,departures:array,error:string,record_id:int,warnings:array}
+     */
+    public static function review_principles( array $context ): array {
+        $post_id      = max( 0, (int) ( $context['post_id'] ?? 0 ) );
+        $date         = (string) ( $context['date'] ?? '' );
+        $round        = max( 1, (int) ( $context['round'] ?? 1 ) );
+        $version_hash = (string) ( $context['version_hash'] ?? '' );
+
+        $config = self::configuration();
+        if ( is_wp_error( $config ) ) {
+            return self::review_failure( $post_id, $date, $round, $version_hash, $config->get_error_message(), 0 );
+        }
+        $limits = self::limits();
+        $usage  = self::usage( $post_id, $date, $round );
+        $stop   = self::limit_stop( $usage, $limits );
+        if ( null !== $stop ) {
+            return self::review_failure( $post_id, $date, $round, $version_hash, (string) $stop['message'], 0 );
+        }
+        try {
+            $system = PressHub_AI_Prompt_Loader::get_research_principles_review_prompt();
+        } catch ( \Throwable $e ) {
+            return self::review_failure( $post_id, $date, $round, $version_hash, $e->getMessage(), 0 );
+        }
+        $principles = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_principles() : '';
+        $principles_limit = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_principles_max_chars() : 4000;
+        $review_limit = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_principles_review_chars() : 12000;
+        if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+            PressHub_AI_Knowledge_Cuts::forget_material( self::ACTION );
+            if ( '' !== $principles ) {
+                $principles = PressHub_AI_Knowledge_Cuts::clip_material( self::ACTION, $principles, $principles_limit, 'editorial principles', '…' );
+            }
+        }
+        $draft = is_array( $context['draft'] ?? null ) ? $context['draft'] : [];
+        $body  = (string) ( $draft['body'] ?? '' );
+        $body_needed = function_exists( 'mb_strlen' ) ? mb_strlen( $body ) : strlen( $body );
+        if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+            $body = PressHub_AI_Knowledge_Cuts::clip_material( self::ACTION, $body, $review_limit, 'reviewed draft', '…' );
+        }
+        $checks = [];
+        foreach ( (array) ( $context['checks'] ?? [] ) as $check ) {
+            if ( ! is_array( $check ) ) {
+                continue;
+            }
+            $checks[] = [
+                'name'   => (string) ( $check['name'] ?? '' ),
+                'passed' => ! empty( $check['passed'] ),
+                'reason' => (string) ( $check['reason'] ?? '' ),
+            ];
+        }
+        $warnings = array_values( array_filter( array_map( 'strval', (array) ( $context['warnings'] ?? [] ) ), 'strlen' ) );
+        $topic    = is_array( $context['topic'] ?? null ) ? $context['topic'] : [];
+        $view     = [
+            'task'       => 'principles_review',
+            'principles' => $principles,
+            'topic'      => [
+                'title' => (string) ( $topic['title'] ?? '' ),
+                'angle' => (string) ( $topic['angle'] ?? '' ),
+            ],
+            'draft'      => [
+                'headline' => (string) ( $draft['headline'] ?? '' ),
+                'summary'  => (string) ( $draft['summary'] ?? '' ),
+                'body'     => $body,
+            ],
+            'checks'     => $checks,
+            'warnings'   => $warnings,
+        ];
+        $user = wp_json_encode( $view, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+        if ( ! is_string( $user ) ) {
+            $user = '{}';
+        }
+        $client = new PressHub_AI_API_Client( 'research_orchestrator' );
+        $client->set_action( self::ACTION );
+        $client->suppress_provider_prompt_log = true;
+        $started = class_exists( 'PressHub_AI_Generation_Recorder' ) ? PressHub_AI_Generation_Recorder::begin_call() : microtime( true );
+        $before_id = self::latest_token_log_id();
+        $result = $client->call_provider(
+            $system,
+            $user,
+            true,
+            [],
+            null,
+            [
+                'action'  => self::ACTION,
+                'post_id' => $post_id,
+                'date'    => $date,
+                'round'   => $round,
+            ]
+        );
+        $record_id = 0;
+        if ( class_exists( 'PressHub_AI_Generation_Recorder' ) ) {
+            $record_id = PressHub_AI_Generation_Recorder::finish_call(
+                $started,
+                self::KIND,
+                $client,
+                $system,
+                $user,
+                $result,
+                [
+                    'config' => [
+                        'action' => self::ACTION,
+                        'role'   => 'principles_review',
+                        'module' => 'research_orchestrator',
+                        'round'  => $round,
+                        'date'   => $date,
+                    ],
+                    'inputs' => [
+                        'editorial_principles_chars' => function_exists( 'mb_strlen' ) ? mb_strlen( $principles ) : strlen( $principles ),
+                        'reviewed_draft_chars'       => function_exists( 'mb_strlen' ) ? mb_strlen( $body ) : strlen( $body ),
+                        'reviewed_draft_full_chars'  => $body_needed,
+                        'checks'                     => count( $checks ),
+                        'warnings'                   => count( $warnings ),
+                    ],
+                    'post_id' => $post_id,
+                ]
+            );
+        }
+        $cost_delta = self::cost_from_token_logs_since( $before_id );
+        if ( $cost_delta > 0 ) {
+            self::record_cost( $post_id, $date, $cost_delta, $round );
+        }
+
+        $parsed = class_exists( 'PressHub_AI_Research_Principles' )
+            ? PressHub_AI_Research_Principles::parse_model_answer( $result )
+            : [ 'ok' => false, 'error' => __( 'The principles review parser is unavailable.', 'presshub-ai-editor' ), 'departures' => [], 'warnings' => [] ];
+        if ( empty( $parsed['ok'] ) ) {
+            return self::review_failure( $post_id, $date, $round, $version_hash, (string) ( $parsed['error'] ?? __( 'The principles review did not complete.', 'presshub-ai-editor' ) ), $record_id );
+        }
+        foreach ( (array) ( $parsed['warnings'] ?? [] ) as $warning ) {
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Research principles review: ' . (string) $warning, [
+                    'action'  => self::ACTION,
+                    'post_id' => $post_id,
+                    'date'    => $date,
+                    'round'   => $round,
+                ] );
+            }
+        }
+        $departures = is_array( $parsed['departures'] ?? null ) ? array_values( $parsed['departures'] ) : [];
+        $labels     = array_values( array_map( static function ( $d ) {
+            return (string) ( $d['principle'] ?? '' );
+        }, $departures ) );
+        $count     = count( $departures );
+        $phrase    = 1 === $count ? '1 departure' : $count . ' departures';
+        $message   = sprintf(
+            'Research principles review: %s (post %d, round %d)%s',
+            $phrase,
+            $post_id,
+            $round,
+            $labels ? ': ' . implode( ', ', $labels ) : ''
+        );
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::info( $message, [
+                'action'     => self::ACTION,
+                'post_id'    => $post_id,
+                'date'       => $date,
+                'round'      => $round,
+                'departures' => $count,
+                'principles' => $labels,
+                'record_id'  => $record_id,
+            ] );
+        }
+        self::audit_principles_review( $post_id, $round, $version_hash, $count, $labels );
+        return [
+            'status'     => 'ok',
+            'departures' => $departures,
+            'error'      => '',
+            'record_id'  => $record_id,
+            'warnings'   => (array) ( $parsed['warnings'] ?? [] ),
+        ];
+    }
+
+    /** Store/report a failed or skipped principles review without stopping the article. */
+    private static function review_failure( int $post_id, string $date, int $round, string $version_hash, string $error, int $record_id ): array {
+        $error = trim( $error );
+        if ( '' === $error ) {
+            $error = __( 'The principles review did not complete.', 'presshub-ai-editor' );
+        }
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( 'Research principles review did not complete: ' . $error, [
+                'action'    => self::ACTION,
+                'post_id'   => $post_id,
+                'date'      => $date,
+                'round'     => $round,
+                'error'     => $error,
+                'record_id' => $record_id,
+            ] );
+        }
+        self::audit_principles_review( $post_id, $round, $version_hash, 0, [] );
+        return [
+            'status'     => 'failed',
+            'departures' => [],
+            'error'      => $error,
+            'record_id'  => $record_id,
+            'warnings'   => [],
+        ];
+    }
+
+    /** One audit event per review: ids, count and principle labels only (no note/draft text). */
+    private static function audit_principles_review( int $post_id, int $round, string $version_hash, int $departure_count, array $labels ): void {
+        if ( ! class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            return;
+        }
+        PressHub_AI_Audit_Logger::log( 'research_principles_reviewed', 'research_article', (string) $post_id, [
+            'post_id'         => $post_id,
+            'round'           => $round,
+            'version_hash'    => $version_hash,
+            'departure_count' => $departure_count,
+            'principles'      => array_values( array_map( 'strval', $labels ) ),
+        ] );
+    }
+
     /** Make one orchestrator model call and return the decoded plan array or WP_Error. */
     public static function decide_with_model( array $view, array $context ) {
         try {
@@ -2151,6 +2371,8 @@ class PressHub_AI_Research_Orchestrator {
             'searches_tried'        => $searches_tried,
             'sources_added'         => $sources_added,
             'summaries'             => $summaries,
+            'checks'                => is_array( $run_out ) ? (array) ( $run_out['checks'] ?? [] ) : [],
+            'warnings'              => is_array( $run_out ) ? (array) ( $run_out['warnings'] ?? [] ) : [],
             'generation_record_ids' => is_array( $run_out ) ? (array) ( $run_out['generation_record_ids'] ?? [] ) : [],
             'prompt_version_refs'   => is_array( $run_out ) ? (array) ( $run_out['prompt_version_refs'] ?? [] ) : [],
         ];
