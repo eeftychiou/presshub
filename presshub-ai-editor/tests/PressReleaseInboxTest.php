@@ -39,6 +39,7 @@ function pr_check( $label, $condition ) {
 class PR_Fake_Imap_Server {
     public $folders      = [ 'INBOX' => [] ];
     public $capabilities = 'IMAP4rev1 LITERAL+ NAMESPACE MOVE UIDPLUS';
+    public $fail_copy    = false;
     public $username     = 'press@presshub.cy';
     public $password     = 'p<a"ss w\\rd';
     public $namespace    = 'INBOX.';
@@ -223,6 +224,10 @@ class PR_Fake_Imap_Server {
                     $no( '[TRYCREATE] Mailbox does not exist' );
                     return;
                 }
+                if ( 'UID COPY' === $cmd && $this->fail_copy ) {
+                    $no( 'COPY failed: mailbox busy' );
+                    return;
+                }
                 $this->folders[ $a[2] ][ $this->next_uid++ ] = $this->folders[ $this->selected ][ $uid ];
                 if ( 'UID MOVE' === $cmd ) {
                     unset( $this->folders[ $this->selected ][ $uid ] );
@@ -368,6 +373,43 @@ $r2 = ( new PressHub_AI_Press_Release_Inbox( new PressHub_AI_Imap_Client( $serve
 pr_check( 'fallback: article accepted with empty allowlist', 1 === count( $r2['articles'] ) );
 pr_check( 'fallback: copied then expunged', 0 === count( $server2->folders['INBOX'] ) && 1 === count( $server2->folders['INBOX.Processed'] ) );
 pr_check( 'fallback: no CREATE when folder exists', 0 === count( preg_grep( '/ CREATE /', $server2->log ) ) );
+
+// Normal MOVE path: UID MOVE only, never \Deleted or EXPUNGE.
+$moved_log = implode( "\n", $server->log );
+pr_check( 'move path: uses UID MOVE and never \Deleted/EXPUNGE', 0 < count( preg_grep( '/ UID MOVE /', $server->log ) ) && false === strpos( $moved_log, '\\Deleted' ) && false === stripos( $moved_log, 'EXPUNGE' ) );
+// COPY OK path: copy happens before \Deleted/EXPUNGE.
+$fallback_log = implode( "\n", $server2->log );
+$copy_pos = strpos( $fallback_log, 'UID COPY' );
+$del_pos  = strpos( $fallback_log, '\\Deleted' );
+$exp_pos  = stripos( $fallback_log, 'EXPUNGE' );
+pr_check( 'copy OK: UID COPY before STORE \Deleted before EXPUNGE', false !== $copy_pos && false !== $del_pos && false !== $exp_pos && $copy_pos < $del_pos && $del_pos < $exp_pos );
+
+// COPY fails: leave the message in INBOX, flag it skipped+seen, log ERROR, never delete/expunge.
+$server5               = new PR_Fake_Imap_Server();
+$server5->capabilities = 'IMAP4rev1';
+$server5->fail_copy    = true;
+$uid5                  = $server5->add_message( 'INBOX', pr_build_email( [ 'id' => 'copyfail1' ] ) );
+$log_file5             = sys_get_temp_dir() . '/presshub-pr-copyfail-' . uniqid() . '.log';
+@file_put_contents( $log_file5, '' );
+PressHub_AI_Logger::set_log_file_path( $log_file5 );
+$r5 = ( new PressHub_AI_Press_Release_Inbox( new PressHub_AI_Imap_Client( $server5 ), $extractor, pr_config( [ 'allowed_senders' => [] ] ) ) )->collect();
+$logs5 = (string) @file_get_contents( $log_file5 );
+@unlink( $log_file5 );
+PressHub_AI_Logger::set_log_file_path( null );
+$failed_cmds = implode( "\n", $server5->log );
+pr_check( 'copy fail: article still accepted', 1 === count( $r5['articles'] ) );
+pr_check( 'copy fail: message left in INBOX', isset( $server5->folders['INBOX'][ $uid5 ] ) );
+pr_check( 'copy fail: message flagged skipped and seen', in_array( '$PressHubSkipped', $server5->folders['INBOX'][ $uid5 ]['flags'], true ) && in_array( '\\Seen', $server5->folders['INBOX'][ $uid5 ]['flags'], true ) );
+pr_check( 'copy fail: nothing copied to Processed', empty( $server5->folders['INBOX.Processed'] ) );
+pr_check( 'copy fail: COPY was tried, no \Deleted/EXPUNGE command ran, and the skip flag was set', false !== strpos( $failed_cmds, 'UID COPY' ) && false === stripos( $failed_cmds, 'EXPUNGE' ) && false === strpos( $failed_cmds, '\\Deleted' ) && false !== strpos( $failed_cmds, '$PressHubSkipped' ) );
+pr_check( 'copy fail: ERROR logged with UID and copy error', false !== strpos( $logs5, '[ERROR]' ) && false !== strpos( $logs5, 'could not move UID ' . $uid5 ) && false !== strpos( $logs5, 'COPY failed' ) );
+
+// Never read Sent as a source folder.
+$server6 = new PR_Fake_Imap_Server();
+$server6->capabilities = 'IMAP4rev1';
+$sent_uid6 = $server6->add_message( 'Sent', pr_build_email( [ 'id' => 'sent1' ] ) );
+$r6 = ( new PressHub_AI_Press_Release_Inbox( new PressHub_AI_Imap_Client( $server6 ), $extractor, pr_config( [ 'folder' => 'Sent', 'allowed_senders' => [] ] ) ) )->collect();
+pr_check( 'Sent guard: refuses to read Sent, leaves it untouched and reports an error', 0 === count( $r6['articles'] ) && 'error' === ( $r6['health']['status'] ?? '' ) && false !== stripos( (string) ( $r6['health']['failure_reason'] ?? '' ), 'Sent' ) && isset( $server6->folders['Sent'][ $sent_uid6 ] ) && empty( $server6->log ) );
 
 // Wrong password.
 $server3 = new PR_Fake_Imap_Server();

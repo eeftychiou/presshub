@@ -93,7 +93,10 @@ class PressHub_AI_Press_Release_Inbox {
      * @return array{exists:int}|WP_Error
      */
     private function open() {
-        $c   = $this->config;
+        $c = $this->config;
+        if ( self::is_sent_folder( (string) $c['folder'] ) ) {
+            return new WP_Error( 'press_inbox_sent_source', __( 'The press inbox cannot read the Sent folder. Choose another source folder in Settings → Daily Briefing → Press inbox.', 'presshub-ai-editor' ) );
+        }
         $res = $this->client->connect( (string) $c['host'], (int) $c['port'], (string) $c['encryption'], (int) $c['timeout'], (bool) $c['verify_ssl'] );
         if ( is_wp_error( $res ) ) {
             return $res;
@@ -109,6 +112,17 @@ class PressHub_AI_Press_Release_Inbox {
             return new WP_Error( 'press_inbox_folder', sprintf( 'Could not open folder "%s": %s', $c['folder'], $sel->get_error_message() ) );
         }
         return $sel;
+    }
+
+    /** The Sent folder (and its namespaced forms) is never read or changed as a press-inbox source. */
+    private static function is_sent_folder( string $folder ): bool {
+        $folder = trim( $folder );
+        if ( '' === $folder ) {
+            return false;
+        }
+        $parts = preg_split( '/[.\/\\\\]/', $folder );
+        $leaf  = strtolower( trim( (string) end( $parts ) ) );
+        return in_array( $leaf, [ 'sent', 'sent mail', 'sent items', 'sent messages' ], true );
     }
 
     /**
@@ -238,9 +252,14 @@ class PressHub_AI_Press_Release_Inbox {
 
                 $moved = $this->client->move( $uid, $processed_folder );
                 if ( is_wp_error( $moved ) ) {
-                    // Keep the article but make sure the next run does not read it again.
-                    self::log( 'warning', sprintf( 'Press release inbox: could not move UID %d to "%s": %s', $uid, $processed_folder, $moved->get_error_message() ) );
-                    $this->client->add_flags( $uid, '\\Seen ' . self::SKIP_KEYWORD );
+                    // The move guard left the message untouched in the source folder
+                    // (e.g. the COPY to Processed failed). Keep the article, flag the
+                    // message so the next run skips it, and surface the failure loudly.
+                    self::log( 'error', sprintf( 'Press release inbox: could not move UID %d to "%s": %s. The message stays in "%s", flagged as skipped.', $uid, $processed_folder, $moved->get_error_message(), $c['folder'] ), [ 'uid' => $uid, 'folder' => $c['folder'], 'target' => $processed_folder, 'error' => $moved->get_error_message() ] );
+                    $flagged = $this->client->add_flags( $uid, '\\Seen ' . self::SKIP_KEYWORD );
+                    if ( is_wp_error( $flagged ) ) {
+                        self::log( 'error', sprintf( 'Press release inbox: could not flag skipped UID %d after a failed move: %s', $uid, $flagged->get_error_message() ) );
+                    }
                 }
                 $out['articles'][] = $article;
             }

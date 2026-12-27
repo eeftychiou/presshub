@@ -314,7 +314,7 @@ class PressHub_AI_Approval_Mailbox {
                 $out['messages'][] = $result;
                 $moved = method_exists( $this->client, 'move' ) ? $this->client->move( $uid, $processed_folder ) : true;
                 if ( is_wp_error( $moved ) ) {
-                    self::log( 'warning', sprintf( 'Approval mailbox: could not move UID %d to "%s": %s', $uid, $processed_folder, $moved->get_error_message() ) );
+                    self::log( 'error', sprintf( 'Approval mailbox: could not move UID %d to "%s": %s. The message stays in the inbox.', $uid, $processed_folder, $moved->get_error_message() ) );
                     if ( method_exists( $this->client, 'add_flags' ) ) {
                         $this->client->add_flags( $uid, '\\Seen' );
                     }
