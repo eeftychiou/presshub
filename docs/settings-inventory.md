@@ -10,7 +10,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
-| Connections (`connections`) | 35 | 4 | 11 |
+| Connections (`connections`) | 39 | 4 | 11 |
 | AI models (`ai-models`) | 71 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 32 | 0 | 0 |
 | Daily Briefing (`daily-briefing`) | 140 | 0 | 0 |
@@ -18,11 +18,11 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 19 | 0 | 0 |
-| **Total** | **441** | | |
+| **Total** | **445** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 56 option(s); both lists are at the end.
 
-## Connections (`connections`, 35)
+## Connections (`connections`, 39)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -58,6 +58,10 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_approval_mailbox_password` | Approval mailbox password | string |  | ai / briefing | secret, masked |
 | `presshub_ai_remove_approval_mailbox_password` | Remove approval mailbox password | string |  | ai / briefing | not shown on screen, removes `presshub_ai_approval_mailbox_password` |
 | `presshub_ai_approval_mailbox_timeout` | Approval mailbox connection timeout | integer | seconds | ai / briefing |  |
+| `presshub_ai_approval_mailbox_smtp_host` | Approval mailbox SMTP host | string |  | ai / briefing |  |
+| `presshub_ai_approval_mailbox_smtp_port` | Approval mailbox SMTP port | integer | port | ai / briefing |  |
+| `presshub_ai_approval_mailbox_smtp_encryption` | Approval mailbox SMTP encryption | string |  | ai / briefing |  |
+| `presshub_ai_approval_mailbox_sent_folder` | Approval mailbox Sent folder | string |  | ai / briefing |  |
 | `presshub_ai_research_academic_contact_email` | Academic search contact email | string |  | ai / briefing |  |
 | `presshub_ai_research_academic_openalex_api_key` | OpenAlex API key | string |  | ai / briefing | secret, masked |
 | `presshub_ai_remove_research_academic_openalex_api_key` | Remove OpenAlex API key | string |  | ai / briefing | not shown on screen, removes `presshub_ai_research_academic_openalex_api_key` |
@@ -509,6 +513,8 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 
 | Filter | Related setting |
 |---|---|
+| `presshub_ai_approval_imap_client` | code only |
+| `presshub_ai_approval_mailbox_client` | code only |
 | `presshub_ai_briefing_cap` | code only |
 | `presshub_ai_briefing_claim_check` | `presshub_ai_claim_check_enabled` |
 | `presshub_ai_briefing_curation_grace_sec` | code only |
@@ -571,6 +577,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_scorecard_system_prompt` | code only |
 | `presshub_ai_scorecard_user_prompt` | code only |
 | `presshub_ai_settings_cap` | code only |
+| `presshub_ai_smtp_transport` | code only |
 | `presshub_ai_social_meta_all_posts` | code only |
 | `presshub_ai_stakeholders_budgets` | `presshub_ai_stakeholders_budgets` |
 | `presshub_ai_stakeholders_enabled` | `presshub_ai_stakeholders_enabled` |

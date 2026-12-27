@@ -1918,3 +1918,157 @@ if ( ! function_exists( 'wp_delete_file' ) ) {
         }
     }
 }
+
+/*
+ * #549 test double for the outgoing approval mailbox SMTP path. Production
+ * code speaks SMTP through PressHub_AI_Smtp_Client; tests script the socket
+ * transport and expose sent messages in the familiar SENT_EMAILS shape.
+ */
+if ( ! class_exists( 'PressHub_Test_Smtp_Transport' ) ) {
+    class PressHub_Test_Smtp_Transport {
+        public $lines = [];
+        public $sent = [];
+        private $data_mode = false;
+        private $data_buf = '';
+        private $auth_step = '';
+        private $auth_user = '';
+
+        public function open( string $host, int $port, string $encryption, int $timeout, bool $verify_ssl ) {
+            $this->lines[] = '220 smtp.test ESMTP';
+            return true;
+        }
+        public function enable_crypto(): bool { return true; }
+        public function read_line(): ?string {
+            if ( empty( $this->lines ) ) { return null; }
+            return array_shift( $this->lines ) . "\r\n";
+        }
+        public function write( string $data ): bool {
+            if ( $this->data_mode ) {
+                $this->data_buf .= $data;
+                $pos = strpos( $this->data_buf, "\r\n.\r\n" );
+                if ( false === $pos ) { return true; }
+                $raw = substr( $this->data_buf, 0, $pos );
+                $this->data_buf = '';
+                $this->data_mode = false;
+                $raw = str_replace( "\r\n..", "\r\n.", $raw );
+                $mail = self::parse_raw( $raw );
+                $ok = true;
+                if ( isset( $GLOBALS['MOCK_WP_MAIL_CB'] ) && is_callable( $GLOBALS['MOCK_WP_MAIL_CB'] ) ) {
+                    $ok = (bool) call_user_func( $GLOBALS['MOCK_WP_MAIL_CB'], $mail['to'], $mail['subject'], $mail['message'], $mail['headers'], [] );
+                }
+                if ( $ok ) {
+                    $this->sent[] = $raw;
+                    $GLOBALS['SENT_EMAILS'][] = $mail;
+                    $this->lines[] = '250 2.0.0 OK queued';
+                } else {
+                    $this->lines[] = '554 5.7.1 Message rejected by test stub';
+                }
+                return true;
+            }
+            foreach ( preg_split( "/\r\n/", trim( $data ) ) as $line ) {
+                if ( '' === $line ) { continue; }
+                $upper = strtoupper( $line );
+                if ( '' !== $this->auth_step ) {
+                    if ( 'user' === $this->auth_step ) {
+                        $this->auth_user = base64_decode( $line );
+                        $this->auth_step = 'pass';
+                        $this->lines[] = '334 UGFzc3dvcmQ6';
+                    } else {
+                        $this->auth_step = '';
+                        $this->lines[] = '235 2.7.0 Authentication successful';
+                    }
+                    continue;
+                }
+                if ( 0 === strpos( $upper, 'EHLO' ) || 0 === strpos( $upper, 'HELO' ) ) {
+                    $this->lines[] = '250-smtp.test';
+                    $this->lines[] = '250-AUTH PLAIN LOGIN';
+                    $this->lines[] = '250 STARTTLS';
+                } elseif ( 0 === strpos( $upper, 'STARTTLS' ) ) {
+                    $this->lines[] = '220 2.0.0 Ready';
+                } elseif ( 0 === strpos( $upper, 'AUTH LOGIN' ) ) {
+                    $this->auth_step = 'user';
+                    $this->lines[] = '334 VXNlcm5hbWU6';
+                } elseif ( 0 === strpos( $upper, 'AUTH PLAIN' ) ) {
+                    $this->lines[] = '235 2.7.0 Authentication successful';
+                } elseif ( 0 === strpos( $upper, 'MAIL FROM:' ) || 0 === strpos( $upper, 'RCPT TO:' ) || 0 === strpos( $upper, 'RSET' ) ) {
+                    $this->lines[] = '250 2.0.0 OK';
+                } elseif ( 'DATA' === $upper ) {
+                    $this->data_mode = true;
+                    $this->data_buf = '';
+                    $this->lines[] = '354 End data with <CR><LF>.<CR><LF>';
+                } elseif ( 0 === strpos( $upper, 'QUIT' ) ) {
+                    $this->lines[] = '221 2.0.0 Bye';
+                } else {
+                    $this->lines[] = '500 5.5.1 Unknown command';
+                }
+            }
+            return true;
+        }
+        public function close(): void {}
+
+        private static function parse_raw( string $raw ): array {
+            $parts = preg_split( "/\r\n\r\n/", $raw, 2 );
+            $header_block = (string) ( $parts[0] ?? '' );
+            $body = (string) ( $parts[1] ?? '' );
+            $header_block = preg_replace( "/\r\n[ \t]+/", ' ', $header_block );
+            $headers = [];
+            $map = [];
+            foreach ( preg_split( "/\r\n/", $header_block ) as $line ) {
+                $colon = strpos( $line, ':' );
+                if ( false === $colon ) { continue; }
+                $name = trim( substr( $line, 0, $colon ) );
+                $value = trim( substr( $line, $colon + 1 ) );
+                $map[ strtolower( $name ) ] = $value;
+                $headers[] = $name . ': ' . $value;
+            }
+            $to = (string) ( $map['to'] ?? '' );
+            if ( preg_match( '/<([^>]+)>/', $to, $m ) ) { $to = $m[1]; }
+            $subject = (string) ( $map['subject'] ?? '' );
+            if ( function_exists( 'iconv_mime_decode' ) ) {
+                $subject = (string) iconv_mime_decode( $subject, 0, 'UTF-8' );
+            } elseif ( preg_match( '/^=\?UTF-8\?B\?(.+)\?=$/i', $subject, $m ) ) {
+                $subject = (string) base64_decode( $m[1] );
+            }
+            if ( false !== stripos( (string) ( $map['content-transfer-encoding'] ?? '' ), 'base64' ) ) {
+                $body = (string) base64_decode( preg_replace( '/\r\n/', '', $body ) );
+            }
+            return [ 'to' => $to, 'subject' => $subject, 'message' => $body, 'headers' => $headers ];
+        }
+    }
+
+    class PressHub_Test_Approval_Imap_Client {
+        public $appends = [];
+        public function connect( $host, $port, $enc = 'ssl', $timeout = 30, $verify = true ) { return true; }
+        public function login( $u, $p ) { return true; }
+        public function select( $folder ) { return [ 'exists' => 0 ]; }
+        public function search_uids( $criteria ) { return []; }
+        public function fetch_meta( $uids ) { return []; }
+        public function fetch_raw( $uid ) { return new WP_Error( 'imap_fetch_empty', 'missing' ); }
+        public function list_folders() { return [ 'INBOX', 'Sent', 'Processed' ]; }
+        public function create_folder( $name ) { return true; }
+        public function get_delimiter() { return '.'; }
+        public function get_personal_namespace_prefix() { return ''; }
+        public function add_flags( $uid, $flags ) { return true; }
+        public function move( $uid, $folder ) { return true; }
+        public function append( string $folder, string $raw, array $flags = [] ) { $this->appends[] = [ $folder, $raw ]; return true; }
+        public function disconnect(): void {}
+    }
+}
+
+add_filter( 'presshub_ai_smtp_transport', static function ( $t, $config = [] ) { return new PressHub_Test_Smtp_Transport(); }, 10, 2 );
+add_filter( 'presshub_ai_approval_imap_client', static function ( $t = null ) { return new PressHub_Test_Approval_Imap_Client(); }, 10, 2 );
+add_filter( 'presshub_ai_approval_mailbox_client', static function ( $t = null ) { return new PressHub_Test_Approval_Imap_Client(); }, 10, 2 );
+
+if ( ! function_exists( 'presshub_test_mail_options' ) ) {
+    /** #549: saved approval mailbox settings for tests that send approval mail. */
+    function presshub_test_mail_options(): array {
+        return [
+            'presshub_ai_approval_mailbox_username'        => 'approvals@example.test',
+            'presshub_ai_approval_mailbox_password'        => 's3cret',
+            'presshub_ai_approval_mailbox_smtp_host'       => 'smtp.approval.test',
+            'presshub_ai_approval_mailbox_smtp_port'       => 587,
+            'presshub_ai_approval_mailbox_smtp_encryption' => 'tls',
+            'presshub_ai_approval_mailbox_sent_folder'     => 'Sent',
+        ];
+    }
+}

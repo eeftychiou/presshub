@@ -386,6 +386,11 @@ class SettingsPageTest
             'presshub_ai_approval_mailbox_password',
             'presshub_ai_remove_approval_mailbox_password',
             'presshub_ai_approval_mailbox_timeout',
+            // #549 — outgoing SMTP and Sent folder for approval emails, in Connections with the mailbox login.
+            'presshub_ai_approval_mailbox_smtp_host',
+            'presshub_ai_approval_mailbox_smtp_port',
+            'presshub_ai_approval_mailbox_smtp_encryption',
+            'presshub_ai_approval_mailbox_sent_folder',
             // #447 — #411 slices 3/4: enable switch, fallback grace, category and settings validation.
             'presshub_ai_research_articles_enabled',
             'presshub_ai_research_trigger_fallback_min',

@@ -23,6 +23,7 @@ class PressHub_Setup_Check {
 
     /** Avoid repeating the same approval mailbox configuration error in one request. */
     private static bool $approval_mailbox_config_logged = false;
+    private static bool $approval_outgoing_config_logged = false;
 
     /** A pull worker heard from within this many seconds is running (as in the worker client). */
     const WORKER_ONLINE_SECONDS = 180;
@@ -142,6 +143,19 @@ class PressHub_Setup_Check {
                 PressHub_AI_Logger::error( 'Approval mailbox is switched on, but its server, user name or password is missing; approval replies cannot be read.' );
             }
         }
+        // #549: approval and report emails go out over SMTP as the approval mailbox.
+        $research_articles_on = class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_enabled();
+        $approval_mailbox_needed = $approval_mailbox_on || $research_articles_on;
+        if ( $approval_mailbox_needed && class_exists( 'PressHub_AI_Approval_Mailer' ) ) {
+            $outgoing_problem = PressHub_AI_Approval_Mailer::setup_problem();
+            if ( '' !== $outgoing_problem ) {
+                $add( $outgoing_problem, 'approval-mailbox', __( 'Finish the approval mailbox login', 'presshub-ai-editor' ) );
+                if ( ! self::$approval_outgoing_config_logged && class_exists( 'PressHub_AI_Logger' ) ) {
+                    self::$approval_outgoing_config_logged = true;
+                    PressHub_AI_Logger::error( 'Approval emails cannot be sent: the outgoing approval mailbox (SMTP server, mailbox email address or password) is missing.' );
+                }
+            }
+        }
 
         // Social platforms and the worker.
         $social     = class_exists( 'PressHub_Social_Settings_Storage' ) && PressHub_Settings_Sections::can_social();
@@ -226,7 +240,7 @@ class PressHub_Setup_Check {
 
         // The last result of each test that still matters.
         foreach ( PressHub_Connection_Status::all() as $id => $entry ) {
-            $target = self::check_target( (string) $id, $providers, $social, $pull, $automation, $inbox_on, $approval_mailbox_on );
+            $target = self::check_target( (string) $id, $providers, $social, $pull, $automation, $inbox_on, $approval_mailbox_needed );
             if ( ! $target ) {
                 continue;
             }
@@ -247,7 +261,7 @@ class PressHub_Setup_Check {
      * Name and anchor of a cached check, or null when it no longer matters
      * (provider deleted, platform switched off, inbox off).
      */
-    private static function check_target( string $id, array $providers, bool $social, bool $pull, array $automation, bool $inbox_on, bool $approval_mailbox_on = false ): ?array {
+    private static function check_target( string $id, array $providers, bool $social, bool $pull, array $automation, bool $inbox_on, bool $approval_mailbox_needed = false ): ?array {
         if ( 0 === strpos( $id, 'provider:' ) ) {
             $pid = substr( $id, 9 );
             foreach ( $providers as $key => $p ) {
@@ -261,7 +275,7 @@ class PressHub_Setup_Check {
             return $inbox_on ? [ 'label' => __( 'Press inbox', 'presshub-ai-editor' ), 'anchor' => 'press-inbox' ] : null;
         }
         if ( 'approval_mailbox' === $id ) {
-            return $approval_mailbox_on ? [ 'label' => __( 'Approval mailbox', 'presshub-ai-editor' ), 'anchor' => 'approval-mailbox' ] : null;
+            return $approval_mailbox_needed ? [ 'label' => __( 'Approval mailbox', 'presshub-ai-editor' ), 'anchor' => 'approval-mailbox' ] : null;
         }
         if ( 'worker' === $id ) {
             // In Pull mode the heartbeat above is the better signal.

@@ -112,6 +112,11 @@ $presshub_ai_options = [
     'presshub_ai_approval_mailbox_folder',
     'presshub_ai_approval_mailbox_processed_folder',
     'presshub_ai_approval_mailbox_max_messages',
+    // #549: outgoing approval mailbox (SMTP) and Sent folder.
+    'presshub_ai_approval_mailbox_smtp_host',
+    'presshub_ai_approval_mailbox_smtp_port',
+    'presshub_ai_approval_mailbox_smtp_encryption',
+    'presshub_ai_approval_mailbox_sent_folder',
     // Social media monitoring (X / TikTok) settings and post store.
     'presshub_ai_social_monitor_enabled',
     'presshub_ai_social_monitor_interval_min',
@@ -326,7 +331,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     // run records named by the run index (the prefix SQL below catches any
     // leftovers on a real WordPress install).
     $presshub_ai_research_run_index = get_option( 'presshub_ai_research_articles_runs', [] );
-    foreach ( [ 'presshub_ai_research_articles_lock', 'presshub_ai_research_articles_posts', 'presshub_ai_research_articles_runs', 'presshub_ai_research_articles_pipeline_fired', 'presshub_ai_research_notifications_sent', 'presshub_ai_research_approvers_migrated', 'presshub_ai_journalist_team_questions_db_version', 'presshub_ai_journalist_team_approval_db_version', 'presshub_ai_journalist_team_approval_slots', 'presshub_ai_journalist_team_approval_posts', 'presshub_ai_research_orchestrator_db_version', 'presshub_ai_research_orchestrator_day_costs', 'presshub_ai_research_orchestrator_notices' ] as $presshub_ai_research_option ) {
+    foreach ( [ 'presshub_ai_research_articles_lock', 'presshub_ai_research_articles_posts', 'presshub_ai_research_articles_runs', 'presshub_ai_research_articles_pipeline_fired', 'presshub_ai_research_notifications_sent', 'presshub_ai_research_approvers_migrated', 'presshub_ai_journalist_team_questions_db_version', 'presshub_ai_journalist_team_approval_db_version', 'presshub_ai_journalist_team_approval_slots', 'presshub_ai_journalist_team_approval_posts', 'presshub_ai_approval_mail_db_version', 'presshub_ai_research_orchestrator_db_version', 'presshub_ai_research_orchestrator_day_costs', 'presshub_ai_research_orchestrator_notices' ] as $presshub_ai_research_option ) {
         delete_option( $presshub_ai_research_option );
     }
     foreach ( (array) ( is_array( $presshub_ai_research_run_index ) ? $presshub_ai_research_run_index : [] ) as $presshub_ai_research_date ) {
@@ -435,6 +440,12 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->prefix ) && method_exists( $wpdb, 'query' ) ) {
         $presshub_ai_lessons_table = $wpdb->prefix . 'presshub_research_lessons';
         $wpdb->query( "DROP TABLE IF EXISTS `{$presshub_ai_lessons_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- validated plugin table name.
+    }
+
+    // #549: drop the approval mailbox sent/received mail record table.
+    if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->prefix ) && method_exists( $wpdb, 'query' ) ) {
+        $presshub_ai_approval_mail_table = $wpdb->prefix . 'presshub_approval_mail';
+        $wpdb->query( "DROP TABLE IF EXISTS `{$presshub_ai_approval_mail_table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- validated plugin table name.
     }
 
     // Belt-and-braces: no scheduled work may survive uninstall.

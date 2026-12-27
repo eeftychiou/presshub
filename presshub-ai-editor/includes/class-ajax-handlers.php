@@ -3070,14 +3070,34 @@ You can output multiple <<<REVISION ... REVISION>>> blocks if multiple distinct 
         if ( ! current_user_can( $cap ) ) {
             wp_send_json_error( [ 'message' => __( 'Permission denied.', 'presshub-ai-editor' ) ], 403 );
         }
-        $mailbox = new PressHub_AI_Approval_Mailbox();
-        $result  = $mailbox->test_connection();
-        PressHub_Connection_Status::record( 'approval_mailbox', ! empty( $result['success'] ), (string) ( $result['message'] ?? '' ) );
+        $mailbox  = new PressHub_AI_Approval_Mailbox();
+        $incoming = $mailbox->test_connection();
+        $outgoing = class_exists( 'PressHub_AI_Approval_Mailer' )
+            ? PressHub_AI_Approval_Mailer::test_connection()
+            : [ 'success' => false, 'message' => __( 'The outgoing approval mailbox sender is not loaded.', 'presshub-ai-editor' ) ];
+        $ok    = ! empty( $incoming['success'] ) && ! empty( $outgoing['success'] );
+        $parts = [];
+        if ( empty( $incoming['success'] ) ) {
+            $parts[] = sprintf( /* translators: %s: error message */ __( 'Incoming: %s', 'presshub-ai-editor' ), (string) ( $incoming['message'] ?? '' ) );
+        }
+        if ( empty( $outgoing['success'] ) ) {
+            $parts[] = (string) ( $outgoing['message'] ?? '' );
+        }
+        $message = $ok
+            ? (string) ( $incoming['message'] ?? '' ) . ' ' . (string) ( $outgoing['message'] ?? '' )
+            : implode( ' ', $parts );
+        $result = [
+            'success'  => $ok,
+            'message'  => trim( $message ),
+            'incoming' => $incoming,
+            'outgoing' => $outgoing,
+        ];
+        PressHub_Connection_Status::record( 'approval_mailbox', $ok, (string) ( $result['message'] ?? '' ) );
         $result['status'] = PressHub_Connection_Status::render_pill( 'approval_mailbox' );
         if ( class_exists( 'PressHub_AI_Logger' ) ) {
-            PressHub_AI_Logger::info( 'Approval mailbox connection test: ' . ( $result['success'] ? 'ok' : 'failed' ), [ 'message' => $result['message'] ] );
+            PressHub_AI_Logger::info( 'Approval mailbox connection test: ' . ( $ok ? 'ok' : 'failed' ), [ 'message' => $result['message'] ] );
         }
-        if ( $result['success'] ) {
+        if ( $ok ) {
             wp_send_json_success( $result );
         }
         wp_send_json_error( $result );

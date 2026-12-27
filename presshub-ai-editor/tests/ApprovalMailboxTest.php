@@ -221,8 +221,12 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A ):
         'presshub_ai_approval_mailbox_port' => 993,
         'presshub_ai_approval_mailbox_encryption' => 'ssl',
         'presshub_ai_approval_mailbox_verify_ssl' => 1,
-        'presshub_ai_approval_mailbox_username' => '',
-        'presshub_ai_approval_mailbox_password' => '',
+        'presshub_ai_approval_mailbox_username' => 'approvals@example.test',
+        'presshub_ai_approval_mailbox_password' => 's3cret<pw',
+        'presshub_ai_approval_mailbox_smtp_host' => 'smtp.approval.test',
+        'presshub_ai_approval_mailbox_smtp_port' => 587,
+        'presshub_ai_approval_mailbox_smtp_encryption' => 'tls',
+        'presshub_ai_approval_mailbox_sent_folder' => 'Sent',
         'presshub_ai_approval_mailbox_timeout' => 30,
         'presshub_ai_approval_mailbox_folder' => 'INBOX',
         'presshub_ai_approval_mailbox_processed_folder' => 'Processed',
@@ -320,7 +324,7 @@ $p0 = $make_post();
 $start( $p0 );
 $off_mail = $GLOBALS['SENT_EMAILS'][0];
 $off_headers = implode( "\n", (array) $off_mail['headers'] );
-am_check( 'mailbox off: approval email has no reply code/instructions, no Reply-To and no Message-ID; state stores no reply code', false === strpos( (string) $off_mail['message'], 'Reply code:' ) && false === stripos( $off_headers, 'Reply-To:' ) && false === stripos( $off_headers, 'Message-ID:' ) && '' === (string) ( $A::get_state( $p0 )['reply_code_hash'] ?? '' ) && 1 === count( $A::get_tokens( $p0 ) ) );
+am_check( 'mailbox off: approval email has no reply code/instructions, no Reply-To but still has a Message-ID for the sent record; state stores no reply code', false === strpos( (string) $off_mail['message'], 'Reply code:' ) && false === stripos( $off_headers, 'Reply-To:' ) && false !== stripos( $off_headers, 'Message-ID:' ) && '' === (string) ( $A::get_state( $p0 )['reply_code_hash'] ?? '' ) && 1 === count( $A::get_tokens( $p0 ) ) );
 $client0 = new AM_Fake_Imap_Client();
 $m0 = new $M( $client0, array_merge( $mailbox_cfg, [ 'enabled' => false ] ) );
 $r0 = $m0->poll();

@@ -40,6 +40,9 @@ class PressHub_AI_Approval_Mailbox {
      * @param array|null  $config Config override (defaults to stored settings).
      */
     public function __construct( $client = null, ?array $config = null ) {
+        if ( ! $client ) {
+            $client = apply_filters( 'presshub_ai_approval_mailbox_client', null );
+        }
         $this->client = $client ?: new PressHub_AI_Imap_Client();
         $this->config = $config ?? self::load_config();
         $defaults = [
@@ -899,10 +902,17 @@ class PressHub_AI_Approval_Mailbox {
             }
         }
         $body .= "\n\n" . __( 'Daily Briefing Hub:', 'presshub-ai-editor' ) . ' ' . admin_url( 'admin.php?page=presshub-ai&section=daily-briefing#presshub-research-articles-card' );
-        try {
-            $sent = wp_mail( $to, $subject, $body, [ 'Content-Type: text/plain; charset=UTF-8' ] );
-        } catch ( \Throwable $t ) {
-            $sent = false;
+        $sent = false;
+        if ( class_exists( 'PressHub_AI_Approval_Mailer' ) ) {
+            $sent = true === PressHub_AI_Approval_Mailer::send( [
+                'to'           => $to,
+                'subject'      => $subject,
+                'body'         => $body,
+                'content_type' => 'text/plain',
+                'post_id'      => (int) ( $question['post_id'] ?? 0 ),
+                'approver_id'  => (int) ( $question['reply_user_id'] ?? 0 ),
+                'kind'         => 'notice',
+            ] );
         }
         if ( ! $sent ) {
             self::log( 'warning', 'Question reply rejection notice could not be sent.', [ 'question_id' => (int) ( $question['id'] ?? 0 ) ] );
@@ -932,10 +942,17 @@ class PressHub_AI_Approval_Mailbox {
         }
         $body .= "\n" . __( 'Daily Briefing Hub:', 'presshub-ai-editor' ) . ' ' . admin_url( 'admin.php?page=presshub-ai&section=daily-briefing#presshub-research-articles-card' );
         $subject = '[' . self::site_name() . '] ' . __( 'Question reply accepted', 'presshub-ai-editor' );
-        try {
-            $sent = wp_mail( $to, $subject, $body, [ 'Content-Type: text/plain; charset=UTF-8' ] );
-        } catch ( \Throwable $t ) {
-            $sent = false;
+        $sent    = false;
+        if ( class_exists( 'PressHub_AI_Approval_Mailer' ) ) {
+            $sent = true === PressHub_AI_Approval_Mailer::send( [
+                'to'           => $to,
+                'subject'      => $subject,
+                'body'         => $body,
+                'content_type' => 'text/plain',
+                'post_id'      => (int) ( $row['post_id'] ?? 0 ),
+                'approver_id'  => (int) ( $row['reply_user_id'] ?? 0 ),
+                'kind'         => 'notice',
+            ] );
         }
         if ( ! $sent ) {
             self::log( 'warning', 'Question reply confirmation could not be sent.', [ 'question_id' => (int) ( $row['id'] ?? 0 ) ] );
@@ -1005,10 +1022,16 @@ class PressHub_AI_Approval_Mailbox {
         if ( $post_id > 0 ) {
             $body .= "\n\n" . __( 'Article:', 'presshub-ai-editor' ) . ' ' . (string) ( get_post( $post_id )->post_title ?? '' );
         }
-        try {
-            $sent = wp_mail( $to, $subject, $body, [ 'Content-Type: text/plain; charset=UTF-8' ] );
-        } catch ( \Throwable $t ) {
-            $sent = false;
+        $sent = false;
+        if ( class_exists( 'PressHub_AI_Approval_Mailer' ) ) {
+            $sent = true === PressHub_AI_Approval_Mailer::send( [
+                'to'           => $to,
+                'subject'      => $subject,
+                'body'         => $body,
+                'content_type' => 'text/plain',
+                'post_id'      => $post_id,
+                'kind'         => 'notice',
+            ] );
         }
         if ( ! $sent ) {
             self::log( 'warning', 'Approval reply rejection notice could not be sent.', [ 'post_id' => $post_id ] );

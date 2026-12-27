@@ -258,7 +258,7 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A, $
         'presshub_ai_research_articles_min_words' => 450,
         'presshub_ai_research_articles_max_words' => 900,
         'presshub_ai_research_principles' => 'PRINCIPLE_MARKER: weigh sources, languages and structure; hard limits still win.',
-    ], $extra );
+    ], presshub_test_mail_options(), $extra );
     $GLOBALS['POSTS_STORE'] = [];
     $GLOBALS['POST_META_STORE'] = [];
     $GLOBALS['GET_POSTS_RESULT'] = [];

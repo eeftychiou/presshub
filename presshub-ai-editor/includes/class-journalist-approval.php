@@ -926,11 +926,15 @@ class PressHub_AI_Journalist_Approval {
             return false;
         }
         $recipients = [];
+        $recipient_ids = [];
         foreach ( self::active_approvers() as $uid ) {
             $user = self::eligible_user( (int) $uid );
             if ( $user && ! empty( $user->user_email ) ) {
                 $email = strtolower( trim( (string) $user->user_email ) );
                 if ( is_email( $email ) ) {
+                    if ( ! isset( $recipient_ids[ $email ] ) ) {
+                        $recipient_ids[ $email ] = (int) $uid;
+                    }
                     $recipients[] = $email;
                 }
             }
@@ -953,10 +957,19 @@ class PressHub_AI_Journalist_Approval {
         $body   .= '</body></html>';
         $sent_any = false;
         foreach ( $recipients as $to ) {
-            try {
-                $sent = (bool) wp_mail( $to, $subject, $body, [ 'Content-Type: text/html; charset=UTF-8' ] );
-            } catch ( \Throwable $t ) {
-                $sent = false;
+            $sent = false;
+            if ( class_exists( 'PressHub_AI_Approval_Mailer' ) ) {
+                $res = PressHub_AI_Approval_Mailer::send( [
+                    'to'           => $to,
+                    'subject'      => $subject,
+                    'body'         => $body,
+                    'content_type' => 'text/html',
+                    'post_id'      => $post_id,
+                    'round'        => (int) ( $state['round'] ?? 0 ),
+                    'approver_id'  => (int) ( $recipient_ids[ $to ] ?? 0 ),
+                    'kind'         => 'report',
+                ] );
+                $sent = true === $res;
             }
             if ( $sent ) {
                 $sent_any = true;
@@ -968,7 +981,7 @@ class PressHub_AI_Journalist_Approval {
         return $sent_any;
     }
 
-    private static function send_approval_email( int $post_id, string $raw_token, array $state, string $reply_code = '', string $message_id = '', int $target_user_id = 0, array $package = [] ): bool {
+    private static function send_approval_email( int $post_id, string $raw_token, array $state, string $reply_code = '', string $message_id = '', int $target_user_id = 0, array $package = [], string $kind = 'approval' ): bool {
         $uid  = $target_user_id > 0 ? $target_user_id : (int) ( $state['approver_id'] ?? 0 );
         $user = self::eligible_user( $uid );
         if ( ! $user ) {
@@ -1033,23 +1046,33 @@ class PressHub_AI_Journalist_Approval {
         $body .= '<hr /><h2>' . esc_html( $title ) . '</h2>' . wp_kses_post( $content );
         $body .= '<p>' . esc_html__( 'This approval email contains a single-use approval link. Never forward it.', 'presshub-ai-editor' ) . '</p>';
         $body .= '</body></html>';
-        $headers = [ 'Content-Type: text/html; charset=UTF-8' ];
-        if ( $reply_on ) {
-            $reply_address = class_exists( 'PressHub_AI_Approval_Mailbox' ) ? PressHub_AI_Approval_Mailbox::reply_address() : '';
-            if ( '' !== $reply_address ) {
-                $headers[] = 'Reply-To: ' . $reply_address;
+        $reply_address = $reply_on && class_exists( 'PressHub_AI_Approval_Mailbox' ) ? PressHub_AI_Approval_Mailbox::reply_address() : '';
+        $sent  = false;
+        $error = '';
+        if ( class_exists( 'PressHub_AI_Approval_Mailer' ) ) {
+            $result = PressHub_AI_Approval_Mailer::send( [
+                'to'           => $to,
+                'subject'      => $subject,
+                'body'         => $body,
+                'content_type' => 'text/html',
+                'reply_to'     => $reply_on ? $reply_address : '',
+                'message_id'   => $reply_on ? $message_id : '',
+                'post_id'      => $post_id,
+                'round'        => (int) $state['round'],
+                'approver_id'  => (int) $uid,
+                'kind'         => $kind,
+            ] );
+            if ( is_wp_error( $result ) ) {
+                $error = $result->get_error_message();
+            } else {
+                $sent = true;
             }
-            $headers[] = 'Message-ID: <' . $message_id . '>';
-        }
-        try {
-            $sent = wp_mail( $to, $subject, $body, $headers );
-        } catch ( \Throwable $t ) {
-            $sent  = false;
-            $error = $t->getMessage();
+        } else {
+            $error = 'The approval mailbox sender is not loaded.';
         }
         if ( ! $sent ) {
-            $err = isset( $error ) ? (string) $error : 'wp_mail_failed';
-            self::log( 'warning', 'Approval email could not be sent; the article stays Pending with no fallback recipient.', [ 'post_id' => $post_id, 'round' => (int) $state['round'], 'error' => $err ] );
+            $err = '' !== $error ? $error : 'approval_mail_smtp_failed';
+            self::log( 'error', 'Approval email could not be sent over SMTP; the article stays Pending with no fallback recipient.', [ 'post_id' => $post_id, 'round' => (int) $state['round'], 'kind' => $kind, 'error' => $err ] );
             $state['email_sent']  = false;
             $state['email_error'] = substr( $err, 0, 255 );
             self::save_state( $post_id, $state );
@@ -1081,11 +1104,20 @@ class PressHub_AI_Journalist_Approval {
         $post = get_post( $post_id );
         $link = $post ? admin_url( 'post.php?post=' . $post_id . '&action=edit#presshub-approval' ) : '';
         $msg  = $text . "\n\n" . ( '' !== $link ? __( 'Open the article:', 'presshub-ai-editor' ) . ' ' . $link : '' ) . "\n" . __( 'This notice contains no approval token.', 'presshub-ai-editor' );
+        $notice_state = self::get_state( $post_id );
         foreach ( $recipients as $to ) {
-            try {
-                $sent = wp_mail( $to, '[' . self::site_name() . '] ' . $subject, $msg, [ 'Content-Type: text/plain; charset=UTF-8' ] );
-            } catch ( \Throwable $t ) {
-                $sent = false;
+            $sent = false;
+            if ( class_exists( 'PressHub_AI_Approval_Mailer' ) ) {
+                $res  = PressHub_AI_Approval_Mailer::send( [
+                    'to'           => $to,
+                    'subject'      => '[' . self::site_name() . '] ' . $subject,
+                    'body'         => $msg,
+                    'content_type' => 'text/plain',
+                    'post_id'      => $post_id,
+                    'round'        => (int) ( $notice_state['round'] ?? 0 ),
+                    'kind'         => 'notice',
+                ] );
+                $sent = true === $res;
             }
             if ( ! $sent ) {
                 self::log( 'warning', 'Approval notification email failed.', [ 'post_id' => $post_id, 'to' => $to ] );
@@ -1208,17 +1240,21 @@ class PressHub_AI_Journalist_Approval {
         self::save_state( $post_id, $state );
         self::set_marker( $post_id, 'awaiting_approval' );
         $package  = self::approval_package( $post_id, $state );
-        $any_sent = false;
-        $last_err = '';
-        $is_resend = ( 'resend' === $action_label );
+        $any_sent   = false;
+        $any_failed = false;
+        $last_err   = '';
+        $is_resend  = ( 'resend' === $action_label );
         foreach ( $eligible_users as $uid => $approver ) {
             $tok  = $tokens_map[ $uid ];
-            $sent = self::send_approval_email( $post_id, $tok['raw'], $state, $tok['raw_reply_code'], $tok['message_id'], (int) $uid, $package );
+            $sent = self::send_approval_email( $post_id, $tok['raw'], $state, $tok['raw_reply_code'], $tok['message_id'], (int) $uid, $package, $is_resend ? 'resend' : 'approval' );
+            $row_err = '';
             if ( $sent ) {
                 $any_sent = true;
             } else {
-                $st       = self::get_state( $post_id );
-                $last_err = (string) ( $st['email_error'] ?? '' );
+                $any_failed = true;
+                $st         = self::get_state( $post_id );
+                $last_err   = (string) ( $st['email_error'] ?? '' );
+                $row_err    = $last_err;
             }
             if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
                 PressHub_AI_Journalist_History::record_approval( $post_id, 'approval_email', [
@@ -1238,7 +1274,7 @@ class PressHub_AI_Journalist_Approval {
                         'version_id'      => (int) $info['version_id'],
                         'version_hash'    => (string) $info['version_hash'],
                         'email_sent'      => (bool) $sent,
-                        'email_error'     => $last_err,
+                        'email_error'     => $row_err,
                         'deadline'        => $deadline,
                         'reply_code_hash' => $tok['reply_code_hash'],
                         'message_id'      => $tok['message_id'],
@@ -1248,8 +1284,10 @@ class PressHub_AI_Journalist_Approval {
             }
         }
         $state                = self::get_state( $post_id );
-        $state['email_sent']  = $any_sent;
-        $state['email_error'] = $any_sent ? '' : $last_err;
+        // Any failed recipient keeps the round visibly failed: approval needs
+        // every active approver to receive the email, and the error is shown.
+        $state['email_sent']  = $any_sent && ! $any_failed;
+        $state['email_error'] = $any_failed ? $last_err : '';
         self::save_state( $post_id, $state );
         if ( function_exists( 'wp_schedule_single_event' ) ) {
             wp_schedule_single_event( $deadline, self::TIMEOUT_HOOK, [ $post_id, $round ] );
@@ -2723,6 +2761,9 @@ class PressHub_AI_Journalist_Approval {
                 $html .= wp_nonce_field( self::ACTION, '_wpnonce', false, false );
                 $html .= '<p><button type="submit" class="button button-secondary">' . esc_html__( 'Resend approval email', 'presshub-ai-editor' ) . '</button></p></form>';
             }
+        }
+        if ( class_exists( 'PressHub_AI_Approval_Mail_Store' ) ) {
+            $html .= PressHub_AI_Approval_Mail_Store::render_for_post( $post_id );
         }
         $html .= '</div>';
         return $html;

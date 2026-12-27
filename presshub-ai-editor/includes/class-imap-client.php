@@ -399,6 +399,32 @@ class PressHub_AI_Imap_Client {
         return is_wp_error( $res ) ? $res : true;
     }
 
+    /**
+     * Append a raw RFC 5322 message to a folder (e.g. Sent) with optional flags.
+     *
+     * @param string[] $flags IMAP flags such as \Seen.
+     * @return true|WP_Error
+     */
+    public function append( string $folder, string $raw, array $flags = [] ) {
+        $folder = str_replace( [ '\\', '"' ], [ '\\\\', '\\"' ], $folder );
+        $flag_str = '';
+        if ( ! empty( $flags ) ) {
+            $clean = [];
+            foreach ( $flags as $flag ) {
+                $flag = (string) $flag;
+                $flag = '\\' === substr( $flag, 0, 1 ) ? '\\' . preg_replace( '/[^A-Za-z]/', '', substr( $flag, 1 ) ) : preg_replace( '/[^A-Za-z]/', '', $flag );
+                if ( '' !== $flag ) {
+                    $clean[] = $flag;
+                }
+            }
+            if ( ! empty( $clean ) ) {
+                $flag_str = ' (' . implode( ' ', $clean ) . ')';
+            }
+        }
+        $res = $this->command( 'APPEND "' . $folder . '"' . $flag_str, [ $raw ], true );
+        return is_wp_error( $res ) ? $res : true;
+    }
+
     public function disconnect(): void {
         if ( $this->connected ) {
             $this->command( 'LOGOUT' );
