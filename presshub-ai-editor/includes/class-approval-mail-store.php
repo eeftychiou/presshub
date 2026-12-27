@@ -155,8 +155,10 @@ class PressHub_AI_Approval_Mail_Store {
             'report'   => __( 'Approval round report', 'presshub-ai-editor' ),
             'notice'   => __( 'Approval reply notice', 'presshub-ai-editor' ),
             'question' => __( 'Question email', 'presshub-ai-editor' ),
-            'reply'    => __( 'Approval reply', 'presshub-ai-editor' ),
-            'alert'    => __( 'Approver alert', 'presshub-ai-editor' ),
+            'reply'          => __( 'Approval reply', 'presshub-ai-editor' ),
+            'question_reply' => __( 'Question reply', 'presshub-ai-editor' ),
+            'unmatched'      => __( 'Unmatched mail', 'presshub-ai-editor' ),
+            'alert'          => __( 'Approver alert', 'presshub-ai-editor' ),
         ];
         return $labels[ $kind ] ?? $kind;
     }
@@ -184,6 +186,8 @@ class PressHub_AI_Approval_Mail_Store {
             $line .= ' · ' . esc_html( (string) ( $row['created_at'] ?? '' ) );
             if ( 'failed' === $status ) {
                 $line .= ' · <span class="presshub-approval-error">' . esc_html( sprintf( /* translators: %s: error */ __( 'failed: %s', 'presshub-ai-editor' ), (string) ( $row['error'] ?? '' ) ) ) . '</span>';
+            } elseif ( '' !== (string) ( $row['error'] ?? '' ) ) {
+                $line .= ' · <span class="presshub-approval-error">' . esc_html( sprintf( /* translators: %s: rejection reason */ __( 'rejected: %s', 'presshub-ai-editor' ), (string) $row['error'] ) ) . '</span>';
             }
             $line .= '<br />' . esc_html__( 'From:', 'presshub-ai-editor' ) . ' ' . esc_html( (string) ( $row['from_email'] ?? '' ) );
             $line .= ' · ' . esc_html__( 'To:', 'presshub-ai-editor' ) . ' ' . esc_html( (string) ( $row['to_email'] ?? '' ) );
