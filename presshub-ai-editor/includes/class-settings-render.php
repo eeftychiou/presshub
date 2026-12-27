@@ -6326,12 +6326,12 @@ class PressHub_AI_Settings_Render {
     /** Render "When the legal check fails". */
     public function render_qa_legal_action_field() {
         $this->render_choice_select( 'presshub_ai_qa_legal_action', PressHub_AI_Settings_Storage::get_qa_legal_action(), [
-            'alert' => __( 'Alert only: publish and email the editor', 'presshub-ai-editor' ),
-            'hold'  => __( 'Hold in Pending Review and email the editor', 'presshub-ai-editor' ),
+            'alert' => __( 'Alert only: publish and email all editors', 'presshub-ai-editor' ),
+            'hold'  => __( 'Hold in Pending Review and email all editors', 'presshub-ai-editor' ),
             'off'   => __( 'Off: skip the legal check', 'presshub-ai-editor' ),
         ] );
         ?>
-        <p class="description"><?php echo esc_html__( 'Default: Alert only. The legal check looks for defamation, unattributed allegations, privacy and personal data, minors and victims, hate speech and copied material. Alert only publishes and emails the editor; Hold keeps the post in Pending Review; Off skips the check.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Default: Alert only. The legal check looks for defamation, unattributed allegations, privacy and personal data, minors and victims, hate speech and copied material. Alert only publishes and sends a legal warning to all editors; Hold keeps the post in Pending Review and also sends the legal warning to all editors; Off skips the check.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
@@ -6378,10 +6378,10 @@ class PressHub_AI_Settings_Render {
         <input type="hidden" name="<?php echo esc_attr( $option ); ?>" value="0" />
         <label for="presshub_ai_qa_notify_editor">
             <input type="checkbox" name="<?php echo esc_attr( $option ); ?>" id="presshub_ai_qa_notify_editor" value="1" <?php checked( true, $enabled ); ?> />
-            <?php echo esc_html__( 'Email the Editor when an article fails QA evaluation and is blocked.', 'presshub-ai-editor' ); ?>
+            <?php echo esc_html__( 'Email the Editor when other QA checks fail (editorial score, SEO and review errors).', 'presshub-ai-editor' ); ?>
         </label>
         <p class="description">
-            <?php echo esc_html__( 'Sends an email with the score, AI critique feedback, author name, and direct post-edit link.', 'presshub-ai-editor' ); ?>
+            <?php echo esc_html__( 'Default: Enabled. Sends an email with the score, AI critique feedback, author name, and direct post-edit link for other QA failures (editorial score, SEO and review errors). Legal warnings always go to all editors and administrators.', 'presshub-ai-editor' ); ?>
         </p>
         <?php
     }
@@ -6395,7 +6395,7 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="email" name="<?php echo esc_attr( $option ); ?>" id="presshub_ai_qa_editor_email" value="<?php echo esc_attr( $value ); ?>" placeholder="<?php echo esc_attr( get_option( 'admin_email' ) ); ?>" class="regular-text" />
         <p class="description">
-            <?php echo esc_html__( 'Recipient email address for QA failure alerts. Leave blank to default to site admin email (', 'presshub-ai-editor' ); ?><code><?php echo esc_html( get_option( 'admin_email' ) ); ?></code><?php echo esc_html__( ').', 'presshub-ai-editor' ); ?>
+            <?php echo esc_html__( 'Optional extra shared email address (for example a newsroom mailbox) that also receives QA failure alerts and the legal warning sent to all editors. Leave blank to warn all editor and administrator accounts only; other QA emails still fall back to the site admin email (', 'presshub-ai-editor' ); ?><code><?php echo esc_html( get_option( 'admin_email' ) ); ?></code><?php echo esc_html__( ').', 'presshub-ai-editor' ); ?>
         </p>
         <?php
     }

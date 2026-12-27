@@ -14,6 +14,7 @@ require_once __DIR__ . '/../includes/class-provider-store.php';
 require_once __DIR__ . '/../includes/class-logger.php';
 require_once __DIR__ . '/../includes/class-prompt-loader.php';
 require_once __DIR__ . '/../includes/class-settings-storage.php';
+require_once __DIR__ . '/../includes/class-legal-warnings.php';
 require_once __DIR__ . '/../includes/class-seo.php';
 require_once __DIR__ . '/../includes/class-publish-gate.php';
 require_once __DIR__ . '/../includes/class-qa-reviews-admin.php';
@@ -82,6 +83,10 @@ $GLOBALS['MOCK_WP_MAIL_CB'] = function ( $to, $subject, $message, $headers ) {
     $GLOBALS['PG_MAILS'][] = [ 'to' => $to, 'subject' => $subject, 'message' => $message ];
     return true;
 };
+$GLOBALS['MOCK_USERS'] = [
+    21 => (object) [ 'ID' => 21, 'user_email' => 'editor@example.test', 'roles' => [ 'editor' ], 'allcaps' => [ 'edit_others_posts' => true ] ],
+    22 => (object) [ 'ID' => 22, 'user_email' => 'admin@example.test', 'roles' => [ 'administrator' ], 'allcaps' => [ 'edit_others_posts' => true ] ],
+];
 
 $good_seo_input = [
     'post_id'           => 0,
@@ -239,39 +244,42 @@ pg_check( 1 === PressHub_AI_QA_Review_Store::count( [ 'verdict' => 'hold' ] ) &&
 pg_check( [] === PressHub_AI_QA_Review_Store::sanitize_filters( [ 'verdict' => 'bogus', 'failed' => "x' OR 1=1" ] ), 'unknown filter values are dropped' );
 echo "  [7] review_post and history: OK\n";
 
-// 8. Alerts: one email per version, naming each failed check.
+// 8. Alerts: legal failures warn every editor; other QA failures keep the old email.
 $GLOBALS['PG_MAILS'] = [];
 PressHub_AI_Publish_Gate::notify( 501, $g1 );
-$draft_mail = $GLOBALS['PG_MAILS'][0] ?? [ 'subject' => '' ];
-pg_check( false === strpos( $draft_mail['subject'], 'published' ) && false !== strpos( $draft_mail['subject'], 'has QA warnings' ), 'a draft alert does not say published: ' . $draft_mail['subject'] );
-$GLOBALS['PG_MAILS'] = [];
-$GLOBALS['POST_META_STORE'][501]['_presshub_ai_qa_notified_hash'] = '';
-$GLOBALS['POSTS_STORE'][501]['post_status'] = 'publish';
 PressHub_AI_Publish_Gate::notify( 501, $g1 );
-PressHub_AI_Publish_Gate::notify( 501, $g1 );
-pg_check( 1 === count( $GLOBALS['PG_MAILS'] ), 'the same version alerts once; got ' . count( $GLOBALS['PG_MAILS'] ) );
-$mail = $GLOBALS['PG_MAILS'][0] ?? [ 'subject' => '', 'message' => '' ];
-pg_check( false !== strpos( $mail['subject'], 'published with QA warnings' ) && false !== strpos( $mail['subject'], 'legal High' ), 'subject says it published and names the legal risk: ' . $mail['subject'] );
-pg_check( false !== strpos( $mail['message'], 'Ο Χ έκλεψε τα χρήματα.' ) && false !== strpos( $mail['message'], 'Fix:' ), 'body quotes the sentence and the fix' );
-pg_check( false !== strpos( $mail['message'], 'presshub-ai-qa-reviews' ), 'body links the QA reviews page' );
+$legal_tos = array_map( static function ( $m ) { return $m['to']; }, $GLOBALS['PG_MAILS'] );
+sort( $legal_tos );
+pg_check( 2 === count( $GLOBALS['PG_MAILS'] ) && [ 'admin@example.test', 'editor@example.test' ] === $legal_tos, 'the same version alerts every editor once; got ' . count( $GLOBALS['PG_MAILS'] ) );
+$draft_mail = $GLOBALS['PG_MAILS'][0] ?? [ 'subject' => '', 'message' => '' ];
+pg_check( false === stripos( $draft_mail['subject'], 'published' ) && false !== stripos( $draft_mail['subject'], 'Legal warning' ) && false !== strpos( $draft_mail['subject'], 'Τίτλος' ), 'a draft legal warning names the article without saying published: ' . $draft_mail['subject'] );
+pg_check( false !== strpos( $draft_mail['message'], 'Ο Χ έκλεψε τα χρήματα.' ) && false !== strpos( $draft_mail['message'], 'Fix:' ), 'body quotes the sentence and the fix' );
+pg_check( false !== strpos( $draft_mail['message'], 'presshub-ai-qa-reviews' ), 'body links the QA reviews page' );
 $GLOBALS['PG_MAILS'] = [];
 PressHub_AI_Publish_Gate::notify( 501, array_merge( $g1, [ 'verdict' => 'pass' ] ) );
 pg_check( [] === $GLOBALS['PG_MAILS'], 'a pass sends nothing' );
-$GLOBALS['POST_META_STORE'][501]['_presshub_ai_qa_notified_hash'] = '';
+$GLOBALS['POSTS_STORE'][501]['post_status'] = 'publish';
 $held = array_merge( $g1, [ 'verdict' => 'hold' ] );
+$held['checks']['legal']['action'] = 'hold';
 $held['checks']['editorial'] = [ 'result' => 'fail', 'score' => 50, 'threshold' => 80, 'feedback' => 'Αδύναμο.' ];
+$GLOBALS['PG_MAILS'] = [];
 PressHub_AI_Publish_Gate::notify( 501, $held );
 $mail = $GLOBALS['PG_MAILS'][0] ?? [ 'subject' => '', 'message' => '' ];
-pg_check( false !== strpos( $mail['subject'], 'held by the QA gate' ) && false !== strpos( $mail['subject'], 'editorial 50/80' ), 'held subject names the editorial score: ' . $mail['subject'] );
-pg_check( false !== strpos( $mail['message'], 'Held in Pending Review' ), 'held body says Pending Review' );
-// After a "could not run" email, the real result for the same text still goes out.
+pg_check( 2 === count( $GLOBALS['PG_MAILS'] ) && false !== stripos( $mail['subject'], 'Legal hold' ) && false !== strpos( $mail['subject'], 'Τίτλος' ), 'held legal failure warns every editor with a legal hold: ' . $mail['subject'] );
+pg_check( false !== strpos( $mail['message'], 'Pending Review' ), 'held body says Pending Review' );
+// A non-legal review error keeps the old single-address QA email and does not silence a later legal result.
 $GLOBALS['PG_MAILS'] = [];
-$GLOBALS['POST_META_STORE'][501]['_presshub_ai_qa_notified_hash'] = '';
 $err = array_merge( $g1, [ 'verdict' => 'error' ] );
 $err['checks']['editorial'] = [ 'result' => 'error', 'error' => 'timeout', 'feedback' => '' ];
+$err['checks']['legal'] = [ 'result' => 'error', 'action' => 'alert' ];
 PressHub_AI_Publish_Gate::notify( 501, $err );
-PressHub_AI_Publish_Gate::notify( 501, $held );
-pg_check( 2 === count( $GLOBALS['PG_MAILS'] ), 'an error email does not silence the later result; got ' . count( $GLOBALS['PG_MAILS'] ) );
+$err_mail = $GLOBALS['PG_MAILS'][0] ?? [ 'subject' => '' ];
+pg_check( 1 === count( $GLOBALS['PG_MAILS'] ) && false !== stripos( $err_mail['subject'], 'review could not run' ), 'a review error still sends the old QA email: ' . ( $err_mail['subject'] ?? '' ) );
+$GLOBALS['PG_MAILS'] = [];
+$held2 = array_merge( $g1, [ 'verdict' => 'hold', 'content_hash' => 'held2-version' ] );
+$held2['checks']['legal']['action'] = 'hold';
+PressHub_AI_Publish_Gate::notify( 501, $held2 );
+pg_check( 2 === count( $GLOBALS['PG_MAILS'] ), 'an error email does not silence the later legal warning; got ' . count( $GLOBALS['PG_MAILS'] ) );
 echo "  [8] alerts: OK\n";
 
 // 9. review_content + attach (Daily Briefing before the post exists).

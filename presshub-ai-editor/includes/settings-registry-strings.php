@@ -390,15 +390,15 @@ __( 'How many times the QA gate release sweep tries a Daily Briefing or podcast 
 __( 'Wait between gate release attempts', 'presshub-ai-editor' );
 __( 'Minutes to wait after a failed gate release before the sweep tries again (1 - 120). Each retry waits twice as long (for example 15, then 30 minutes). Default: 15.', 'presshub-ai-editor' );
 __( 'Notify Editor on Failures', 'presshub-ai-editor' );
-__( 'Sends an email with the score, AI critique feedback, author name, and direct post-edit link.', 'presshub-ai-editor' );
+__( 'Default: Enabled. Sends an email with the score, AI critique feedback, author name, and direct post-edit link for other QA failures (editorial score, SEO and review errors). Legal warnings always go to all editors and administrators.', 'presshub-ai-editor' );
 __( 'Editor Notification Email', 'presshub-ai-editor' );
-__( 'Recipient email address for QA failure alerts. Leave blank to default to site admin email ().', 'presshub-ai-editor' );
+__( 'Optional extra shared email address (for example a newsroom mailbox) that also receives QA failure alerts and the legal warning sent to all editors. Leave blank to warn all editor and administrator accounts only; other QA emails still fall back to the site admin email ().', 'presshub-ai-editor' );
 __( 'Article QA Review Prompt Template', 'presshub-ai-editor' );
 __( 'User prompt template sent to the QA model when evaluating author articles. Evaluates factual clarity, grammar, structure, attribution, and balance. Supports {content} placeholder.', 'presshub-ai-editor' );
 __( 'Daily Briefing QA Review Prompt Template', 'presshub-ai-editor' );
 __( 'User prompt template sent to the QA model when evaluating automated Daily Briefing roundups. Evaluates multi-source synthesis, briefing flow, readability, and brevity. Supports {content} placeholder.', 'presshub-ai-editor' );
 __( 'When the legal check fails', 'presshub-ai-editor' );
-__( 'Default: Alert only. The legal check looks for defamation, unattributed allegations, privacy and personal data, minors and victims, hate speech and copied material. Alert only publishes and emails the editor; Hold keeps the post in Pending Review; Off skips the check.', 'presshub-ai-editor' );
+__( 'Default: Alert only. The legal check looks for defamation, unattributed allegations, privacy and personal data, minors and victims, hate speech and copied material. Alert only publishes and sends a legal warning to all editors; Hold keeps the post in Pending Review and also sends the legal warning to all editors; Off skips the check.', 'presshub-ai-editor' );
 __( 'Legal risk that fails the check', 'presshub-ai-editor' );
 __( 'Default: High only. The reviewer rates each post Low, Medium or High legal risk; this is the lowest rating that fails the legal check.', 'presshub-ai-editor' );
 __( 'When the SEO check fails', 'presshub-ai-editor' );

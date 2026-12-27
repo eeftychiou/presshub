@@ -1810,11 +1810,28 @@ class PressHub_AI_Research_Orchestrator {
                     } else {
                         $why = __( 'Legal Reviewer recommended human review before publishing.', 'presshub-ai-editor' );
                     }
+                    $findings_out = [];
+                    foreach ( (array) ( $parsed['findings'] ?? [] ) as $finding ) {
+                        if ( ! is_array( $finding ) ) {
+                            continue;
+                        }
+                        $findings_out[] = [
+                            'passage'        => sanitize_text_field( (string) ( $finding['passage'] ?? '' ) ),
+                            'reason'         => sanitize_text_field( (string) ( $finding['reason'] ?? '' ) ),
+                            'recommendation' => sanitize_text_field( (string) ( $finding['recommendation'] ?? '' ) ),
+                            'blocking'       => ! empty( $finding['blocking'] ),
+                        ];
+                    }
                     return [
                         'ok'      => false,
                         'code'    => 'review_blocking_findings',
                         'reason'  => $why,
-                        'details' => [ 'role' => 'legal_reviewer', 'reviews' => $out ],
+                        'details' => [
+                            'role'       => 'legal_reviewer',
+                            'reviews'    => $out,
+                            'findings'   => $findings_out,
+                            'draft_hash' => md5( (string) wp_json_encode( $draft ) ),
+                        ],
                     ];
                 }
             }
@@ -2501,6 +2518,17 @@ class PressHub_AI_Research_Orchestrator {
                 'reason'      => $message,
                 'checks'      => is_array( $details['checks'] ?? null ) ? $details['checks'] : [],
             ] );
+        }
+
+        // #546: a legal review stop also warns every editor (always on).
+        if ( class_exists( 'PressHub_AI_Legal_Warnings' )
+            && 'review_blocking_findings' === $code
+            && 'legal_reviewer' === (string) ( $details['role'] ?? '' ) ) {
+            try {
+                PressHub_AI_Legal_Warnings::notify_research_stop( $post_id, $details, $message, $date );
+            } catch ( \Throwable $e ) {
+                // The stored notice, question, approver email, log and audit still tell editors.
+            }
         }
 
         self::log_and_audit( 'warning', 'Research Orchestrator stopped for human editors: ' . $message, [

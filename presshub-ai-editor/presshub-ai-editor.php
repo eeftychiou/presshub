@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.143.31
+ * Version: 2.143.32
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.143.31' );
+define( 'PRESSHUB_AI_VERSION', '2.143.32' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -208,6 +208,8 @@ require_once PRESSHUB_AI_DIR . 'includes/class-api-client.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-seo.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-qa-reviewer.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-qa-review-store.php';
+// #546: warning email to all editors on a failed legal check or missing-reply hold.
+require_once PRESSHUB_AI_DIR . 'includes/class-legal-warnings.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-publish-gate.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-qa-reviews-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-qa-held-admin.php';

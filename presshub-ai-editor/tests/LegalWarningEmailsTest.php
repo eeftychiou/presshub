@@ -405,5 +405,48 @@ $run_fc = PressHub_AI_Research_Orchestrator::run(
 $fc_lw = array_values( array_filter( $GLOBALS['LWE_MAILS'], static function ( $m ) { return false !== stripos( $m['subject'], 'Legal' ); } ) );
 lwe_check( 'fact-check stop does not send a legal warning to editors', 'needs_editors' === ( $run_fc['status'] ?? '' ) && 0 === count( $fc_lw ) );
 
+// A legal stop from blocking findings (no allegation/missing reply) still warns all editors.
+lwe_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider'] = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model'] = 'gemini-2.5-pro';
+$lr_blocking = wp_json_encode( [ 'risk' => 'high', 'has_allegation' => false, 'right_of_reply_status' => 'not_applicable', 'summary' => 'Blocking legal issue summary.', 'recommend_human_review' => false, 'findings' => [ [ 'passage' => 'BLOCK_PASSAGE', 'reason' => 'Blocked legal reason.', 'blocking' => true, 'recommendation' => 'Remove the passage.' ] ] ] );
+$GLOBALS['POSTS_STORE'][5473] = [ 'ID' => 5473, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Legal Blocking Article', 'post_content' => '' ];
+$GLOBALS['POST_META_STORE'][5473] = [];
+$GLOBALS['LWE_QUEUE'] = [ $draft_json, $fc_ok, $lr_blocking ];
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
+    $next = array_shift( $GLOBALS['LWE_QUEUE'] );
+    return lwe_gemini_ok( (string) $next );
+};
+$GLOBALS['LWE_MAILS'] = [];
+$run_lb = PressHub_AI_Research_Orchestrator::run(
+    [ 'post_id' => 5473, 'date' => '2026-12-27', 'round' => 1, 'topic_key' => 'lwe-lb', 'goal' => 'Test blocking legal stop warning', 'request' => $req ],
+    [ 'decide' => static function () { return [ 'decision' => 'ready', 'reason' => 'Draft ready' ]; } ]
+);
+$lb_mails = array_values( array_filter( $GLOBALS['LWE_MAILS'], static function ( $m ) { return false !== stripos( $m['subject'], 'Legal' ); } ) );
+$lb_to = array_map( static function ( $m ) { return $m['to']; }, $lb_mails );
+sort( $lb_to );
+lwe_check( 'blocking legal findings during drafting warn every editor', 'needs_editors' === ( $run_lb['status'] ?? '' ) && [ 'admin@example.test', 'editor1@example.test' ] === $lb_to );
+lwe_check( 'blocking legal stop body carries the passage, reason and recommendation', count( $lb_mails ) > 0 && false !== strpos( (string) $lb_mails[0]['message'], 'BLOCK_PASSAGE' ) && false !== strpos( (string) $lb_mails[0]['message'], 'Blocked legal reason.' ) && false !== strpos( (string) $lb_mails[0]['message'], 'Remove the passage.' ) );
+
+// All sends failing: no dedup mark, audit failure, retry sends.
+lwe_reset();
+lwe_make_post( 5474, 'Failed Send Article' );
+$GLOBALS['LWE_FAIL_SENDS'] = true;
+$GLOBALS['LWE_ATTEMPTS'] = 0;
+$GLOBALS['MOCK_WP_MAIL_CB'] = static function () {
+    $GLOBALS['LWE_ATTEMPTS']++;
+    return empty( $GLOBALS['LWE_FAIL_SENDS'] );
+};
+$fail_res = PressHub_AI_Publish_Gate::notify( 5474, lwe_gate( 'alert' ) );
+lwe_check( 'when every send fails the warning returns false and tries each recipient', false === $fail_res && 2 === $GLOBALS['LWE_ATTEMPTS'] );
+lwe_check( 'failed sends are audited and not marked as sent', in_array( 'legal_warning_emailed_failed', lwe_audit_events(), true ) && empty( get_post_meta( 5474, '_presshub_ai_legal_warning_sent', true ) ) );
+$GLOBALS['LWE_FAIL_SENDS'] = false;
+$GLOBALS['MOCK_WP_MAIL_CB'] = static function ( $to, $subject, $message, $headers ) {
+    $GLOBALS['LWE_MAILS'][] = [ 'to' => $to, 'subject' => (string) $subject, 'message' => (string) $message, 'headers' => $headers ];
+    return true;
+};
+$retry_res = PressHub_AI_Publish_Gate::notify( 5474, lwe_gate( 'alert' ) );
+lwe_check( 'a retry after failed sends warns every editor', true === $retry_res && 2 === count( $GLOBALS['LWE_MAILS'] ) );
+
 echo "LegalWarningEmailsTest: " . ( $failures > 0 ? "FAIL ({$failures} of {$checks} checks failed)" : "OK ({$checks} checks)" ) . "\n";
 exit( $failures > 0 ? 1 : 0 );
