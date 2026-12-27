@@ -387,9 +387,12 @@ class PressHub_AI_Imap_Client {
             $res = $this->command( 'UID MOVE ' . $uid, [ $folder ] );
             return is_wp_error( $res ) ? $res : true;
         }
-        $res = $this->command( 'UID COPY ' . $uid, [ $folder ] );
-        if ( is_wp_error( $res ) ) {
-            return $res;
+        // Guard (#552): COPY must succeed before the source copy is flagged
+        // \Deleted or expunged. If COPY fails the original stays untouched in
+        // the source folder and the caller flags/logs the failure.
+        $copied = $this->command( 'UID COPY ' . $uid, [ $folder ] );
+        if ( is_wp_error( $copied ) ) {
+            return new WP_Error( 'imap_copy_failed', sprintf( 'COPY to "%s" failed; the message was left untouched: %s', $folder, $copied->get_error_message() ) );
         }
         $res = $this->add_flags( $uid, '\\Deleted' );
         if ( is_wp_error( $res ) ) {
