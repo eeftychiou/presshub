@@ -73,7 +73,7 @@ function s3_reset( array $over = [] ): void {
         'presshub_ai_research_round_max_loops' => 2,
         'presshub_ai_research_orchestrator_result_retention_days' => 30,
         'admin_email' => 'admin@example.test',
-    ], $over );
+    ], presshub_test_mail_options(), $over );
     $GLOBALS['POSTS_STORE'] = [];
     $GLOBALS['POST_META_STORE'] = [];
     $GLOBALS['GET_POSTS_RESULT'] = [];

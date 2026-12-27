@@ -105,6 +105,11 @@ class PressHub_Settings_Sections {
         'presshub_ai_approval_mailbox_password'         => 'connections',
         'presshub_ai_remove_approval_mailbox_password'  => 'connections',
         'presshub_ai_approval_mailbox_timeout'          => 'connections',
+        // #549: outgoing approval mailbox (SMTP) and Sent folder stay in Connections with the mailbox login.
+        'presshub_ai_approval_mailbox_smtp_host'        => 'connections',
+        'presshub_ai_approval_mailbox_smtp_port'        => 'connections',
+        'presshub_ai_approval_mailbox_smtp_encryption'  => 'connections',
+        'presshub_ai_approval_mailbox_sent_folder'      => 'connections',
         // #236: every model choice and its parameters are in the AI models table.
         'presshub_ai_coauthor_provider'              => 'ai-models',
         'presshub_ai_coauthor_model'                 => 'ai-models',

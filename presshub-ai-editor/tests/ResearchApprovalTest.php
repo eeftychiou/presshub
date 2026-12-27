@@ -254,7 +254,7 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A ):
         'presshub_ai_qa_enabled' => 1,
         'presshub_ai_qa_editor_email' => 'qa-editor@example.test',
         'admin_email' => 'site-admin@example.test',
-    ], $extra );
+    ], presshub_test_mail_options(), $extra );
     $GLOBALS['POSTS_STORE'] = [];
     $GLOBALS['POST_META_STORE'] = [];
     $GLOBALS['GET_POSTS_RESULT'] = [];

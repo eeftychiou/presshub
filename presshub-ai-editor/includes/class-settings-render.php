@@ -1576,6 +1576,10 @@ class PressHub_AI_Settings_Render {
         $username   = PressHub_AI_Settings_Storage::get_approval_mailbox_username();
         $has_pass   = '' !== PressHub_AI_Settings_Storage::get_approval_mailbox_password();
         $timeout    = PressHub_AI_Settings_Storage::get_approval_mailbox_timeout();
+        $smtp_host  = PressHub_AI_Settings_Storage::get_approval_mailbox_smtp_host();
+        $smtp_port  = PressHub_AI_Settings_Storage::get_approval_mailbox_smtp_port();
+        $smtp_enc   = PressHub_AI_Settings_Storage::get_approval_mailbox_smtp_encryption();
+        $sent_folder = PressHub_AI_Settings_Storage::get_approval_mailbox_sent_folder();
         ?>
         <tr>
             <th scope="row"><label for="presshub_ai_approval_mailbox_host"><?php echo esc_html__( 'Incoming Mail Server (IMAP)', 'presshub-ai-editor' ); ?></label></th>
@@ -1614,6 +1618,27 @@ class PressHub_AI_Settings_Render {
             </td>
         </tr>
         <tr>
+            <th scope="row"><label for="presshub_ai_approval_mailbox_smtp_host"><?php echo esc_html__( 'Outgoing Mail Server (SMTP)', 'presshub-ai-editor' ); ?></label></th>
+            <td>
+                <input type="text" name="presshub_ai_approval_mailbox_smtp_host" id="presshub_ai_approval_mailbox_smtp_host" value="<?php echo esc_attr( $smtp_host ); ?>" class="regular-text code" placeholder="smtp.example.com" />
+                <label for="presshub_ai_approval_mailbox_smtp_port" class="ph-margin-left-8px"><?php echo esc_html__( 'Port', 'presshub-ai-editor' ); ?></label>
+                <input type="number" min="1" max="65535" name="presshub_ai_approval_mailbox_smtp_port" id="presshub_ai_approval_mailbox_smtp_port" value="<?php echo esc_attr( (string) $smtp_port ); ?>" class="small-text" />
+                <select name="presshub_ai_approval_mailbox_smtp_encryption" id="presshub_ai_approval_mailbox_smtp_encryption">
+                    <option value="tls" <?php selected( $smtp_enc, 'tls' ); ?>><?php echo esc_html__( 'STARTTLS (port 587)', 'presshub-ai-editor' ); ?></option>
+                    <option value="ssl" <?php selected( $smtp_enc, 'ssl' ); ?>><?php echo esc_html__( 'SSL/TLS (port 465)', 'presshub-ai-editor' ); ?></option>
+                    <option value="none" <?php selected( $smtp_enc, 'none' ); ?>><?php echo esc_html__( 'None (not recommended)', 'presshub-ai-editor' ); ?></option>
+                </select>
+                <p class="description"><?php echo esc_html__( 'Approval emails, resends and report emails are sent through this server signed in as the mailbox username and password below, with From set to the mailbox address.', 'presshub-ai-editor' ); ?></p>
+            </td>
+        </tr>
+        <tr>
+            <th scope="row"><label for="presshub_ai_approval_mailbox_sent_folder"><?php echo esc_html__( 'Sent folder', 'presshub-ai-editor' ); ?></label></th>
+            <td>
+                <input type="text" name="presshub_ai_approval_mailbox_sent_folder" id="presshub_ai_approval_mailbox_sent_folder" value="<?php echo esc_attr( $sent_folder ); ?>" class="regular-text code" />
+                <p class="description"><?php echo esc_html__( 'Folder where sent approval emails are saved on the mailbox for backup; PressHub also keeps its own record.', 'presshub-ai-editor' ); ?></p>
+            </td>
+        </tr>
+        <tr>
             <th scope="row"><label for="presshub_ai_approval_mailbox_timeout"><?php echo esc_html__( 'Connection timeout', 'presshub-ai-editor' ); ?></label></th>
             <td><input type="number" min="5" max="120" name="presshub_ai_approval_mailbox_timeout" id="presshub_ai_approval_mailbox_timeout" value="<?php echo esc_attr( (string) $timeout ); ?>" class="small-text" /> <?php echo esc_html__( 'seconds', 'presshub-ai-editor' ); ?></td>
         </tr>
@@ -1624,7 +1649,7 @@ class PressHub_AI_Settings_Render {
                 <button type="button" class="button" id="presshub-ai-test-approval-mailbox"><?php echo esc_html__( 'Test connection', 'presshub-ai-editor' ); ?></button>
                 <span class="ph-float-none spinner" id="presshub-ai-test-approval-mailbox-spinner"></span>
                 <span id="presshub-ai-test-approval-mailbox-result" role="status" aria-live="polite"></span>
-                <p class="description"><?php echo esc_html__( 'Uses the saved settings: save first if you changed anything. Nothing is moved or marked during the test.', 'presshub-ai-editor' ); ?></p>
+                <p class="description"><?php echo esc_html__( 'Uses the saved settings for incoming (IMAP) and outgoing (SMTP): save first if you changed anything. Nothing is moved or marked during the test.', 'presshub-ai-editor' ); ?></p>
                 <p><a href="<?php echo esc_url( PressHub_Settings_Sections::url( 'daily-briefing', 'presshub_ai_approval_mailbox_enabled' ) ); ?>"><?php echo esc_html__( 'Reading switch, folder and limit are in Daily Briefing → Research articles', 'presshub-ai-editor' ); ?></a></p>
             </td>
         </tr>
@@ -4100,7 +4125,7 @@ class PressHub_AI_Settings_Render {
                 <button type="button" class="button" id="presshub-ai-test-press-inbox"><?php echo esc_html__( 'Test connection', 'presshub-ai-editor' ); ?></button>
                 <span class="ph-float-none spinner" id="presshub-ai-test-press-inbox-spinner"></span>
                 <span id="presshub-ai-test-press-inbox-result" role="status" aria-live="polite"></span>
-                <p class="description"><?php echo esc_html__( 'Uses the saved settings: save first if you changed anything. Nothing is moved or marked during the test.', 'presshub-ai-editor' ); ?></p>
+                <p class="description"><?php echo esc_html__( 'Uses the saved settings for incoming (IMAP) and outgoing (SMTP): save first if you changed anything. Nothing is moved or marked during the test.', 'presshub-ai-editor' ); ?></p>
                 <p><a href="<?php echo esc_url( PressHub_Settings_Sections::url( 'daily-briefing', 'briefing-sources' ) ); ?>"><?php echo esc_html__( 'Folders, allowed senders and limits are in Daily Briefing → Sources & harvesting', 'presshub-ai-editor' ); ?></a></p>
             </td>
         </tr>

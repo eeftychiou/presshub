@@ -177,7 +177,7 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A, $
         'presshub_ai_qa_enabled' => 1,
         'presshub_ai_qa_editor_email' => 'qa-editor@example.test',
         'admin_email' => 'site-admin@example.test',
-    ], $extra );
+    ], presshub_test_mail_options(), $extra );
     foreach ( array_keys( $GLOBALS['OPTIONS_STORE'] ) as $k ) {
         if ( 0 === strpos( $k, 'presshub_ai_research_articles_run_' ) ) { unset( $GLOBALS['OPTIONS_STORE'][ $k ] ); }
     }

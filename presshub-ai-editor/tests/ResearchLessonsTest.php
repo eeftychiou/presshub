@@ -84,7 +84,7 @@ $reset_world = static function ( array $extra = [] ) use ( $L, $has_class ): voi
         'presshub_ai_research_orchestrator_provider' => 'gemini-main',
         'presshub_ai_research_orchestrator_model' => 'gemini-2.5-pro',
         'presshub_ai_research_approvers' => [ 9 ],
-    ], $extra );
+    ], presshub_test_mail_options(), $extra );
     $GLOBALS['POST_META_STORE'] = [];
     $GLOBALS['POSTS_STORE'] = [];
     $GLOBALS['SENT_EMAILS'] = [];

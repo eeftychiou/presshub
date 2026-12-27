@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.143.32
+ * Version: 2.143.33
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.143.32' );
+define( 'PRESSHUB_AI_VERSION', '2.143.33' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -228,6 +228,7 @@ require_once PRESSHUB_AI_DIR . 'includes/class-prompt-loader.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-news-harvester.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-pool-cleaner.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-imap-client.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-smtp-client.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-mime-parser.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-press-release-inbox.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-monitor.php';
@@ -297,6 +298,9 @@ require_once PRESSHUB_AI_DIR . 'includes/class-journalist-questions.php';
 PressHub_AI_Journalist_Questions::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-approval.php';
 PressHub_AI_Journalist_Approval::register_hooks();
+require_once PRESSHUB_AI_DIR . 'includes/class-approval-mail-store.php';
+PressHub_AI_Approval_Mail_Store::register_hooks();
+require_once PRESSHUB_AI_DIR . 'includes/class-approval-mailer.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-approval-mailbox.php';
 PressHub_AI_Approval_Mailbox::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-research-corrections.php';
@@ -422,6 +426,9 @@ function presshub_ai_activate() {
     }
     if ( class_exists( 'PressHub_AI_Research_Lessons' ) ) {
         PressHub_AI_Research_Lessons::create_table();
+    }
+    if ( class_exists( 'PressHub_AI_Approval_Mail_Store' ) ) {
+        PressHub_AI_Approval_Mail_Store::create_table();
     }
     if ( function_exists( 'presshub_ai_schedule_briefing_crons' ) ) {
         presshub_ai_schedule_briefing_crons();
