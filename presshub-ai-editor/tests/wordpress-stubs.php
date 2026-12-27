@@ -94,6 +94,26 @@ if ( ! function_exists( 'delete_post_meta_by_key' ) ) {
     }
 }
 
+if ( ! function_exists( 'get_users' ) ) {
+    function get_users( $args = [] ) {
+        $users = (array) ( $GLOBALS['MOCK_USERS'] ?? [] );
+        $out   = [];
+        $roles = is_array( $args['role__in'] ?? null ) ? $args['role__in'] : [];
+        foreach ( $users as $u ) {
+            if ( empty( $u->ID ) ) {
+                continue;
+            }
+            if ( $roles ) {
+                $has = isset( $u->roles ) && is_array( $u->roles ) ? $u->roles : [];
+                if ( ! array_intersect( $has, $roles ) ) {
+                    continue;
+                }
+            }
+            $out[] = $u;
+        }
+        return $out;
+    }
+}
 if ( ! function_exists( 'get_userdata' ) ) {
     function get_userdata( $user_id ) {
         return $GLOBALS['MOCK_USERS'][ (int) $user_id ] ?? null;

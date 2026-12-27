@@ -163,6 +163,12 @@ class PressHub_AI_Publish_Gate {
         if ( $post_id <= 0 || 'pass' === ( $gate['verdict'] ?? 'pass' ) ) {
             return false;
         }
+        // #546: a failed legal check warns every editor (Alert, legal Hold and
+        // the Option A missing-reply hold), always on; the old single-address
+        // legal email is replaced by this wider legal warning.
+        if ( class_exists( 'PressHub_AI_Legal_Warnings' ) && PressHub_AI_Legal_Warnings::gate_has_legal_failure( $gate ) ) {
+            return PressHub_AI_Legal_Warnings::notify_gate( $post_id, $gate );
+        }
         return PressHub_AI_QA_Reviewer::notify_editor_failure( $post_id, $gate, (string) ( $gate['context'] ?? 'post' ) );
     }
 
