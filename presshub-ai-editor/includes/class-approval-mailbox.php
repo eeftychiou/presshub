@@ -304,6 +304,7 @@ class PressHub_AI_Approval_Mailbox {
                     continue;
                 }
                 $result = $this->process_reply( (string) $raw, [ 'uid' => $uid ] );
+                $this->record_received( (string) $raw, $result, [ 'uid' => $uid ] );
                 $out['processed']++;
                 if ( 'accepted' === ( $result['status'] ?? '' ) ) {
                     $out['accepted']++;
@@ -323,6 +324,85 @@ class PressHub_AI_Approval_Mailbox {
             $this->client->disconnect();
         }
         return $out;
+    }
+
+    /**
+     * Decide how a received mailbox message links to a post/round/approver.
+     *
+     * @return array{post_id:int,round:int,approver_id:int,kind:string}
+     */
+    private function received_link( array $parsed, array $result ): array {
+        $kind        = 'unmatched';
+        $post_id     = (int) ( $result['post_id'] ?? 0 );
+        $round       = 0;
+        $approver_id = 0;
+        $code        = (string) ( $parsed['code'] ?? '' );
+        if ( '' !== $code && class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+            $token = PressHub_AI_Journalist_Approval::find_token_by_reply_code( $code );
+            if ( is_array( $token ) ) {
+                $kind        = 'reply';
+                $post_id     = (int) ( $token['post_id'] ?? $post_id );
+                $round       = (int) ( $token['round'] ?? 0 );
+                $approver_id = (int) ( $token['user_id'] ?? 0 );
+            }
+        }
+        if ( 'unmatched' === $kind && '' !== $code && class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
+            $questions = PressHub_AI_Journalist_Questions::find_by_reply_code( $code );
+            if ( 1 === count( $questions ) ) {
+                $kind        = 'question_reply';
+                $post_id     = (int) ( $questions[0]['post_id'] ?? $post_id );
+                $approver_id = (int) ( $questions[0]['reply_user_id'] ?? 0 );
+            }
+        }
+        if ( 'unmatched' === $kind && $this->looks_like_question_mail( $parsed ) ) {
+            $kind = 'question_reply';
+        }
+        return [ 'post_id' => max( 0, $post_id ), 'round' => max( 0, $round ), 'approver_id' => max( 0, $approver_id ), 'kind' => $kind ];
+    }
+
+    /**
+     * Store every received approval-mailbox message (accepted, rejected or
+     * unmatched) so the full exchange can be read later (#549 slice 2).
+     */
+    private function record_received( string $raw, array $result, array $meta = [] ): void {
+        if ( ! class_exists( 'PressHub_AI_Approval_Mail_Store' ) ) {
+            return;
+        }
+        $parsed = $this->parse_reply( $raw );
+        $link   = $this->received_link( $parsed, $result );
+        $status = (string) ( $result['status'] ?? '' );
+        $reason = 'accepted' === $status ? '' : (string) ( $result['reason'] ?? 'rejected' );
+        $headers = [
+            'from'         => (string) ( $parsed['from'] ?? '' ),
+            'to'           => (string) ( $parsed['to'] ?? '' ),
+            'reply_to'     => (string) ( $parsed['reply_to'] ?? '' ),
+            'in_reply_to'  => implode( ' ', self::normalized_msg_ids( (string) ( $parsed['in_reply_to'] ?? '' ) ) ),
+            'references'   => implode( ' ', self::normalized_msg_ids( (string) ( $parsed['references'] ?? '' ) ) ),
+            'auth'         => (string) ( $parsed['auth'] ?? '' ),
+            'attachments'  => (int) ( $parsed['attachments'] ?? 0 ),
+            'uid'          => (int) ( $meta['uid'] ?? 0 ),
+            'action'       => (string) ( $result['action'] ?? ( $parsed['action'] ?? '' ) ),
+            'outcome'      => (string) ( $result['outcome'] ?? '' ),
+            'result'       => $status,
+            'reason'       => $reason,
+            'has_code'     => '' !== (string) ( $parsed['code'] ?? '' ),
+            'marker_count' => count( (array) ( $parsed['markers'] ?? [] ) ),
+        ];
+        PressHub_AI_Approval_Mail_Store::record( [
+            'direction'   => 'received',
+            'kind'        => $link['kind'],
+            'post_id'     => $link['post_id'],
+            'round'       => $link['round'],
+            'approver_id' => $link['approver_id'],
+            'message_id'  => (string) ( $parsed['message_id'] ?? '' ),
+            'from_email'  => (string) ( $parsed['from'] ?? '' ),
+            'to_email'    => '' !== (string) ( $parsed['to'] ?? '' ) ? (string) $parsed['to'] : (string) ( $this->config['username'] ?? '' ),
+            'subject'     => (string) ( $parsed['subject'] ?? '' ),
+            'body'        => (string) ( $parsed['body'] ?? '' ),
+            'headers'     => $headers,
+            'status'      => 'received',
+            'error'       => $reason,
+        ] );
     }
 
     private function resolve_processed_folder(): string {
@@ -438,9 +518,9 @@ class PressHub_AI_Approval_Mailbox {
      */
     public function parse_reply( string $raw ): array {
         $out = [
-            'error' => '', 'subject' => '', 'from' => '', 'reply_to' => '', 'message_id' => '',
+            'error' => '', 'subject' => '', 'from' => '', 'to' => '', 'reply_to' => '', 'message_id' => '',
             'in_reply_to' => '', 'references' => '', 'code' => '', 'action' => '', 'content' => '',
-            'auth' => '', 'attachments' => 0, 'markers' => [],
+            'auth' => '', 'attachments' => 0, 'markers' => [], 'body' => '',
         ];
         $headers_all = $this->raw_headers_all( $raw );
         $msg = PressHub_AI_Mime_Parser::parse( $raw );
@@ -455,6 +535,9 @@ class PressHub_AI_Approval_Mailbox {
         if ( count( $from_emails ) > 1 ) {
             $out['from'] = 'ambiguous';
         }
+        $to_raw            = (string) ( $headers_all['to'][0] ?? '' );
+        $to_emails         = preg_match_all( '/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', $to_raw, $tm ) ? $tm[0] : [];
+        $out['to']         = 1 === count( $to_emails ) ? strtolower( trim( (string) $to_emails[0] ) ) : strtolower( trim( $to_raw ) );
         $out['message_id'] = (string) ( $msg['message_id'] ?? '' );
         $out['in_reply_to'] = implode( ' ', (array) ( $headers_all['in-reply-to'] ?? [] ) );
         $out['references']  = implode( ' ', (array) ( $headers_all['references'] ?? [] ) );
@@ -462,6 +545,7 @@ class PressHub_AI_Approval_Mailbox {
         $out['auth']        = implode( ' ', array_merge( (array) ( $headers_all['authentication-results'] ?? [] ), (array) ( $headers_all['arc-authentication-results'] ?? [] ), (array) ( $headers_all['received-spf'] ?? [] ) ) );
 
         $body_text = trim( (string) ( $msg['text'] ?? '' ) );
+        $out['body'] = '' !== $body_text ? $body_text : trim( (string) ( $msg['html'] ?? '' ) );
         $clean     = '' !== $body_text ? self::strip_quoted_history( $body_text ) : '';
         // Best-effort code/marker extraction even for structural failures so
         // rejected question replies can be routed to the question audit/notice.
