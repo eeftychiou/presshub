@@ -36,3 +36,16 @@ php dev-env/bin/wp-cli.phar --path=dev-env/wordpress theme activate presshub-min
 ## Installing on a site
 
 Kadence must be installed. Zip the `presshub-minimalista` folder, upload it in Appearance → Themes → Add New → Upload, and activate it.
+
+## Updates
+
+From 1.0.2 the theme checks the repository's GitHub releases, like the PressHub plugins, and offers updates in Dashboard → Updates.
+
+- Every release (`v*` tag, `.github/workflows/release.yml`) also builds `presshub-minimalista.zip`.
+- The release tag is the suite's version, so the theme reads the version from `presshub-minimalista/style.css` at that tag. An update shows only when that version is higher than the installed one. **Bump `Version:` in `style.css` (and `PRESSHUB_MINIMALISTA_VERSION`) for every theme change you want to ship.**
+- The checker is the library bundled with the PressHub AI Editor plugin and uses its GitHub token (`presshub_ai_github_token`). Without that plugin the theme does not check for updates.
+- Releases without the theme zip are skipped, never the repository archive.
+
+## Empty sidebar
+
+When the sidebar has no widgets, the theme shows Archives, Calendar and Categories. Add any widget in Appearance → Widgets to replace them.

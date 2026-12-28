@@ -12,11 +12,13 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'PRESSHUB_MINIMALISTA_VERSION', '1.0.1' );
+define( 'PRESSHUB_MINIMALISTA_VERSION', '1.0.2' );
 
 require_once __DIR__ . '/inc/defaults.php';
 require_once __DIR__ . '/inc/home-sections.php';
 require_once __DIR__ . '/inc/customizer.php';
+require_once __DIR__ . '/inc/updates.php';
+require_once __DIR__ . '/inc/sidebar.php';
 
 /**
  * Load the child styles after Kadence's.
