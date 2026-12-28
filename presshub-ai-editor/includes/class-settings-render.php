@@ -1206,8 +1206,20 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_min_source_languages_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_deepseek_fetch_top"><?php echo esc_html__( 'Full pages fetched per topic (DeepSeek Search API only)', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_deepseek_fetch_top"><?php echo esc_html__( 'Full pages fetched per language (DeepSeek Search API only)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_deepseek_fetch_top_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_search_routing"><?php echo esc_html__( 'Web search routing', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_search_routing_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_pdf_max_bytes"><?php echo esc_html__( 'Largest PDF read (bytes)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_pdf_max_bytes_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_pdf_max_pages"><?php echo esc_html__( 'Most PDF pages read', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_pdf_max_pages_field(); ?></td>
                             </tr>
                             <tr>
                                 <th scope="row"><label for="presshub_ai_research_memory_wait_min"><?php echo esc_html__( 'Wait for long-term memory (minutes)', 'presshub-ai-editor' ); ?></label></th>
@@ -5362,13 +5374,46 @@ class PressHub_AI_Settings_Render {
         ] );
     }
 
-    /** #429: Full pages fetched per topic through the DeepSeek Fetch API (0-5). */
+    /** #429/#564: Full pages fetched per language through the DeepSeek Fetch API (0-5). */
     public function render_research_deepseek_fetch_top_field() {
         $option = 'presshub_ai_research_deepseek_fetch_top';
         $value  = PressHub_AI_Settings_Storage::get_research_deepseek_fetch_top();
         ?>
         <input type="number" min="0" max="5" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'How many of the top sources one topic reads through the DeepSeek Fetch API when DeepSeek Search API is chosen (0 to 5). Gemini Search Grounding and DeepSeek Web Tools do not use this. Default: 3.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'How many of the top sources each language reads through the DeepSeek Fetch API when DeepSeek Search API or the router is used (0 to 5); one page per outlet family counts toward it. Gemini Search Grounding and DeepSeek Web Tools do not use this. Default: 3.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #564: One web search provider or the tier/language router. */
+    public function render_research_search_routing_field() {
+        $option = 'presshub_ai_research_search_routing';
+        $value  = PressHub_AI_Settings_Storage::get_research_search_routing();
+        ?>
+        <select name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>">
+            <option value="single" <?php echo 'single' === $value ? 'selected="selected"' : ''; ?>><?php echo esc_html__( 'One provider for every query', 'presshub-ai-editor' ); ?></option>
+            <option value="tier_language" <?php echo 'tier_language' === $value ? 'selected="selected"' : ''; ?>><?php echo esc_html__( 'Tier and language router (DeepSeek + Gemini)', 'presshub-ai-editor' ); ?></option>
+        </select>
+        <p class="description"><?php echo esc_html__( 'One provider for every query, or the tier and language router: primary-source and non-Greek queries go to DeepSeek Search API and the rest to Gemini Search Grounding, using the DeepSeek search row in AI models. With only one backend configured the router uses that one. A configured backend that fails stops loudly. Default: one provider.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #564: Largest PDF web page read by the model (65,536 to 20,971,520 bytes). */
+    public function render_research_pdf_max_bytes_field() {
+        $option = 'presshub_ai_research_pdf_max_bytes';
+        $value  = PressHub_AI_Settings_Storage::get_research_pdf_max_bytes();
+        ?>
+        <input type="number" min="65536" max="20971520" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="regular-text" />
+        <p class="description"><?php echo esc_html__( 'Largest PDF web page read by the research model reader in bytes (65,536 to 20,971,520). A larger PDF is dropped and recorded. Default: 5,242,880.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #564: Most pages a research PDF may have (1 to 100). */
+    public function render_research_pdf_max_pages_field() {
+        $option = 'presshub_ai_research_pdf_max_pages';
+        $value  = PressHub_AI_Settings_Storage::get_research_pdf_max_pages();
+        ?>
+        <input type="number" min="1" max="100" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Most pages a research PDF web page may have before it is dropped and recorded (1 to 100). Default: 20.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

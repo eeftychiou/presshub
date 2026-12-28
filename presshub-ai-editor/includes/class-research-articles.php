@@ -672,9 +672,12 @@ class PressHub_AI_Research_Articles {
         if ( ! class_exists( 'PressHub_AI_Research_Evidence' ) ) {
             return new WP_Error( 'research_evidence_unavailable', __( 'The research evidence layer is unavailable.', 'presshub-ai-editor' ) );
         }
+        $post_id = $exclude_post_id > 0 ? $exclude_post_id : (int) ( $topic['post_id'] ?? 0 );
         return PressHub_AI_Research_Evidence::build( $topic, [
             'date'            => $date,
-            'exclude_post_id' => $exclude_post_id > 0 ? $exclude_post_id : (int) ( $topic['post_id'] ?? 0 ),
+            'exclude_post_id' => $post_id,
+            'post_id'         => $post_id,
+            'record_cost'     => true,
         ] );
     }
 

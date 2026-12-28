@@ -330,6 +330,18 @@ class SettingsPageTest
             'presshub_ai_research_search_provider',
             'presshub_ai_research_search_model',
             'presshub_ai_research_search_timeout',
+            // #564 — slice 3: search router, PDF limits, DeepSeek router row and PDF reader row.
+            'presshub_ai_research_search_routing',
+            'presshub_ai_research_pdf_max_bytes',
+            'presshub_ai_research_pdf_max_pages',
+            'presshub_ai_research_search_deepseek_provider',
+            'presshub_ai_research_search_deepseek_model',
+            'presshub_ai_research_search_deepseek_timeout',
+            'presshub_ai_research_pdf_provider',
+            'presshub_ai_research_pdf_model',
+            'presshub_ai_research_pdf_temperature',
+            'presshub_ai_research_pdf_max_tokens',
+            'presshub_ai_research_pdf_timeout',
             'presshub_ai_research_memory_wait_min',
             // #473 — S2a research orchestrator limits and its own frontier model row.
             'presshub_ai_research_orchestrator_max_turns_per_article',

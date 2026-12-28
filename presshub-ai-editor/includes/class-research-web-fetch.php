@@ -9,8 +9,10 @@
  * multicast, reserved and IPv4-mapped private addresses. Redirects are
  * followed manually (up to 3 hops) and every hop is checked again. Requests
  * carry no cookies or credentials, use a short timeout and a 1 MB size cap,
- * accept text content types only, and HTML is stripped to plain text so raw
- * markup never reaches a post or a prompt.
+ * accept text content types and PDFs (the PDF is read by the PDF reader model
+ * row in AI models within the configured byte/page limits), reject HTTP-200
+ * consent-wall and paywall-stub pages, and HTML is stripped to plain text so
+ * raw markup never reaches a post or a prompt.
  *
  * The general PressHub_AI_URL_Fetcher is not used here: it has no
  * private-address check.
@@ -35,6 +37,12 @@ class PressHub_AI_Research_Web_Fetch {
 
     /** User agent for safe research fetches. */
     const USER_AGENT = 'PressHub-AI-Research/1.0';
+
+    /** Action and generation record kind of the PDF reader model call (#564). */
+    const PDF_ACTION = 'research_pdf_extract';
+
+    /** Longest page text treated as a possible consent/paywall stub (#564). */
+    const CONSENT_PAYWALL_MAX_CHARS = 2500;
 
     /** @var callable|null Test seam: fn( string $host ): string[]|WP_Error. */
     private static $resolver = null;
@@ -264,12 +272,14 @@ class PressHub_AI_Research_Web_Fetch {
     }
 
     /**
-     * Fetch a URL safely and return its plain text.
+     * Fetch a URL safely and return its plain text (or the text a PDF reader
+     * model extracts from a PDF page).
      *
-     * @param string $url URL to fetch.
+     * @param string $url     URL to fetch.
+     * @param array  $context Optional post_id/date for the PDF generation record.
      * @return array{url:string,status:int,content_type:string,text:string,redirects:int}|WP_Error
      */
-    public static function fetch( string $url ) {
+    public static function fetch( string $url, array $context = [] ) {
         $response = self::request( $url );
         if ( is_wp_error( $response ) ) {
             return $response;
@@ -279,17 +289,78 @@ class PressHub_AI_Research_Web_Fetch {
             return new WP_Error( 'http_error', sprintf( /* translators: %d: HTTP status code. */ __( 'The page answered with HTTP %d.', 'presshub-ai-editor' ), $code ), [ 'url' => $response['url'], 'http_code' => $code ] );
         }
         $content_type = strtolower( trim( (string) explode( ';', (string) ( $response['headers']['content-type'] ?? '' ) )[0] ) );
-        if ( ! self::is_text_content_type( $content_type ) ) {
-            return new WP_Error( 'unsupported_content_type', __( 'Only text web pages are fetched.', 'presshub-ai-editor' ), [ 'url' => $response['url'], 'content_type' => $content_type ] );
+        $is_pdf       = 'application/pdf' === $content_type;
+        if ( ! $is_pdf && ! self::is_text_content_type( $content_type ) ) {
+            return new WP_Error( 'unsupported_content_type', __( 'Only text web pages and PDFs are fetched.', 'presshub-ai-editor' ), [ 'url' => $response['url'], 'content_type' => $content_type ] );
         }
         $body = (string) $response['body'];
         if ( '' === trim( $body ) ) {
             return new WP_Error( 'empty_content', __( 'The page had no content.', 'presshub-ai-editor' ), [ 'url' => $response['url'] ] );
         }
+        if ( $is_pdf ) {
+            $max_bytes = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_pdf_max_bytes() : 5242880;
+            if ( strlen( $body ) > $max_bytes ) {
+                return new WP_Error(
+                    'pdf_too_large',
+                    sprintf(
+                        /* translators: 1: PDF size in bytes, 2: limit in bytes */
+                        __( 'The PDF is %1$d bytes, more than the %2$d-byte limit.', 'presshub-ai-editor' ),
+                        strlen( $body ),
+                        $max_bytes
+                    ),
+                    [ 'url' => $response['url'], 'bytes' => strlen( $body ), 'max_bytes' => $max_bytes ]
+                );
+            }
+            if ( 0 !== strncmp( ltrim( $body ), '%PDF-', 5 ) ) {
+                return new WP_Error( 'pdf_extraction_failed', __( 'The file is not a readable PDF.', 'presshub-ai-editor' ), [ 'url' => $response['url'], 'reason' => 'not_pdf' ] );
+            }
+            $pages     = self::pdf_page_count( $body );
+            $max_pages = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_pdf_max_pages() : 20;
+            if ( $pages > $max_pages ) {
+                return new WP_Error(
+                    'pdf_too_many_pages',
+                    sprintf(
+                        /* translators: 1: PDF pages, 2: page limit */
+                        __( 'The PDF has %1$d pages, more than the %2$d-page limit.', 'presshub-ai-editor' ),
+                        $pages,
+                        $max_pages
+                    ),
+                    [ 'url' => $response['url'], 'pages' => $pages, 'max_pages' => $max_pages ]
+                );
+            }
+            $text = self::extract_pdf_text( $body, (string) $response['url'], $pages, $context );
+            if ( is_wp_error( $text ) ) {
+                return $text;
+            }
+            $text = self::normalize_text( $text );
+            if ( '' === $text ) {
+                return new WP_Error( 'pdf_extraction_failed', __( 'The PDF reader model returned no text for the PDF.', 'presshub-ai-editor' ), [ 'url' => $response['url'], 'pages' => $pages, 'reason' => 'empty_text' ] );
+            }
+            return [
+                'url'          => (string) $response['url'],
+                'status'       => $code,
+                'content_type' => $content_type,
+                'text'         => $text,
+                'redirects'    => (int) $response['redirects'],
+                'pages'        => $pages,
+                'extraction'   => 'model',
+            ];
+        }
+        if ( strlen( $body ) > self::MAX_BYTES ) {
+            return new WP_Error( 'response_too_large', __( 'The page is larger than the allowed size.', 'presshub-ai-editor' ), [ 'url' => $response['url'] ] );
+        }
         $is_html = ( false !== strpos( $content_type, 'html' ) || false !== strpos( $content_type, 'xml' ) );
         $text    = $is_html ? self::strip_html( $body ) : self::normalize_text( $body );
         if ( '' === $text ) {
             return new WP_Error( 'empty_content', __( 'The page had no usable text.', 'presshub-ai-editor' ), [ 'url' => $response['url'] ] );
+        }
+        $stub = self::consent_or_paywall_subtype( $text );
+        if ( '' !== $stub ) {
+            return new WP_Error(
+                'consent_wall_or_paywall',
+                __( 'The page is a consent wall or paywall stub, not article text.', 'presshub-ai-editor' ),
+                [ 'url' => $response['url'], 'subtype' => $stub ]
+            );
         }
         return [
             'url'          => (string) $response['url'],
@@ -298,6 +369,176 @@ class PressHub_AI_Research_Web_Fetch {
             'text'         => $text,
             'redirects'    => (int) $response['redirects'],
         ];
+    }
+
+    /**
+     * Whether page text looks like an HTTP-200 consent wall or paywall stub.
+     * Only short pages are classified so a real article is never dropped for a
+     * footer subscription prompt.
+     *
+     * @param string $text Plain page text.
+     * @return string '' | consent_wall | paywall_stub
+     */
+    public static function consent_or_paywall_subtype( string $text ): string {
+        $text = trim( $text );
+        $len  = function_exists( 'mb_strlen' ) ? mb_strlen( $text ) : strlen( $text );
+        if ( 0 === $len || $len > self::CONSENT_PAYWALL_MAX_CHARS ) {
+            return '';
+        }
+        $flat = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
+        $flat = (string) preg_replace( '/\s+/u', ' ', $flat );
+        $consent = [
+            'accept all cookies', 'accept cookies', 'manage cookies', 'cookie settings',
+            'cookie policy', 'we value your privacy', 'we use cookies', 'this site uses cookies',
+            'by clicking accept', 'agree to the use of cookies', 'consent to cookies',
+            'αποδοχή cookies', 'πολιτική cookies', 'χρησιμοποιούμε cookies',
+        ];
+        $paywall = [
+            'subscribe to continue', 'subscribe to read', 'already a subscriber',
+            'log in to continue', 'sign in to continue', 'to continue reading',
+            'register to continue', 'for subscribers only', 'subscriber-only', 'subscribers only',
+            'create a free account', 'this article is reserved',
+            'συνδρομητές μόνο', 'για να συνεχίσετε', 'κάντε συνδρομή', 'συνδεθείτε για να συνεχίσετε', 'εγγραφείτε για να',
+        ];
+        $consent_hits = 0;
+        $paywall_hits = 0;
+        foreach ( $consent as $needle ) {
+            if ( false !== strpos( $flat, $needle ) ) {
+                $consent_hits++;
+            }
+        }
+        foreach ( $paywall as $needle ) {
+            if ( false !== strpos( $flat, $needle ) ) {
+                $paywall_hits++;
+            }
+        }
+        $strong_consent = false;
+        foreach ( [ 'accept all cookies', 'we value your privacy', 'manage cookies', 'αποδοχή cookies' ] as $needle ) {
+            if ( false !== strpos( $flat, $needle ) ) {
+                $strong_consent = true;
+            }
+        }
+        $strong_paywall = false;
+        foreach ( [ 'subscribe to continue', 'already a subscriber', 'to continue reading', 'subscribers only', 'συνδρομητές μόνο', 'για να συνεχίσετε' ] as $needle ) {
+            if ( false !== strpos( $flat, $needle ) ) {
+                $strong_paywall = true;
+            }
+        }
+        $is_consent = $consent_hits >= 2 || ( 1 === $consent_hits && $strong_consent );
+        $is_paywall = $paywall_hits >= 2 || ( 1 === $paywall_hits && $strong_paywall );
+        if ( $is_consent && $is_paywall ) {
+            return $consent_hits >= $paywall_hits ? 'consent_wall' : 'paywall_stub';
+        }
+        if ( $is_consent ) {
+            return 'consent_wall';
+        }
+        return $is_paywall ? 'paywall_stub' : '';
+    }
+
+    /** Rough page count from PDF markers (no PHP PDF library): /Type /Page objects, else /Count. */
+    public static function pdf_page_count( string $bytes ): int {
+        $count = preg_match_all( '/\/Type\s*\/Page\b(?!s)/', $bytes );
+        if ( is_int( $count ) && $count > 0 ) {
+            return $count;
+        }
+        if ( preg_match_all( '/\/Count\s+(\d+)/', $bytes, $m ) ) {
+            $max = 0;
+            foreach ( (array) ( $m[1] ?? [] ) as $n ) {
+                $max = max( $max, (int) $n );
+            }
+            if ( $max > 0 ) {
+                return $max;
+            }
+        }
+        return 1;
+    }
+
+    /**
+     * Read a PDF with the PDF reader AI model row: the PDF bytes are sent to
+     * the model as an inline file (no PHP PDF library, no worker job).
+     *
+     * @param string $bytes   PDF bytes.
+     * @param string $url     Source URL (metadata only).
+     * @param int    $pages   Page count already checked by the limit.
+     * @param array  $context Optional post_id/date.
+     * @return string|WP_Error Extracted plain text.
+     */
+    private static function extract_pdf_text( string $bytes, string $url, int $pages, array $context = [] ) {
+        if ( ! class_exists( 'PressHub_AI_API_Client' ) ) {
+            return new WP_Error( 'pdf_extraction_failed', __( 'The AI client is unavailable; the PDF cannot be read.', 'presshub-ai-editor' ), [ 'url' => $url, 'reason' => 'no_api_client' ] );
+        }
+        $prompt_path = dirname( __DIR__ ) . '/assets/prompts/research/pdf_extract_system.txt';
+        $system      = is_readable( $prompt_path ) ? trim( (string) file_get_contents( $prompt_path ) ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local plugin asset.
+        if ( '' === $system ) {
+            return new WP_Error( 'pdf_extraction_failed', __( 'The PDF reader prompt asset is missing.', 'presshub-ai-editor' ), [ 'url' => $url, 'reason' => 'prompt_missing' ] );
+        }
+        $name = basename( (string) ( function_exists( 'wp_parse_url' ) ? wp_parse_url( $url, PHP_URL_PATH ) : parse_url( $url, PHP_URL_PATH ) ) );
+        if ( '' === $name || '.' === $name || '/' === $name ) {
+            $name = 'document.pdf';
+        }
+        $user = sprintf( 'Extract the full text of the attached PDF "%s".', $name );
+
+        $tmp = trailingslashit( sys_get_temp_dir() ) . 'presshub-pdf-' . wp_generate_password( 12, false ) . '.pdf';
+        if ( false === @file_put_contents( $tmp, $bytes ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
+            return new WP_Error( 'pdf_extraction_failed', __( 'A temporary file for the PDF could not be written.', 'presshub-ai-editor' ), [ 'url' => $url, 'reason' => 'tmp_write_failed' ] );
+        }
+
+        $client = new PressHub_AI_API_Client( 'research_pdf' );
+        $client->set_action( self::PDF_ACTION );
+        $client->suppress_provider_prompt_log = true;
+        $started   = class_exists( 'PressHub_AI_Generation_Recorder' ) ? PressHub_AI_Generation_Recorder::begin_call() : microtime( true );
+        $post_id   = isset( $context['post_id'] ) && is_numeric( $context['post_id'] ) ? max( 0, (int) $context['post_id'] ) : 0;
+        $date      = isset( $context['date'] ) && is_scalar( $context['date'] ) ? trim( (string) $context['date'] ) : '';
+        try {
+            $result = $client->call_provider(
+                $system,
+                $user,
+                false,
+                [ $tmp ],
+                0.0,
+                [
+                    'action' => self::PDF_ACTION,
+                    'url'    => $url,
+                    'bytes'  => strlen( $bytes ),
+                    'pages'  => $pages,
+                    'date'   => $date,
+                ]
+            );
+        } catch ( \Throwable $t ) {
+            $result = new WP_Error( 'pdf_extraction_failed', $t->getMessage() );
+        }
+        @unlink( $tmp ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
+
+        if ( class_exists( 'PressHub_AI_Generation_Recorder' ) ) {
+            PressHub_AI_Generation_Recorder::finish_call(
+                $started,
+                self::PDF_ACTION,
+                $client,
+                $system,
+                $user,
+                $result,
+                [
+                    'config'  => [
+                        'action' => self::PDF_ACTION,
+                        'module' => 'research_pdf',
+                        'url'    => $url,
+                        'bytes'  => strlen( $bytes ),
+                        'pages'  => $pages,
+                        'date'   => $date,
+                    ],
+                    'inputs'  => [
+                        'url'    => $url,
+                        'bytes'  => strlen( $bytes ),
+                        'pages'  => $pages,
+                    ],
+                    'post_id' => $post_id,
+                ]
+            );
+        }
+        if ( is_wp_error( $result ) ) {
+            return new WP_Error( 'pdf_extraction_failed', $result->get_error_message(), [ 'url' => $url, 'reason' => $result->get_error_code(), 'pages' => $pages ] );
+        }
+        return is_string( $result ) ? $result : '';
     }
 
     /**
@@ -332,13 +573,15 @@ class PressHub_AI_Research_Web_Fetch {
         $current = trim( $url );
         $hops    = 0;
         while ( true ) {
+            $pdf_max = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_pdf_max_bytes() : 5242880;
+            $max_fetch = max( self::MAX_BYTES, $pdf_max );
             $args = [
                 'redirection'         => 0,
                 'timeout'             => self::TIMEOUT,
                 'user-agent'          => self::USER_AGENT,
-                'limit_response_size' => self::MAX_BYTES + 1,
+                'limit_response_size' => $max_fetch + 1,
                 'headers'             => [
-                    'Accept' => 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
+                    'Accept' => 'text/html,application/xhtml+xml,text/plain;q=0.9,application/pdf;q=0.8,*/*;q=0.5',
                 ],
             ];
             $response = wp_remote_get( $current, $args );
@@ -364,9 +607,6 @@ class PressHub_AI_Research_Web_Fetch {
                 continue;
             }
             $body = (string) wp_remote_retrieve_body( $response );
-            if ( strlen( $body ) > self::MAX_BYTES ) {
-                return new WP_Error( 'response_too_large', __( 'The page is larger than the allowed size.', 'presshub-ai-editor' ), [ 'url' => $current ] );
-            }
             return [
                 'url'       => $current,
                 'status'    => $code,

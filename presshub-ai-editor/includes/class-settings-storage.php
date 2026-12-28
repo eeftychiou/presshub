@@ -756,6 +756,21 @@ class PressHub_AI_Settings_Storage {
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_deepseek_fetch_top' ],
             'type'              => 'integer',
         ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_routing', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_search_routing' ],
+            'type'              => 'string',
+            'default'           => 'single',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_pdf_max_bytes', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_pdf_max_bytes' ],
+            'type'              => 'integer',
+            'default'           => 5242880,
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_pdf_max_pages', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_pdf_max_pages' ],
+            'type'              => 'integer',
+            'default'           => 20,
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_languages', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_search_languages' ],
             'type'              => 'array',
@@ -851,6 +866,39 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'string',
         ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_timeout', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_optional_timeout' ],
+            'type'              => 'integer',
+        ] );
+        // #564 slice 3: DeepSeek router backend row and PDF reader model row.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_deepseek_provider', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_deepseek_model', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_model_string' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_deepseek_timeout', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_optional_timeout' ],
+            'type'              => 'integer',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_pdf_provider', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_provider_id' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_pdf_model', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_model_string' ],
+            'type'              => 'string',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_pdf_temperature', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_optional_temperature' ],
+            'type'              => 'number',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_pdf_max_tokens', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_max_tokens' ],
+            'type'              => 'integer',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_pdf_timeout', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_optional_timeout' ],
             'type'              => 'integer',
         ] );
@@ -6001,6 +6049,46 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_research_deepseek_fetch_top(): int {
         return self::sanitize_research_deepseek_fetch_top( get_option( 'presshub_ai_research_deepseek_fetch_top', 3 ) );
+    }
+
+    /** Search routing: one provider or the tier/language router (default single). */
+    public static function research_search_routings(): array {
+        return [ 'single', 'tier_language' ];
+    }
+
+    public static function default_research_search_routing(): string {
+        return 'single';
+    }
+
+    public static function sanitize_research_search_routing( $value ): string {
+        $clean = sanitize_key( trim( (string) wp_unslash( $value ) ) );
+        return in_array( $clean, self::research_search_routings(), true ) ? $clean : self::default_research_search_routing();
+    }
+
+    public static function get_research_search_routing(): string {
+        return self::sanitize_research_search_routing( get_option( 'presshub_ai_research_search_routing', 'single' ) );
+    }
+
+    /** Largest PDF web page read by the model (65,536 to 20,971,520 bytes, default 5,242,880). */
+    public static function sanitize_research_pdf_max_bytes( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 5242880;
+        return max( 65536, min( 20971520, $n ) );
+    }
+
+    public static function get_research_pdf_max_bytes(): int {
+        return self::sanitize_research_pdf_max_bytes( get_option( 'presshub_ai_research_pdf_max_bytes', 5242880 ) );
+    }
+
+    /** Most pages a research PDF may have (1 to 100, default 20). */
+    public static function sanitize_research_pdf_max_pages( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 20;
+        return max( 1, min( 100, $n ) );
+    }
+
+    public static function get_research_pdf_max_pages(): int {
+        return self::sanitize_research_pdf_max_pages( get_option( 'presshub_ai_research_pdf_max_pages', 20 ) );
     }
 
     /** Maximum wait for cached long-term memory recall (0-30 minutes, default 10). */

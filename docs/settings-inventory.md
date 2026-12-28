@@ -11,14 +11,14 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Section | Options | Not shown on screen | Secrets |
 |---|---|---|---|
 | Connections (`connections`) | 39 | 4 | 11 |
-| AI models (`ai-models`) | 71 | 0 | 0 |
+| AI models (`ai-models`) | 79 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 32 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 140 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 143 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 94 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 19 | 0 | 0 |
-| **Total** | **445** | | |
+| **Total** | **456** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 56 option(s); both lists are at the end.
 
@@ -66,7 +66,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_academic_openalex_api_key` | OpenAlex API key | string |  | ai / briefing | secret, masked |
 | `presshub_ai_remove_research_academic_openalex_api_key` | Remove OpenAlex API key | string |  | ai / briefing | not shown on screen, removes `presshub_ai_research_academic_openalex_api_key` |
 
-## AI models (`ai-models`, 71)
+## AI models (`ai-models`, 79)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -133,6 +133,14 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_orchestrator_temperature` | Research orchestrator temperature | number | ratio | ai / briefing |  |
 | `presshub_ai_research_orchestrator_max_tokens` | Research orchestrator maximum output tokens | integer | tokens | ai / briefing |  |
 | `presshub_ai_research_orchestrator_timeout` | Research orchestrator timeout (s) | integer | s | ai / briefing |  |
+| `presshub_ai_research_search_deepseek_provider` | DeepSeek search provider | string |  | ai / briefing |  |
+| `presshub_ai_research_search_deepseek_model` | DeepSeek search model | string |  | ai / briefing |  |
+| `presshub_ai_research_search_deepseek_timeout` | DeepSeek search timeout (s) | integer | s | ai / briefing |  |
+| `presshub_ai_research_pdf_provider` | PDF reader provider | string |  | ai / briefing |  |
+| `presshub_ai_research_pdf_model` | PDF reader model | string |  | ai / briefing |  |
+| `presshub_ai_research_pdf_temperature` | PDF reader temperature | number | ratio | ai / briefing |  |
+| `presshub_ai_research_pdf_max_tokens` | PDF reader maximum output tokens | integer | tokens | ai / briefing |  |
+| `presshub_ai_research_pdf_timeout` | PDF reader timeout (s) | integer | s | ai / briefing |  |
 | `presshub_ai_research_search_provider` | Web research provider | string |  | ai / briefing |  |
 | `presshub_ai_research_search_model` | Web research model | string |  | ai / briefing |  |
 | `presshub_ai_research_search_timeout` | Web research timeout (s) | integer | s | ai / briefing |  |
@@ -179,7 +187,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 140)
+## Daily Briefing (`daily-briefing`, 143)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -311,7 +319,10 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_extra_search_languages` | Encourage other relevant languages | integer |  | ai / briefing | checkbox |
 | `presshub_ai_research_max_sources_per_website` | Source guidance per website | integer | sources | ai / briefing |  |
 | `presshub_ai_research_min_source_languages` | Preferred source languages per topic | integer | languages | ai / briefing |  |
-| `presshub_ai_research_deepseek_fetch_top` | Full pages fetched per topic (DeepSeek Search API only) | integer | pages | ai / briefing |  |
+| `presshub_ai_research_deepseek_fetch_top` | Full pages fetched per language (DeepSeek Search API only) | integer | pages | ai / briefing |  |
+| `presshub_ai_research_search_routing` | Web search routing | string |  | ai / briefing |  |
+| `presshub_ai_research_pdf_max_bytes` | Largest PDF read (bytes) | integer | bytes | ai / briefing |  |
+| `presshub_ai_research_pdf_max_pages` | Most PDF pages read | integer | pages | ai / briefing |  |
 | `presshub_ai_research_articles_count` | Research articles per day (guidance) | integer | articles | ai / briefing |  |
 | `presshub_ai_research_articles_dedup_days` | Repeat-window guidance for research topics (days) | integer | days | ai / briefing |  |
 | `presshub_ai_research_articles_min_words` | Preferred article minimum length (words) | integer | words | ai / briefing |  |
