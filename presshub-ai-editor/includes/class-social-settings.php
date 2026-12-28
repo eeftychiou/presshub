@@ -196,6 +196,12 @@ class PressHub_Social_Settings {
      */
     public function register_settings(): void {
         PressHub_Social_Settings_Storage::register_options();
+        // The Settings API UI functions live in wp-admin, which REST requests
+        // and WP-CLI do not load. The options are already registered above, so
+        // skip only the UI registration there (#557).
+        if ( ! function_exists( 'add_settings_section' ) || ! function_exists( 'add_settings_field' ) ) {
+            return;
+        }
         $render = new PressHub_Social_Settings_Render();
 
         // ------------------------------------------------------------------
