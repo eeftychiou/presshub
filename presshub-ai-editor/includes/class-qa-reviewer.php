@@ -275,7 +275,7 @@ class PressHub_AI_QA_Reviewer {
             );
         }
 
-        $mix_line = self::research_source_mix_line( $post_id );
+        $mix_line = self::research_source_mix_text( $post_id );
         if ( '' !== $mix_line && false === strpos( $body, $mix_line ) ) {
             $body .= "\n\n" . $mix_line;
         }
@@ -311,16 +311,20 @@ class PressHub_AI_QA_Reviewer {
         return (bool) $sent;
     }
 
-    /** One-line Source Mix of the research article's verified sources, when present (#554 slice 2). */
-    private static function research_source_mix_line( int $post_id ): string {
-        if ( $post_id <= 0 || ! class_exists( 'PressHub_AI_Research_Evidence' ) || ! method_exists( 'PressHub_AI_Research_Evidence', 'source_mix_line' ) ) {
+    /** Full Source Mix of the research article's sources (kept/dropped by source_type and tier), when present (#554 slice 5). */
+    private static function research_source_mix_text( int $post_id ): string {
+        if ( $post_id <= 0 || ! class_exists( 'PressHub_AI_Research_Evidence' ) || ! method_exists( 'PressHub_AI_Research_Evidence', 'source_mix_full_text' ) ) {
             return '';
         }
         $sources = get_post_meta( $post_id, '_presshub_research_article_sources', true );
         if ( ( ! is_array( $sources ) || ! $sources ) ) {
             $sources = get_post_meta( $post_id, '_sources', true );
         }
-        return is_array( $sources ) && $sources ? PressHub_AI_Research_Evidence::source_mix_line( $sources ) : '';
+        $sources = is_array( $sources ) ? $sources : [];
+        $pack = ( class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'latest_evidence_pack' ) )
+            ? PressHub_AI_Journalist_History::latest_evidence_pack( $post_id )
+            : [];
+        return PressHub_AI_Research_Evidence::source_mix_full_text( $sources, is_array( $pack ) ? $pack : [] );
     }
 
     /**
@@ -415,10 +419,6 @@ class PressHub_AI_QA_Reviewer {
             $reviews_url,
             $override
         );
-        $mix_line = self::research_source_mix_line( $post_id );
-        if ( '' !== $mix_line && false === strpos( $body, $mix_line ) ) {
-            $body .= "\n\n" . $mix_line;
-        }
         return [ $subject, $body ];
     }
 }

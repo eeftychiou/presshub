@@ -6589,7 +6589,39 @@ class PressHub_AI_Settings_Storage {
         return self::sanitize_research_lessons_max_chars( get_option( 'presshub_ai_research_lessons_max_chars', 2000 ) );
     }
 
-    /** Seed editorial principles from assets/prompts/research/editorial_principles.txt when never saved. */
+    /**
+     * sha256 hashes of earlier shipped editorial principles defaults (trimmed,
+     * LF line endings). An unedited stored copy is upgraded to the current
+     * asset; an edited prompt is kept (design principle 7.3).
+     */
+    private const LEGACY_RESEARCH_PRINCIPLES_HASHES = [
+        'db25efe852a356ce2c40e64f60d04c07e6e9bb9c313e160a4db555c3add08ef6', // #536 slice 1: before #566 (no Originality & Source-Tier Diversity principle).
+    ];
+
+    public static function is_legacy_research_principles( string $prompt ): bool {
+        $normalized = trim( str_replace( [ "\r\n", "\r" ], "\n", $prompt ) );
+        return in_array( hash( 'sha256', $normalized ), self::LEGACY_RESEARCH_PRINCIPLES_HASHES, true );
+    }
+
+    /** Replace an unedited old editorial principles default with the current asset and log it. */
+    private static function upgrade_legacy_research_principles( string $stored ): string {
+        if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
+            require_once __DIR__ . '/class-prompt-loader.php';
+        }
+        $option  = 'presshub_ai_research_principles';
+        $default = PressHub_AI_Prompt_Loader::get_research_editorial_principles();
+        update_option( $option, $default );
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::warning( 'Saved editorial principles were an unedited older built-in default; upgraded to the current default.', [
+                'option'       => $option,
+                'stored_hash'  => md5( trim( str_replace( [ "\r\n", "\r" ], "\n", $stored ) ) ),
+                'current_hash' => md5( trim( str_replace( [ "\r\n", "\r" ], "\n", $default ) ) ),
+            ] );
+        }
+        return $default;
+    }
+
+    /** Seed editorial principles from assets/prompts/research/editorial_principles.txt when never saved, or upgrade an unedited old default. */
     public static function seed_default_research_principles( bool $force = false ): void {
         if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {
             require_once __DIR__ . '/class-prompt-loader.php';
@@ -6602,12 +6634,23 @@ class PressHub_AI_Settings_Storage {
             } catch ( \Throwable $e ) {
                 // Missing asset: the getter fails loudly at call time.
             }
+            return;
+        }
+        if ( is_string( $current ) && self::is_legacy_research_principles( $current ) ) {
+            try {
+                self::upgrade_legacy_research_principles( $current );
+            } catch ( \Throwable $e ) {
+                // Missing asset: the getter fails loudly at call time.
+            }
         }
     }
 
     public static function get_research_principles(): string {
         $stored = get_option( 'presshub_ai_research_principles', '' );
         if ( is_string( $stored ) && '' !== trim( $stored ) ) {
+            if ( self::is_legacy_research_principles( $stored ) ) {
+                return self::upgrade_legacy_research_principles( $stored );
+            }
             return $stored;
         }
         if ( ! class_exists( 'PressHub_AI_Prompt_Loader' ) ) {

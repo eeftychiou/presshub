@@ -541,6 +541,8 @@ class PressHub_AI_Journalist_History {
                 'memory'           => (array) ( $pack['memory'] ?? [] ),
                 'dropped'          => (array) ( $pack['dropped'] ?? [] ),
                 'quotes_dropped'   => (int) ( $pack['quotes_dropped'] ?? 0 ),
+                'source_stats'     => (array) ( $pack['source_stats'] ?? [] ),
+                'cut_metric'       => (array) ( $pack['cut_metric'] ?? [] ),
             ],
         ];
         return self::record( [
@@ -552,6 +554,24 @@ class PressHub_AI_Journalist_History {
             'author_type' => 'system',
             'role'        => 'team',
         ] );
+    }
+
+    /**
+     * Latest stored evidence pack from the post's work_request history rows.
+     * Used by QA and approval to render the full Source Mix (#554 slice 5).
+     */
+    public static function latest_evidence_pack( int $post_id ): array {
+        $rows = self::history( $post_id );
+        for ( $i = count( $rows ) - 1; $i >= 0; $i-- ) {
+            if ( 'work_request' !== (string) ( $rows[ $i ]['kind'] ?? '' ) ) {
+                continue;
+            }
+            $data = is_array( $rows[ $i ]['data'] ?? null ) ? $rows[ $i ]['data'] : [];
+            if ( ! empty( $data['evidence_pack'] ) && is_array( $data['evidence_pack'] ) ) {
+                return $data['evidence_pack'];
+            }
+        }
+        return [];
     }
 
     public static function record_contribution( array $args ) {

@@ -262,12 +262,258 @@ class PressHub_AI_Research_Evidence {
         return '' !== $summary ? 'Source mix: ' . $summary : '';
     }
 
+    /** Human labels of the source_type keys in the full Source Mix (#554 slice 5). */
+    public static function source_type_labels(): array {
+        return [
+            'web_search'    => __( 'Web search', 'presshub-ai-editor' ),
+            'academic'      => __( 'Academic', 'presshub-ai-editor' ),
+            'archive'       => __( 'Archive', 'presshub-ai-editor' ),
+            'social_post'   => __( 'Social post', 'presshub-ai-editor' ),
+            'trending'      => __( 'Trending', 'presshub-ai-editor' ),
+            'document'      => __( 'Document', 'presshub-ai-editor' ),
+            'press_release' => __( 'Press release', 'presshub-ai-editor' ),
+            'dossier_story' => __( 'Dossier story', 'presshub-ai-editor' ),
+            'memory'        => __( 'Memory', 'presshub-ai-editor' ),
+            'correction'    => __( 'Correction', 'presshub-ai-editor' ),
+            'ledger'        => __( 'Research ledger', 'presshub-ai-editor' ),
+        ];
+    }
+
+    /** Map a source_stats kind to its canonical source_type key. */
+    private static function source_type_for_kind( string $kind ): string {
+        $map = [
+            'web'           => 'web_search',
+            'academic'      => 'academic',
+            'archive'       => 'archive',
+            'social'        => 'social_post',
+            'press_release' => 'press_release',
+            'document'      => 'document',
+            'trending'      => 'trending',
+            'dossier'       => 'dossier_story',
+            'memory'        => 'memory',
+            'correction'    => 'correction',
+            'ledger'        => 'ledger',
+            'web_search'    => 'web_search',
+            'social_post'   => 'social_post',
+            'dossier_story' => 'dossier_story',
+        ];
+        return (string) ( $map[ $kind ] ?? '' );
+    }
+
+    /** Canonical source_type of a verified/source row (falls back to its kind). */
+    private static function source_type_for_source( array $source ): string {
+        $type = sanitize_key( (string) ( $source['source_type'] ?? '' ) );
+        if ( '' !== $type ) {
+            return $type;
+        }
+        $kind = sanitize_key( (string) ( $source['kind'] ?? '' ) );
+        return '' !== $kind ? self::source_type_for_kind( $kind ) : '';
+    }
+
+    /** Source tier inferred from a source_stats kind (web needs the URL for its tier). */
+    private static function stat_kind_tier( string $kind, string $url = '' ): string {
+        if ( 'web' === $kind ) {
+            return '' !== $url ? self::source_tier( [ 'source_type' => 'web_search', 'url' => $url ] ) : '';
+        }
+        $tiers = [
+            'academic'      => 'academic',
+            'archive'       => 'archive',
+            'social'        => 'social_primary',
+            'social_post'   => 'social_primary',
+            'trending'      => 'social_primary',
+            'press_release' => 'primary_official',
+            'document'      => 'primary_official',
+        ];
+        return (string) ( $tiers[ $kind ] ?? '' );
+    }
+
+    /**
+     * Full Source Mix (#554 slice 5): kept/dropped counts by source_type and
+     * source tier, plus languages. Uses the evidence pack's cut_metric when
+     * available, then source_stats, then the verified source list alone.
+     *
+     * @param array $sources Verified/kept source rows.
+     * @param array $pack    Stored evidence pack (source_stats, cut_metric).
+     * @return array{by_source_type:array,by_tier:array,languages:array,has_activity:bool}
+     */
+    public static function source_mix_full( array $sources, array $pack = [] ): array {
+        $by_type = [];
+        foreach ( self::source_type_labels() as $type => $label ) {
+            $by_type[ $type ] = [ 'kept' => 0, 'dropped' => 0 ];
+        }
+        $metric_types = ( isset( $pack['cut_metric']['by_source_type'] ) && is_array( $pack['cut_metric']['by_source_type'] ) ) ? $pack['cut_metric']['by_source_type'] : null;
+        if ( is_array( $metric_types ) && $metric_types ) {
+            foreach ( $metric_types as $type => $row ) {
+                if ( ! is_array( $row ) ) {
+                    continue;
+                }
+                $type = (string) $type;
+                if ( '' === $type ) {
+                    continue;
+                }
+                $by_type[ $type ] = [
+                    'kept'    => (int) ( $row['kept'] ?? 0 ),
+                    'dropped' => (int) ( $row['dropped'] ?? 0 ),
+                ];
+            }
+        } elseif ( isset( $pack['source_stats'] ) && is_array( $pack['source_stats'] ) ) {
+            foreach ( $pack['source_stats'] as $kind => $row ) {
+                if ( ! is_array( $row ) ) {
+                    continue;
+                }
+                $type = self::source_type_for_kind( (string) $kind );
+                if ( '' === $type ) {
+                    continue;
+                }
+                $by_type[ $type ] = [
+                    'kept'    => (int) ( $row['kept'] ?? 0 ),
+                    'dropped' => (int) ( $row['dropped'] ?? 0 ),
+                ];
+            }
+        }
+        $source_type_counts = [];
+        $source_tier_counts = [];
+        foreach ( $sources as $source ) {
+            if ( ! is_array( $source ) ) {
+                continue;
+            }
+            $type = self::source_type_for_source( $source );
+            if ( '' !== $type ) {
+                $source_type_counts[ $type ] = (int) ( $source_type_counts[ $type ] ?? 0 ) + 1;
+            }
+            $tier = self::source_tier( $source );
+            if ( in_array( $tier, self::SOURCE_TIERS, true ) ) {
+                $source_tier_counts[ $tier ] = (int) ( $source_tier_counts[ $tier ] ?? 0 ) + 1;
+            }
+        }
+        foreach ( $source_type_counts as $type => $count ) {
+            if ( ! isset( $by_type[ $type ] ) ) {
+                $by_type[ $type ] = [ 'kept' => 0, 'dropped' => 0 ];
+            }
+            $by_type[ $type ]['kept'] = max( (int) $by_type[ $type ]['kept'], (int) $count );
+        }
+
+        $by_tier = [];
+        foreach ( self::SOURCE_TIERS as $tier ) {
+            $by_tier[ $tier ] = [ 'kept' => 0, 'dropped' => 0 ];
+        }
+        $metric_tiers = ( isset( $pack['cut_metric']['by_tier'] ) && is_array( $pack['cut_metric']['by_tier'] ) ) ? $pack['cut_metric']['by_tier'] : null;
+        if ( is_array( $metric_tiers ) && $metric_tiers ) {
+            foreach ( self::SOURCE_TIERS as $tier ) {
+                if ( isset( $metric_tiers[ $tier ] ) && is_array( $metric_tiers[ $tier ] ) ) {
+                    $by_tier[ $tier ] = [
+                        'kept'    => (int) ( $metric_tiers[ $tier ]['kept'] ?? 0 ),
+                        'dropped' => (int) ( $metric_tiers[ $tier ]['dropped'] ?? 0 ),
+                    ];
+                }
+            }
+        } elseif ( isset( $pack['source_stats'] ) && is_array( $pack['source_stats'] ) ) {
+            foreach ( $pack['source_stats'] as $kind => $row ) {
+                if ( ! is_array( $row ) ) {
+                    continue;
+                }
+                $dropped = (int) ( $row['dropped'] ?? 0 );
+                if ( $dropped <= 0 ) {
+                    continue;
+                }
+                $tiers = ( isset( $row['tiers'] ) && is_array( $row['tiers'] ) && $row['tiers'] ) ? $row['tiers'] : [];
+                if ( $tiers ) {
+                    foreach ( $tiers as $tier => $count ) {
+                        if ( isset( $by_tier[ $tier ] ) ) {
+                            $by_tier[ $tier ]['dropped'] = (int) $by_tier[ $tier ]['dropped'] + (int) $count;
+                        }
+                    }
+                } else {
+                    $tier = self::stat_kind_tier( (string) $kind );
+                    if ( '' !== $tier && isset( $by_tier[ $tier ] ) ) {
+                        $by_tier[ $tier ]['dropped'] = (int) $by_tier[ $tier ]['dropped'] + $dropped;
+                    }
+                }
+            }
+            foreach ( $by_type as $type => $row ) {
+                if ( 'web_search' === $type || (int) $row['kept'] <= 0 ) {
+                    continue;
+                }
+                $tier = self::stat_kind_tier( self::source_type_for_kind( $type ) );
+                if ( '' !== $tier && isset( $by_tier[ $tier ] ) ) {
+                    $by_tier[ $tier ]['kept'] = max( (int) $by_tier[ $tier ]['kept'], (int) $row['kept'] );
+                }
+            }
+        }
+        foreach ( self::SOURCE_TIERS as $tier ) {
+            $by_tier[ $tier ]['kept'] = max( (int) $by_tier[ $tier ]['kept'], (int) ( $source_tier_counts[ $tier ] ?? 0 ) );
+        }
+
+        $has_activity = ! empty( $sources );
+        if ( ! $has_activity ) {
+            foreach ( $by_type as $row ) {
+                if ( (int) $row['kept'] > 0 || (int) $row['dropped'] > 0 ) {
+                    $has_activity = true;
+                    break;
+                }
+            }
+        }
+        return [
+            'by_source_type' => $by_type,
+            'by_tier'        => $by_tier,
+            'languages'      => self::source_mix( $sources )['languages'],
+            'has_activity'   => $has_activity,
+        ];
+    }
+
+    /** Full Source Mix lines: kept/dropped by source_type and by tier (#554 slice 5). */
+    public static function source_mix_full_lines( array $sources, array $pack = [] ): array {
+        $full = self::source_mix_full( $sources, $pack );
+        if ( empty( $full['has_activity'] ) ) {
+            return [];
+        }
+        $type_labels = self::source_type_labels();
+        $type_parts  = [];
+        foreach ( (array) $full['by_source_type'] as $type => $row ) {
+            if ( (int) ( $row['kept'] ?? 0 ) <= 0 && (int) ( $row['dropped'] ?? 0 ) <= 0 ) {
+                continue;
+            }
+            $label        = $type_labels[ $type ] ?? (string) $type;
+            $type_parts[] = $label . ' ' . (int) ( $row['kept'] ?? 0 ) . '/' . (int) ( $row['dropped'] ?? 0 );
+        }
+        $tier_labels = self::source_mix_labels();
+        $tier_parts  = [];
+        foreach ( (array) $full['by_tier'] as $tier => $row ) {
+            if ( (int) ( $row['kept'] ?? 0 ) <= 0 && (int) ( $row['dropped'] ?? 0 ) <= 0 ) {
+                continue;
+            }
+            $label        = $tier_labels[ $tier ] ?? (string) $tier;
+            $tier_parts[] = $label . ' ' . (int) ( $row['kept'] ?? 0 ) . '/' . (int) ( $row['dropped'] ?? 0 );
+        }
+        $lines = [];
+        if ( $type_parts ) {
+            $lines[] = 'Source mix by source_type (kept/dropped): ' . implode( ', ', $type_parts );
+        }
+        if ( $tier_parts ) {
+            $lines[] = 'Source mix by tier (kept/dropped): ' . implode( ', ', $tier_parts );
+        }
+        return $lines;
+    }
+
+    /** One-line summary plus the full kept/dropped Source Mix as plain text. */
+    public static function source_mix_full_text( array $sources, array $pack = [] ): string {
+        $lines = [];
+        $line  = self::source_mix_line( $sources );
+        if ( '' !== $line ) {
+            $lines[] = $line;
+        }
+        foreach ( self::source_mix_full_lines( $sources, $pack ) as $full_line ) {
+            $lines[] = $full_line;
+        }
+        return implode( "\n", $lines );
+    }
+
     /**
      * Cut metric for fresh-export acceptance checks (#554 slice 2): dropped vs
-     * kept pre-loop sources by source_type; clips are reported separately and
-     * never counted as drops.
+     * kept pre-loop sources by source_type and tier; clips are reported
+     * separately and never counted as drops.
      */
-    private static function build_cut_metric( array $stats, array $cuts, array $website_counts, array $language_website_sets ): array {
+    private static function build_cut_metric( array $stats, array $cuts, array $website_counts, array $language_website_sets, array $verified = [] ): array {
         $map = [
             'web'           => 'web_search',
             'academic'      => 'academic',
@@ -288,6 +534,34 @@ class PressHub_AI_Research_Evidence {
                 'dropped' => (int) ( $stats[ $kind ]['dropped'] ?? 0 ),
             ];
         }
+        $by_tier = [];
+        foreach ( self::SOURCE_TIERS as $tier ) {
+            $by_tier[ $tier ] = [ 'kept' => 0, 'dropped' => 0 ];
+        }
+        foreach ( $verified as $source ) {
+            if ( ! is_array( $source ) ) {
+                continue;
+            }
+            $type = self::source_type_for_source( $source );
+            if ( '' !== $type && ! self::is_citable_source_type( $type ) ) {
+                continue;
+            }
+            $tier = self::source_tier( $source );
+            if ( isset( $by_tier[ $tier ] ) ) {
+                $by_tier[ $tier ]['kept'] = (int) $by_tier[ $tier ]['kept'] + 1;
+            }
+        }
+        foreach ( $stats as $kind => $row ) {
+            if ( ! is_array( $row ) ) {
+                continue;
+            }
+            $tiers = ( isset( $row['tiers'] ) && is_array( $row['tiers'] ) ) ? $row['tiers'] : [];
+            foreach ( $tiers as $tier => $count ) {
+                if ( isset( $by_tier[ $tier ] ) ) {
+                    $by_tier[ $tier ]['dropped'] = (int) $by_tier[ $tier ]['dropped'] + (int) $count;
+                }
+            }
+        }
         $internal = [ 'social_post', 'trending', 'document', 'archive' ];
         $internal_drops = [];
         foreach ( $internal as $type ) {
@@ -300,8 +574,9 @@ class PressHub_AI_Research_Evidence {
             }
         }
         return [
-            'definition'                    => 'Dropped vs kept pre-loop sources by source_type; clips are reported separately and excluded from drops.',
+            'definition'                    => 'Dropped vs kept pre-loop sources by source_type and tier; clips are reported separately and excluded from drops.',
             'by_source_type'                => $by_type,
+            'by_tier'                       => $by_tier,
             'internal_dropped_by_source_type' => $internal_drops,
             'clip_count'                    => $clips,
             'clips_excluded'                => true,
@@ -429,9 +704,9 @@ class PressHub_AI_Research_Evidence {
 
         $drop = function ( string $stat_kind, string $reason, string $label, string $url = '', string $title = '', string $detail = '' ) use ( $tool, &$pack, &$cuts_now, &$dropped_now ): void {
             if ( ! isset( $pack['source_stats'][ $stat_kind ] ) || ! is_array( $pack['source_stats'][ $stat_kind ] ) ) {
-                $pack['source_stats'][ $stat_kind ] = [ 'label' => self::source_kind_label( $stat_kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [] ];
+                $pack['source_stats'][ $stat_kind ] = [ 'label' => self::source_kind_label( $stat_kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [], 'tiers' => [] ];
             }
-            self::stat_drop( $pack['source_stats'], $stat_kind, $reason );
+            self::stat_drop( $pack['source_stats'], $stat_kind, $reason, 1, self::stat_kind_tier( $stat_kind, $url ) );
             $label = trim( $label );
             if ( '' === $label ) {
                 $label = '' !== $title ? $title : $url;
@@ -986,6 +1261,7 @@ class PressHub_AI_Research_Evidence {
                 'dropped' => 0,
                 'reasons' => [],
                 'notes'   => [],
+                'tiers'   => [],
             ];
         }
         return $stats;
@@ -993,21 +1269,30 @@ class PressHub_AI_Research_Evidence {
 
     private static function stat_keep( array &$stats, string $kind, int $count = 1 ): void {
         if ( ! isset( $stats[ $kind ] ) ) {
-            $stats[ $kind ] = [ 'label' => self::source_kind_label( $kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [] ];
+            $stats[ $kind ] = [ 'label' => self::source_kind_label( $kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [], 'tiers' => [] ];
         }
         $stats[ $kind ]['kept'] = (int) ( $stats[ $kind ]['kept'] ?? 0 ) + max( 0, $count );
     }
 
-    private static function stat_drop( array &$stats, string $kind, string $reason, int $count = 1 ): void {
+    private static function stat_drop( array &$stats, string $kind, string $reason, int $count = 1, string $tier = '' ): void {
         if ( $count <= 0 ) {
             return;
         }
         if ( ! isset( $stats[ $kind ] ) ) {
-            $stats[ $kind ] = [ 'label' => self::source_kind_label( $kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [] ];
+            $stats[ $kind ] = [ 'label' => self::source_kind_label( $kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [], 'tiers' => [] ];
         }
         $stats[ $kind ]['dropped'] = (int) ( $stats[ $kind ]['dropped'] ?? 0 ) + $count;
         $reason = '' !== $reason ? $reason : 'not_relevant';
         $stats[ $kind ]['reasons'][ $reason ] = (int) ( $stats[ $kind ]['reasons'][ $reason ] ?? 0 ) + $count;
+        if ( '' === $tier ) {
+            $tier = self::stat_kind_tier( $kind );
+        }
+        if ( '' !== $tier && in_array( $tier, self::SOURCE_TIERS, true ) ) {
+            if ( ! isset( $stats[ $kind ]['tiers'] ) || ! is_array( $stats[ $kind ]['tiers'] ) ) {
+                $stats[ $kind ]['tiers'] = [];
+            }
+            $stats[ $kind ]['tiers'][ $tier ] = (int) ( $stats[ $kind ]['tiers'][ $tier ] ?? 0 ) + $count;
+        }
     }
 
     private static function stat_note( array &$stats, string $kind, string $reason, int $count = 1 ): void {
@@ -1471,7 +1756,7 @@ class PressHub_AI_Research_Evidence {
                     $drop_row['detail'] = $fail['detail'];
                 }
                 $dropped[] = $drop_row;
-                self::stat_drop( $source_stats, 'web', $fail['reason'] );
+                self::stat_drop( $source_stats, 'web', $fail['reason'], 1, self::stat_kind_tier( 'web', $url ) );
                 continue;
             }
             // Search/page text is untrusted outside text: clean it before it is
@@ -1543,7 +1828,8 @@ class PressHub_AI_Research_Evidence {
         $search_dropped = array_merge( $search_dropped, $selection_drops );
         foreach ( $search_dropped as $sd ) {
             $reason = is_array( $sd ) ? (string) ( $sd['reason'] ?? 'not_relevant' ) : 'not_relevant';
-            self::stat_drop( $source_stats, 'web', $reason );
+            $sd_url = is_array( $sd ) ? (string) ( $sd['url'] ?? '' ) : '';
+            self::stat_drop( $source_stats, 'web', $reason, 1, self::stat_kind_tier( 'web', $sd_url ) );
         }
         foreach ( $selection_drops as $drop ) {
             $dropped[] = $drop;
@@ -2388,7 +2674,7 @@ class PressHub_AI_Research_Evidence {
                 'types'    => $type_guidance,
             ] );
         }
-        $cut_metric    = self::build_cut_metric( $source_stats, $cuts, $website_counts, $language_website_sets );
+        $cut_metric    = self::build_cut_metric( $source_stats, $cuts, $website_counts, $language_website_sets, $verified );
         $source_mix    = self::source_mix( $verified );
         $source_mix_line = self::source_mix_line( $verified );
         self::log( 'info', 'Research evidence pack built', [
