@@ -191,6 +191,9 @@ npm run login -- facebook --reader
 ```
 `PRESSHUB_TRENDING_DISABLED=true` turns it off on this worker.
 
+### Research topic social search (X, TikTok)
+Research articles queue one topic-scoped social search job per chosen topic (`PressHub_AI_Research_Social_Search`, plugin 2.143.40+; worker 1.21.0+). On every cycle the worker calls `POST /wp-json/presshub-social/v1/worker/social-search/claim` with `{ capabilities: ['topic_social_search'] }`; WordPress only hands out the job to a worker that announces that capability, and the poller also lists `topic_social_search` on `/worker/claim`. The job carries the topic's own query languages and locales and ready-made X (with `lang:<language>` and `since:`) and TikTok search URLs; the worker reuses the Trending reader scanner to read them one at a time and sends the posts to `POST /worker/social-search/complete` (errors to `/fail`, retried on a later poll). Results are verified and tagged `social_primary` by the evidence pipeline, and if the worker is offline or slow the research run continues without them and logs a warning. `PRESSHUB_RESEARCH_SOCIAL_DISABLED=true` turns it off on this worker.
+
 ### Export pull CLI
 Pull PressHub logs and diagnostics on demand with a dedicated read-only token (PressHub → Settings → Connections → Automation worker → **Export Pull Token**). It uses `POST /wp-json/presshub-social/v1/worker/export` and `POST /wp-json/presshub-social/v1/worker/export/preflight`; never reuse `PRESSHUB_WORKER_SECRET` or pass a token on the command line. Operator runbook with SSH/scp commands, token rotation, retention and reporting rules: [docs/export-pull-runbook.md](../docs/export-pull-runbook.md).
 

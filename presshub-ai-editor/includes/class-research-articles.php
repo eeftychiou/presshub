@@ -449,6 +449,12 @@ class PressHub_AI_Research_Articles {
                 );
             }
         }
+        // #565 (#554 slice 4): queue each chosen topic's worker social search too (idempotent).
+        if ( class_exists( 'PressHub_AI_Research_Social_Search' ) && method_exists( 'PressHub_AI_Research_Social_Search', 'queue_topic' ) ) {
+            foreach ( $topics as $chosen ) {
+                PressHub_AI_Research_Social_Search::queue_topic( $date, (string) ( $chosen['slug'] ?? '' ), $chosen );
+            }
+        }
         $state = [
             'date'       => $date,
             'status'     => empty( $topics ) ? 'no_topics' : 'running',

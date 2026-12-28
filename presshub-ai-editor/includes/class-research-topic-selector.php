@@ -538,6 +538,16 @@ class PressHub_AI_Research_Topic_Selector {
                     );
                 }
             }
+            // #565 (#554 slice 4): queue each chosen topic's worker social search too.
+            if ( class_exists( 'PressHub_AI_Research_Social_Search' ) && method_exists( 'PressHub_AI_Research_Social_Search', 'queue_topic' ) ) {
+                foreach ( $valid as $chosen ) {
+                    $chosen_slug = sanitize_title( (string) ( $chosen['slug'] ?? ( $chosen['topic_key'] ?? '' ) ) );
+                    if ( '' === $chosen_slug ) {
+                        continue;
+                    }
+                    PressHub_AI_Research_Social_Search::queue_topic( $date, $chosen_slug, $chosen );
+                }
+            }
             $excluded_last = $excluded;
             return [
                 'date'                  => $date,

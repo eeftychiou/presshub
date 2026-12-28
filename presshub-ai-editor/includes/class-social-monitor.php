@@ -307,6 +307,111 @@ class PressHub_AI_Social_Monitor {
         return is_array( $posts ) ? $posts : [];
     }
 
+    /**
+     * Filtered read of the stored posts for the Research Orchestrator tool
+     * (#565, #554 slice 4): keyword/topic terms, language and date bounds,
+     * newest/most-relevant first, capped by the existing per-harvest limit.
+     * Pure read: it never marks posts as used or changes the stored option.
+     *
+     * Args: query (or topic/keywords; string or list), language (code),
+     * date / since (YYYY-MM-DD inclusive earliest), until (YYYY-MM-DD
+     * inclusive latest).
+     *
+     * @param array $args Filter arguments.
+     * @return array[] Stored posts matching the filters (newest/relevant first).
+     */
+    public static function search( array $args = [] ): array {
+        $posts = self::load();
+        $terms = [];
+        $raw_query = $args['query'] ?? ( $args['topic'] ?? ( $args['keywords'] ?? '' ) );
+        $raw_list  = is_array( $raw_query ) ? $raw_query : [ $raw_query ];
+        foreach ( $raw_list as $raw ) {
+            if ( ! is_scalar( $raw ) ) {
+                continue;
+            }
+            $parts = preg_split( '/[^\p{L}\p{N}]+/u', self::fold( (string) $raw ), -1, PREG_SPLIT_NO_EMPTY );
+            foreach ( (array) $parts as $part ) {
+                $len = function_exists( 'mb_strlen' ) ? mb_strlen( (string) $part ) : strlen( (string) $part );
+                if ( $len >= 2 ) {
+                    $terms[ (string) $part ] = true;
+                }
+            }
+        }
+        $terms    = array_keys( $terms );
+        $language = sanitize_key( (string) ( $args['language'] ?? '' ) );
+        $since    = self::date_bound( (string) ( $args['date'] ?? ( $args['since'] ?? '' ) ), false );
+        $until    = self::date_bound( (string) ( $args['until'] ?? '' ), true );
+        $limit    = PressHub_AI_Settings_Storage::get_social_monitor_max_posts_per_harvest();
+        if ( isset( $args['limit'] ) && is_numeric( $args['limit'] ) && (int) $args['limit'] > 0 ) {
+            $limit = min( $limit, (int) $args['limit'] );
+        }
+        $limit = max( 1, (int) $limit );
+
+        $matches = [];
+        foreach ( $posts as $post ) {
+            if ( ! is_array( $post ) ) {
+                continue;
+            }
+            $text = (string) ( $post['text'] ?? '' );
+            $hay  = self::fold( $text . ' ' . (string) ( $post['transcript'] ?? '' ) );
+            $score = 0;
+            if ( $terms ) {
+                foreach ( $terms as $term ) {
+                    if ( false !== strpos( $hay, (string) $term ) ) {
+                        $score++;
+                    }
+                }
+                if ( $score < 1 ) {
+                    continue;
+                }
+            }
+            if ( '' !== $language ) {
+                $post_lang = sanitize_key( (string) ( $post['language'] ?? '' ) );
+                if ( '' === $post_lang ) {
+                    $post_lang = class_exists( 'PressHub_AI_Web_Search' ) ? PressHub_AI_Web_Search::detect_language( $text ) : 'unknown';
+                }
+                if ( $post_lang !== $language ) {
+                    continue;
+                }
+            }
+            $ts = (int) ( $post['created_ts'] ?? 0 );
+            if ( null !== $since && $ts < $since ) {
+                continue;
+            }
+            if ( null !== $until && $ts > $until ) {
+                continue;
+            }
+            $matches[] = [ 'post' => $post, 'score' => $score, 'ts' => $ts ];
+        }
+        usort( $matches, static function ( $a, $b ): int {
+            return ( (int) $b['score'] <=> (int) $a['score'] ) ?: ( (int) $b['ts'] <=> (int) $a['ts'] );
+        } );
+        $out = [];
+        foreach ( array_slice( $matches, 0, $limit ) as $m ) {
+            $out[] = $m['post'];
+        }
+        return $out;
+    }
+
+    /** Lower-case Unicode text for keyword comparison. */
+    private static function fold( string $text ): string {
+        $text = trim( $text );
+        return function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
+    }
+
+    /**
+     * UTC day boundary timestamp for a YYYY-MM-DD date, or null when empty/invalid.
+     * $end_of_day true gives 23:59:59 of that UTC date.
+     */
+    private static function date_bound( string $date, bool $end_of_day ): ?int {
+        $date = trim( $date );
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            return null;
+        }
+        $ts = strtotime( $date . ( $end_of_day ? ' 23:59:59' : ' 00:00:00' ) . ' UTC' );
+        return false === $ts ? null : (int) $ts;
+    }
+
     private static function save( array $posts ): void {
         $cutoff = time() - self::RETENTION_DAYS * 86400;
         foreach ( $posts as $id => $p ) {

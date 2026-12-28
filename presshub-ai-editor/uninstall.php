@@ -183,6 +183,8 @@ $presshub_ai_options = [
     'presshub_ai_briefing_steps_started',
     'presshub_ai_memory_bridge_enabled',
     'presshub_ai_memory_bridge_queue',
+    // #565 (#554 slice 4): topic social search worker queue (per-date result caches match the prefix below).
+    'presshub_ai_research_social_queue',
     'presshub_ai_memory_bridge_retained',
     'presshub_ai_memory_bridge_status',
     'presshub_ai_memory_bridge_backfill',
@@ -362,7 +364,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     // no-JS save result, YouTube OAuth state, TTS pacing), and the audio run
     // locks of each date and edition (2.74.0), and the daily dossiers (2.93.0).
     if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'esc_like' ) ) {
-        foreach ( [ '_transient_presshub_', '_transient_timeout_presshub_', 'presshub_ai_audio_run_lock_', 'presshub_ai_dossier_day_', 'presshub_ai_dossier_lock_', 'presshub_ai_memory_recall_', 'presshub_ai_document_portal_body_', 'presshub_ai_research_articles_', 'presshub_ai_journalist_team_lock_', 'presshub_ai_journalist_team_run_' ] as $presshub_ai_prefix ) {
+        foreach ( [ '_transient_presshub_', '_transient_timeout_presshub_', 'presshub_ai_audio_run_lock_', 'presshub_ai_dossier_day_', 'presshub_ai_dossier_lock_', 'presshub_ai_memory_recall_', 'presshub_ai_document_portal_body_', 'presshub_ai_research_articles_', 'presshub_ai_research_social_', 'presshub_ai_journalist_team_lock_', 'presshub_ai_journalist_team_run_' ] as $presshub_ai_prefix ) {
             $wpdb->query( $wpdb->prepare(
                 "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
                 $wpdb->esc_like( $presshub_ai_prefix ) . '%'

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PressHub AI Co-Pilot
  * Description: AI Co-Authoring and Editorial Workflow for PressHub.
- * Version: 2.143.39
+ * Version: 2.143.40
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * Tested up to: 6.7
@@ -158,7 +158,7 @@ if ( ! function_exists( 'presshub_ai_migrate_purge_legacy_provider_tuning' ) ) {
 }
 add_action( 'admin_init', 'presshub_ai_migrate_purge_legacy_provider_tuning' );
 
-define( 'PRESSHUB_AI_VERSION', '2.143.39' );
+define( 'PRESSHUB_AI_VERSION', '2.143.40' );
 define( 'PRESSHUB_AI_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRESSHUB_AI_URL', plugin_dir_url( __FILE__ ) );
 
@@ -232,6 +232,7 @@ require_once PRESSHUB_AI_DIR . 'includes/class-smtp-client.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-mime-parser.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-press-release-inbox.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-monitor.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-research-social-search.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-document-portal.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-trending.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-embeds.php';
@@ -358,6 +359,7 @@ PressHub_AI_Embeds::register();
 add_action( 'rest_api_init', [ 'PressHub_Social_REST_Controller', 'register_routes' ] );
 add_action( 'rest_api_init', [ 'PressHub_AI_Export_Pull_Controller', 'register_routes' ] );
 add_action( 'rest_api_init', [ 'PressHub_AI_Social_Monitor', 'register_routes' ] );
+add_action( 'rest_api_init', [ 'PressHub_AI_Research_Social_Search', 'register_routes' ] );
 add_action( 'rest_api_init', [ 'PressHub_AI_Document_Portal', 'register_routes' ] );
 
 // Register Social custom cron schedule interval

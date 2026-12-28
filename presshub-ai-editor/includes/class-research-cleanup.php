@@ -87,6 +87,10 @@ class PressHub_AI_Research_Cleanup {
         if ( class_exists( 'PressHub_AI_Research_Lessons' ) && method_exists( 'PressHub_AI_Research_Lessons', 'prune' ) ) {
             PressHub_AI_Research_Lessons::prune();
         }
+        // #565 (#554 slice 4): drop old per-date topic social search result caches.
+        if ( class_exists( 'PressHub_AI_Research_Social_Search' ) && method_exists( 'PressHub_AI_Research_Social_Search', 'prune' ) ) {
+            PressHub_AI_Research_Social_Search::prune();
+        }
         return $deleted;
     }
 }

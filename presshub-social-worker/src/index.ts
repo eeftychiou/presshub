@@ -7,6 +7,7 @@ import { TrendingClient } from './trending/trending-client';
 import { DocumentPortalClient } from './documents/document-client';
 import { Mp3Converter } from './media/mp3-converter';
 import { MemoryBridge } from './memory/memory-bridge';
+import { SocialSearchClient } from './research/social-search-client';
 
 export { WorkerLogger } from './logger';
 
@@ -60,7 +61,10 @@ export function startServer() {
         : new Mp3Converter({ wpUrl: WP_URL, workerSecret: SECRET }),
       memory: process.env.PRESSHUB_MEMORY_DISABLED === 'true'
         ? undefined
-        : new MemoryBridge({ wpUrl: WP_URL, workerSecret: SECRET })
+        : new MemoryBridge({ wpUrl: WP_URL, workerSecret: SECRET }),
+      socialSearch: process.env.PRESSHUB_RESEARCH_SOCIAL_DISABLED === 'true'
+        ? undefined
+        : new SocialSearchClient({ wpUrl: WP_URL, workerSecret: SECRET })
     });
     activePoller.start();
   } else {

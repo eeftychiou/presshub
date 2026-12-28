@@ -1218,6 +1218,16 @@ class PressHub_AI_Research_Evidence {
             ? max( 0, (int) $options['exclude_post_id'] )
             : max( 0, (int) ( $topic['post_id'] ?? 0 ) );
         $archive_by_post_id = [];
+        $worker_social_posts = [];
+        $social_queued       = false;
+        $social_wait_slug    = '';
+        $social_missing      = [];
+        if ( class_exists( 'PressHub_AI_Research_Social_Search' ) && method_exists( 'PressHub_AI_Research_Social_Search', 'queue_topic' ) ) {
+            $social_queued = PressHub_AI_Research_Social_Search::queue_topic( $date, $slug, $topic );
+            if ( $social_queued || PressHub_AI_Research_Social_Search::has_result( $date, $slug ) ) {
+                $social_wait_slug = $slug;
+            }
+        }
 
         // ------------------------------------------------------------------
         // 1. Web search results (Slice 1) + page text + balanced language turns.
@@ -1874,10 +1884,23 @@ class PressHub_AI_Research_Evidence {
                     PressHub_AI_Memory_Bridge::queue_research_recall( $date, $mk, $memory_queries[ $i ] );
                 }
             }
+        }
+        // #565 (#554 slice 4): topic social search and long-term memory recall
+        // share one wait bound; the worker runs both jobs in parallel.
+        if ( $memory_keys || '' !== $social_wait_slug ) {
             $wait = array_key_exists( 'wait_seconds', $options ) && null !== $options['wait_seconds']
                 ? max( 0, (int) $options['wait_seconds'] )
                 : PressHub_AI_Settings_Storage::get_research_memory_wait_min() * 60;
-            PressHub_AI_Memory_Bridge::wait_for_research_recall( $date, $memory_keys, $wait, $memory_missing );
+            if ( class_exists( 'PressHub_AI_Memory_Bridge' ) && method_exists( 'PressHub_AI_Memory_Bridge', 'wait_for_research_inputs' ) ) {
+                PressHub_AI_Memory_Bridge::wait_for_research_inputs( $date, $memory_keys, $social_wait_slug, (int) $wait, $memory_missing, $social_missing );
+            } elseif ( $memory_keys ) {
+                PressHub_AI_Memory_Bridge::wait_for_research_recall( $date, $memory_keys, (int) $wait, $memory_missing );
+            }
+        }
+        if ( '' !== $social_wait_slug && class_exists( 'PressHub_AI_Research_Social_Search' ) ) {
+            $worker_social_posts = PressHub_AI_Research_Social_Search::get_results( $date, $slug );
+        }
+        if ( $bridge_on && $memory_queries && class_exists( 'PressHub_AI_Memory_Bridge' ) ) {
             $memory_cuts = [];
             $memories    = PressHub_AI_Memory_Bridge::research_memories( $date, $memory_keys, self::ACTION, $memory_cuts );
             foreach ( $memory_cuts as $mc ) {
@@ -2107,6 +2130,34 @@ class PressHub_AI_Research_Evidence {
                 'types'    => $type_guidance,
             ] );
         }
+        // #565 (#554 slice 4): worker topic social search results go through
+        // the Slice 1 discovery verification pipeline (safe public URL,
+        // relevance, dedupe/drops with cuts, source_type social_post and the
+        // social_primary source tier).
+        if ( $worker_social_posts ) {
+            $merge_pack = [
+                'date'             => $date,
+                'sources'          => $sources,
+                'verified_sources' => $verified,
+                'cuts'             => $cuts,
+                'dropped'          => $dropped,
+                'source_stats'     => $source_stats,
+            ];
+            $merge_req = [ 'verified_sources' => [], 'evidence_pack' => [ 'sources' => [] ] ];
+            $merged    = self::merge_discovery_result( 'social_monitor', $worker_social_posts, $merge_pack, $merge_req, [
+                'date'            => $date,
+                'post_id'         => $exclude_post_id,
+                'exclude_post_id' => $exclude_post_id,
+                'topic'           => $topic,
+            ] );
+            if ( is_array( $merged ) && isset( $merged['pack'] ) && is_array( $merged['pack'] ) ) {
+                $sources      = (array) ( $merged['pack']['sources'] ?? $sources );
+                $verified     = (array) ( $merged['pack']['verified_sources'] ?? $verified );
+                $cuts         = (array) ( $merged['pack']['cuts'] ?? $cuts );
+                $dropped      = (array) ( $merged['pack']['dropped'] ?? $dropped );
+                $source_stats = (array) ( $merged['pack']['source_stats'] ?? $source_stats );
+            }
+        }
         $cut_metric    = self::build_cut_metric( $source_stats, $cuts, $website_counts, $language_website_sets );
         $source_mix    = self::source_mix( $verified );
         $source_mix_line = self::source_mix_line( $verified );
@@ -2165,6 +2216,12 @@ class PressHub_AI_Research_Evidence {
                 'website_counts'         => $website_counts,
                 'website_guidance'       => $website_guidance,
                 'type_guidance'          => $type_guidance,
+                'social_search'          => [
+                    'slug'    => $slug,
+                    'queued'  => (bool) $social_queued,
+                    'ready'   => '' !== $social_wait_slug && ! in_array( $slug, $social_missing, true ),
+                    'missing' => $social_missing,
+                ],
                 'warnings'               => $search_warnings,
                 'dropped'                => $search_dropped,
                 'usage'                  => (array) ( $search['usage'] ?? [] ),

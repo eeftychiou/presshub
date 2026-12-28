@@ -1210,8 +1210,12 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_deepseek_fetch_top_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_memory_wait_min"><?php echo esc_html__( 'Wait for long-term memory (minutes)', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_memory_wait_min"><?php echo esc_html__( 'Wait for memory and social search (minutes)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_memory_wait_min_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_social_max_results"><?php echo esc_html__( 'Social search results per topic', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_social_max_results_field(); ?></td>
                             </tr>
                             <tr>
                                 <th scope="row"><label for="presshub_ai_research_orchestrator_max_turns_per_article"><?php echo esc_html__( 'Orchestrator turns per article', 'presshub-ai-editor' ); ?></label></th>
@@ -5280,13 +5284,23 @@ class PressHub_AI_Settings_Render {
         <?php
     }
 
-    /** #433: Maximum wait for cached long-term memory recall (0-30 minutes). */
+    /** #433/#565: Shared wait for cached long-term memory recall and topic social search (0-30 minutes). */
     public function render_research_memory_wait_min_field() {
         $option = 'presshub_ai_research_memory_wait_min';
         $value  = PressHub_AI_Settings_Storage::get_research_memory_wait_min();
         ?>
         <input type="number" min="0" max="30" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'How long PressHub waits for cached long-term memory recall before using cached memories and local material (0 to 30 minutes). 0 uses whatever is cached now. Default: 10.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'How long PressHub waits, in one shared bound, for cached long-term memory recall and the worker topic social search before using cached memories and local material (0 to 30 minutes). 0 uses whatever is cached now. Default: 10.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #565: Maximum worker topic social search results kept per research topic (1-20). */
+    public function render_research_social_max_results_field() {
+        $option = 'presshub_ai_research_social_max_results';
+        $value  = PressHub_AI_Settings_Storage::get_research_social_max_results();
+        ?>
+        <input type="number" min="1" max="20" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Maximum public social posts kept from the worker\'s topic search for one research topic (1 to 20). Results are verified and tagged social before they reach the writer. Default: 6.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

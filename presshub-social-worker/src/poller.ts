@@ -14,6 +14,7 @@ import { TrendingClient } from './trending/trending-client';
 import { DocumentPortalClient } from './documents/document-client';
 import { Mp3Converter } from './media/mp3-converter';
 import { MemoryBridge } from './memory/memory-bridge';
+import { SocialSearchClient, SOCIAL_SEARCH_CAPABILITY } from './research/social-search-client';
 import { uploadToYouTube, YouTubeUploadMeta, YouTubeUploadOptions, YouTubeUploadResult } from './youtube/uploader';
 import { findUpload, recordUpload } from './youtube/upload-log';
 import { ShortRenderCache, shortRenderKey, SHORT_CACHE_DIRNAME, DEFAULT_SHORT_CACHE_TTL_MS } from './media/short-cache';
@@ -151,6 +152,8 @@ export interface PollerOptions {
   mp3?: Mp3Converter;
   /** Syncs editorial memory with Hindsight (retain dossiers, recall context), beside job polling. */
   memory?: MemoryBridge;
+  /** Topic-scoped social search jobs for research articles (#565). */
+  socialSearch?: SocialSearchClient;
 }
 
 export interface PollStats {
@@ -196,6 +199,7 @@ export class PressHubPoller {
   private readonly documents?: DocumentPortalClient;
   private readonly mp3?: Mp3Converter;
   private readonly memory?: MemoryBridge;
+  private readonly socialSearch?: SocialSearchClient;
   private scansRunning = false;
 
   private pollTimer?: NodeJS.Timeout;
@@ -241,6 +245,7 @@ export class PressHubPoller {
     this.documents = options.documents;
     this.mp3 = options.mp3;
     this.memory = options.memory;
+    this.socialSearch = options.socialSearch;
   }
 
   /**
@@ -474,7 +479,7 @@ export class PressHubPoller {
           sessions,
           // This worker can post Facebook Reels through the Graph API, without a browser session.
           // ...and TikTok photo slide posts (#333), and shorts as X videos (1.12.0).
-          capabilities: ['facebook_reels_api', 'tiktok_photo_slides', 'twitter_video', 'short_languages'],
+          capabilities: ['facebook_reels_api', 'tiktok_photo_slides', 'twitter_video', 'short_languages', SOCIAL_SEARCH_CAPABILITY],
           limit: 5
         })
       });
@@ -1109,6 +1114,17 @@ export class PressHubPoller {
     });
   }
 
+  /**
+   * Processes waiting research topic social search jobs (#565): claims one only
+   * with the topic_social_search capability and scans its X/TikTok pages.
+   */
+  private runSocialSearch(): void {
+    if (!this.socialSearch) return;
+    this.socialSearch.runOnce().catch((err: any) => {
+      WorkerLogger.warn('Poller', `Social search cycle failed: ${err.message}`);
+    });
+  }
+
   private async dispatchPosterWithTimeout(options: Parameters<PosterHandler>[0]): Promise<PostResult> {
     if (this.jobTimeoutMs <= 0) {
       return this.posterHandler(options);
@@ -1145,12 +1161,14 @@ export class PressHubPoller {
     this.runMonitor();
     this.runMp3();
     this.runMemory();
+    this.runSocialSearch();
 
     this.pollTimer = setInterval(async () => {
       if (!this.isRunning) return;
       this.runMonitor();
       this.runMp3();
       this.runMemory();
+      this.runSocialSearch();
       try {
         await this.pollOnce();
       } catch (err: any) {

@@ -697,14 +697,14 @@ class PressHub_AI_Research_Orchestrator {
             ],
             'social_monitor' => [
                 'label'       => __( 'Read social monitor', 'presshub-ai-editor' ),
-                'description' => 'Read public monitored social posts with public links. Args: none/filters.',
+                'description' => 'Read stored public monitored social posts with public links, filtered by keyword/topic query, language code and date (date/since and until, YYYY-MM-DD). Args: query, language, date, until. Never marks posts used.',
                 'cost_class'  => 'deterministic',
                 'required'    => [],
-                'call'        => static function () {
+                'call'        => static function ( array $args ) {
                     if ( ! class_exists( 'PressHub_AI_Social_Monitor' ) ) {
                         return new WP_Error( 'tool_unavailable', __( 'Social monitor is unavailable.', 'presshub-ai-editor' ) );
                     }
-                    return PressHub_AI_Social_Monitor::load();
+                    return PressHub_AI_Social_Monitor::search( $args );
                 },
             ],
             'archive_search' => [

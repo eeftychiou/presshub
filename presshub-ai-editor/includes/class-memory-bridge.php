@@ -1913,20 +1913,55 @@ class PressHub_AI_Memory_Bridge {
         if ( ! self::enabled() ) {
             return false;
         }
-        $deadline = self::now() + max( 0, $wait_seconds );
+        $still = [];
+        $ok    = self::wait_for_research_inputs( $date, $keys, '', max( 0, $wait_seconds ), $still );
+        $missing = $still;
+        return $ok;
+    }
+
+    /**
+     * Wait once for both cached research memory recalls and a topic social
+     * search result inside the same time bound (#565, #554 slice 4). The two
+     * jobs run in parallel on the worker, so neither wait is added on top of
+     * the other: one deadline and one sleep loop cover both. With the memory
+     * bridge off only the social search is waited for. When the worker is
+     * offline or slow it logs a WARNING and returns false for the missing
+     * inputs, and the evidence build continues with local/cached material.
+     *
+     * @param string[]   $keys          Memory recall cache keys.
+     * @param string     $social_slug   Topic slug of the social search job ('' skips social).
+     * @param int        $wait_seconds  Shared bound in seconds.
+     * @param array|null $missing       Output: memory keys still missing.
+     * @param array|null $social_missing Output: social slugs still missing.
+     */
+    public static function wait_for_research_inputs( string $date, array $keys, string $social_slug, int $wait_seconds, ?array &$missing = null, ?array &$social_missing = null ): bool {
+        $keys          = array_values( array_unique( array_map( 'strval', $keys ) ) );
+        $social_slug   = sanitize_title( $social_slug );
+        $missing       = [];
+        $social_missing = [];
+        $bridge_on     = self::enabled();
+        $wait_keys     = $bridge_on ? $keys : [];
+        $social_on     = '' !== $social_slug && class_exists( 'PressHub_AI_Research_Social_Search' );
+        $wait_seconds  = max( 0, $wait_seconds );
+        $deadline      = self::now() + $wait_seconds;
+
         while ( true ) {
-            $cache = self::get_research_cache( $date );
-            $still = [];
-            foreach ( $keys as $key ) {
-                if ( ! array_key_exists( self::research_namespace( $date, $key ), $cache ) ) {
-                    $still[] = $key;
+            $mem_still = [];
+            if ( $bridge_on && $wait_keys ) {
+                $cache = self::get_research_cache( $date );
+                foreach ( $wait_keys as $key ) {
+                    if ( ! array_key_exists( self::research_namespace( $date, (string) $key ), $cache ) ) {
+                        $mem_still[] = (string) $key;
+                    }
                 }
             }
-            $missing = $still;
-            if ( empty( $still ) ) {
-                return true;
+            $soc_waiting = $social_on && ! PressHub_AI_Research_Social_Search::has_result( $date, $social_slug );
+            if ( empty( $mem_still ) && ! $soc_waiting ) {
+                break;
             }
-            if ( self::now() >= $deadline || ! self::research_jobs_pending( $date, $still ) ) {
+            $mem_pending = ! empty( $mem_still ) && self::research_jobs_pending( $date, $mem_still );
+            $soc_pending = $soc_waiting && PressHub_AI_Research_Social_Search::job_pending( $date, $social_slug, self::now() );
+            if ( self::now() >= $deadline || ( ! $mem_pending && ! $soc_pending ) ) {
                 break;
             }
             if ( null !== self::$sleeper ) {
@@ -1935,12 +1970,33 @@ class PressHub_AI_Memory_Bridge {
                 sleep( 1 );
             }
         }
-        self::log( 'warning', sprintf( 'Research memory recall was not ready after %d second(s); using cached and local evidence.', max( 0, $wait_seconds ) ), [
-            'date'         => $date,
-            'missing'      => $missing,
-            'wait_seconds' => max( 0, $wait_seconds ),
-        ] );
-        return false;
+
+        if ( $bridge_on && $wait_keys ) {
+            $cache = self::get_research_cache( $date );
+            foreach ( $wait_keys as $key ) {
+                if ( ! array_key_exists( self::research_namespace( $date, (string) $key ), $cache ) ) {
+                    $missing[] = (string) $key;
+                }
+            }
+            if ( $missing ) {
+                self::log( 'warning', sprintf( 'Research memory recall was not ready after %d second(s); using cached and local evidence.', $wait_seconds ), [
+                    'date'         => $date,
+                    'missing'      => $missing,
+                    'wait_seconds' => $wait_seconds,
+                ] );
+            }
+        }
+        if ( $social_on ) {
+            if ( ! PressHub_AI_Research_Social_Search::has_result( $date, $social_slug ) ) {
+                $social_missing[] = $social_slug;
+                self::log( 'warning', sprintf( 'Research topic social search was not ready after %d second(s); continuing without worker social items.', $wait_seconds ), [
+                    'date'         => $date,
+                    'slug'         => $social_slug,
+                    'wait_seconds' => $wait_seconds,
+                ] );
+            }
+        }
+        return empty( $missing ) && empty( $social_missing );
     }
 
     /** Whether any research recall job for these keys is still waiting or out with the worker. */

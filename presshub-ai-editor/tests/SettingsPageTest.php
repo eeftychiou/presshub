@@ -331,6 +331,8 @@ class SettingsPageTest
             'presshub_ai_research_search_model',
             'presshub_ai_research_search_timeout',
             'presshub_ai_research_memory_wait_min',
+            // #565 — topic social search result count.
+            'presshub_ai_research_social_max_results',
             // #473 — S2a research orchestrator limits and its own frontier model row.
             'presshub_ai_research_orchestrator_max_turns_per_article',
             'presshub_ai_research_orchestrator_max_turns_per_round',

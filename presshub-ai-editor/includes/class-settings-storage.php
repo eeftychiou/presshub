@@ -740,6 +740,11 @@ class PressHub_AI_Settings_Storage {
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_memory_wait_min' ],
             'type'              => 'integer',
         ] );
+        // #565 (#554 slice 4): worker topic social search result count.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_social_max_results', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_social_max_results' ],
+            'type'              => 'integer',
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_mode', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_search_mode' ],
             'type'              => 'string',
@@ -6003,7 +6008,7 @@ class PressHub_AI_Settings_Storage {
         return self::sanitize_research_deepseek_fetch_top( get_option( 'presshub_ai_research_deepseek_fetch_top', 3 ) );
     }
 
-    /** Maximum wait for cached long-term memory recall (0-30 minutes, default 10). */
+    /** Maximum wait for cached long-term memory recall and topic social search (0-30 minutes, default 10). */
     public static function sanitize_research_memory_wait_min( $value ): int {
         $value = is_string( $value ) ? wp_unslash( $value ) : $value;
         $n     = is_numeric( $value ) ? (int) $value : 10;
@@ -6012,6 +6017,17 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_research_memory_wait_min(): int {
         return self::sanitize_research_memory_wait_min( get_option( 'presshub_ai_research_memory_wait_min', 10 ) );
+    }
+
+    /** Maximum worker topic social search posts kept per research topic (1-20, default 6). */
+    public static function sanitize_research_social_max_results( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 6;
+        return max( 1, min( 20, $n ) );
+    }
+
+    public static function get_research_social_max_results(): int {
+        return self::sanitize_research_social_max_results( get_option( 'presshub_ai_research_social_max_results', 6 ) );
     }
     public static function default_corrections_budgets(): array {
         return self::context_budget_options()['presshub_ai_corrections_budgets'];
