@@ -49,6 +49,7 @@ class AM_Fake_Imap_Client {
     public $moved = [];
     public $calls = [];
     public $connect_error = null;
+    public $prefix = '';
     public $next_uid = 200;
     public function connect( $host, $port, $enc, $timeout, $verify ) { $this->calls[] = 'connect'; if ( $this->connect_error ) { return new WP_Error( 'imap_connect_failed', $this->connect_error ); } return true; }
     public function login( $user, $pass ) { $this->calls[] = 'login'; return true; }
@@ -59,9 +60,16 @@ class AM_Fake_Imap_Client {
     public function move( $uid, $folder ) { $this->moved[] = [ $uid, $folder ]; if ( isset( $this->folders['INBOX'][ $uid ] ) ) { $this->folders[ $folder ][ $uid ] = $this->folders['INBOX'][ $uid ]; unset( $this->folders['INBOX'][ $uid ] ); } return true; }
     public function add_flags( $uid, $flags ) { $this->calls[] = 'flags:' . $flags; return true; }
     public function list_folders() { return array_keys( $this->folders ); }
-    public function create_folder( $name ) { $this->folders[ $name ] = []; return true; }
+    public function create_folder( $name ) {
+        $this->calls[] = 'create:' . $name;
+        if ( isset( $this->folders[ $name ] ) ) {
+            return new WP_Error( 'imap_already_exists', '[ALREADYEXISTS] Mailbox already exists' );
+        }
+        $this->folders[ $name ] = [];
+        return true;
+    }
     public function get_delimiter() { return '.'; }
-    public function get_personal_namespace_prefix() { return ''; }
+    public function get_personal_namespace_prefix() { return $this->prefix; }
     public function disconnect() { $this->calls[] = 'disconnect'; }
     public function add( string $raw ): int { $uid = $this->next_uid++; $this->folders['INBOX'][ $uid ] = $raw; return $uid; }
 }
@@ -285,7 +293,6 @@ $extract_code = static function (): array {
 };
 $reply_raw = static function ( array $o ) use ( $mailbox_cfg ): string {
     $from = $o['from'] ?? 'approver@example.test';
-    $reply_to = array_key_exists( 'reply_to', $o ) ? $o['reply_to'] : $from;
     $subject = $o['subject'] ?? 'Re: approval';
     $body = $o['text'] ?? 'APPROVE';
     $headers = [
@@ -296,7 +303,10 @@ $reply_raw = static function ( array $o ) use ( $mailbox_cfg ): string {
         'Message-ID: <reply-' . uniqid() . '@example.test>',
         'MIME-Version: 1.0',
     ];
-    if ( '' !== (string) $reply_to ) { $headers[] = 'Reply-To: ' . $reply_to; }
+    if ( empty( $o['no_reply_to'] ) ) {
+        $reply_to = array_key_exists( 'reply_to', $o ) ? (string) $o['reply_to'] : $from;
+        $headers[] = 'Reply-To: ' . $reply_to;
+    }
     if ( ! empty( $o['in_reply_to'] ) ) { $headers[] = 'In-Reply-To: <' . trim( (string) $o['in_reply_to'], '<>' ) . '>'; }
     if ( ! empty( $o['references'] ) ) { $headers[] = 'References: <' . trim( (string) $o['references'], '<>' ) . '>'; }
     if ( ! empty( $o['auth'] ) ) { $headers[] = 'Authentication-Results: ' . $o['auth']; }
@@ -371,6 +381,16 @@ global $wpdb;
 $am_audit = '';
 foreach ( (array) ( $wpdb->tables ?? [] ) as $tname => $trows ) { if ( false !== strpos( (string) $tname, 'audit' ) ) { $am_audit .= wp_json_encode( $trows, JSON_UNESCAPED_UNICODE ); } }
 am_check( 'accepted reply is audited without the raw reply code', false !== strpos( $am_audit, 'journalist_approval_reply_accepted' ) && false === strpos( $am_audit, $info['code'] ) );
+// Gmail-style reply with NO Reply-To header: accept when From matches the approver.
+$enable_mailbox();
+$p_nort = $make_post();
+$start( $p_nort );
+$info_nort = $extract_code();
+$GLOBALS['SENT_EMAILS'] = [];
+$client_nort = new AM_Fake_Imap_Client();
+$client_nort->add( $reply_raw( [ 'no_reply_to' => true, 'subject' => 'Re: ' . $info_nort['subject'], 'text' => 'APPROVE', 'in_reply_to' => $info_nort['message_id'] ] ) );
+$r_nort = ( new $M( $client_nort, $mailbox_cfg ) )->poll();
+am_check( 'approval reply with no Reply-To header is accepted when From exactly matches the approver', 1 === (int) ( $r_nort['accepted'] ?? 0 ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $p_nort ]['post_status'] ?? '' ) && 'published' === get_post_meta( $p_nort, '_presshub_journalist_team_state', true ) && ! empty( $client_nort->moved ) );
 
 // ---------------------------------------------------------------------
 // 6. Rejection cases: all rejected, logged, notice, no state change.
@@ -378,7 +398,10 @@ am_check( 'accepted reply is audited without the raw reply code', false !== strp
 $reject_cases = [
     'other sender' => static function ( array $info, $reply_raw ) { return $reply_raw( [ 'from' => 'stranger@example.test', 'reply_to' => 'stranger@example.test', 'subject' => 'Re: ' . $info['subject'], 'text' => 'APPROVE', 'in_reply_to' => $info['message_id'] ] ); },
     'reply-to mismatch' => static function ( array $info, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => 'other@example.test', 'subject' => 'Re: ' . $info['subject'], 'text' => 'APPROVE', 'in_reply_to' => $info['message_id'] ] ); },
-    'missing reply-to' => static function ( array $info, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => '', 'subject' => 'Re: ' . $info['subject'], 'text' => 'APPROVE', 'in_reply_to' => $info['message_id'] ] ); },
+    'spoofed From' => static function ( array $info, $reply_raw ) { return $reply_raw( [ 'from' => 'stranger@example.test', 'reply_to' => 'approver@example.test', 'subject' => 'Re: ' . $info['subject'], 'text' => 'APPROVE', 'in_reply_to' => $info['message_id'] ] ); },
+    'empty reply-to header' => static function ( array $info, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => '', 'subject' => 'Re: ' . $info['subject'], 'text' => 'APPROVE', 'in_reply_to' => $info['message_id'] ] ); },
+    'malformed reply-to header' => static function ( array $info, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => 'not-an-email', 'subject' => 'Re: ' . $info['subject'], 'text' => 'APPROVE', 'in_reply_to' => $info['message_id'] ] ); },
+    'multi-address reply-to header' => static function ( array $info, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => 'approver@example.test, other@example.test', 'subject' => 'Re: ' . $info['subject'], 'text' => 'APPROVE', 'in_reply_to' => $info['message_id'] ] ); },
     'wrong code' => static function ( array $info, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: approval reply-code: WRONGCODE123', 'text' => 'APPROVE', 'in_reply_to' => $info['message_id'] ] ); },
     'wrong thread' => static function ( array $info, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $info['subject'], 'text' => 'APPROVE', 'in_reply_to' => 'other-message@example.test' ] ); },
     'auth fail' => static function ( array $info, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $info['subject'], 'text' => 'APPROVE', 'in_reply_to' => $info['message_id'], 'auth' => 'mx.example; spf=fail; dkim=pass; dmarc=pass' ] ); },
@@ -563,6 +586,21 @@ $q_run = $RA::get_run_state( $qdate );
 $q_audit = $audit_events();
 $conf = $GLOBALS['SENT_EMAILS'][0] ?? [];
 am_check( '#502 B valid question reply records the answer once, resumes the topic, confirms the recipient and moves the mail', 1 === (int) ( $r_ok['accepted'] ?? 0 ) && 'answered' === ( $q_after['status'] ?? '' ) && false !== strpos( (string) ( $q_after['answer'] ?? '' ), 'Δευτέρα' ) && 'email' === ( $q_after['answered_via'] ?? '' ) && 'answer' === ( $q_after['run_action'] ?? '' ) && 0 < (int) ( $q_after['reply_used_at'] ?? 0 ) && 'pending' === ( $q_run['topics'][0]['status'] ?? '' ) && 'answer' === ( $q_run['topics'][0]['resume_action'] ?? '' ) && 'approver@example.test' === ( $conf['to'] ?? '' ) && false !== stripos( (string) ( $conf['subject'] ?? '' ), 'Question reply accepted' ) && false !== strpos( (string) ( $conf['message'] ?? '' ), 'answer recorded' ) && false === strpos( (string) ( $conf['message'] ?? '' ), 'Δευτέρα' ) && ! empty( $c_ok->moved ) && false !== strpos( $q_audit, 'journalist_question_reply_accepted' ) && false === strpos( $q_audit, $qmail['code'] ) );
+// Gmail-style question reply with NO Reply-To header: accepted when From exactly matches.
+$enable_mailbox();
+$Q::set_now( null );
+$qdate_n = '2026-12-23';
+$q_post_n = 811;
+$GLOBALS['POSTS_STORE'][ $q_post_n ] = [ 'ID' => $q_post_n, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα χωρίς Reply-To', 'post_content' => '' ];
+$qrow_n = $Q::ask( [ 'post_id' => $q_post_n, 'work_key' => $qdate_n . ':qn', 'date' => $qdate_n, 'topic_key' => 'qn', 'question' => 'Ισχύει;', 'reason' => 'Χρειάζεται επιβεβαίωση.', 'blocking' => true ] );
+$seed_q_run( $qdate_n, $q_post_n, $qrow_n );
+$qmail_n = $extract_qmail();
+$GLOBALS['SENT_EMAILS'] = [];
+$client_nort_q = new AM_Fake_Imap_Client();
+$client_nort_q->add( $reply_raw( [ 'no_reply_to' => true, 'from' => 'approver@example.test', 'subject' => 'Re: ' . $qmail_n['subject'], 'text' => 'ANSWER: Ισχύει χωρίς Reply-To.', 'in_reply_to' => $qmail_n['message_id'] ] ) );
+$r_nort_q = ( new $M( $client_nort_q, $mailbox_cfg ) )->poll();
+$q_after_n = $Q::get_question( (int) $qrow_n['id'] );
+am_check( 'question reply with no Reply-To header is accepted when From exactly matches the approver', 1 === (int) ( $r_nort_q['accepted'] ?? 0 ) && 'answered' === ( $q_after_n['status'] ?? '' ) && false !== strpos( (string) ( $q_after_n['answer'] ?? '' ), 'χωρίς Reply-To' ) && ! empty( $client_nort_q->moved ) );
 // Replay after acceptance is rejected as used and does not change the answer.
 $GLOBALS['SENT_EMAILS'] = [];
 $c_rep2 = new AM_Fake_Imap_Client();
@@ -577,7 +615,10 @@ am_check( '#502 B replayed question reply is rejected as used, keeps the first a
 $q_rejects = [
     'other sender'       => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'from' => 'other@example.test', 'reply_to' => 'other@example.test', 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'] ] ); },
     'reply-to mismatch'  => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => 'other@example.test', 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'] ] ); },
-    'missing reply-to'   => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => '', 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'] ] ); },
+    'spoofed From'       => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'from' => 'other@example.test', 'reply_to' => 'approver@example.test', 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'] ] ); },
+    'empty reply-to header' => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => '', 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'] ] ); },
+    'malformed reply-to header' => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => 'not-an-email', 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'] ] ); },
+    'multi-address reply-to header' => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'from' => 'approver@example.test', 'reply_to' => 'approver@example.test, other@example.test', 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'] ] ); },
     'wrong thread'       => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => 'other-message@example.test' ] ); },
     'auth fail'          => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'text' => 'ANSWER: x', 'in_reply_to' => $q['message_id'], 'auth' => 'mx.example; spf=fail; dkim=pass; dmarc=pass' ] ); },
     'html only'          => static function ( array $q, $reply_raw ) { return $reply_raw( [ 'subject' => 'Re: ' . $q['subject'], 'text' => '<p>ANSWER: x</p>', 'ctype' => 'text/html; charset=UTF-8', 'in_reply_to' => $q['message_id'] ] ); },
@@ -767,6 +808,26 @@ am_check( 'mailbox read failure returns error and secure link still approves', !
 
 // Press release inbox login is not used for approvals.
 am_check( 'approval mailbox settings are separate from the press inbox login', 'imap.approval.test' === $S::get_approval_mailbox_host() && '' === $S::get_press_inbox_host() && '' === $S::get_press_inbox_username() );
+
+// #555: prefixed processed folder exists -> no repeated CREATE / ALREADYEXISTS warning.
+$ns_client = new AM_Fake_Imap_Client();
+$ns_client->prefix = 'INBOX.';
+$ns_client->folders = [ 'INBOX' => [], 'INBOX.Processed' => [] ];
+$ns_log_file = sys_get_temp_dir() . '/presshub-am-ns-' . uniqid() . '.log';
+@file_put_contents( $ns_log_file, '' );
+PressHub_AI_Logger::set_log_file_path( $ns_log_file );
+$r_ns = ( new $M( $ns_client, $mailbox_cfg ) )->poll();
+$ns_logs = (string) @file_get_contents( $ns_log_file );
+@unlink( $ns_log_file );
+PressHub_AI_Logger::set_log_file_path( null );
+$ns_created = array_values( array_filter( $ns_client->calls, static function ( $c ) { return 0 === strpos( (string) $c, 'create:' ); } ) );
+am_check( 'namespaced processed folder is matched before CREATE (no ALREADYEXISTS warning)', 0 === (int) ( $r_ns['error'] ?? 0 ) && empty( $ns_created ) && false === strpos( $ns_logs, 'ALREADYEXISTS' ) && false === strpos( $ns_logs, 'could not create folder' ) );
+// Suffix match when the server lists INBOX.Processed but does not report a personal namespace prefix.
+$ns_client2 = new AM_Fake_Imap_Client();
+$ns_client2->folders = [ 'INBOX' => [], 'INBOX.Processed' => [] ];
+$r_ns2 = ( new $M( $ns_client2, $mailbox_cfg ) )->poll();
+$ns_created2 = array_values( array_filter( $ns_client2->calls, static function ( $c ) { return 0 === strpos( (string) $c, 'create:' ); } ) );
+am_check( 'prefixed processed folder suffix is matched without CREATE even when NAMESPACE prefix is empty', 0 === (int) ( $r_ns2['error'] ?? 0 ) && empty( $ns_created2 ) && 0 === count( array_filter( $ns_client2->calls, static function ( $c ) { return 0 === strpos( (string) $c, 'create:' ); } ) ) );
 
 // Help and uninstall mention the approval mailbox.
 $help = PressHub_AI_Help_Admin::build_page();

@@ -272,24 +272,40 @@ class PressHub_AI_Approval_Mailer {
         $wanted = trim( (string) $config['sent_folder'] ) ?: 'Sent';
         $folder = $wanted;
         $folders = method_exists( $client, 'list_folders' ) ? $client->list_folders() : [];
+        $prefix = method_exists( $client, 'get_personal_namespace_prefix' ) ? (string) $client->get_personal_namespace_prefix() : '';
+        $delim  = method_exists( $client, 'get_delimiter' ) ? (string) $client->get_delimiter() : '';
+        $full   = '' !== $prefix && 0 !== strpos( $wanted, $prefix ) ? $prefix . $wanted : $wanted;
         if ( is_array( $folders ) ) {
+            $candidates = array_values( array_unique( array_filter( [ $wanted, $full ] ) ) );
             $found = '';
             foreach ( $folders as $existing ) {
-                if ( 0 === strcasecmp( (string) $existing, $wanted ) ) {
-                    $found = (string) $existing;
-                    break;
+                $existing = (string) $existing;
+                foreach ( $candidates as $candidate ) {
+                    if ( 0 === strcasecmp( $existing, $candidate ) ) {
+                        $found = $existing;
+                        break 2;
+                    }
+                    $suffix = $delim . $candidate;
+                    if ( '' !== $delim && 0 !== strpos( $candidate, $delim ) && strlen( $existing ) > strlen( $suffix ) && 0 === strcasecmp( substr( $existing, -strlen( $suffix ) ), $suffix ) ) {
+                        $found = $existing;
+                        break 2;
+                    }
                 }
             }
             if ( '' !== $found ) {
                 $folder = $found;
             } elseif ( method_exists( $client, 'create_folder' ) ) {
-                $prefix = method_exists( $client, 'get_personal_namespace_prefix' ) ? (string) $client->get_personal_namespace_prefix() : '';
-                $candidate = '' !== $prefix && 0 !== strpos( $wanted, $prefix ) ? $prefix . $wanted : $wanted;
-                $created = $client->create_folder( $candidate );
+                $created = $client->create_folder( $full );
                 if ( ! is_wp_error( $created ) ) {
-                    $folder = $candidate;
+                    $folder = $full;
+                } elseif ( false !== stripos( $created->get_error_message(), 'ALREADYEXISTS' ) || false !== stripos( $created->get_error_message(), 'already exists' ) ) {
+                    $folder = $full;
+                } else {
+                    self::log( 'warning', 'Approval mailbox Sent-folder archive failed: could not create folder.', [ 'folder' => $full, 'error' => $created->get_error_message() ] );
                 }
             }
+        } else {
+            $folder = $full;
         }
         if ( ! method_exists( $client, 'append' ) ) {
             $client->disconnect();

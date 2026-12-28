@@ -145,6 +145,8 @@ class ASMTP_Fake_Imap {
     public $appends = [];
     public $connect_error = null;
     public $messages = [];
+    public $folders = [ 'INBOX', 'Sent', 'Processed' ];
+    public $prefix = '';
     public function connect( $host, $port, $enc = 'ssl', $timeout = 30, $verify = true ) {
         $this->calls[] = "connect:{$host}:{$enc}";
         if ( $this->connect_error ) { return new WP_Error( 'imap_connect_failed', $this->connect_error ); }
@@ -155,10 +157,17 @@ class ASMTP_Fake_Imap {
     public function search_uids( $criteria ) { $this->calls[] = 'search'; return array_keys( $this->messages ); }
     public function fetch_meta( $uids ) { return []; }
     public function fetch_raw( $uid ) { return $this->messages[ $uid ] ?? new WP_Error( 'imap_fetch_empty', 'missing' ); }
-    public function list_folders() { return [ 'INBOX', 'Sent', 'Processed' ]; }
-    public function create_folder( $name ) { $this->calls[] = 'create:' . $name; return true; }
+    public function list_folders() { return $this->folders; }
+    public function create_folder( $name ) {
+        $this->calls[] = 'create:' . $name;
+        if ( in_array( $name, $this->folders, true ) ) {
+            return new WP_Error( 'imap_already_exists', '[ALREADYEXISTS] Mailbox already exists' );
+        }
+        $this->folders[] = $name;
+        return true;
+    }
     public function get_delimiter() { return '.'; }
-    public function get_personal_namespace_prefix() { return ''; }
+    public function get_personal_namespace_prefix() { return $this->prefix; }
     public function add_flags( $uid, $flags ) { return true; }
     public function move( $uid, $folder ) { $this->calls[] = 'move:' . $folder; return true; }
     public function append( string $folder, string $raw, array $flags = [] ) {
@@ -361,6 +370,25 @@ asmtp_check( 'sent record keeps the full subject/body for later reading', false 
 
 $imap_fake = $GLOBALS['ASMTP_IMAP'];
 asmtp_check( 'sent message is appended to the mailbox Sent folder over IMAP', 2 === count( $imap_fake->appends ) && 'Sent' === $imap_fake->appends[0]['folder'] && false !== strpos( $imap_fake->appends[0]['raw'], 'Message-ID:' ) && false !== strpos( implode( ',', $imap_fake->calls ), 'append:Sent' ) );
+// #555: namespaced Sent folder (INBOX.Sent) is resolved before CREATE; APPEND uses it.
+$ns_imap = new ASMTP_Fake_Imap();
+$ns_imap->prefix = 'INBOX.';
+$ns_imap->folders = [ 'INBOX', 'INBOX.Sent', 'INBOX.Processed' ];
+$saved_imap = $GLOBALS['ASMTP_IMAP'];
+$GLOBALS['ASMTP_IMAP'] = $ns_imap;
+$ns_send = PressHub_AI_Approval_Mailer::send( [ 'to' => 'approver@example.test', 'subject' => 'Namespace test', 'body' => '<p>Test</p>', 'post_id' => 5499, 'round' => 1, 'approver_id' => 9, 'kind' => 'approval' ] );
+$GLOBALS['ASMTP_IMAP'] = $saved_imap;
+$ns_rows = PressHub_AI_Approval_Mail_Store::for_post( 5499 );
+$ns_created = array_values( array_filter( $ns_imap->calls, static function ( $c ) { return 0 === strpos( (string) $c, 'create:' ); } ) );
+asmtp_check( 'namespaced Sent folder (INBOX.Sent) is matched without CREATE and used for APPEND', true === $ns_send && 1 === count( $ns_imap->appends ) && 'INBOX.Sent' === $ns_imap->appends[0]['folder'] && empty( $ns_created ) && 'archived:INBOX.Sent' === ( $ns_rows[0]['imap_status'] ?? '' ) );
+// Suffix match for Sent when the configured prefix is empty but INBOX.Sent exists.
+$ns_imap2 = new ASMTP_Fake_Imap();
+$ns_imap2->folders = [ 'INBOX', 'INBOX.Sent', 'INBOX.Processed' ];
+$GLOBALS['ASMTP_IMAP'] = $ns_imap2;
+$ns_send2 = PressHub_AI_Approval_Mailer::send( [ 'to' => 'approver@example.test', 'subject' => 'Namespace suffix test', 'body' => '<p>Test</p>', 'post_id' => 5498, 'round' => 1, 'approver_id' => 9, 'kind' => 'approval' ] );
+$GLOBALS['ASMTP_IMAP'] = $saved_imap;
+$ns_created2 = array_values( array_filter( $ns_imap2->calls, static function ( $c ) { return 0 === strpos( (string) $c, 'create:' ); } ) );
+asmtp_check( 'prefixed Sent folder suffix (INBOX.Sent) is matched without CREATE when NAMESPACE prefix is empty', true === $ns_send2 && 1 === count( $ns_imap2->appends ) && 'INBOX.Sent' === $ns_imap2->appends[0]['folder'] && empty( $ns_created2 ) );
 
 // Resend goes over SMTP and is recorded with kind resend.
 $GLOBALS['ASMTP_WP_MAIL_CALLS'] = 0;
