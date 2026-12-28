@@ -52,12 +52,15 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
         $search_requests = 0;
         $fetch_requests  = 0;
         $fetch_failed    = 0;
+        $operator_retries = 0;
         $attempts_total  = 0;
         $url_checks      = [];
         $unsafe_seen     = [];
+        $query_localizations = isset( $options['query_localizations'] ) && is_array( $options['query_localizations'] ) ? array_values( $options['query_localizations'] ) : [];
 
         foreach ( $queries as $qi => $query ) {
             $query_language = isset( $query_langs[ $qi ] ) && is_scalar( $query_langs[ $qi ] ) ? sanitize_key( (string) $query_langs[ $qi ] ) : '';
+            $localization   = isset( $query_localizations[ $qi ] ) && is_scalar( $query_localizations[ $qi ] ) ? PressHub_AI_Web_Search::sanitize_localization( (string) $query_localizations[ $qi ] ) : '';
             $clamped = PressHub_AI_Web_Search::clamp_query( $query );
             if ( $clamped !== $query ) {
                 PressHub_AI_Web_Search::log_event( 'info', 'Web search query clipped to 10,000 characters', [
@@ -69,13 +72,20 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
                     'reason'         => 'query_length',
                 ] );
             }
-            $res = $this->request( self::SEARCH_URL, [ 'query' => $clamped, 'count' => $count ], 'search', [ 'query' => $clamped, 'count' => $count ] );
+            $body = [ 'query' => $clamped, 'count' => $count ];
+            if ( '' !== $localization ) {
+                $body['localization'] = $localization;
+            }
+            $log_extra = [ 'query' => $clamped, 'count' => $count ];
+            if ( '' !== $localization ) {
+                $log_extra['localization'] = $localization;
+            }
+            $res = $this->request( self::SEARCH_URL, $body, 'search', $log_extra );
             if ( is_wp_error( $res ) ) {
                 $this->record( $started, $queries, $res, [], [ 'search_requests' => $search_requests, 'fetch_requests' => $fetch_requests, 'fetch_failed' => $fetch_failed ] );
                 return $res;
             }
             $attempts_total += (int) ( $res['attempts'] ?? 1 );
-            $queries_run[]   = $clamped;
             $search_requests++;
             $items = isset( $res['data']['results'] ) && is_array( $res['data']['results'] ) ? $res['data']['results'] : null;
             if ( null === $items ) {
@@ -83,6 +93,47 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
                 $this->record( $started, $queries, $error, [], [ 'search_requests' => $search_requests, 'fetch_requests' => $fetch_requests ] );
                 return $error;
             }
+            if ( empty( $items ) && PressHub_AI_Web_Search::has_query_operators( $clamped ) ) {
+                // #564: a query with site:/-site:/lang: operators that finds
+                // nothing is retried once without the operators. A failed
+                // retry stays loud; never a silent switch.
+                $stripped = PressHub_AI_Web_Search::strip_query_operators( $clamped );
+                if ( '' !== $stripped && $stripped !== $clamped ) {
+                    $operator_retries++;
+                    PressHub_AI_Web_Search::log_event( 'info', 'DeepSeek operator query returned no results; retrying once without operators', [
+                        'action'      => PressHub_AI_Web_Search::ACTION,
+                        'provider'    => 'deepseek',
+                        'mode'        => $mode,
+                        'original'    => $clamped,
+                        'retry_query' => $stripped,
+                    ] );
+                    $retry_body = [ 'query' => $stripped, 'count' => $count ];
+                    if ( '' !== $localization ) {
+                        $retry_body['localization'] = $localization;
+                    }
+                    $retry_extra = [ 'query' => $stripped, 'count' => $count, 'operator_retry' => true ];
+                    if ( '' !== $localization ) {
+                        $retry_extra['localization'] = $localization;
+                    }
+                    $retry = $this->request( self::SEARCH_URL, $retry_body, 'search', $retry_extra );
+                    if ( is_wp_error( $retry ) ) {
+                        $this->record( $started, $queries, $retry, [], [ 'search_requests' => $search_requests, 'fetch_requests' => $fetch_requests, 'fetch_failed' => $fetch_failed ] );
+                        return $retry;
+                    }
+                    $attempts_total += (int) ( $retry['attempts'] ?? 1 );
+                    $search_requests++;
+                    $retry_items = isset( $retry['data']['results'] ) && is_array( $retry['data']['results'] ) ? $retry['data']['results'] : null;
+                    if ( null === $retry_items ) {
+                        $error = new WP_Error( 'deepseek_search_bad_response', __( 'DeepSeek Search returned an unreadable answer.', 'presshub-ai-editor' ), [ 'operation' => 'search' ] );
+                        $this->record( $started, $queries, $error, [], [ 'search_requests' => $search_requests, 'fetch_requests' => $fetch_requests ] );
+                        return $error;
+                    }
+                    if ( ! empty( $retry_items ) ) {
+                        $items = $retry_items;
+                    }
+                }
+            }
+            $queries_run[] = $clamped;
             foreach ( $items as $item ) {
                 if ( ! is_array( $item ) ) {
                     continue;
@@ -119,10 +170,12 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
         $dropped = array_merge( $unsafe_dropped, $merged['dropped'] );
         $sources = $merged['sources'];
 
-        // Fetch the top kept pages through the DeepSeek Fetch API. A failed
-        // fetch leaves that source with its snippet; it never fails the search.
-        $to_fetch = min( $fetch_top, count( $sources ) );
-        for ( $i = 0; $i < $to_fetch; $i++ ) {
+        // Fetch kept pages through the DeepSeek Fetch API with a per-language
+        // fetch_top quota and one page per outlet family (#564). A failed fetch
+        // leaves that source with its snippet; it never fails the search.
+        $fetch_indices = self::select_fetch_indices( $sources, $fetch_top, $query_langs );
+        $fetch_requests = 0;
+        foreach ( $fetch_indices as $i ) {
             $url = (string) $sources[ $i ]['url'];
             $res = $this->request( self::FETCH_URL, [ 'url' => $url ], 'fetch', [ 'url' => $url ] );
             if ( is_wp_error( $res ) ) {
@@ -156,8 +209,9 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
         }
 
         $usage  = [
-            'search_requests' => $search_requests,
-            'fetch_requests'  => $fetch_requests,
+            'search_requests'  => $search_requests,
+            'fetch_requests'   => $fetch_requests,
+            'operator_retries' => $operator_retries,
         ];
         $result = [
             'sources'     => $sources,
@@ -175,15 +229,17 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
             'searches'        => $search_requests,
             'fetches'         => $fetch_requests,
             'fetch_failed'    => $fetch_failed,
+            'operator_retries'=> $operator_retries,
             'sources'         => count( $sources ),
             'source_urls'     => array_column( $sources, 'url' ),
             'dropped'         => count( $dropped ),
         ] );
         $this->record( $started, $queries, null, $result, [
-            'search_requests' => $search_requests,
-            'fetch_requests'  => $fetch_requests,
-            'fetch_failed'    => $fetch_failed,
-            'source_urls'     => array_column( $sources, 'url' ),
+            'search_requests'  => $search_requests,
+            'fetch_requests'   => $fetch_requests,
+            'fetch_failed'     => $fetch_failed,
+            'operator_retries' => $operator_retries,
+            'source_urls'      => array_column( $sources, 'url' ),
         ], $attempts_total );
         return $result;
     }
@@ -349,6 +405,60 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
             }
         }
         return $source;
+    }
+
+    /**
+     * Choose which kept sources get a DeepSeek Fetch call (#564): at most
+     * fetch_top pages per language and one page per registrable outlet family
+     * (literal IP hosts are not treated as an outlet family). Overall the
+     * number of fetched pages stays bounded by fetch_top per query language.
+     *
+     * @param array $sources   Kept sources in ranked order.
+     * @param int   $fetch_top Per-language fetch quota.
+     * @param array $query_langs Languages of the queries sent this call.
+     * @return int[] Source indices to fetch.
+     */
+    private static function select_fetch_indices( array $sources, int $fetch_top, array $query_langs ): array {
+        if ( $fetch_top <= 0 || empty( $sources ) ) {
+            return [];
+        }
+        $lang_buckets = [];
+        foreach ( $query_langs as $lang ) {
+            $code = is_scalar( $lang ) ? sanitize_key( (string) $lang ) : '';
+            if ( '' !== $code ) {
+                $lang_buckets[ $code ] = true;
+            }
+        }
+        $total_limit = $fetch_top * max( 1, count( $lang_buckets ) );
+        $lang_counts = [];
+        $families    = [];
+        $indices     = [];
+        foreach ( $sources as $i => $source ) {
+            if ( count( $indices ) >= $total_limit ) {
+                break;
+            }
+            if ( ! is_array( $source ) || empty( $source['url'] ) ) {
+                continue;
+            }
+            $lang = isset( $source['language'] ) && is_scalar( $source['language'] ) ? sanitize_key( (string) $source['language'] ) : '';
+            if ( '' === $lang ) {
+                $lang = 'unknown';
+            }
+            if ( (int) ( $lang_counts[ $lang ] ?? 0 ) >= $fetch_top ) {
+                continue;
+            }
+            $domain = PressHub_AI_Web_Search::site_key( (string) $source['url'] );
+            $is_ip  = '' !== $domain && false !== filter_var( $domain, FILTER_VALIDATE_IP );
+            if ( '' !== $domain && ! $is_ip ) {
+                if ( isset( $families[ $domain ] ) ) {
+                    continue;
+                }
+                $families[ $domain ] = true;
+            }
+            $lang_counts[ $lang ] = (int) ( $lang_counts[ $lang ] ?? 0 ) + 1;
+            $indices[]            = (int) $i;
+        }
+        return $indices;
     }
 
     /** Record one generation record for this search call (success or error). */

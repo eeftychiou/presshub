@@ -616,7 +616,7 @@ class PressHub_AI_Research_Orchestrator {
                 'description' => 'Validate and safely fetch one public URL. Args: url.',
                 'cost_class'  => 'network',
                 'required'    => [ 'url' ],
-                'call'        => static function ( array $args ) {
+                'call'        => static function ( array $args, array $context = [] ) {
                     if ( ! class_exists( 'PressHub_AI_Research_Web_Fetch' ) ) {
                         return new WP_Error( 'tool_unavailable', __( 'Safe fetch is unavailable.', 'presshub-ai-editor' ) );
                     }
@@ -625,7 +625,10 @@ class PressHub_AI_Research_Orchestrator {
                     if ( is_wp_error( $valid ) ) {
                         return $valid;
                     }
-                    return PressHub_AI_Research_Web_Fetch::fetch( $url );
+                    return PressHub_AI_Research_Web_Fetch::fetch( $url, [
+                        'post_id' => (int) ( $context['post_id'] ?? 0 ),
+                        'date'    => (string) ( $context['date'] ?? '' ),
+                    ] );
                 },
             ],
             'build_evidence' => [
@@ -965,7 +968,14 @@ class PressHub_AI_Research_Orchestrator {
     /** Compact tool catalog for the model prompt (id, description, cost class). */
     public static function tool_catalog(): array {
         $out = [];
+        $academic_available = class_exists( 'PressHub_AI_Academic_Search' )
+            && PressHub_AI_Academic_Search::is_enabled()
+            && ! is_wp_error( PressHub_AI_Academic_Search::configuration() );
         foreach ( self::tools() as $id => $def ) {
+            // #564: academic_search is only advertised when its connection is valid.
+            if ( 'academic_search' === (string) $id && ! $academic_available ) {
+                continue;
+            }
             $out[] = [
                 'id'          => (string) $id,
                 'description' => (string) ( $def['description'] ?? '' ),

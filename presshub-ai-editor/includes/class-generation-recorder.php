@@ -76,6 +76,7 @@ class PressHub_AI_Generation_Recorder {
         'research_topic_selection',
         'research_web_search',
         'research_article',
+        'research_pdf_extract',
         // #473 S2a: frontier Research Orchestrator plan/decide calls.
         'research_orchestrator',
         // AI journalist team roles (#428/#430).
