@@ -63,6 +63,29 @@ class PressHub_AI_Web_Search {
     /** Low relevance cutoff for DeepSeek results (1.5+ is DeepSeek's high-quality band). */
     const LOW_SCORE = 1.5;
 
+    /** Two-level public suffixes treated as one registrable-domain suffix (#554 slice 2). */
+    const TWO_LEVEL_SUFFIXES = [
+        'com.cy', 'org.cy', 'net.cy', 'gov.cy', 'ac.cy', 'edu.cy',
+        'com.tr', 'org.tr', 'net.tr', 'gov.tr', 'edu.tr', 'ac.tr',
+        'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk',
+        'co.il', 'org.il', 'gov.il', 'ac.il',
+        'com.gr', 'org.gr', 'net.gr', 'gov.gr', 'edu.gr',
+        'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+        'co.jp', 'ne.jp', 'or.jp', 'go.jp', 'ac.jp',
+        'com.eg', 'org.eg', 'gov.eg', 'com.lb', 'gov.lb', 'com.sa', 'gov.sa',
+        'com.ua', 'com.ru', 'co.za', 'co.kr', 'or.kr', 'com.br', 'com.mx', 'com.ar',
+        'com.sg', 'com.hk', 'com.tw', 'com.cn', 'gov.cn',
+    ];
+
+    /** Common second-level labels under two-letter country TLDs. */
+    const TWO_LEVEL_LABELS = [ 'com', 'org', 'net', 'gov', 'edu', 'ac', 'co', 'mil', 'nom', 'or', 'ne', 'go' ];
+
+    /** Default BCP-47 localization per supported search language. */
+    const DEFAULT_LOCALIZATION = [
+        'el' => 'el-CY', 'en' => 'en-GB', 'tr' => 'tr-TR', 'ar' => 'ar-EG', 'he' => 'he-IL',
+        'fr' => 'fr-FR', 'de' => 'de-DE', 'ru' => 'ru-RU', 'es' => 'es-ES', 'it' => 'it-IT', 'zh' => 'zh-CN',
+    ];
+
     /** All supported search language codes (required list plus extra list). */
     public static function supported_languages(): array {
         if ( class_exists( 'PressHub_AI_Settings_Storage' ) ) {
@@ -90,6 +113,63 @@ class PressHub_AI_Web_Search {
             'zh' => __( 'Chinese', 'presshub-ai-editor' ),
         ];
         return $labels[ $code ] ?? $code;
+    }
+
+    /** Canonical BCP-47 locale (ll-RR / ll-Ssss-RR / ll) or '' when invalid. */
+    public static function sanitize_localization( string $value ): string {
+        $value = trim( str_replace( '_', '-', $value ) );
+        if ( '' === $value ) {
+            return '';
+        }
+        if ( ! preg_match( '/^([A-Za-z]{2,3})(?:-([A-Za-z]{4}))?(?:-([A-Za-z]{2}|\d{3}))?$/', $value, $m ) ) {
+            return '';
+        }
+        $out = strtolower( $m[1] );
+        if ( ! empty( $m[2] ) ) {
+            $out .= '-' . ucfirst( strtolower( $m[2] ) );
+        }
+        if ( ! empty( $m[3] ) ) {
+            $out .= '-' . ( ctype_digit( $m[3] ) ? $m[3] : strtoupper( $m[3] ) );
+        }
+        return $out;
+    }
+
+    /** Sensible default localization for a search language code. */
+    public static function default_localization_for_language( string $lang ): string {
+        $lang = sanitize_key( $lang );
+        return (string) ( self::DEFAULT_LOCALIZATION[ $lang ] ?? '' );
+    }
+
+    /**
+     * Resolve the localization for one normalized query entry: explicit valid
+     * locale when given, else the language's sensible default.
+     */
+    public static function resolve_localization( string $language, string $localization ): string {
+        $loc = self::sanitize_localization( $localization );
+        if ( '' !== $loc ) {
+            return $loc;
+        }
+        return self::default_localization_for_language( $language );
+    }
+
+    /**
+     * One prompt context line for a per-language/localization search call.
+     * Empty when no language or localization is known.
+     */
+    public static function search_context_line( array $options = [] ): string {
+        $lang = sanitize_key( (string) ( $options['query_language'] ?? '' ) );
+        if ( '' === $lang && isset( $options['query_languages'][0] ) && is_scalar( $options['query_languages'][0] ) ) {
+            $lang = sanitize_key( (string) $options['query_languages'][0] );
+        }
+        $loc = self::sanitize_localization( (string) ( $options['query_localization'] ?? '' ) );
+        if ( '' === $loc && isset( $options['query_localizations'][0] ) && is_scalar( $options['query_localizations'][0] ) ) {
+            $loc = self::sanitize_localization( (string) $options['query_localizations'][0] );
+        }
+        if ( '' === $lang && '' === $loc ) {
+            return '';
+        }
+        $context = '' !== $lang ? 'language ' . $lang . ( '' !== $loc ? ' (' . $loc . ')' : '' ) : 'localization ' . $loc;
+        return 'Query context: ' . $context . '. Answer in that language and prefer primary, official and local sources for that locale.';
     }
 
     /**
@@ -181,10 +261,12 @@ class PressHub_AI_Web_Search {
                 $query  = isset( $item['query'] ) && is_scalar( $item['query'] ) ? trim( (string) $item['query'] ) : ( isset( $item['q'] ) && is_scalar( $item['q'] ) ? trim( (string) $item['q'] ) : '' );
                 $lang   = isset( $item['language'] ) && is_scalar( $item['language'] ) ? sanitize_key( trim( (string) $item['language'] ) ) : '';
                 $reason = isset( $item['reason'] ) && is_scalar( $item['reason'] ) ? trim( (string) $item['reason'] ) : '';
+                $loc_raw = isset( $item['localization'] ) && is_scalar( $item['localization'] ) ? trim( (string) $item['localization'] ) : '';
             } elseif ( is_scalar( $item ) ) {
-                $query  = trim( (string) $item );
-                $lang   = '';
-                $reason = '';
+                $query   = trim( (string) $item );
+                $lang    = '';
+                $reason  = '';
+                $loc_raw = '';
             } else {
                 continue;
             }
@@ -197,7 +279,8 @@ class PressHub_AI_Web_Search {
                     $lang = '';
                 }
             }
-            $out[] = [ 'query' => $query, 'language' => $lang, 'reason' => $reason ];
+            $loc = '' !== $loc_raw && '' === self::sanitize_localization( $loc_raw ) ? $loc_raw : self::sanitize_localization( $loc_raw );
+            $out[] = [ 'query' => $query, 'language' => $lang, 'reason' => $reason, 'localization' => $loc ];
         }
         return $out;
     }
@@ -288,17 +371,70 @@ class PressHub_AI_Web_Search {
                     )
                 );
             }
+            $loc_raw = trim( (string) ( $entry['localization'] ?? '' ) );
+            if ( '' !== $loc_raw ) {
+                $loc = self::sanitize_localization( $loc_raw );
+                if ( '' === $loc || 0 !== strpos( $loc, $lang . '-' ) && $loc !== $lang ) {
+                    return new WP_Error(
+                        'research_invalid_localization',
+                        sprintf(
+                            /* translators: 1: query, 2: localization value */
+                            __( 'web query "%1$s" has an invalid localization "%2$s". Use a BCP-47 locale that matches the query language, such as ru-RU, tr-TR, en-GB or el-CY.', 'presshub-ai-editor' ),
+                            $query,
+                            $loc_raw
+                        )
+                    );
+                }
+            }
         }
         return true;
     }
 
-    /** Website key: host without leading www., so www. and the bare host count as one. */
+    /**
+     * Registrable domain of a URL/host: host without leading www., reduced to
+     * the registrable domain with two-level suffixes handled (.com.cy,
+     * .com.tr, .co.uk ...), so en.philenews.com and www.philenews.com both
+     * give philenews.com (#554 slice 2).
+     */
+    public static function registrable_domain( string $value ): string {
+        $value = trim( $value );
+        if ( '' === $value ) {
+            return '';
+        }
+        $host = $value;
+        if ( false !== strpos( $value, '://' ) || false !== strpos( $value, '/' ) ) {
+            $parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $value ) : parse_url( $value ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- fallback when WordPress is not loaded.
+            if ( is_array( $parts ) && ! empty( $parts['host'] ) ) {
+                $host = (string) $parts['host'];
+            }
+        }
+        $host = strtolower( rtrim( $host, '.' ) );
+        $host = (string) preg_replace( '/^www\./i', '', $host );
+        if ( '' === $host ) {
+            return '';
+        }
+        // IPv4/IPv6 literals stay as they are.
+        $bare = trim( $host, '[]' );
+        if ( false !== filter_var( $bare, FILTER_VALIDATE_IP ) ) {
+            return $host;
+        }
+        $labels = array_values( array_filter( explode( '.', $host ), 'strlen' ) );
+        $count  = count( $labels );
+        if ( $count <= 2 ) {
+            return implode( '.', $labels );
+        }
+        $last2 = $labels[ $count - 2 ] . '.' . $labels[ $count - 1 ];
+        $last  = $labels[ $count - 2 ];
+        if ( in_array( $last2, self::TWO_LEVEL_SUFFIXES, true )
+            || ( 2 === strlen( $labels[ $count - 1 ] ) && in_array( $last, self::TWO_LEVEL_LABELS, true ) ) ) {
+            return implode( '.', array_slice( $labels, -3 ) );
+        }
+        return implode( '.', array_slice( $labels, -2 ) );
+    }
+
+    /** Website key: the registrable domain, so sibling subdomains and www/bare share one website. */
     public static function site_key( string $url ): string {
-        $url   = trim( $url );
-        $parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- fallback when WordPress is not loaded.
-        $host  = is_array( $parts ) && ! empty( $parts['host'] ) ? strtolower( (string) $parts['host'] ) : strtolower( $url );
-        $host  = (string) preg_replace( '/^www\./i', '', $host );
-        return $host;
+        return self::registrable_domain( $url );
     }
 
     /**
@@ -364,8 +500,12 @@ class PressHub_AI_Web_Search {
             $clamped_entries[] = $entry;
             $clamped[]         = $clean;
         }
-        $query_languages = array_column( $clamped_entries, 'language' );
-        $query_reasons   = array_column( $clamped_entries, 'reason' );
+        foreach ( $clamped_entries as $ci => $entry ) {
+            $clamped_entries[ $ci ]['localization'] = self::resolve_localization( (string) $entry['language'], (string) ( $entry['localization'] ?? '' ) );
+        }
+        $query_languages     = array_column( $clamped_entries, 'language' );
+        $query_reasons       = array_column( $clamped_entries, 'reason' );
+        $query_localizations = array_column( $clamped_entries, 'localization' );
 
         $config = self::resolve_provider_config( $mode );
         if ( is_wp_error( $config ) ) {
@@ -383,14 +523,56 @@ class PressHub_AI_Web_Search {
             $provider = new PressHub_AI_Search_DeepSeek_API( $config );
         }
 
-        $defer   = ! empty( $options['defer_selection'] );
-        $result  = $provider->search( $clamped, [
-            'max_sources'    => $max_sources,
-            'fetch_top'      => $fetch_top,
-            'query_languages' => $query_languages,
-            'query_reasons'  => $query_reasons,
-            'defer_selection' => $defer,
-        ] );
+        $defer = ! empty( $options['defer_selection'] );
+        if ( in_array( $mode, [ self::MODE_GEMINI, self::MODE_DEEPSEEK_TOOLS ], true ) ) {
+            // #554 slice 2: one provider call per language/localization group,
+            // so each prompt carries one language context and its own cost/token row.
+            $groups = [];
+            $order  = [];
+            foreach ( $clamped_entries as $entry ) {
+                $lang = sanitize_key( (string) $entry['language'] );
+                $loc  = (string) $entry['localization'];
+                $key  = $lang . '|' . strtolower( $loc );
+                if ( ! isset( $groups[ $key ] ) ) {
+                    $groups[ $key ] = [ 'language' => $lang, 'localization' => $loc, 'entries' => [] ];
+                    $order[]        = $key;
+                }
+                $groups[ $key ]['entries'][] = $entry;
+            }
+            $result = null;
+            $calls  = 0;
+            foreach ( $order as $key ) {
+                $group   = $groups[ $key ];
+                $entries = (array) $group['entries'];
+                $res     = $provider->search( array_column( $entries, 'query' ), [
+                    'max_sources'        => $max_sources,
+                    'fetch_top'          => $fetch_top,
+                    'query_languages'    => array_column( $entries, 'language' ),
+                    'query_reasons'      => array_column( $entries, 'reason' ),
+                    'query_localizations'=> array_column( $entries, 'localization' ),
+                    'query_language'     => (string) $group['language'],
+                    'query_localization' => (string) $group['localization'],
+                    'defer_selection'    => $defer,
+                ] );
+                if ( is_wp_error( $res ) ) {
+                    return $res;
+                }
+                if ( ! is_array( $res ) ) {
+                    return new WP_Error( 'search_bad_result', __( 'The web search provider returned an unusable result.', 'presshub-ai-editor' ) );
+                }
+                $calls++;
+                $result = null === $result ? $res : self::combine_provider_results( $result, $res, $calls );
+            }
+        } else {
+            $result = $provider->search( $clamped, [
+                'max_sources'         => $max_sources,
+                'fetch_top'           => $fetch_top,
+                'query_languages'     => $query_languages,
+                'query_reasons'       => $query_reasons,
+                'query_localizations' => $query_localizations,
+                'defer_selection'     => $defer,
+            ] );
+        }
         if ( is_wp_error( $result ) ) {
             return $result;
         }
@@ -422,6 +604,46 @@ class PressHub_AI_Web_Search {
         $result['usage']       = isset( $result['usage'] ) && is_array( $result['usage'] ) ? $result['usage'] : [];
         $result['dropped']     = isset( $result['dropped'] ) && is_array( $result['dropped'] ) ? array_values( $result['dropped'] ) : [];
         return $result;
+    }
+
+    /** Merge two provider results from separate per-language calls (dedupe, no source cap). */
+    private static function combine_provider_results( array $a, array $b, int $calls ): array {
+        $sources = array_merge( (array) ( $a['sources'] ?? [] ), (array) ( $b['sources'] ?? [] ) );
+        $merged  = self::merge_sources( $sources, 1000, false, false );
+        $synthesis_parts = array_values( array_filter( [ (string) ( $a['synthesis'] ?? '' ), (string) ( $b['synthesis'] ?? '' ) ], 'strlen' ) );
+        $usage_a = is_array( $a['usage'] ?? null ) ? $a['usage'] : [];
+        $usage_b = is_array( $b['usage'] ?? null ) ? $b['usage'] : [];
+        $usage   = self::sum_usage( $usage_a, $usage_b );
+        $usage['provider_calls'] = $calls;
+        $queries_run = array_values( array_unique( array_merge( (array) ( $a['queries_run'] ?? [] ), (array) ( $b['queries_run'] ?? [] ) ) ) );
+        return [
+            'synthesis'   => implode( "\n\n", $synthesis_parts ),
+            'sources'     => $merged['sources'],
+            'dropped'     => array_merge( (array) ( $a['dropped'] ?? [] ), (array) ( $b['dropped'] ?? [] ), (array) ( $merged['dropped'] ?? [] ) ),
+            'queries_run' => $queries_run,
+            'provider'    => (string) ( $b['provider'] ?? $a['provider'] ?? '' ),
+            'model'       => (string) ( $b['model'] ?? $a['model'] ?? '' ),
+            'usage'       => $usage,
+        ];
+    }
+
+    /** Add numeric usage fields and nested tool-use counts across provider calls. */
+    private static function sum_usage( array $a, array $b ): array {
+        $out = $a;
+        foreach ( $b as $key => $value ) {
+            if ( is_array( $value ) && isset( $out[ $key ] ) && is_array( $out[ $key ] ) ) {
+                foreach ( $value as $sub => $n ) {
+                    if ( is_numeric( $n ) ) {
+                        $out[ $key ][ $sub ] = (int) ( $out[ $key ][ $sub ] ?? 0 ) + (int) $n;
+                    }
+                }
+            } elseif ( is_numeric( $value ) ) {
+                $out[ $key ] = ( is_numeric( $out[ $key ] ?? null ) ? (int) $out[ $key ] : 0 ) + (int) $value;
+            } elseif ( ! isset( $out[ $key ] ) ) {
+                $out[ $key ] = $value;
+            }
+        }
+        return $out;
     }
 
     /**

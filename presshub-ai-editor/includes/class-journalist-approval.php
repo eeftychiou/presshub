@@ -612,10 +612,12 @@ class PressHub_AI_Journalist_Approval {
                 continue;
             }
             $sources[] = [
-                'title' => (string) ( $s['title'] ?? '' ),
-                'url'   => (string) ( $s['url'] ?? '' ),
-                'date'  => (string) ( $s['date'] ?? '' ),
-                'kind'  => $stype,
+                'title'       => (string) ( $s['title'] ?? '' ),
+                'url'         => (string) ( $s['url'] ?? '' ),
+                'date'        => (string) ( $s['date'] ?? '' ),
+                'kind'        => $stype,
+                'source_type' => $stype,
+                'language'    => sanitize_key( (string) ( $s['language'] ?? '' ) ),
             ];
         }
         $orch_meta = get_post_meta( $post_id, '_presshub_research_orchestrator_summary', true );
@@ -664,6 +666,8 @@ class PressHub_AI_Journalist_Approval {
             'summary'        => $post ? (string) $post->post_excerpt : '',
             'body'           => $post ? (string) $post->post_content : '',
             'sources'        => $sources,
+            'source_mix_line' => class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'source_mix_line' ) ? PressHub_AI_Research_Evidence::source_mix_line( $sources ) : '',
+            'source_mix_summary' => class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'source_mix_summary' ) ? PressHub_AI_Research_Evidence::source_mix_summary( $sources ) : '',
             'warnings'       => $warnings,
             'legal_setting'  => [
                 'action'    => $legal_action,
@@ -1009,6 +1013,11 @@ class PressHub_AI_Journalist_Approval {
         $body .= '<p><strong>' . esc_html__( 'Article:', 'presshub-ai-editor' ) . '</strong> ' . esc_html( $title ) . '<br />';
         $body .= '<strong>' . esc_html__( 'Version:', 'presshub-ai-editor' ) . '</strong> v' . (int) $version_no . ' · round ' . (int) $state['round'] . '<br />';
         $body .= '<strong>' . esc_html__( 'Deadline:', 'presshub-ai-editor' ) . '</strong> ' . esc_html( $deadline ) . '</p>';
+        if ( ! empty( $package['source_mix_summary'] ) ) {
+            $body .= '<p><strong>' . esc_html__( 'Source mix:', 'presshub-ai-editor' ) . '</strong> ' . esc_html( (string) $package['source_mix_summary'] ) . '</p>';
+        } elseif ( ! empty( $package['source_mix_line'] ) ) {
+            $body .= '<p>' . esc_html( (string) $package['source_mix_line'] ) . '</p>';
+        }
         if ( ! empty( $package['orchestrator']['open_doubts'] ) || ! empty( $package['orchestrator']['could_not_find'] ) ) {
             $body .= '<p><strong>' . esc_html__( 'Orchestrator notes:', 'presshub-ai-editor' ) . '</strong> ';
             $notes = array_merge( (array) ( $package['orchestrator']['could_not_find'] ?? [] ), (array) ( $package['orchestrator']['open_doubts'] ?? [] ) );

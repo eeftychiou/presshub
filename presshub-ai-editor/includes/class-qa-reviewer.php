@@ -275,6 +275,10 @@ class PressHub_AI_QA_Reviewer {
             );
         }
 
+        $mix_line = self::research_source_mix_line( $post_id );
+        if ( '' !== $mix_line && false === strpos( $body, $mix_line ) ) {
+            $body .= "\n\n" . $mix_line;
+        }
         $headers = [ 'Content-Type: text/plain; charset=UTF-8' ];
 
         $sent = function_exists( 'wp_mail' ) ? wp_mail( $to, $subject, $body, $headers ) : false;
@@ -305,6 +309,18 @@ class PressHub_AI_QA_Reviewer {
         }
 
         return (bool) $sent;
+    }
+
+    /** One-line Source Mix of the research article's verified sources, when present (#554 slice 2). */
+    private static function research_source_mix_line( int $post_id ): string {
+        if ( $post_id <= 0 || ! class_exists( 'PressHub_AI_Research_Evidence' ) || ! method_exists( 'PressHub_AI_Research_Evidence', 'source_mix_line' ) ) {
+            return '';
+        }
+        $sources = get_post_meta( $post_id, '_presshub_research_article_sources', true );
+        if ( ( ! is_array( $sources ) || ! $sources ) ) {
+            $sources = get_post_meta( $post_id, '_sources', true );
+        }
+        return is_array( $sources ) && $sources ? PressHub_AI_Research_Evidence::source_mix_line( $sources ) : '';
     }
 
     /**
@@ -399,6 +415,10 @@ class PressHub_AI_QA_Reviewer {
             $reviews_url,
             $override
         );
+        $mix_line = self::research_source_mix_line( $post_id );
+        if ( '' !== $mix_line && false === strpos( $body, $mix_line ) ) {
+            $body .= "\n\n" . $mix_line;
+        }
         return [ $subject, $body ];
     }
 }

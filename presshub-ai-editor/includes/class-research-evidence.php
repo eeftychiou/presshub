@@ -141,9 +141,17 @@ class PressHub_AI_Research_Evidence {
         return false;
     }
 
-    /** Whether a domain is one of the configured daily-news harvester feeds (Slice 1: exact host; Slice 2: registrable domains). */
+    /** Registrable website key of a URL (sibling subdomains and www count as one website). */
+    public static function source_website( string $url ): string {
+        if ( class_exists( 'PressHub_AI_Web_Search' ) && method_exists( 'PressHub_AI_Web_Search', 'site_key' ) ) {
+            return (string) PressHub_AI_Web_Search::site_key( $url );
+        }
+        return self::source_domain( $url );
+    }
+
+    /** Whether a domain is one of the configured daily-news harvester feeds (compared on the registrable domain, #554 slice 2). */
     public static function is_daily_news_domain( string $domain ): bool {
-        $domain = self::source_domain( 'https://' . ltrim( strtolower( trim( $domain ) ), '/' ) );
+        $domain = self::source_website( trim( $domain ) );
         if ( '' === $domain || ! class_exists( 'PressHub_AI_Settings_Storage' ) ) {
             return false;
         }
@@ -158,7 +166,7 @@ class PressHub_AI_Research_Evidence {
             if ( '' !== $type && ! in_array( $type, [ 'text_news', 'rss_feed' ], true ) ) {
                 continue;
             }
-            $host = self::source_domain( (string) ( $src['url'] ?? '' ) );
+            $host = self::source_website( (string) ( $src['url'] ?? '' ) );
             if ( '' !== $host && $host === $domain ) {
                 return true;
             }
@@ -216,6 +224,90 @@ class PressHub_AI_Research_Evidence {
         }
         ksort( $mix['languages'] );
         return $mix;
+    }
+
+    /** Human labels of the source tiers for the one-line Source Mix. */
+    public static function source_mix_labels(): array {
+        return [
+            'primary_official'    => __( 'Primary/official', 'presshub-ai-editor' ),
+            'academic'            => __( 'Academic', 'presshub-ai-editor' ),
+            'international_media' => __( 'International media', 'presshub-ai-editor' ),
+            'social_primary'      => __( 'Social', 'presshub-ai-editor' ),
+            'daily_news_outlet'   => __( 'Daily news', 'presshub-ai-editor' ),
+            'archive'             => __( 'Archive', 'presshub-ai-editor' ),
+        ];
+    }
+
+    /** Compact one-line summary of the source mix by tier and languages (no label prefix). */
+    public static function source_mix_summary( array $sources ): string {
+        if ( empty( $sources ) ) {
+            return '';
+        }
+        $mix    = self::source_mix( $sources );
+        $labels = self::source_mix_labels();
+        $tiers  = [];
+        foreach ( self::SOURCE_TIERS as $tier ) {
+            $tiers[] = ( $labels[ $tier ] ?? $tier ) . ' ' . (int) ( $mix['tiers'][ $tier ] ?? 0 );
+        }
+        $langs = [];
+        foreach ( (array) $mix['languages'] as $code => $count ) {
+            $langs[] = (string) $code . ' ' . (int) $count;
+        }
+        return implode( ', ', $tiers ) . '; Languages: ' . ( $langs ? implode( ', ', $langs ) : 'none' );
+    }
+
+    /** One-line Source Mix (by tier + languages) for QA review and approval emails (#554 slice 2). */
+    public static function source_mix_line( array $sources ): string {
+        $summary = self::source_mix_summary( $sources );
+        return '' !== $summary ? 'Source mix: ' . $summary : '';
+    }
+
+    /**
+     * Cut metric for fresh-export acceptance checks (#554 slice 2): dropped vs
+     * kept pre-loop sources by source_type; clips are reported separately and
+     * never counted as drops.
+     */
+    private static function build_cut_metric( array $stats, array $cuts, array $website_counts, array $language_website_sets ): array {
+        $map = [
+            'web'           => 'web_search',
+            'academic'      => 'academic',
+            'archive'       => 'archive',
+            'social'        => 'social_post',
+            'press_release' => 'press_release',
+            'document'      => 'document',
+            'trending'      => 'trending',
+            'dossier'       => 'dossier_story',
+            'memory'        => 'memory',
+            'correction'    => 'correction',
+            'ledger'        => 'ledger',
+        ];
+        $by_type = [];
+        foreach ( $map as $kind => $type ) {
+            $by_type[ $type ] = [
+                'kept'    => (int) ( $stats[ $kind ]['kept'] ?? 0 ),
+                'dropped' => (int) ( $stats[ $kind ]['dropped'] ?? 0 ),
+            ];
+        }
+        $internal = [ 'social_post', 'trending', 'document', 'archive' ];
+        $internal_drops = [];
+        foreach ( $internal as $type ) {
+            $internal_drops[ $type ] = (int) ( $by_type[ $type ]['dropped'] ?? 0 );
+        }
+        $clips = 0;
+        foreach ( $cuts as $cut ) {
+            if ( 'clipped' === (string) ( $cut['reason'] ?? '' ) ) {
+                $clips++;
+            }
+        }
+        return [
+            'definition'                    => 'Dropped vs kept pre-loop sources by source_type; clips are reported separately and excluded from drops.',
+            'by_source_type'                => $by_type,
+            'internal_dropped_by_source_type' => $internal_drops,
+            'clip_count'                    => $clips,
+            'clips_excluded'                => true,
+            'website_counts'                => $website_counts,
+            'language_websites'             => array_map( 'count', $language_website_sets ),
+        ];
     }
 
     /** Canonical URL key for discovery deduplication. */
@@ -1110,6 +1202,7 @@ class PressHub_AI_Research_Evidence {
         $story_key = sanitize_title( (string) ( $topic['story_key'] ?? '' ) );
         $title     = trim( (string) ( $topic['title'] ?? '' ) );
         $terms     = self::terms( $topic );
+        $identity_terms = self::identity_terms( $topic );
         $matched_keys = self::string_list( $topic['matched_dossier_keys'] ?? [] );
 
         $cuts            = [];
@@ -1196,6 +1289,7 @@ class PressHub_AI_Research_Evidence {
                 'language'   => $lang,
                 'score'      => isset( $src['score'] ) && is_numeric( $src['score'] ) ? (float) $src['score'] : null,
                 'authority'  => isset( $src['authority'] ) && is_numeric( $src['authority'] ) ? (int) $src['authority'] : null,
+                'tier'       => self::source_tier( [ 'source_type' => 'web_search', 'url' => $url ] ),
             ];
         }
 
@@ -1217,14 +1311,21 @@ class PressHub_AI_Research_Evidence {
                 $turn_langs[] = $lang;
             }
         }
-        $groups  = [];
-        $unknown = [];
+        // #554 slice 2: tier-rank candidates so primary, official, academic,
+        // international and social sources come before daily_news_outlet
+        // sources; language balancing stays within each tier. No hard drop.
+        $tier_order = [ 'primary_official' => 0, 'academic' => 1, 'international_media' => 2, 'social_primary' => 3, 'archive' => 4, 'daily_news_outlet' => 5 ];
+        $buckets    = [];
         foreach ( $candidates as $cand ) {
+            $tier = (string) ( $cand['tier'] ?? 'international_media' );
+            if ( ! isset( $tier_order[ $tier ] ) ) {
+                $tier = 'international_media';
+            }
             $lang = (string) $cand['language'];
             if ( 'unknown' === $lang || ! in_array( $lang, $turn_langs, true ) ) {
-                $unknown[] = $cand;
+                $buckets[ $tier ]['unknown'][] = $cand;
             } else {
-                $groups[ $lang ][] = $cand;
+                $buckets[ $tier ]['langs'][ $lang ][] = $cand;
             }
         }
         $sort_group = static function ( array &$list ): void {
@@ -1237,30 +1338,42 @@ class PressHub_AI_Research_Evidence {
                 return (int) $a['index'] <=> (int) $b['index'];
             } );
         };
-        foreach ( $turn_langs as $lang ) {
-            if ( ! empty( $groups[ $lang ] ) ) {
-                $sort_group( $groups[ $lang ] );
-            }
-        }
-        $sort_group( $unknown );
         $ordered = [];
-        while ( true ) {
-            $picked = false;
+        foreach ( array_keys( $tier_order ) as $tier ) {
+            if ( empty( $buckets[ $tier ] ) ) {
+                continue;
+            }
             foreach ( $turn_langs as $lang ) {
-                if ( ! empty( $groups[ $lang ] ) ) {
-                    $ordered[] = array_shift( $groups[ $lang ] );
-                    $picked    = true;
+                if ( ! empty( $buckets[ $tier ]['langs'][ $lang ] ) ) {
+                    $sort_group( $buckets[ $tier ]['langs'][ $lang ] );
                 }
             }
-            if ( ! $picked ) {
-                break;
+            if ( ! empty( $buckets[ $tier ]['unknown'] ) ) {
+                $sort_group( $buckets[ $tier ]['unknown'] );
+            }
+            while ( true ) {
+                $picked = false;
+                foreach ( $turn_langs as $lang ) {
+                    if ( ! empty( $buckets[ $tier ]['langs'][ $lang ] ) ) {
+                        $ordered[] = array_shift( $buckets[ $tier ]['langs'][ $lang ] );
+                        $picked    = true;
+                    }
+                }
+                if ( ! $picked ) {
+                    break;
+                }
+            }
+            foreach ( (array) ( $buckets[ $tier ]['unknown'] ?? [] ) as $cand ) {
+                $ordered[] = $cand;
             }
         }
-        $selected        = array_merge( $ordered, $unknown );
+        $selected = $ordered;
         $selection_drops = [];
         $leftover        = 0;
         $website_cap_drops = [];
         $web_index = 0;
+        $website_counts = [];
+        $language_website_sets = [];
         foreach ( $selected as $cand ) {
             $url     = (string) $cand['url'];
             $content = (string) $cand['content'];
@@ -1294,6 +1407,8 @@ class PressHub_AI_Research_Evidence {
             }
             $ref     = 'web:' . ( ++$web_index );
             $content = self::clip( $content, self::WEB_SOURCE_CHARS, 'web source ' . $ref, $cuts );
+            $website = self::source_website( $url );
+            $tier    = self::source_tier( [ 'source_type' => 'web_search', 'url' => $url ] );
             $source  = [
                 'ref'         => $ref,
                 'kind'        => 'web',
@@ -1304,6 +1419,8 @@ class PressHub_AI_Research_Evidence {
                 'snippet'     => (string) $cand['snippet'],
                 'content'     => $content,
                 'language'    => $language,
+                'website'     => $website,
+                'source_tier' => $tier,
                 'quotes'      => [],
                 'citable'     => true,
             ];
@@ -1315,9 +1432,36 @@ class PressHub_AI_Research_Evidence {
             }
             $sources[] = $source;
             self::stat_keep( $source_stats, 'web' );
-            if ( 'unknown' !== $language && in_array( $language, $supported_langs, true ) ) {
-                $language_counts[ $language ] = ( $language_counts[ $language ] ?? 0 ) + 1;
+            if ( '' !== $website ) {
+                $website_counts[ $website ] = (int) ( $website_counts[ $website ] ?? 0 ) + 1;
             }
+            if ( 'unknown' !== $language && in_array( $language, $supported_langs, true ) ) {
+                if ( '' !== $website ) {
+                    $language_website_sets[ $language ][ $website ] = true;
+                }
+                $language_counts[ $language ] = isset( $language_website_sets[ $language ] ) ? count( $language_website_sets[ $language ] ) : 0;
+            }
+        }
+        $language_websites = [];
+        foreach ( $language_website_sets as $lang_code => $site_set ) {
+            $language_websites[ $lang_code ] = count( $site_set );
+        }
+        $website_guidance = [];
+        $website_limit    = max( 1, (int) PressHub_AI_Settings_Storage::get_research_max_sources_per_website() );
+        foreach ( $website_counts as $site_key => $site_count ) {
+            if ( (int) $site_count > $website_limit ) {
+                $website_guidance[ $site_key ] = [ 'count' => (int) $site_count, 'limit' => $website_limit ];
+                self::stat_note( $source_stats, 'web', 'over_website_guidance' );
+            }
+        }
+        if ( $website_guidance ) {
+            self::log( 'info', 'Research evidence: some websites exceed the per-website guidance; sources were kept (guidance only).', [
+                'action'     => self::ACTION,
+                'date'       => $date,
+                'topic_key'  => $slug,
+                'limit'      => $website_limit,
+                'websites'   => $website_guidance,
+            ] );
         }
         $search_dropped = array_merge( $search_dropped, $selection_drops );
         foreach ( $search_dropped as $sd ) {
@@ -1529,7 +1673,7 @@ class PressHub_AI_Research_Evidence {
         }
 
         // ------------------------------------------------------------------
-        // 3. Document Portal filings.
+        // 3. Document Portal filings (tight relevance + per-type cap, #554 slice 2).
         // ------------------------------------------------------------------
         if ( class_exists( 'PressHub_AI_Document_Portal' ) ) {
             $docs = PressHub_AI_Document_Portal::load();
@@ -1539,33 +1683,42 @@ class PressHub_AI_Research_Evidence {
                     self::stat_drop( $source_stats, 'document', 'empty' );
                     continue;
                 }
-                if ( ! self::matches_text( (string) $doc['title'] . ' ' . (string) ( $doc['source_name'] ?? '' ), $terms ) ) {
-                    self::stat_drop( $source_stats, 'document', 'not_relevant' );
-                    continue;
-                }
-                $matches[] = $doc;
-            }
-            usort( $matches, static function ( $a, $b ) {
-                return (int) ( $b['ingested_ts'] ?? 0 ) <=> (int) ( $a['ingested_ts'] ?? 0 );
-            } );
-            foreach ( $matches as $doc ) {
-                $id   = (string) ( $doc['id'] ?? '' );
+                $id = (string) ( $doc['id'] ?? '' );
+                $prefix = defined( 'PressHub_AI_Document_Portal::OPTION_BODY_PREFIX' ) ? (string) PressHub_AI_Document_Portal::OPTION_BODY_PREFIX : 'presshub_ai_document_portal_body_';
                 $body = isset( $doc['text'] ) && '' !== trim( (string) $doc['text'] )
                     ? (string) $doc['text']
-                    : (string) get_option( PressHub_AI_Document_Portal::OPTION_BODY_PREFIX . $id, '' );
+                    : (string) get_option( $prefix . $id, '' );
                 $body = trim( $body );
                 if ( '' === $body ) {
                     self::log( 'warning', 'Research evidence: a Document Portal filing had no text.', [ 'action' => self::ACTION, 'ref' => 'document:' . $id ] );
                     self::stat_drop( $source_stats, 'document', 'empty' );
                     continue;
                 }
-                $content = self::clip( $body, self::INTERNAL_SOURCE_CHARS, 'document ' . (string) $doc['title'], $cuts );
+                $title = self::clean( (string) $doc['title'] );
+                $hay   = $title . ' ' . self::clean( (string) ( $doc['source_name'] ?? '' ) ) . ' ' . ( function_exists( 'mb_substr' ) ? mb_substr( $body, 0, 4000 ) : substr( $body, 0, 4000 ) );
+                $sc    = self::internal_score( $hay, $terms, $identity_terms );
+                if ( ! self::passes_internal_relevance( $sc ) ) {
+                    self::stat_drop( $source_stats, 'document', 'not_relevant' );
+                    continue;
+                }
+                $matches[] = [ 'doc' => $doc, 'id' => $id, 'title' => $title, 'body' => $body, 'score' => $sc['score'] ];
+            }
+            usort( $matches, static function ( $a, $b ) {
+                return ( (int) $b['score'] <=> (int) $a['score'] )
+                    ?: ( (int) ( $b['doc']['ingested_ts'] ?? 0 ) <=> (int) ( $a['doc']['ingested_ts'] ?? 0 ) );
+            } );
+            foreach ( $matches as $m ) {
+                $doc     = $m['doc'];
+                $id      = (string) $m['id'];
+                $title   = (string) $m['title'];
+                $body    = (string) $m['body'];
+                $content = self::clip( $body, self::INTERNAL_SOURCE_CHARS, 'document ' . $title, $cuts );
                 $ts      = (int) ( $doc['ingested_ts'] ?? 0 );
                 $sources[] = [
                     'ref'         => 'document:' . $id,
                     'kind'        => 'internal',
                     'source_type' => 'document',
-                    'title'       => self::clean( (string) $doc['title'] ),
+                    'title'       => $title,
                     'url'         => trim( (string) ( $doc['url'] ?? '' ) ),
                     'date'        => $ts > 0 ? gmdate( 'Y-m-d', $ts ) : $date,
                     'snippet'     => self::clean( (string) ( $doc['source_name'] ?? '' ) ),
@@ -1594,8 +1747,9 @@ class PressHub_AI_Research_Evidence {
                     continue;
                 }
                 $haystack = $text . ' ' . self::clean( (string) ( $post['platform'] ?? '' ) ) . ' ' . self::clean( (string) ( $post['handle'] ?? '' ) );
-                $score    = self::relevance_score( $haystack, $terms );
-                if ( $score < 1 ) {
+                $sc       = self::internal_score( $haystack, $terms, $identity_terms );
+                $score    = (int) $sc['score'];
+                if ( ! self::passes_internal_relevance( $sc ) ) {
                     self::stat_drop( $source_stats, 'social', 'not_relevant' );
                     continue;
                 }
@@ -1667,14 +1821,22 @@ class PressHub_AI_Research_Evidence {
                     continue;
                 }
                 $text = self::clean( (string) ( $item['text'] ?? ( $item['title'] ?? '' ) ) );
-                if ( '' === $text || ! self::matches_text( $text, $terms ) ) {
+                if ( '' === $text ) {
+                    self::stat_drop( $source_stats, 'trending', 'not_relevant' );
+                    continue;
+                }
+                $sc = self::internal_score( $text, $terms, $identity_terms );
+                if ( ! self::passes_internal_relevance( $sc ) ) {
                     self::stat_drop( $source_stats, 'trending', 'not_relevant' );
                     continue;
                 }
                 $key = isset( $item['key'] ) && is_scalar( $item['key'] ) && '' !== (string) $item['key'] ? (string) $item['key'] : ( is_string( $ik ) && '' !== $ik ? $ik : 'item-' . $index );
-                $matches[] = [ 'key' => $key, 'text' => $text, 'platform' => self::clean( (string) ( $item['platform'] ?? '' ) ), 'url' => trim( (string) ( $item['url'] ?? '' ) ), 'created_ts' => (int) ( $item['created_ts'] ?? 0 ) ];
+                $matches[] = [ 'key' => $key, 'text' => $text, 'platform' => self::clean( (string) ( $item['platform'] ?? '' ) ), 'url' => trim( (string) ( $item['url'] ?? '' ) ), 'created_ts' => (int) ( $item['created_ts'] ?? 0 ), 'score' => (int) $sc['score'] ];
                 $index++;
             }
+            usort( $matches, static function ( $a, $b ) {
+                return ( (int) $b['score'] <=> (int) $a['score'] ) ?: ( (int) $b['created_ts'] <=> (int) $a['created_ts'] );
+            } );
             foreach ( $matches as $it ) {
                 $content = self::clip( $it['text'], self::INTERNAL_SOURCE_CHARS, 'trending signal ' . $it['key'], $cuts );
                 $sources[] = [
@@ -1925,18 +2087,45 @@ class PressHub_AI_Research_Evidence {
             ];
         }
 
+        $type_guidance = [];
+        foreach ( [
+            'social_post' => [ 'kind' => 'social', 'limit' => self::SOCIAL_MAX ],
+            'document'    => [ 'kind' => 'document', 'limit' => self::DOCUMENTS_MAX ],
+            'trending'    => [ 'kind' => 'trending', 'limit' => self::TRENDING_MAX ],
+            'archive'     => [ 'kind' => 'archive', 'limit' => self::ARCHIVE_MAX ],
+        ] as $type_key => $type_cap ) {
+            $kept = (int) ( $source_stats[ $type_cap['kind'] ]['kept'] ?? 0 );
+            if ( $kept > (int) $type_cap['limit'] ) {
+                $type_guidance[ $type_key ] = [ 'count' => $kept, 'limit' => (int) $type_cap['limit'] ];
+                self::stat_note( $source_stats, $type_cap['kind'], 'over_type_guidance' );
+            }
+        }
+        if ( $type_guidance ) {
+            self::log( 'info', 'Research evidence: some internal source types exceed their per-type guidance; sources were kept (guidance only).', [
+                'action'   => self::ACTION,
+                'date'     => $date,
+                'types'    => $type_guidance,
+            ] );
+        }
+        $cut_metric    = self::build_cut_metric( $source_stats, $cuts, $website_counts, $language_website_sets );
+        $source_mix    = self::source_mix( $verified );
+        $source_mix_line = self::source_mix_line( $verified );
         self::log( 'info', 'Research evidence pack built', [
-            'action'         => self::ACTION,
-            'date'           => $date,
-            'topic_key'      => $slug,
-            'sources'        => count( $sources ),
-            'web_sources'    => $external_usable,
-            'verified'       => count( $verified ),
-            'quotes_dropped' => $quotes_dropped,
-            'memory_keys'    => count( $memory_keys ),
-            'memory_missing' => count( $memory_missing ),
-            'cuts'           => count( $cuts ),
-            'source_stats'   => $source_stats,
+            'action'          => self::ACTION,
+            'date'            => $date,
+            'topic_key'       => $slug,
+            'sources'         => count( $sources ),
+            'web_sources'     => $external_usable,
+            'verified'        => count( $verified ),
+            'quotes_dropped'  => $quotes_dropped,
+            'memory_keys'     => count( $memory_keys ),
+            'memory_missing'  => count( $memory_missing ),
+            'cuts'            => count( $cuts ),
+            'source_stats'    => $source_stats,
+            'cut_metric'      => $cut_metric,
+            'website_guidance'=> $website_guidance,
+            'type_guidance'   => $type_guidance,
+            'source_mix_line' => $source_mix_line,
         ] );
 
         return [
@@ -1953,6 +2142,9 @@ class PressHub_AI_Research_Evidence {
             'source_stats'     => $source_stats,
             'warnings'         => $search_warnings,
             'cuts'             => $cuts,
+            'cut_metric'       => $cut_metric,
+            'source_mix'       => $source_mix,
+            'source_mix_line'  => $source_mix_line,
             'quotes_dropped'   => $quotes_dropped,
             'memory'           => [
                 'enabled' => (bool) $bridge_on,
@@ -1969,6 +2161,10 @@ class PressHub_AI_Research_Evidence {
                 'extra_languages_enabled'=> PressHub_AI_Settings_Storage::get_research_extra_search_languages(),
                 'min_source_languages'   => (int) $min_languages,
                 'language_counts'        => $language_counts,
+                'language_websites'      => $language_websites,
+                'website_counts'         => $website_counts,
+                'website_guidance'       => $website_guidance,
+                'type_guidance'          => $type_guidance,
                 'warnings'               => $search_warnings,
                 'dropped'                => $search_dropped,
                 'usage'                  => (array) ( $search['usage'] ?? [] ),
@@ -2115,7 +2311,7 @@ class PressHub_AI_Research_Evidence {
                 }
             } else {
                 $score = self::relevance_score( $ptitle, $terms ) * 2 + self::relevance_score( $pbody, $terms );
-                if ( $score < 1 ) {
+                if ( $score < 2 ) {
                     self::stat_drop( $stats, 'archive', 'not_relevant' );
                     continue;
                 }
@@ -2383,6 +2579,51 @@ class PressHub_AI_Research_Evidence {
             }
         }
         return array_values( array_unique( $out ) );
+    }
+
+    /** Folded identity terms from the topic's key names and matched entities (strong-match signal). */
+    private static function identity_terms( array $topic ): array {
+        $out = [];
+        $add = static function ( string $text ) use ( &$out ): void {
+            $folded = self::fold( $text );
+            if ( '' === $folded ) {
+                return;
+            }
+            $out[ $folded ] = true;
+            foreach ( preg_split( '/\s+/u', $folded, -1, PREG_SPLIT_NO_EMPTY ) ?: [] as $word ) {
+                if ( ( function_exists( 'mb_strlen' ) ? mb_strlen( (string) $word ) : strlen( (string) $word ) ) >= 3 ) {
+                    $out[ (string) $word ] = true;
+                }
+            }
+        };
+        foreach ( (array) ( $topic['key_names'] ?? [] ) as $names ) {
+            foreach ( self::string_list( $names ) as $name ) {
+                $add( $name );
+            }
+        }
+        foreach ( self::string_list( $topic['matched_entities'] ?? [] ) as $name ) {
+            $add( $name );
+        }
+        return array_keys( $out );
+    }
+
+    /** Score an internal item with terms plus whether it matches an identity term. */
+    private static function internal_score( string $text, array $terms, array $identity_terms ): array {
+        $score    = self::relevance_score( $text, $terms );
+        $folded   = self::fold( $text );
+        $identity = false;
+        foreach ( $identity_terms as $term ) {
+            if ( '' !== (string) $term && self::contains_term( $folded, (string) $term ) ) {
+                $identity = true;
+                break;
+            }
+        }
+        return [ 'score' => $score, 'identity' => $identity ];
+    }
+
+    /** Tighter pre-loop relevance rule for social, trending, document and archive items (#554 slice 2). */
+    private static function passes_internal_relevance( array $score ): bool {
+        return ! empty( $score['identity'] ) || (int) ( $score['score'] ?? 0 ) >= 2;
     }
 
     private static function terms( array $topic ): array {
