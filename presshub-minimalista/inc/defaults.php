@@ -124,6 +124,10 @@ function presshub_minimalista_defaults( $defaults ) {
 		'commentsCondition'      => false,
 	);
 
+	// Post lists (home, archives, search) show the date only; the byline stays on articles.
+	$list_meta           = $meta;
+	$list_meta['author'] = false;
+
 	$changes = array(
 		// Layout.
 		'content_width'                     => array(
@@ -283,7 +287,14 @@ function presshub_minimalista_defaults( $defaults ) {
 		),
 
 		// Blog list: image beside the text, one column, sidebar on the right.
-		'post_archive_title'                => false,
+		// Archive pages name what they list (category, tag, date) above the posts.
+		'post_archive_title'                => true,
+		'post_archive_title_layout'         => 'normal',
+		'post_archive_title_align'          => array(
+			'mobile'  => '',
+			'tablet'  => '',
+			'desktop' => 'center',
+		),
 		'post_archive_layout'               => 'right',
 		'post_archive_content_style'        => 'unboxed',
 		'post_archive_columns'              => '1',
@@ -291,11 +302,11 @@ function presshub_minimalista_defaults( $defaults ) {
 		'post_archive_item_vertical_alignment' => 'center',
 		'post_archive_element_feature'      => array(
 			'enabled'   => true,
-			'ratio'     => '3-2',
+			'ratio'     => '9-16',
 			'size'      => 'medium_large',
 			'imageLink' => true,
 		),
-		'post_archive_element_meta'         => $meta,
+		'post_archive_element_meta'         => $list_meta,
 		'post_archive_element_categories'   => array(
 			'enabled' => true,
 			'style'   => 'normal',
@@ -348,6 +359,7 @@ function presshub_minimalista_defaults( $defaults ) {
 		'search_archive_columns'            => '1',
 		'search_archive_item_image_placement' => 'beside',
 		'search_archive_content_style'      => 'unboxed',
+		'search_archive_element_meta'       => $list_meta,
 
 		// Single post: image, then byline, title and categories centred.
 		'post_layout'                       => 'right',

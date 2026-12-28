@@ -575,3 +575,30 @@
 .phm .entry-related .splide__arrow--next {
 	right: -1.6em;
 }
+
+/* ---------- Archive heading (category, tag, date) ---------- */
+
+.phm .post-archive-title {
+	text-align: center;
+	margin-bottom: 40px;
+	padding-bottom: 20px;
+	border-bottom: 1px solid var(--phm-rule);
+}
+
+.phm .post-archive-title .page-title,
+.phm .search-archive-title .page-title {
+	font-family: 'Roboto Slab', serif;
+	font-size: 24px;
+	font-weight: 600;
+	margin: 0;
+}
+
+.phm .post-archive-title .archive-description {
+	margin-top: 10px;
+	color: var(--global-palette5);
+}
+
+/* A sidebar with no widgets shows no empty box. */
+.phm #secondary .sidebar-inner-wrap:not(:has(*)) {
+	display: none;
+}

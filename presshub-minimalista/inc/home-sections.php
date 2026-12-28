@@ -101,18 +101,12 @@ function presshub_minimalista_card( $post, $size ) {
 }
 
 /**
- * "Written by …" line.
+ * Date line under a home page card (no author: the home page shows no bylines).
  *
  * @param WP_Post $post Post.
  */
 function presshub_minimalista_byline( $post ) {
-	$author_id = (int) $post->post_author;
-	$name      = $author_id ? get_the_author_meta( 'display_name', $author_id ) : '';
-	echo '<p class="phm-byline">' . esc_html__( 'Written by', 'presshub-minimalista' );
-	if ( $name ) {
-		echo ' <a href="' . esc_url( get_author_posts_url( $author_id ) ) . '">' . esc_html( $name ) . '</a>';
-	}
-	echo '</p>';
+	echo '<p class="phm-byline"><time datetime="' . esc_attr( get_the_date( 'c', $post ) ) . '">' . esc_html( get_the_date( '', $post ) ) . '</time></p>';
 }
 
 /**

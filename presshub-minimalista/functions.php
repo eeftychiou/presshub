@@ -12,7 +12,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'PRESSHUB_MINIMALISTA_VERSION', '1.0.0' );
+define( 'PRESSHUB_MINIMALISTA_VERSION', '1.0.1' );
 
 require_once __DIR__ . '/inc/defaults.php';
 require_once __DIR__ . '/inc/home-sections.php';
