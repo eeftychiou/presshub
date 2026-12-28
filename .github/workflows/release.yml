@@ -42,6 +42,9 @@ jobs:
           # 3. Package the presshub-social-worker Node.js service into presshub-social-worker.zip
           zip -r presshub-social-worker.zip presshub-social-worker/ -x "*/.*" "presshub-social-worker/node_modules/*" "presshub-social-worker/sessions/*" "presshub-social-worker/output/*" "presshub-social-worker/tmp/*"
 
+          # 4. Package the PressHub Minimalista theme into presshub-minimalista.zip (the theme's update checker downloads it)
+          zip -r presshub-minimalista.zip presshub-minimalista/ -x "*/.*"
+
       - name: Create GitHub Release & Upload Assets
         uses: softprops/action-gh-release@v2
         with:
@@ -54,5 +57,6 @@ jobs:
             presshub-ai-editor.zip
             presshub-social-autopost.zip
             presshub-social-worker.zip
+            presshub-minimalista.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

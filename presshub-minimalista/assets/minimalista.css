@@ -1,0 +1,604 @@
+/*
+ * PressHub Minimalista: the details of Minimalista Base that Kadence's
+ * Customizer cannot set. Colours come from the Kadence palette variables,
+ * so changing the palette in the Customizer changes them here too.
+ *
+ * 1 accent, 2 accent hover, 3 strong text, 4 text, 5 meta, 6 muted,
+ * 7 rules, 8 light background, 9 white.
+ */
+
+.phm {
+	--phm-rule: var(--global-palette7, #ddd);
+	--phm-dark: #2d3032;
+	--phm-meta-size: 10px;
+	font-family: 'Work Sans', Verdana, Geneva, sans-serif;
+}
+
+/* ---------- Header ---------- */
+
+.phm .site-top-header-wrap .header-html,
+.phm .mobile-html {
+	font-size: 13px;
+	color: var(--global-palette3);
+}
+
+.phm .site-main-header-wrap .site-branding .site-title {
+	letter-spacing: 0;
+	text-align: center;
+}
+
+/* The menu sits between two thin rules that are as wide as the content. */
+.phm .site-bottom-header-wrap .site-header-row-container-inner > .site-container {
+	border-top: 1px solid var(--phm-rule);
+	border-bottom: 1px solid var(--phm-rule);
+}
+
+.phm .site-bottom-header-wrap .site-header-row-container-inner {
+	padding-bottom: 50px;
+}
+
+.phm .header-navigation .header-menu-container > ul > li > a {
+	letter-spacing: 0;
+}
+
+.phm .header-navigation .header-menu-container ul ul.sub-menu {
+	background: var(--global-palette9);
+	box-shadow: 0 2px 13px rgba(0, 0, 0, 0.08);
+}
+
+.phm .header-navigation .header-menu-container ul ul li.menu-item > a {
+	color: var(--global-palette4);
+	text-transform: none;
+	font-weight: 400;
+	border-bottom: 1px solid var(--phm-rule);
+}
+
+.phm .search-toggle-open-container .search-toggle-open {
+	color: var(--global-palette3);
+}
+
+/* ---------- Meta lines ---------- */
+
+.phm .entry-meta,
+.phm .phm-byline {
+	font-size: var(--phm-meta-size);
+	text-transform: uppercase;
+	letter-spacing: 0.5px;
+	color: var(--global-palette5);
+}
+
+.phm .entry-meta a,
+.phm .phm-byline a {
+	color: inherit;
+}
+
+.phm .entry-taxonomies,
+.phm .entry-taxonomies a {
+	font-size: var(--phm-meta-size);
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.5px;
+	color: var(--global-palette3);
+}
+
+/* ---------- Home: featured grid ---------- */
+
+.phm-featured {
+	padding: 0 0 40px;
+}
+
+.phm-featured-grid {
+	display: grid;
+	grid-template-columns: 1fr 2fr 1fr;
+	gap: 15px;
+	align-items: start;
+}
+
+.phm-featured-side {
+	display: grid;
+	gap: 15px;
+}
+
+.phm-card-small {
+	border: 1px solid var(--phm-rule);
+	padding: 7px;
+}
+
+.phm-card-image {
+	display: block;
+	overflow: hidden;
+}
+
+.phm-card-image img,
+.phm-card-placeholder {
+	display: block;
+	width: 100%;
+	aspect-ratio: 650 / 439;
+	object-fit: cover;
+	transition: transform 0.4s ease;
+}
+
+.phm-card-large .phm-card-image img,
+.phm-card-large .phm-card-placeholder {
+	aspect-ratio: 700 / 490;
+}
+
+.phm-card-placeholder {
+	background: var(--global-palette8);
+}
+
+.phm-card-image:hover img {
+	transform: scale(1.03);
+}
+
+.phm-card-body {
+	padding: 15px 0 5px;
+}
+
+.phm-card-category {
+	display: inline-block;
+	font-size: var(--phm-meta-size);
+	font-weight: 600;
+	color: var(--global-palette3);
+	text-decoration: none;
+	margin-bottom: 8px;
+}
+
+.phm .phm-card-title {
+	font-family: 'Roboto Slab', serif;
+	font-weight: 400;
+	font-size: 15px;
+	line-height: 1.6;
+	margin: 0 0 8px;
+}
+
+.phm .phm-card-large .phm-card-title {
+	font-size: 20px;
+	line-height: 1.4;
+}
+
+.phm .phm-card-title a,
+.phm .phm-trending-post a {
+	color: var(--global-palette4);
+	text-decoration: none;
+}
+
+.phm .phm-card-title a:hover,
+.phm .phm-trending-post a:hover,
+.phm .phm-card-category:hover {
+	color: var(--global-palette1);
+}
+
+.phm .phm-byline {
+	text-transform: none;
+	letter-spacing: 0;
+	margin: 0;
+}
+
+/* ---------- Home: Trending strip ---------- */
+
+.phm-trending {
+	background: var(--global-palette8);
+	padding: 30px 0 30px;
+	margin-bottom: 30px;
+}
+
+.phm .phm-trending-title {
+	text-align: center;
+	font-size: 22px;
+	margin: 0 0 25px;
+	color: var(--global-palette3);
+}
+
+.phm-trending-grid {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 30px;
+}
+
+.phm-trending-item {
+	display: grid;
+	grid-template-columns: 185px 1fr;
+	gap: 15px;
+	align-items: start;
+}
+
+.phm-trending-image {
+	display: block;
+}
+
+.phm-trending-image img,
+.phm-trending-image .phm-card-placeholder {
+	display: block;
+	aspect-ratio: auto;
+	width: 185px;
+	height: 125px;
+	object-fit: cover;
+}
+
+.phm .phm-trending-post {
+	font-family: 'Roboto Slab', serif;
+	font-weight: 400;
+	font-size: 15px;
+	line-height: 1.5;
+	margin: 0 0 6px;
+}
+
+/* ---------- Blog list ---------- */
+
+.phm.home .content-area,
+.phm.blog .content-area {
+	margin-top: 0;
+}
+
+.phm .content-wrap.post-archive > .entry-list-item,
+.phm .post-archive .loop-entry {
+	margin-bottom: 0;
+}
+
+.phm .loop-entry {
+	box-shadow: none;
+	border-radius: 0;
+}
+
+.phm .item-image-style-beside article.loop-entry.has-post-thumbnail:not(.kb-post-no-image) {
+	grid-template-columns: 45% 1fr;
+	align-items: start;
+}
+
+.phm .post-archive .loop-entry .entry-content-wrap {
+	text-align: center;
+	padding: 1em 2em;
+}
+
+.phm .post-archive .loop-entry .entry-meta,
+.phm .post-archive .loop-entry .entry-taxonomies {
+	justify-content: center;
+}
+
+.phm .post-archive .loop-entry .entry-title {
+	margin: 0.6em 0;
+}
+
+.phm .post-archive .loop-entry .entry-title a {
+	color: var(--global-palette4);
+}
+
+.phm .post-archive .loop-entry .entry-title a:hover {
+	color: var(--global-palette1);
+}
+
+.phm .post-archive .loop-entry .entry-summary {
+	text-align: left;
+	margin-top: 1.5em;
+}
+
+.phm .post-archive .loop-entry .entry-summary p {
+	font-size: 13px;
+	line-height: 1.9;
+}
+
+.phm .post-archive.grid-cols {
+	row-gap: 60px;
+}
+
+/* Posts without a featured image: centred text over the full width. */
+.phm .post-archive .loop-entry:not(.has-post-thumbnail) .entry-content-wrap {
+	padding: 2.5em 2em;
+}
+
+/* ---------- Single post ---------- */
+
+.phm.single .entry-header {
+	margin-top: 2em;
+	margin-bottom: 2.5em;
+}
+
+.phm.single .entry-header .entry-meta,
+.phm.single .entry-header .entry-taxonomies {
+	justify-content: center;
+}
+
+.phm.single .entry-header .entry-title {
+	margin: 0.4em 0;
+}
+
+.phm.single .entry-content p {
+	margin: 0.6em 0 1.2em;
+}
+
+.phm.single .entry-content h2,
+.phm.single .entry-content h3 {
+	margin-top: 1.4em;
+	margin-bottom: 0.5em;
+}
+
+.phm .entry-related {
+	background: transparent;
+}
+
+.phm .entry-related-title,
+.phm .comments-title,
+.phm .comment-reply-title {
+	text-align: center;
+	font-size: 18px;
+}
+
+.phm .comment-form label {
+	display: block;
+	font-size: 11px;
+	font-weight: 600;
+	text-align: center;
+	color: var(--global-palette3);
+}
+
+.phm .comment-form input[type="text"],
+.phm .comment-form input[type="email"],
+.phm .comment-form input[type="url"],
+.phm .comment-form textarea {
+	background: #f7f7f7;
+	border: 0;
+	border-radius: 0;
+}
+
+/* ---------- Buttons and pagination ---------- */
+
+.phm button,
+.phm .button,
+.phm input[type="submit"],
+.phm .wp-block-button__link {
+	background: var(--global-palette1);
+	color: #fff;
+	border-radius: 0;
+	font-size: 12px;
+	font-weight: 600;
+	box-shadow: none;
+}
+
+.phm button:hover,
+.phm .button:hover,
+.phm input[type="submit"]:hover,
+.phm .wp-block-button__link:hover {
+	background: var(--global-palette2);
+	box-shadow: none;
+}
+
+.phm .search-toggle-open,
+.phm .menu-toggle-open,
+.phm .drawer-toggle {
+	background: transparent;
+	color: var(--global-palette3);
+}
+
+.phm .pagination {
+	text-align: center;
+	justify-content: center;
+	margin-top: 60px;
+}
+
+.phm .pagination .nav-links {
+	justify-content: center;
+}
+
+.phm .pagination .page-numbers {
+	min-width: 35px;
+	height: 45px;
+	line-height: 45px;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 0;
+	font-weight: 600;
+	color: var(--global-palette4);
+	background: var(--global-palette9);
+	box-shadow: none;
+}
+
+.phm .pagination .page-numbers.current,
+.phm .pagination .page-numbers:hover {
+	background: var(--global-palette1);
+	color: #fff;
+}
+
+/* ---------- Sidebar: widgets in one bordered box ---------- */
+
+.phm #secondary .sidebar-inner-wrap {
+	border: 1px solid var(--phm-rule);
+	padding: 50px 50px 20px;
+}
+
+.phm .widget-title,
+.phm .widget .wp-block-heading {
+	font-family: 'Roboto Slab', serif;
+	font-size: 18px;
+	font-weight: 600;
+	text-transform: none;
+	letter-spacing: 0;
+	margin-bottom: 15px;
+}
+
+.phm #secondary .widget ul,
+.phm .site-middle-footer-wrap .widget ul {
+	list-style: none;
+	padding-left: 0;
+	margin-left: 0;
+}
+
+.phm #secondary .widget li,
+.phm .site-middle-footer-wrap .widget li {
+	padding: 0 0 4px;
+	border: 0;
+}
+
+.phm #secondary a,
+.phm .site-middle-footer-wrap a {
+	text-decoration: underline;
+}
+
+.phm .wp-calendar-table,
+.phm .wp-block-calendar table {
+	font-size: 11px;
+	text-align: center;
+}
+
+.phm .wp-calendar-table th,
+.phm .wp-block-calendar table th {
+	background: #dcdcdc;
+	color: var(--global-palette3);
+	font-weight: 600;
+}
+
+.phm .wp-calendar-table td,
+.phm .wp-block-calendar table td,
+.phm .wp-block-calendar table th {
+	border: 0;
+	padding: 6px 0;
+}
+
+.phm .wp-calendar-table tbody td,
+.phm .wp-block-calendar table tbody td {
+	background: var(--global-palette8);
+}
+
+.phm .wp-calendar-table caption,
+.phm .wp-block-calendar table caption {
+	text-align: left;
+	text-transform: uppercase;
+	font-size: 11px;
+	padding-bottom: 12px;
+	color: var(--global-palette5);
+}
+
+/* ---------- Footer ---------- */
+
+.phm .site-middle-footer-wrap .widget-title,
+.phm .site-middle-footer-wrap .wp-block-heading {
+	color: #fff;
+}
+
+.phm .site-middle-footer-wrap,
+.phm .site-middle-footer-wrap .widget {
+	color: #fff;
+}
+
+.phm .site-middle-footer-wrap .wp-calendar-table tbody td,
+.phm .site-middle-footer-wrap .wp-block-calendar table tbody td {
+	background: transparent;
+}
+
+.phm .site-bottom-footer-wrap .footer-html {
+	font-size: 13px;
+	color: var(--global-palette4);
+}
+
+/* ---------- Tablet and mobile ---------- */
+
+@media (max-width: 1024px) {
+	.phm-featured-grid {
+		grid-template-columns: 1fr 1fr;
+	}
+
+	.phm-featured-main {
+		grid-column: 1 / -1;
+		order: -1;
+	}
+
+	.phm-trending-grid {
+		grid-template-columns: 1fr;
+		gap: 15px;
+	}
+
+	.phm #secondary .sidebar-inner-wrap {
+		padding: 30px;
+	}
+}
+
+@media (max-width: 767px) {
+	.phm-featured-grid,
+	.phm-featured-side {
+		grid-template-columns: 1fr;
+	}
+
+	.phm-featured-main {
+		order: 0;
+	}
+
+	.phm-trending-item {
+		grid-template-columns: 110px 1fr;
+	}
+
+	.phm-trending-image img,
+	.phm-trending-image .phm-card-placeholder {
+		width: 110px;
+		height: 75px;
+	}
+
+	.phm .post-archive .loop-entry .entry-content-wrap {
+		padding: 1em 0;
+	}
+
+	.phm .site-bottom-header-wrap .site-header-row-container-inner {
+		padding-bottom: 20px;
+	}
+}
+
+/* Placeholders on the grey Trending strip need a darker grey. */
+.phm-trending .phm-card-placeholder {
+	background: var(--global-palette7);
+}
+
+/* Related posts: small centred titles, as in Minimalista's "You may also like". */
+.phm .entry-related .loop-entry .entry-content-wrap {
+	text-align: center;
+	padding: 1em 0.5em;
+}
+
+.phm .entry-related .loop-entry .entry-meta {
+	justify-content: center;
+}
+
+.phm .entry-related .loop-entry .entry-title {
+	font-size: 15px;
+	line-height: 1.5;
+	font-weight: 600;
+}
+
+.phm .entry-related .splide__arrow {
+	background: transparent;
+	color: var(--global-palette4);
+	box-shadow: none;
+}
+
+.phm .entry-related .splide__arrow--prev {
+	left: -1.6em;
+}
+
+.phm .entry-related .splide__arrow--next {
+	right: -1.6em;
+}
+
+/* ---------- Archive heading (category, tag, date) ---------- */
+
+.phm .post-archive-title {
+	text-align: center;
+	margin-bottom: 40px;
+	padding-bottom: 20px;
+	border-bottom: 1px solid var(--phm-rule);
+}
+
+.phm .post-archive-title .page-title,
+.phm .search-archive-title .page-title {
+	font-family: 'Roboto Slab', serif;
+	font-size: 24px;
+	font-weight: 600;
+	margin: 0;
+}
+
+.phm .post-archive-title .archive-description {
+	margin-top: 10px;
+	color: var(--global-palette5);
+}
+
+/* A sidebar with no widgets shows no empty box. */
+.phm #secondary .sidebar-inner-wrap:not(:has(*)) {
+	display: none;
+}
