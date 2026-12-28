@@ -963,6 +963,11 @@ class PressHub_AI_Research_Orchestrator {
     public static function tool_catalog(): array {
         $out = [];
         foreach ( self::tools() as $id => $def ) {
+            // #564 slice 3: hide the academic tool when its connection is not
+            // ready; an explicit call still fails loudly in the tool executor.
+            if ( 'academic_search' === $id && ! self::academic_configured() ) {
+                continue;
+            }
             $out[] = [
                 'id'          => (string) $id,
                 'description' => (string) ( $def['description'] ?? '' ),
@@ -970,6 +975,14 @@ class PressHub_AI_Research_Orchestrator {
             ];
         }
         return $out;
+    }
+
+    /** Whether the academic pre-loop/search connection is switched on and ready. */
+    public static function academic_configured(): bool {
+        if ( ! class_exists( 'PressHub_AI_Academic_Search' ) ) {
+            return false;
+        }
+        return PressHub_AI_Academic_Search::is_enabled() && ! is_wp_error( PressHub_AI_Academic_Search::configuration() );
     }
 
     /**

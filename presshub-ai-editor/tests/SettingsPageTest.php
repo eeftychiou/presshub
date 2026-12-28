@@ -327,6 +327,9 @@ class SettingsPageTest
             'presshub_ai_research_min_source_languages',
             'presshub_ai_research_max_sources_per_topic',
             'presshub_ai_research_deepseek_fetch_top',
+            'presshub_ai_research_deepseek_routing',
+            'presshub_ai_research_pdf_max_bytes',
+            'presshub_ai_research_pdf_max_pages',
             'presshub_ai_research_search_provider',
             'presshub_ai_research_search_model',
             'presshub_ai_research_search_timeout',
@@ -365,6 +368,14 @@ class SettingsPageTest
             'presshub_ai_research_writer_temperature',
             'presshub_ai_research_writer_max_tokens',
             'presshub_ai_research_writer_timeout',
+            // #564 slice 3: PDF reader and DeepSeek router model rows.
+            'presshub_ai_research_pdf_provider',
+            'presshub_ai_research_pdf_model',
+            'presshub_ai_research_pdf_temperature',
+            'presshub_ai_research_pdf_max_tokens',
+            'presshub_ai_research_pdf_timeout',
+            'presshub_ai_research_deepseek_provider',
+            'presshub_ai_research_deepseek_timeout',
             // #439 — #428 slice 2: team switches, single-writer prompt and research image template.
             'presshub_ai_research_article_image_template',
             // #442 — #428 slice 4: questions to editors during drafting.

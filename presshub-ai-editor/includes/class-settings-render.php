@@ -1210,6 +1210,18 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_deepseek_fetch_top_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_deepseek_routing"><?php echo esc_html__( 'DeepSeek search router', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_deepseek_routing_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_pdf_max_bytes"><?php echo esc_html__( 'Largest PDF read by the model (bytes)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_pdf_max_bytes_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_pdf_max_pages"><?php echo esc_html__( 'Largest PDF page count read by the model', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_pdf_max_pages_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><label for="presshub_ai_research_memory_wait_min"><?php echo esc_html__( 'Wait for long-term memory (minutes)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_memory_wait_min_field(); ?></td>
                             </tr>
@@ -5369,6 +5381,39 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="0" max="5" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'How many of the top sources one topic reads through the DeepSeek Fetch API when DeepSeek Search API is chosen (0 to 5). Gemini Search Grounding and DeepSeek Web Tools do not use this. Default: 3.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #564 slice 3: DeepSeek tier/language router mode. */
+    public function render_research_deepseek_routing_field() {
+        $option = 'presshub_ai_research_deepseek_routing';
+        $value  = PressHub_AI_Settings_Storage::get_research_deepseek_routing();
+        ?>
+        <select name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>">
+            <option value="off" <?php echo 'off' === $value ? 'selected="selected"' : ''; ?>><?php echo esc_html__( 'Off (one web search provider)', 'presshub-ai-editor' ); ?></option>
+            <option value="tier_language" <?php echo 'tier_language' === $value ? 'selected="selected"' : ''; ?>><?php echo esc_html__( 'Tier and language router', 'presshub-ai-editor' ); ?></option>
+        </select>
+        <p class="description"><?php echo esc_html__( 'Off: every query goes to the web search provider chosen above. Tier and language: primary-source and non-Greek queries go to the DeepSeek Search API (using the DeepSeek router provider in AI models), while plain Greek queries use the provider above. With only one backend configured, that backend is used for every query. Default: off.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #564 slice 3: largest PDF byte size sent to the PDF model. */
+    public function render_research_pdf_max_bytes_field() {
+        $option = 'presshub_ai_research_pdf_max_bytes';
+        $value  = PressHub_AI_Settings_Storage::get_research_pdf_max_bytes();
+        ?>
+        <input type="number" min="1024" max="52428800" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'A PDF larger than this is not sent to the PDF model; it is dropped and recorded (1 KB to 50 MB). Default: 10,485,760 bytes (10 MB).', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #564 slice 3: largest PDF page count sent to the PDF model. */
+    public function render_research_pdf_max_pages_field() {
+        $option = 'presshub_ai_research_pdf_max_pages';
+        $value  = PressHub_AI_Settings_Storage::get_research_pdf_max_pages();
+        ?>
+        <input type="number" min="1" max="300" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'A PDF with more pages than this is not sent to the PDF model; it is dropped and recorded (1 to 300). Default: 30.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

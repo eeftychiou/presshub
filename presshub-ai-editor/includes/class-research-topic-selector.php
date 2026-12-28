@@ -186,6 +186,23 @@ class PressHub_AI_Research_Topic_Selector {
                 }
                 $lines[] = '   Web queries: ' . implode( ' | ', $qbits );
             }
+            if ( ! empty( $topic['primary_queries'] ) ) {
+                $pbits = [];
+                foreach ( (array) $topic['primary_queries'] as $entry ) {
+                    if ( is_array( $entry ) ) {
+                        $bit = trim( (string) ( $entry['query'] ?? '' ) );
+                        $lang = trim( (string) ( $entry['language'] ?? '' ) );
+                        if ( '' !== $lang ) { $bit .= ' [' . $lang . ']'; }
+                        $pbits[] = $bit;
+                    } elseif ( is_scalar( $entry ) ) {
+                        $pbits[] = trim( (string) $entry );
+                    }
+                }
+                $lines[] = '   Primary queries: ' . implode( ' | ', array_filter( $pbits, 'strlen' ) );
+            }
+            if ( ! empty( $topic['academic_queries'] ) ) {
+                $lines[] = '   Academic queries: ' . implode( ' | ', (array) $topic['academic_queries'] );
+            }
             if ( ! empty( $topic['hindsight_queries'] ) ) {
                 $lines[] = '   Memory queries: ' . implode( ' | ', (array) $topic['hindsight_queries'] );
             }
@@ -753,6 +770,67 @@ class PressHub_AI_Research_Topic_Selector {
                     )
                 );
             }
+            // #564 slice 3: optional primary-source queries (same query shape)
+            // and academic queries for the pre-loop academic search.
+            $primary_queries = [];
+            $raw_primary     = $topic['primary_queries'] ?? [];
+            if ( null !== $raw_primary && ! is_array( $raw_primary ) ) {
+                /* translators: %d: topic number */
+                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d has a non-list primary_queries.', 'presshub-ai-editor' ), $n ) );
+            }
+            foreach ( array_values( (array) $raw_primary ) as $pi => $entry ) {
+                if ( is_scalar( $entry ) ) {
+                    $entry = [ 'query' => trim( (string) $entry ), 'language' => PressHub_AI_Web_Search::detect_language( (string) $entry ) ];
+                }
+                if ( ! is_array( $entry ) || ! isset( $entry['query'] ) || ! is_scalar( $entry['query'] ) || '' === trim( (string) $entry['query'] ) ) {
+                    return new WP_Error(
+                        'topic_schema',
+                        sprintf(
+                            /* translators: 1: topic number, 2: query number */
+                            __( 'topic %1$d primary query %2$d needs a non-empty "query".', 'presshub-ai-editor' ),
+                            $n,
+                            (int) $pi + 1
+                        )
+                    );
+                }
+                $plang = isset( $entry['language'] ) && is_scalar( $entry['language'] ) ? sanitize_key( trim( (string) $entry['language'] ) ) : '';
+                if ( '' === $plang || 'unknown' === $plang ) {
+                    $plang = PressHub_AI_Web_Search::detect_language( (string) $entry['query'] );
+                }
+                $primary_queries[] = [
+                    'query'        => trim( (string) $entry['query'] ),
+                    'language'     => $plang,
+                    'reason'       => isset( $entry['reason'] ) && is_scalar( $entry['reason'] ) ? trim( (string) $entry['reason'] ) : '',
+                    'localization' => isset( $entry['localization'] ) && is_scalar( $entry['localization'] ) ? trim( (string) $entry['localization'] ) : '',
+                    'primary'      => true,
+                ];
+            }
+            if ( ! empty( $primary_queries ) && class_exists( 'PressHub_AI_Web_Search' ) ) {
+                $primary_valid = PressHub_AI_Web_Search::validate_query_entries( $primary_queries, 0 );
+                if ( is_wp_error( $primary_valid ) ) {
+                    return new WP_Error(
+                        $primary_valid->get_error_code(),
+                        sprintf(
+                            /* translators: 1: topic number, 2: query validation error */
+                            __( 'topic %1$d %2$s', 'presshub-ai-editor' ),
+                            $n,
+                            $primary_valid->get_error_message()
+                        )
+                    );
+                }
+            }
+            $academic_queries = [];
+            $raw_academic     = $topic['academic_queries'] ?? [];
+            if ( null !== $raw_academic && ! is_array( $raw_academic ) ) {
+                /* translators: %d: topic number */
+                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d has a non-list academic_queries.', 'presshub-ai-editor' ), $n ) );
+            }
+            foreach ( (array) $raw_academic as $entry ) {
+                $text = is_array( $entry ) ? ( isset( $entry['query'] ) && is_scalar( $entry['query'] ) ? trim( (string) $entry['query'] ) : '' ) : ( is_scalar( $entry ) ? trim( (string) $entry ) : '' );
+                if ( '' !== $text ) {
+                    $academic_queries[] = $text;
+                }
+            }
             $hq = self::string_list( $topic['hindsight_queries'] ?? null );
             if ( count( $hq ) < 1 || count( $hq ) > 2 ) {
                 /* translators: %d: topic number */
@@ -781,6 +859,8 @@ class PressHub_AI_Research_Topic_Selector {
                 'story_key'            => $story_key,
                 'key_questions'        => $questions,
                 'web_queries'          => $queries,
+                'primary_queries'      => $primary_queries,
+                'academic_queries'     => $academic_queries,
                 'hindsight_queries'    => $hq,
                 'matched_dossier_keys' => self::string_list( $topic['matched_dossier_keys'] ),
                 'matched_entities'     => self::string_list( $topic['matched_entities'] ),

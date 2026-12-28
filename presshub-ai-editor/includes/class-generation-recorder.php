@@ -76,6 +76,8 @@ class PressHub_AI_Generation_Recorder {
         'research_topic_selection',
         'research_web_search',
         'research_article',
+        // #564 slice 3: PDF text extraction by the PDF reader model.
+        'research_pdf_extraction',
         // #473 S2a: frontier Research Orchestrator plan/decide calls.
         'research_orchestrator',
         // AI journalist team roles (#428/#430).

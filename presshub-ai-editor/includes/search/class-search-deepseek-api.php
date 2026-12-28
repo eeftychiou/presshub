@@ -44,7 +44,9 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
         $fetch_top   = max( 0, min( 5, (int) ( $options['fetch_top'] ?? $this->config['fetch_top'] ?? 3 ) ) );
         $count       = max( 1, min( 50, $max_sources ) );
         $query_langs = isset( $options['query_languages'] ) && is_array( $options['query_languages'] ) ? array_values( $options['query_languages'] ) : [];
+        $query_locs  = isset( $options['query_localizations'] ) && is_array( $options['query_localizations'] ) ? array_values( $options['query_localizations'] ) : [];
         $defer       = ! empty( $options['defer_selection'] );
+        $operator_retries = 0;
 
         $raw             = [];
         $unsafe_dropped  = [];
@@ -69,7 +71,13 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
                     'reason'         => 'query_length',
                 ] );
             }
-            $res = $this->request( self::SEARCH_URL, [ 'query' => $clamped, 'count' => $count ], 'search', [ 'query' => $clamped, 'count' => $count ] );
+            // #564 slice 3: forward the Orchestrator-chosen BCP-47 localization.
+            $loc = isset( $query_locs[ $qi ] ) && is_scalar( $query_locs[ $qi ] ) ? trim( (string) $query_locs[ $qi ] ) : '';
+            $req_body = [ 'query' => $clamped, 'count' => $count ];
+            if ( '' !== $loc ) {
+                $req_body['localization'] = $loc;
+            }
+            $res = $this->request( self::SEARCH_URL, $req_body, 'search', $req_body );
             if ( is_wp_error( $res ) ) {
                 $this->record( $started, $queries, $res, [], [ 'search_requests' => $search_requests, 'fetch_requests' => $fetch_requests, 'fetch_failed' => $fetch_failed ] );
                 return $res;
@@ -82,6 +90,36 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
                 $error = new WP_Error( 'deepseek_search_bad_response', __( 'DeepSeek Search returned an unreadable answer.', 'presshub-ai-editor' ), [ 'operation' => 'search' ] );
                 $this->record( $started, $queries, $error, [], [ 'search_requests' => $search_requests, 'fetch_requests' => $fetch_requests ] );
                 return $error;
+            }
+            // #564 slice 3: a query with inline operators (site:/ -site:/ lang:)
+            // that returns zero results is retried once without the operators.
+            if ( empty( $items ) && self::has_query_operators( $clamped ) ) {
+                $plain_query = self::strip_query_operators( $clamped );
+                if ( '' !== $plain_query && $plain_query !== $clamped ) {
+                    $operator_retries++;
+                    $retry_body = $req_body;
+                    $retry_body['query'] = $plain_query;
+                    PressHub_AI_Web_Search::log_event( 'info', 'DeepSeek Search operator query returned no results; retrying once without operators', [
+                        'action'    => PressHub_AI_Web_Search::ACTION,
+                        'provider'  => 'deepseek',
+                        'mode'      => $mode,
+                        'localization' => $loc,
+                    ] );
+                    $retry = $this->request( self::SEARCH_URL, $retry_body, 'search', $retry_body );
+                    if ( is_wp_error( $retry ) ) {
+                        $this->record( $started, $queries, $retry, [], [ 'search_requests' => $search_requests, 'fetch_requests' => $fetch_requests, 'fetch_failed' => $fetch_failed ] );
+                        return $retry;
+                    }
+                    $attempts_total += (int) ( $retry['attempts'] ?? 1 );
+                    $search_requests++;
+                    $retry_items = isset( $retry['data']['results'] ) && is_array( $retry['data']['results'] ) ? $retry['data']['results'] : null;
+                    if ( null === $retry_items ) {
+                        $error = new WP_Error( 'deepseek_search_bad_response', __( 'DeepSeek Search returned an unreadable answer.', 'presshub-ai-editor' ), [ 'operation' => 'search' ] );
+                        $this->record( $started, $queries, $error, [], [ 'search_requests' => $search_requests, 'fetch_requests' => $fetch_requests ] );
+                        return $error;
+                    }
+                    $items = $retry_items;
+                }
             }
             foreach ( $items as $item ) {
                 if ( ! is_array( $item ) ) {
@@ -156,8 +194,9 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
         }
 
         $usage  = [
-            'search_requests' => $search_requests,
-            'fetch_requests'  => $fetch_requests,
+            'search_requests'   => $search_requests,
+            'fetch_requests'    => $fetch_requests,
+            'operator_retries'  => $operator_retries,
         ];
         $result = [
             'sources'     => $sources,
@@ -312,6 +351,19 @@ class PressHub_AI_Search_DeepSeek_API implements PressHub_AI_Web_Search_Provider
             $last_err = new WP_Error( $prefix . '_http_error', __( 'The DeepSeek request failed.', 'presshub-ai-editor' ), [ 'operation' => $operation, 'http_code' => $http_code ] );
         }
         return $last_err;
+    }
+
+    /** Whether a query contains DeepSeek inline operators (site:, -site:, lang:). */
+    public static function has_query_operators( string $query ): bool {
+        return 1 === preg_match( '/(^|\s)(-?site:\S+|lang:\S+)/iu', $query );
+    }
+
+    /** Remove inline site:/-site:/lang: operators from a query, keeping the search terms. */
+    public static function strip_query_operators( string $query ): string {
+        $plain = (string) preg_replace( '/(^|\s)-?site:\S+/iu', ' ', $query );
+        $plain = (string) preg_replace( '/(^|\s)lang:\S+/iu', ' ', $plain );
+        $plain = (string) preg_replace( '/\s+/u', ' ', $plain );
+        return trim( $plain );
     }
 
     /** Map one DeepSeek Search result to the normalised source shape. */

@@ -33,6 +33,10 @@ Return only one JSON object, with no markdown fences and no text around it:
         {"query": "search query in English, naming the story", "language": "en", "reason": "", "localization": "en-GB"},
         {"query": "search query in Turkish, naming the story", "language": "tr", "reason": "", "localization": "tr-TR"}
       ],
+      "primary_queries": [
+        {"query": "query aimed at official documents or primary data (optionally with site:/lang: operators), naming the story", "language": "en", "reason": "official data", "localization": "en-GB"}
+      ],
+      "academic_queries": ["plain scholarly search query in English naming the story's academic or technical dimension"],
       "hindsight_queries": ["1 to 2 memory questions"],
       "matched_dossier_keys": ["the ONE Dossier story key this topic covers (at most one)"],
       "matched_entities": ["people, organisations or places involved"],
@@ -51,6 +55,8 @@ FIELD RULES
 - "key_questions" must contain 3 to 5 non-empty Greek questions. Prefer questions about one story and avoid naming people, bodies or places from another story of the day; this is editorial guidance, not a schema rejection.
 - "web_queries" must be an array of objects, each with "query" (non-empty text), "language" (a supported language code such as el, en, tr, ru, ar, he, fr, de, es, it or zh) and "reason" (a short text). An optional "localization" BCP-47 locale (such as ru-RU, tr-TR, en-GB or el-CY) may be set per query to target the story's geography; omit it or use an empty string for the sensible default of that language. The technical contract validated in code is only: non-empty query, supported language tag, script matching that tag, and a valid localization matching the language when given. Language mix, preferred query count, avoiding duplicate queries and keeping each query on the story are guidance, not hard rejections: prefer queries in the preferred search languages (about the query guidance number in the user message, keeping them on the story and avoiding duplicates where practical), and decide the mix that best supports the story.
 - Another relevant language from the extra list is encouraged when the story concerns that country (guidance); a "reason" explaining why that language is relevant is helpful, not required.
+- "primary_queries" is optional: an array of query objects in the same shape as "web_queries" (query, language, reason, optional localization) aimed at primary or official sources (for example site:.gov.cy, site:.europa.eu or data portals). Omit or use an empty array when there is no primary-source query.
+- "academic_queries" is optional: an array of 0 to 3 plain scholarly search strings in English naming the story's academic, scientific or technical dimension. Omit or use an empty array when the story has no scholarly angle.
 - "hindsight_queries" must contain 1 or 2 non-empty questions.
 - "matched_dossier_keys" lists the Dossier story key(s) this topic covers. One story is the preferred editorial default; the Orchestrator decides and may note a departure. "matched_entities" are people, organisations or places of the story.
 - "whats_new" is a string: empty unless this topic repeats a recent research story key; when it does, a real concrete new development is preferred, otherwise the Orchestrator weighs the repeat and may note a departure.

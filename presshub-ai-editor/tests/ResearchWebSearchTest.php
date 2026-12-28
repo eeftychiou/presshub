@@ -334,11 +334,15 @@ if ( class_exists( 'PressHub_AI_Research_Web_Fetch' ) ) {
     $v = $fetch::fetch( 'http://93.184.216.34/big' );
     rws_check( 'safe fetch refuses a response over the size cap', is_wp_error( $v ) && 'response_too_large' === $v->get_error_code() );
 
+    // #564 slice 3: PDFs are accepted and sent to the PDF reader model; without
+    // a file-capable provider they fail loudly on the PDF model path, not as an
+    // unsupported content type.
+    $GLOBALS['OPTIONS_STORE'] = [];
     $GLOBALS['GET_RESPONSE_FILTER'] = static function ( $url, $args ) {
         return [ 'response' => [ 'code' => 200 ], 'headers' => [ 'Content-Type' => 'application/pdf' ], 'body' => '%PDF-1.4' ];
     };
     $v = $fetch::fetch( 'http://93.184.216.34/doc.pdf' );
-    rws_check( 'safe fetch accepts text content types only', is_wp_error( $v ) && 'unsupported_content_type' === $v->get_error_code() );
+    rws_check( 'safe fetch accepts PDF content type and hands it to the PDF model path', is_wp_error( $v ) && 'pdf_model_unsupported' === $v->get_error_code() );
 
     $GLOBALS['GET_RESPONSE_FILTER'] = static function ( $url, $args ) {
         return [ 'response' => [ 'code' => 404 ], 'headers' => [ 'Content-Type' => 'text/html' ], 'body' => 'missing' ];

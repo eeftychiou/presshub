@@ -49,6 +49,8 @@ class PressHub_Model_Tasks {
         'presshub_ai_journalist_seo_editor_model'     => 'text',
         // #473 S2a research orchestrator (own frontier connection, no same_as).
         'presshub_ai_research_orchestrator_model'     => 'text',
+        // #564 slice 3: PDF reading by a model and the DeepSeek router provider row.
+        'presshub_ai_research_pdf_model'              => 'text',
     ];
 
     /** Group anchor of the table on AI models. */
@@ -171,6 +173,28 @@ class PressHub_Model_Tasks {
                 'model'     => 'presshub_ai_research_search_model',
                 'params'    => $timeout( 'presshub_ai_research_search_timeout', '10', '600', '300' ),
                 'module'    => 'research_search',
+                'feature'   => [ 'daily-briefing', 'briefing-research' ],
+            ],
+            'research_pdf'     => [
+                'label'     => __( 'PDF reader', 'presshub-ai-editor' ),
+                'used_for'  => __( 'Reads PDF sources for research articles', 'presshub-ai-editor' ),
+                'kind'      => PressHub_Model_Catalog::TEXT,
+                'provider'  => 'presshub_ai_research_pdf_provider',
+                'providers' => 'text',
+                'model'     => 'presshub_ai_research_pdf_model',
+                'params'    => $temp( 'presshub_ai_research_pdf_temperature', '0' ) + $tokens( 'presshub_ai_research_pdf_max_tokens', '64' ) + $timeout( 'presshub_ai_research_pdf_timeout', '10', '600', '300' ),
+                'module'    => 'research_pdf',
+                'feature'   => [ 'daily-briefing', 'briefing-research' ],
+            ],
+            'research_search_deepseek' => [
+                'label'     => __( 'DeepSeek router', 'presshub-ai-editor' ),
+                'used_for'  => __( 'Primary and non-Greek queries when the DeepSeek search router is on', 'presshub-ai-editor' ),
+                'kind'      => PressHub_Model_Catalog::TEXT,
+                'provider'  => 'presshub_ai_research_deepseek_provider',
+                'providers' => 'text',
+                'model'     => '',
+                'params'    => $timeout( 'presshub_ai_research_deepseek_timeout', '10', '600', '300' ),
+                'module'    => 'research_search_deepseek',
                 'feature'   => [ 'daily-briefing', 'briefing-research' ],
             ],
             'research_writer'  => [
@@ -374,8 +398,9 @@ class PressHub_Model_Tasks {
         $out = [];
         foreach ( self::rows() as $id => $row ) {
             // Web research calls the search APIs directly with timeout only;
-            // it has no Flex/Batch tier (design #427, §7.2).
-            if ( 'research_search' === $id ) {
+            // it has no Flex/Batch tier (design #427, §7.2). PDF reading and the
+            // DeepSeek router row also run on demand and have no Flex/Batch tier.
+            if ( in_array( $id, [ 'research_search', 'research_search_deepseek', 'research_pdf' ], true ) ) {
                 continue;
             }
             if ( PressHub_Model_Catalog::TEXT === $row['kind'] ) {
@@ -403,7 +428,7 @@ class PressHub_Model_Tasks {
         $out = [];
         foreach ( self::rows() as $id => $row ) {
             // Web research calls the search APIs directly; it has no Batch tier.
-            if ( 'research_search' === $id ) {
+            if ( in_array( $id, [ 'research_search', 'research_search_deepseek', 'research_pdf' ], true ) ) {
                 continue;
             }
             if ( PressHub_Model_Catalog::TEXT === $row['kind'] || self::BATCH_IMAGES === $id ) {

@@ -280,7 +280,16 @@ class PressHub_AI_Web_Search {
                 }
             }
             $loc = '' !== $loc_raw && '' === self::sanitize_localization( $loc_raw ) ? $loc_raw : self::sanitize_localization( $loc_raw );
-            $out[] = [ 'query' => $query, 'language' => $lang, 'reason' => $reason, 'localization' => $loc ];
+            $row = [ 'query' => $query, 'language' => $lang, 'reason' => $reason, 'localization' => $loc ];
+            // #564 slice 3: preserve an explicit primary-source marker so the
+            // DeepSeek router can send it to the DeepSeek Search API.
+            $primary = ( is_array( $item ) && ! empty( $item['primary'] ) )
+                || ( is_array( $item ) && in_array( sanitize_key( (string) ( $item['tier'] ?? '' ) ), [ 'primary', 'primary_official', 'official' ], true ) )
+                || ( is_array( $item ) && 'primary' === sanitize_key( (string) ( $item['kind'] ?? '' ) ) );
+            if ( $primary ) {
+                $row['primary'] = true;
+            }
+            $out[] = $row;
         }
         return $out;
     }
@@ -507,71 +516,21 @@ class PressHub_AI_Web_Search {
         $query_reasons       = array_column( $clamped_entries, 'reason' );
         $query_localizations = array_column( $clamped_entries, 'localization' );
 
-        $config = self::resolve_provider_config( $mode );
-        if ( is_wp_error( $config ) ) {
-            self::dispatch_error( $mode, $clamped, $config );
-            return $config;
-        }
-        $config['max_sources'] = $max_sources;
-        $config['fetch_top']   = $fetch_top;
-
-        if ( self::MODE_GEMINI === $mode ) {
-            $provider = new PressHub_AI_Search_Gemini( $config );
-        } elseif ( self::MODE_DEEPSEEK_TOOLS === $mode ) {
-            $provider = new PressHub_AI_Search_DeepSeek_Tools( $config );
+        $defer   = ! empty( $options['defer_selection'] );
+        $routing = class_exists( 'PressHub_AI_Settings_Storage' ) && method_exists( 'PressHub_AI_Settings_Storage', 'get_research_deepseek_routing' )
+            ? PressHub_AI_Settings_Storage::get_research_deepseek_routing()
+            : 'off';
+        if ( 'tier_language' === $routing && self::MODE_DEEPSEEK_API !== $mode ) {
+            $result = self::search_routed( $mode, $clamped_entries, $max_sources, $fetch_top, $defer, $clamped );
         } else {
-            $provider = new PressHub_AI_Search_DeepSeek_API( $config );
-        }
-
-        $defer = ! empty( $options['defer_selection'] );
-        if ( in_array( $mode, [ self::MODE_GEMINI, self::MODE_DEEPSEEK_TOOLS ], true ) ) {
-            // #554 slice 2: one provider call per language/localization group,
-            // so each prompt carries one language context and its own cost/token row.
-            $groups = [];
-            $order  = [];
-            foreach ( $clamped_entries as $entry ) {
-                $lang = sanitize_key( (string) $entry['language'] );
-                $loc  = (string) $entry['localization'];
-                $key  = $lang . '|' . strtolower( $loc );
-                if ( ! isset( $groups[ $key ] ) ) {
-                    $groups[ $key ] = [ 'language' => $lang, 'localization' => $loc, 'entries' => [] ];
-                    $order[]        = $key;
-                }
-                $groups[ $key ]['entries'][] = $entry;
+            $config = self::resolve_provider_config( $mode );
+            if ( is_wp_error( $config ) ) {
+                self::dispatch_error( $mode, $clamped, $config );
+                return $config;
             }
-            $result = null;
-            $calls  = 0;
-            foreach ( $order as $key ) {
-                $group   = $groups[ $key ];
-                $entries = (array) $group['entries'];
-                $res     = $provider->search( array_column( $entries, 'query' ), [
-                    'max_sources'        => $max_sources,
-                    'fetch_top'          => $fetch_top,
-                    'query_languages'    => array_column( $entries, 'language' ),
-                    'query_reasons'      => array_column( $entries, 'reason' ),
-                    'query_localizations'=> array_column( $entries, 'localization' ),
-                    'query_language'     => (string) $group['language'],
-                    'query_localization' => (string) $group['localization'],
-                    'defer_selection'    => $defer,
-                ] );
-                if ( is_wp_error( $res ) ) {
-                    return $res;
-                }
-                if ( ! is_array( $res ) ) {
-                    return new WP_Error( 'search_bad_result', __( 'The web search provider returned an unusable result.', 'presshub-ai-editor' ) );
-                }
-                $calls++;
-                $result = null === $result ? $res : self::combine_provider_results( $result, $res, $calls );
-            }
-        } else {
-            $result = $provider->search( $clamped, [
-                'max_sources'         => $max_sources,
-                'fetch_top'           => $fetch_top,
-                'query_languages'     => $query_languages,
-                'query_reasons'       => $query_reasons,
-                'query_localizations' => $query_localizations,
-                'defer_selection'     => $defer,
-            ] );
+            $config['max_sources'] = $max_sources;
+            $config['fetch_top']   = $fetch_top;
+            $result = self::run_backend( $mode, $config, $clamped_entries, $max_sources, $fetch_top, $defer );
         }
         if ( is_wp_error( $result ) ) {
             return $result;
@@ -604,6 +563,317 @@ class PressHub_AI_Web_Search {
         $result['usage']       = isset( $result['usage'] ) && is_array( $result['usage'] ) ? $result['usage'] : [];
         $result['dropped']     = isset( $result['dropped'] ) && is_array( $result['dropped'] ) ? array_values( $result['dropped'] ) : [];
         return $result;
+    }
+
+    /**
+     * Run one configured backend (Gemini, DeepSeek Web Tools or DeepSeek Search
+     * API) for the given entries. Gemini and Web Tools group per language and
+     * localization; DeepSeek Search API receives all queries and their localizations.
+     *
+     * @return array|WP_Error
+     */
+    private static function run_backend( string $mode, array $config, array $entries, int $max_sources, int $fetch_top, bool $defer ) {
+        $config['max_sources'] = $max_sources;
+        $config['fetch_top']   = $fetch_top;
+        if ( self::MODE_GEMINI === $mode ) {
+            $provider = new PressHub_AI_Search_Gemini( $config );
+        } elseif ( self::MODE_DEEPSEEK_TOOLS === $mode ) {
+            $provider = new PressHub_AI_Search_DeepSeek_Tools( $config );
+        } else {
+            $provider = new PressHub_AI_Search_DeepSeek_API( $config );
+        }
+        if ( in_array( $mode, [ self::MODE_GEMINI, self::MODE_DEEPSEEK_TOOLS ], true ) ) {
+            // #554 slice 2: one provider call per language/localization group,
+            // so each prompt carries one language context and its own cost/token row.
+            $groups = [];
+            $order  = [];
+            foreach ( $entries as $entry ) {
+                $lang = sanitize_key( (string) ( $entry['language'] ?? '' ) );
+                $loc  = (string) ( $entry['localization'] ?? '' );
+                $key  = $lang . '|' . strtolower( $loc );
+                if ( ! isset( $groups[ $key ] ) ) {
+                    $groups[ $key ] = [ 'language' => $lang, 'localization' => $loc, 'entries' => [] ];
+                    $order[]        = $key;
+                }
+                $groups[ $key ]['entries'][] = $entry;
+            }
+            $result = null;
+            $calls  = 0;
+            foreach ( $order as $key ) {
+                $group   = $groups[ $key ];
+                $ge      = (array) $group['entries'];
+                $res     = $provider->search( array_column( $ge, 'query' ), [
+                    'max_sources'        => $max_sources,
+                    'fetch_top'          => $fetch_top,
+                    'query_languages'    => array_column( $ge, 'language' ),
+                    'query_reasons'      => array_column( $ge, 'reason' ),
+                    'query_localizations'=> array_column( $ge, 'localization' ),
+                    'query_language'     => (string) $group['language'],
+                    'query_localization' => (string) $group['localization'],
+                    'defer_selection'    => $defer,
+                ] );
+                if ( is_wp_error( $res ) ) {
+                    return $res;
+                }
+                if ( ! is_array( $res ) ) {
+                    return new WP_Error( 'search_bad_result', __( 'The web search provider returned an unusable result.', 'presshub-ai-editor' ) );
+                }
+                $calls++;
+                $result = null === $result ? $res : self::combine_provider_results( $result, $res, $calls );
+            }
+            return $result;
+        }
+        return $provider->search( array_column( $entries, 'query' ), [
+            'max_sources'         => $max_sources,
+            'fetch_top'           => $fetch_top,
+            'query_languages'     => array_column( $entries, 'language' ),
+            'query_reasons'       => array_column( $entries, 'reason' ),
+            'query_localizations' => array_column( $entries, 'localization' ),
+            'defer_selection'     => $defer,
+        ] );
+    }
+
+    /**
+     * DeepSeek tier/language router (#564): primary-source and non-Greek
+     * queries go to the DeepSeek Search API, plain Greek queries use the
+     * primary backend. With only one backend configured, that one runs every
+     * query. A configured backend that fails returns its WP_Error loudly and
+     * is never silently replaced by the other backend.
+     *
+     * @return array|WP_Error
+     */
+    private static function search_routed( string $mode, array $entries, int $max_sources, int $fetch_top, bool $defer, array $clamped ) {
+        $primary_config = self::resolve_provider_config( $mode );
+        $router_config  = self::resolve_router_config();
+        $primary_ok     = ! is_wp_error( $primary_config );
+        $router_ok      = ! is_wp_error( $router_config );
+        if ( ! $primary_ok && ! $router_ok ) {
+            self::dispatch_error( $mode, $clamped, $primary_config );
+            return $primary_config;
+        }
+        if ( $primary_ok && ! $router_ok ) {
+            self::log_event( 'info', 'DeepSeek router: only the primary search backend is configured; using it for every query.', [
+                'action' => self::ACTION,
+                'mode'   => $mode,
+                'reason' => $router_config->get_error_code(),
+            ] );
+            return self::run_backend( $mode, $primary_config, $entries, $max_sources, $fetch_top, $defer );
+        }
+        if ( ! $primary_ok && $router_ok ) {
+            self::log_event( 'info', 'DeepSeek router: only the DeepSeek search backend is configured; using it for every query.', [
+                'action' => self::ACTION,
+                'mode'   => $mode,
+                'reason' => $primary_config->get_error_code(),
+            ] );
+            $res = self::run_deepseek_router_entries( $router_config, $entries, $max_sources, $fetch_top, $defer );
+            if ( is_wp_error( $res ) || ! is_array( $res ) ) {
+                return $res;
+            }
+            $res['routing'] = [
+                'mode'             => 'tier_language',
+                'primary_backend'  => $mode,
+                'deepseek_backend' => self::MODE_DEEPSEEK_API,
+                'deepseek_queries' => array_column( $entries, 'query' ),
+                'primary_queries'  => [],
+                'single_backend'   => 'deepseek',
+            ];
+            return $res;
+        }
+        $ds_entries      = [];
+        $primary_entries = [];
+        foreach ( $entries as $entry ) {
+            if ( self::entry_routes_to_deepseek( $entry ) ) {
+                $ds_entries[] = $entry;
+            } else {
+                $primary_entries[] = $entry;
+            }
+        }
+        if ( empty( $ds_entries ) ) {
+            return self::run_backend( $mode, $primary_config, $primary_entries, $max_sources, $fetch_top, $defer );
+        }
+        if ( empty( $primary_entries ) ) {
+            $ds_res = self::run_deepseek_router_entries( $router_config, $ds_entries, $max_sources, $fetch_top, $defer );
+            if ( is_wp_error( $ds_res ) || ! is_array( $ds_res ) ) {
+                return $ds_res;
+            }
+            $ds_res['routing'] = [
+                'mode'             => 'tier_language',
+                'primary_backend'  => $mode,
+                'deepseek_backend' => self::MODE_DEEPSEEK_API,
+                'deepseek_queries' => array_column( $ds_entries, 'query' ),
+                'primary_queries'  => [],
+            ];
+            return $ds_res;
+        }
+        $primary_res = self::run_backend( $mode, $primary_config, $primary_entries, $max_sources, $fetch_top, $defer );
+        if ( is_wp_error( $primary_res ) ) {
+            return $primary_res;
+        }
+        if ( ! is_array( $primary_res ) ) {
+            return new WP_Error( 'search_bad_result', __( 'The primary web search provider returned an unusable result.', 'presshub-ai-editor' ) );
+        }
+        $ds_res = self::run_deepseek_router_entries( $router_config, $ds_entries, $max_sources, $fetch_top, $defer );
+        if ( is_wp_error( $ds_res ) ) {
+            return $ds_res;
+        }
+        if ( ! is_array( $ds_res ) ) {
+            return new WP_Error( 'search_bad_result', __( 'The DeepSeek search provider returned an unusable result.', 'presshub-ai-editor' ) );
+        }
+        $combined = self::combine_provider_results( $primary_res, $ds_res, 2 );
+        $outlet_dropped = [];
+        $combined['sources'] = self::dedupe_outlet_families( (array) $combined['sources'], $outlet_dropped );
+        $combined['dropped'] = array_merge( (array) $combined['dropped'], $outlet_dropped );
+        $combined['provider'] = $mode . '+' . self::MODE_DEEPSEEK_API;
+        $combined['routing'] = [
+            'mode'                   => 'tier_language',
+            'primary_backend'        => $mode,
+            'deepseek_backend'       => self::MODE_DEEPSEEK_API,
+            'deepseek_queries'       => array_column( $ds_entries, 'query' ),
+            'primary_queries'        => array_column( $primary_entries, 'query' ),
+            'outlet_duplicate_drops' => count( $outlet_dropped ),
+        ];
+        self::log_event( 'info', 'DeepSeek router split the web search queries between backends', [
+            'action'            => self::ACTION,
+            'mode'              => $mode,
+            'primary_queries'   => count( $primary_entries ),
+            'deepseek_queries'  => count( $ds_entries ),
+            'outlet_duplicates' => count( $outlet_dropped ),
+        ] );
+        return $combined;
+    }
+
+    /** Whether one query entry belongs to the DeepSeek side of the router. */
+    public static function entry_routes_to_deepseek( array $entry ): bool {
+        $lang = sanitize_key( (string) ( $entry['language'] ?? '' ) );
+        if ( 'el' !== $lang ) {
+            return true;
+        }
+        if ( ! empty( $entry['primary'] ) ) {
+            return true;
+        }
+        $reason = strtolower( (string) ( $entry['reason'] ?? '' ) );
+        if ( false !== strpos( $reason, 'primary' ) || false !== strpos( $reason, 'official' ) ) {
+            return true;
+        }
+        $query = (string) ( $entry['query'] ?? '' );
+        if ( preg_match( '/(^|\s)(-?site:\S*(?:gov|europa\.eu|un\.org|who\.int|imf\.org|worldbank\.org|\.edu|\.int)\S*|lang:\S+)/iu', $query ) ) {
+            return true;
+        }
+        return false;
+    }
+
+    /** Run DeepSeek Search API per language group so each language has its own fetch_top quota. */
+    private static function run_deepseek_router_entries( array $config, array $entries, int $max_sources, int $fetch_top, bool $defer ) {
+        $groups = [];
+        $order  = [];
+        foreach ( $entries as $entry ) {
+            $lang = sanitize_key( (string) ( $entry['language'] ?? '' ) );
+            if ( '' === $lang ) {
+                $lang = 'unknown';
+            }
+            if ( ! isset( $groups[ $lang ] ) ) {
+                $groups[ $lang ] = [];
+                $order[]         = $lang;
+            }
+            $groups[ $lang ][] = $entry;
+        }
+        $result = null;
+        $calls  = 0;
+        foreach ( $order as $lang ) {
+            $res = self::run_backend( self::MODE_DEEPSEEK_API, $config, $groups[ $lang ], $max_sources, $fetch_top, $defer );
+            if ( is_wp_error( $res ) ) {
+                return $res;
+            }
+            if ( ! is_array( $res ) ) {
+                return new WP_Error( 'search_bad_result', __( 'The DeepSeek search provider returned an unusable result.', 'presshub-ai-editor' ) );
+            }
+            $res['usage']['fetch_top_quota'] = $fetch_top;
+            $res['usage']['language_groups']  = count( $order );
+            $calls++;
+            $result = null === $result ? $res : self::combine_provider_results( $result, $res, $calls );
+        }
+        return $result;
+    }
+
+    /** Remove duplicate sources from the same outlet family (registrable domain). */
+    private static function dedupe_outlet_families( array $sources, array &$dropped ): array {
+        $seen_family = [];
+        $kept        = [];
+        foreach ( $sources as $source ) {
+            if ( ! is_array( $source ) || empty( $source['url'] ) ) {
+                continue;
+            }
+            $family = self::registrable_domain( (string) $source['url'] );
+            if ( '' !== $family && isset( $seen_family[ $family ] ) ) {
+                $dropped[] = self::dropped_entry( $source, 'outlet_duplicate' );
+                continue;
+            }
+            if ( '' !== $family ) {
+                $seen_family[ $family ] = true;
+            }
+            $kept[] = $source;
+        }
+        return $kept;
+    }
+
+    /**
+     * Resolve the secondary DeepSeek Search API provider for the router (#564).
+     * Uses the DeepSeek router row's provider when set (AI models), else the
+     * first enabled DeepSeek provider in Connections. Fails loudly if none.
+     *
+     * @return array|WP_Error
+     */
+    public static function resolve_router_config() {
+        $option = trim( (string) get_option( 'presshub_ai_research_deepseek_provider', '' ) );
+        $record = null;
+        if ( '' !== $option ) {
+            $record = PressHub_AI_Provider_Store::get( $option );
+            if ( null === $record ) {
+                foreach ( PressHub_AI_Provider_Store::get_all( false ) as $p ) {
+                    if ( (string) ( $p['type'] ?? '' ) === $option || (string) ( $p['id'] ?? '' ) === $option ) {
+                        $record = $p;
+                        break;
+                    }
+                }
+            }
+            if ( null === $record ) {
+                return new WP_Error( 'missing_deepseek_router_provider', __( 'The DeepSeek router provider is not in Connections. Choose an enabled DeepSeek provider in Settings → AI models.', 'presshub-ai-editor' ) );
+            }
+        } else {
+            foreach ( PressHub_AI_Provider_Store::get_all( true ) as $p ) {
+                if ( 'deepseek' === (string) ( $p['type'] ?? '' ) && ! empty( $p['api_key'] ) ) {
+                    $record = $p;
+                    break;
+                }
+            }
+        }
+        if ( null === $record ) {
+            return new WP_Error( 'missing_deepseek_router_provider', __( 'No DeepSeek provider is configured for the DeepSeek router. Add one in Connections.', 'presshub-ai-editor' ) );
+        }
+        if ( 'deepseek' !== (string) ( $record['type'] ?? '' ) ) {
+            return new WP_Error( 'search_provider_type_mismatch', __( 'The DeepSeek router needs a DeepSeek provider in Settings → AI models.', 'presshub-ai-editor' ) );
+        }
+        if ( isset( $record['enabled'] ) && empty( $record['enabled'] ) ) {
+            return new WP_Error( 'search_provider_disabled', __( 'The DeepSeek router provider is switched off in Connections.', 'presshub-ai-editor' ) );
+        }
+        if ( '' === trim( (string) ( $record['api_key'] ?? '' ) ) ) {
+            return new WP_Error( 'missing_search_api_key', __( 'The DeepSeek router provider has no API key in Connections.', 'presshub-ai-editor' ) );
+        }
+        $timeout_raw = get_option( 'presshub_ai_research_deepseek_timeout', '' );
+        $timeout     = is_numeric( $timeout_raw ) ? (int) $timeout_raw : 0;
+        if ( $timeout < 10 ) {
+            $timeout = isset( $record['timeout'] ) && (int) $record['timeout'] >= 10 ? (int) $record['timeout'] : 300;
+        }
+        return [
+            'mode'            => self::MODE_DEEPSEEK_API,
+            'provider_type'   => 'deepseek',
+            'provider_id'     => (string) ( $record['id'] ?? 'deepseek' ),
+            'provider_source' => '' !== $option ? 'module_option:presshub_ai_research_deepseek_provider' : 'provider_store:deepseek',
+            'model'           => '',
+            'model_source'    => '',
+            'api_key'         => (string) $record['api_key'],
+            'timeout'         => max( 10, min( 600, $timeout ) ),
+        ];
     }
 
     /** Merge two provider results from separate per-language calls (dedupe, no source cap). */
