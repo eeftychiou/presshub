@@ -24,6 +24,8 @@ export interface TrendingTarget {
   platform: TrendingPlatform;
   url: string;
   label?: string;
+  /** BCP-47 locale sent as Accept-Language for topic-scoped research searches (#565). */
+  locale?: string;
 }
 
 export interface TrendingPlan {
@@ -309,6 +311,9 @@ async function scanTrendingPage(conn: ChromeConnection, target: TrendingTarget):
   const page = existing || (await conn.context.newPage());
   if (keepTabOpen) {
     keptTrendingTabs.set(targetKey, page);
+  }
+  if (target.locale) {
+    await page.setExtraHTTPHeaders({ 'Accept-Language': target.locale }).catch(() => {});
   }
   const found = new Map<string, TrendingPost>();
   const pending: Promise<void>[] = [];

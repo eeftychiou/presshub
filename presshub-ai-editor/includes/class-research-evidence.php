@@ -1731,6 +1731,49 @@ class PressHub_AI_Research_Evidence {
         }
 
         // ------------------------------------------------------------------
+        // 3B. Background lookups (#565): memory recall and topic social search
+        //     are queued early and share one wait bound (never two waits).
+        // ------------------------------------------------------------------
+        $memory_queries = self::string_list( $topic['hindsight_queries'] ?? [] );
+        $bridge_on      = class_exists( 'PressHub_AI_Memory_Bridge' ) && PressHub_AI_Memory_Bridge::enabled();
+        $memory_keys    = [];
+        $memory_missing = [];
+        $memory_count   = 0;
+        if ( $bridge_on && $memory_queries && class_exists( 'PressHub_AI_Memory_Bridge' ) ) {
+            if ( method_exists( 'PressHub_AI_Memory_Bridge', 'queue_research_topic' ) ) {
+                $memory_keys = PressHub_AI_Memory_Bridge::queue_research_topic( $date, $slug, $memory_queries );
+            } else {
+                foreach ( $memory_queries as $i => $mq ) {
+                    $memory_keys[] = $i === 0 ? $slug : $slug . '-' . ( $i + 1 );
+                }
+                foreach ( $memory_keys as $i => $mk ) {
+                    PressHub_AI_Memory_Bridge::queue_research_recall( $date, $mk, $memory_queries[ $i ] );
+                }
+            }
+        }
+        $social_keys    = [];
+        $social_missing = [];
+        $social_args    = [];
+        $social_on      = class_exists( 'PressHub_AI_Social_Monitor' )
+            && method_exists( 'PressHub_AI_Social_Monitor', 'research_topic_search_args' )
+            && method_exists( 'PressHub_AI_Social_Monitor', 'queue_research_search' )
+            && method_exists( 'PressHub_AI_Social_Monitor', 'research_search_results' );
+        if ( $social_on ) {
+            $social_args = PressHub_AI_Social_Monitor::research_topic_search_args( $topic, $date );
+            if ( '' !== (string) ( $social_args['query'] ?? '' ) ) {
+                PressHub_AI_Social_Monitor::queue_research_search( $date, $slug, $social_args );
+                $social_keys = [ $slug ];
+            }
+        }
+        $wait = array_key_exists( 'wait_seconds', $options ) && null !== $options['wait_seconds']
+            ? max( 0, (int) $options['wait_seconds'] )
+            : PressHub_AI_Settings_Storage::get_research_memory_wait_min() * 60;
+        if ( ( $memory_keys || $social_keys ) && class_exists( 'PressHub_AI_Memory_Bridge' ) && method_exists( 'PressHub_AI_Memory_Bridge', 'wait_for_research_background' ) ) {
+            PressHub_AI_Memory_Bridge::wait_for_research_background( $date, $memory_keys, $social_keys, $wait, $memory_missing, $social_missing );
+        }
+        $social_posts = $social_on && $social_keys ? PressHub_AI_Social_Monitor::research_search_results( $date, $slug ) : [];
+
+        // ------------------------------------------------------------------
         // 4. Social monitor posts and Trending signals.
         // ------------------------------------------------------------------
         if ( class_exists( 'PressHub_AI_Social_Monitor' ) ) {
@@ -1858,26 +1901,7 @@ class PressHub_AI_Research_Evidence {
         // ------------------------------------------------------------------
         // 5. Cached research long-term memory recall (never calls Hindsight).
         // ------------------------------------------------------------------
-        $memory_queries = self::string_list( $topic['hindsight_queries'] ?? [] );
-        $bridge_on      = class_exists( 'PressHub_AI_Memory_Bridge' ) && PressHub_AI_Memory_Bridge::enabled();
-        $memory_keys    = [];
-        $memory_missing = [];
-        $memory_count   = 0;
-        if ( $bridge_on && $memory_queries && class_exists( 'PressHub_AI_Memory_Bridge' ) ) {
-            if ( method_exists( 'PressHub_AI_Memory_Bridge', 'queue_research_topic' ) ) {
-                $memory_keys = PressHub_AI_Memory_Bridge::queue_research_topic( $date, $slug, $memory_queries );
-            } else {
-                foreach ( $memory_queries as $i => $mq ) {
-                    $memory_keys[] = $i === 0 ? $slug : $slug . '-' . ( $i + 1 );
-                }
-                foreach ( $memory_keys as $i => $mk ) {
-                    PressHub_AI_Memory_Bridge::queue_research_recall( $date, $mk, $memory_queries[ $i ] );
-                }
-            }
-            $wait = array_key_exists( 'wait_seconds', $options ) && null !== $options['wait_seconds']
-                ? max( 0, (int) $options['wait_seconds'] )
-                : PressHub_AI_Settings_Storage::get_research_memory_wait_min() * 60;
-            PressHub_AI_Memory_Bridge::wait_for_research_recall( $date, $memory_keys, $wait, $memory_missing );
+        if ( $bridge_on && $memory_keys && class_exists( 'PressHub_AI_Memory_Bridge' ) ) {
             $memory_cuts = [];
             $memories    = PressHub_AI_Memory_Bridge::research_memories( $date, $memory_keys, self::ACTION, $memory_cuts );
             foreach ( $memory_cuts as $mc ) {
@@ -2087,6 +2111,57 @@ class PressHub_AI_Research_Evidence {
             ];
         }
 
+        $merged_social = null;
+        $pack = [
+            'date'             => $date,
+            'topic'            => [
+                'topic_key' => $slug,
+                'story_key' => $story_key,
+                'title'     => $title,
+                'angle'     => (string) ( $topic['angle'] ?? '' ),
+            ],
+            'sources'          => $sources,
+            'verified_sources' => $verified,
+            'dropped'          => $dropped,
+            'source_stats'     => $source_stats,
+            'cuts'             => $cuts,
+        ];
+        if ( $social_posts ) {
+            $base_req  = [ 'evidence_pack' => [ 'sources' => $sources ], 'verified_sources' => $verified ];
+            $merged_social = self::merge_discovery_result( 'social_monitor', $social_posts, $pack, $base_req, [
+                'date'            => $date,
+                'post_id'         => $exclude_post_id,
+                'exclude_post_id' => $exclude_post_id,
+                'topic'           => $topic,
+            ] );
+            if ( is_array( $merged_social['pack'] ?? null ) ) {
+                $pack         = $merged_social['pack'];
+                $sources      = (array) ( $pack['sources'] ?? [] );
+                $verified     = (array) ( $pack['verified_sources'] ?? [] );
+                $dropped      = (array) ( $pack['dropped'] ?? [] );
+                $source_stats = (array) ( $pack['source_stats'] ?? $source_stats );
+                $cuts         = (array) ( $pack['cuts'] ?? $cuts );
+                self::log( 'info', 'Research evidence: merged topic social search results through the discovery verification pipeline.', [
+                    'action'    => self::ACTION,
+                    'date'      => $date,
+                    'topic_key' => $slug,
+                    'results'   => count( $social_posts ),
+                    'added'     => count( (array) ( $merged_social['added'] ?? [] ) ),
+                    'dropped'   => count( (array) ( $merged_social['dropped'] ?? [] ) ),
+                ] );
+            }
+        }
+        $social_search = [
+            'enabled'  => (bool) $social_on,
+            'keys'     => $social_keys,
+            'missing'  => $social_missing,
+            'count'    => count( $social_posts ),
+            'query'    => $social_on ? (string) ( $social_args['query'] ?? '' ) : '',
+            'language' => $social_on ? (string) ( $social_args['language'] ?? '' ) : '',
+            'locale'   => $social_on ? (string) ( $social_args['locale'] ?? '' ) : '',
+            'added'    => is_array( $merged_social['added'] ?? null ) ? count( $merged_social['added'] ) : 0,
+            'dropped'  => is_array( $merged_social['dropped'] ?? null ) ? count( $merged_social['dropped'] ) : 0,
+        ];
         $type_guidance = [];
         foreach ( [
             'social_post' => [ 'kind' => 'social', 'limit' => self::SOCIAL_MAX ],
@@ -2152,6 +2227,7 @@ class PressHub_AI_Research_Evidence {
                 'missing' => $memory_missing,
                 'count'   => $memory_count,
             ],
+            'social_search'    => $social_search,
             'search'           => [
                 'provider'               => (string) ( $search['provider'] ?? '' ),
                 'model'                  => (string) ( $search['model'] ?? '' ),

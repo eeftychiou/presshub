@@ -322,7 +322,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_principles_review_chars` | Article characters reviewed against the principles | integer | characters | ai / briefing |  |
 | `presshub_ai_research_lessons_max_count` | Accepted lessons sent to the Orchestrator | integer | lessons | ai / briefing |  |
 | `presshub_ai_research_lessons_max_chars` | Lesson characters sent to the Orchestrator | integer | characters | ai / briefing |  |
-| `presshub_ai_research_memory_wait_min` | Wait for long-term memory (minutes) | integer | minutes | ai / briefing |  |
+| `presshub_ai_research_memory_wait_min` | Wait for memory and social search (minutes) | integer | minutes | ai / briefing |  |
 
 ## Editorial knowledge (`editorial-knowledge`, 18)
 
