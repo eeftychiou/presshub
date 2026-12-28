@@ -85,6 +85,709 @@ class PressHub_AI_Research_Evidence {
         return in_array( sanitize_key( $source_type ), self::CITABLE_SOURCE_TYPES, true );
     }
 
+    /**
+     * Source-tier taxonomy (#554 slice 1; slice 2 ranks candidates with it).
+     * Defined once so build_view(), the Slice 2 selector and later slices agree.
+     */
+    const SOURCE_TIERS = [ 'primary_official', 'academic', 'international_media', 'social_primary', 'daily_news_outlet', 'archive' ];
+
+    /** Official/public-interest domain suffix patterns for the primary_official tier. */
+    const OFFICIAL_DOMAIN_SUFFIXES = [ 'europa.eu', 'un.org', 'un.int', 'who.int', 'imf.org', 'worldbank.org', 'oecd.org', 'coe.int', 'eib.org' ];
+
+    /** Social-platform domain suffix patterns for the social_primary tier. */
+    const SOCIAL_DOMAIN_SUFFIXES = [ 'x.com', 'twitter.com', 'facebook.com', 'fb.com', 'instagram.com', 'tiktok.com', 'youtube.com', 'linkedin.com', 'threads.net' ];
+
+    /** @return string[] The ordered source-tier list. */
+    public static function source_tiers(): array {
+        return self::SOURCE_TIERS;
+    }
+
+    /** Lower-case host of a URL without a leading www. */
+    public static function source_domain( string $url ): string {
+        $parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( trim( $url ) ) : parse_url( trim( $url ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- fallback when WordPress is not loaded.
+        $host  = is_array( $parts ) && ! empty( $parts['host'] ) ? strtolower( (string) $parts['host'] ) : '';
+        return '' !== $host ? (string) preg_replace( '/^www\./i', '', $host ) : '';
+    }
+
+    /** Whether a domain looks like an official/public-institution address. */
+    public static function is_official_domain( string $domain ): bool {
+        $domain = strtolower( trim( $domain ) );
+        if ( '' === $domain ) {
+            return false;
+        }
+        foreach ( self::OFFICIAL_DOMAIN_SUFFIXES as $suffix ) {
+            if ( $domain === $suffix || substr( $domain, -strlen( '.' . $suffix ) ) === '.' . $suffix ) {
+                return true;
+            }
+        }
+        $labels = explode( '.', $domain );
+        if ( in_array( 'gov', $labels, true ) || in_array( 'mil', $labels, true ) || 'int' === end( $labels ) ) {
+            return true;
+        }
+        return false;
+    }
+
+    /** Whether a domain is a social platform. */
+    public static function is_social_domain( string $domain ): bool {
+        $domain = strtolower( trim( $domain ) );
+        if ( '' === $domain ) {
+            return false;
+        }
+        foreach ( self::SOCIAL_DOMAIN_SUFFIXES as $suffix ) {
+            if ( $domain === $suffix || substr( $domain, -strlen( '.' . $suffix ) ) === '.' . $suffix ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a domain is one of the configured daily-news harvester feeds (Slice 1: exact host; Slice 2: registrable domains). */
+    public static function is_daily_news_domain( string $domain ): bool {
+        $domain = self::source_domain( 'https://' . ltrim( strtolower( trim( $domain ) ), '/' ) );
+        if ( '' === $domain || ! class_exists( 'PressHub_AI_Settings_Storage' ) ) {
+            return false;
+        }
+        foreach ( (array) PressHub_AI_Settings_Storage::get_briefing_sources() as $src ) {
+            if ( ! is_array( $src ) ) {
+                continue;
+            }
+            if ( isset( $src['enabled'] ) && empty( $src['enabled'] ) ) {
+                continue;
+            }
+            $type = sanitize_key( (string) ( $src['type'] ?? '' ) );
+            if ( '' !== $type && ! in_array( $type, [ 'text_news', 'rss_feed' ], true ) ) {
+                continue;
+            }
+            $host = self::source_domain( (string) ( $src['url'] ?? '' ) );
+            if ( '' !== $host && $host === $domain ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Source tier of a verified/pack source, one of source_tiers(). */
+    public static function source_tier( array $source ): string {
+        $source_type = sanitize_key( (string) ( $source['source_type'] ?? '' ) );
+        if ( 'archive' === $source_type ) {
+            return 'archive';
+        }
+        if ( 'academic' === $source_type ) {
+            return 'academic';
+        }
+        $domain = self::source_domain( (string) ( $source['url'] ?? '' ) );
+        if ( '' !== $domain && self::is_social_domain( $domain ) ) {
+            return 'social_primary';
+        }
+        if ( in_array( $source_type, [ 'social_post', 'trending' ], true ) ) {
+            return 'social_primary';
+        }
+        if ( '' !== $domain && self::is_official_domain( $domain ) ) {
+            return 'primary_official';
+        }
+        if ( in_array( $source_type, [ 'document', 'press_release' ], true ) ) {
+            return 'primary_official';
+        }
+        if ( '' !== $domain && self::is_daily_news_domain( $domain ) ) {
+            return 'daily_news_outlet';
+        }
+        return 'international_media';
+    }
+
+    /** Compact source-mix counts by language and source tier. */
+    public static function source_mix( array $sources ): array {
+        $mix = [
+            'languages' => [],
+            'tiers'     => array_fill_keys( self::SOURCE_TIERS, 0 ),
+        ];
+        foreach ( $sources as $source ) {
+            if ( ! is_array( $source ) ) {
+                continue;
+            }
+            $lang = sanitize_key( (string) ( $source['language'] ?? '' ) );
+            if ( '' === $lang ) {
+                $lang = 'unknown';
+            }
+            $mix['languages'][ $lang ] = (int) ( $mix['languages'][ $lang ] ?? 0 ) + 1;
+            $tier = self::source_tier( $source );
+            if ( isset( $mix['tiers'][ $tier ] ) ) {
+                $mix['tiers'][ $tier ] = (int) $mix['tiers'][ $tier ] + 1;
+            }
+        }
+        ksort( $mix['languages'] );
+        return $mix;
+    }
+
+    /** Canonical URL key for discovery deduplication. */
+    private static function discovery_url_key( string $url ): string {
+        $url   = trim( $url );
+        $parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- fallback when WordPress is not loaded.
+        if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
+            return strtolower( $url );
+        }
+        $scheme = strtolower( (string) ( $parts['scheme'] ?? 'https' ) );
+        $host   = self::source_domain( $url );
+        $port   = isset( $parts['port'] ) ? (int) $parts['port'] : 0;
+        $path   = (string) ( $parts['path'] ?? '' );
+        $path   = rtrim( $path, '/' );
+        $query  = isset( $parts['query'] ) && '' !== (string) $parts['query'] ? '?' . (string) $parts['query'] : '';
+        $frag   = isset( $parts['fragment'] ) && '' !== (string) $parts['fragment'] ? '#' . (string) $parts['fragment'] : '';
+        $port_s = ( $port > 0 && ! ( ( 'http' === $scheme && 80 === $port ) || ( 'https' === $scheme && 443 === $port ) ) ) ? ':' . $port : '';
+        return $scheme . '://' . $host . $port_s . $path . $query . $frag;
+    }
+
+    /** Detect a source language: given tag when supported, else text detection or 'unknown'. */
+    private static function discovery_language( string $given, string $text ): string {
+        $supported = class_exists( 'PressHub_AI_Web_Search' ) ? PressHub_AI_Web_Search::supported_languages() : [];
+        $lang      = sanitize_key( $given );
+        if ( '' !== $lang && in_array( $lang, $supported, true ) ) {
+            return $lang;
+        }
+        $detected = class_exists( 'PressHub_AI_Web_Search' ) ? PressHub_AI_Web_Search::detect_language( $text ) : '';
+        return '' !== $detected ? $detected : 'unknown';
+    }
+
+    /**
+     * Merge one Orchestrator discovery tool result into the evidence pack and
+     * the writer work request (#554 slice 1).
+     *
+     * Every candidate goes through the same checks as pre-loop evidence: safe
+     * URL validation, safe page fetch when page text is missing, citable
+     * source-type allowlist, duplicate removal, language detection and clipping
+     * with recorded cuts. Only verified candidates get a source id and enter
+     * verified_sources; every dropped candidate is recorded as a cut (AGENTS.md
+     * §13) and in the pack dropped/source_stats lists.
+     *
+     * @param string $tool    Discovery tool id (web_search, academic_search, fetch_source, archive_search, social_monitor, document_portal).
+     * @param array  $payload Tool result payload.
+     * @param array  $pack    Current evidence pack.
+     * @param array  $request Current normalized writer work request.
+     * @param array  $options date, post_id, exclude_post_id, topic.
+     * @return array{pack:array,request:array,added:array,dropped:array,cuts:array}
+     */
+    public static function merge_discovery_result( string $tool, array $payload, array $pack, array $request, array $options = [] ): array {
+        $tool       = sanitize_key( $tool );
+        $pack       = is_array( $pack ) ? $pack : [];
+        $request    = is_array( $request ) ? $request : [];
+        $pack['sources']          = isset( $pack['sources'] ) && is_array( $pack['sources'] ) ? $pack['sources'] : [];
+        $pack['verified_sources'] = isset( $pack['verified_sources'] ) && is_array( $pack['verified_sources'] ) ? $pack['verified_sources'] : [];
+        $pack['cuts']             = isset( $pack['cuts'] ) && is_array( $pack['cuts'] ) ? $pack['cuts'] : [];
+        $pack['dropped']          = isset( $pack['dropped'] ) && is_array( $pack['dropped'] ) ? $pack['dropped'] : [];
+        $pack['source_stats']     = isset( $pack['source_stats'] ) && is_array( $pack['source_stats'] ) ? $pack['source_stats'] : self::new_source_stats();
+        $request['verified_sources'] = isset( $request['verified_sources'] ) && is_array( $request['verified_sources'] ) ? $request['verified_sources'] : [];
+        if ( ! isset( $request['evidence_pack'] ) || ! is_array( $request['evidence_pack'] ) ) {
+            $request['evidence_pack'] = [];
+        }
+        if ( ! isset( $request['evidence_pack']['sources'] ) || ! is_array( $request['evidence_pack']['sources'] ) ) {
+            $request['evidence_pack']['sources'] = [];
+        }
+
+        $date = isset( $options['date'] ) && is_scalar( $options['date'] ) ? trim( (string) $options['date'] ) : '';
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            $date = isset( $pack['date'] ) && is_scalar( $pack['date'] ) ? trim( (string) $pack['date'] ) : '';
+        }
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            $date = self::today();
+        }
+        $exclude_post_id = isset( $options['exclude_post_id'] ) && is_numeric( $options['exclude_post_id'] )
+            ? max( 0, (int) $options['exclude_post_id'] )
+            : max( 0, (int) ( $options['post_id'] ?? 0 ) );
+        $topic = isset( $options['topic'] ) && is_array( $options['topic'] ) ? $options['topic'] : ( isset( $pack['topic'] ) && is_array( $pack['topic'] ) ? $pack['topic'] : [] );
+        $terms = self::terms( $topic );
+
+        $seen_urls = [];
+        $seen_refs = [];
+        $seen_ids  = [];
+        $seen_dois = [];
+        foreach ( array_merge( $pack['sources'], $pack['verified_sources'], $request['verified_sources'] ) as $existing ) {
+            if ( ! is_array( $existing ) ) {
+                continue;
+            }
+            $ref = (string) ( $existing['ref'] ?? '' );
+            if ( '' !== $ref ) {
+                $seen_refs[ $ref ] = true;
+            }
+            $rid = sanitize_key( (string) ( $existing['id'] ?? $ref ) );
+            if ( '' !== $rid ) {
+                $seen_ids[ $rid ] = true;
+            }
+            $url = trim( (string) ( $existing['url'] ?? '' ) );
+            if ( '' !== $url ) {
+                $seen_urls[ self::discovery_url_key( $url ) ] = true;
+            }
+            $doi = strtolower( trim( (string) ( $existing['doi'] ?? '' ) ) );
+            if ( '' !== $doi ) {
+                $seen_dois[ $doi ] = true;
+            }
+        }
+        $next_web      = 0;
+        $next_academic = 0;
+        foreach ( array_keys( $seen_refs ) as $existing_ref ) {
+            if ( preg_match( '/^web:(\d+)$/', (string) $existing_ref, $m ) ) {
+                $next_web = max( $next_web, (int) $m[1] );
+            }
+            if ( preg_match( '/^academic:(\d+)$/', (string) $existing_ref, $m ) ) {
+                $next_academic = max( $next_academic, (int) $m[1] );
+            }
+        }
+
+        $added       = [];
+        $dropped_now = [];
+        $cuts_now    = [];
+
+        $drop = function ( string $stat_kind, string $reason, string $label, string $url = '', string $title = '' ) use ( $tool, &$pack, &$cuts_now, &$dropped_now ): void {
+            if ( ! isset( $pack['source_stats'][ $stat_kind ] ) || ! is_array( $pack['source_stats'][ $stat_kind ] ) ) {
+                $pack['source_stats'][ $stat_kind ] = [ 'label' => self::source_kind_label( $stat_kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [] ];
+            }
+            self::stat_drop( $pack['source_stats'], $stat_kind, $reason );
+            $label = trim( $label );
+            if ( '' === $label ) {
+                $label = '' !== $title ? $title : $url;
+            }
+            if ( '' === $label ) {
+                $label = 'untitled source';
+            }
+            $short = function_exists( 'mb_substr' ) ? mb_substr( $label, 0, 160 ) : substr( $label, 0, 160 );
+            $item  = 'discovery ' . $tool . ' dropped (' . $reason . '): ' . $short;
+            $cut   = [ 'item' => $item, 'reason' => 'no_room', 'detail' => $reason, 'limit' => 0, 'needed' => 1 ];
+            if ( '' !== $url ) {
+                $cut['url'] = $url;
+            }
+            $pack['cuts'][] = $cut;
+            $cuts_now[]     = $cut;
+            if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, $item, 'no_room', 0, 1 );
+            }
+            $row = [ 'ref' => '', 'url' => $url, 'title' => $title, 'reason' => $reason ];
+            $pack['dropped'][] = $row;
+            $dropped_now[]     = $row;
+        };
+
+        $accept = function ( array $prepared ) use ( &$pack, &$request, &$seen_refs, &$seen_ids, &$seen_urls, &$seen_dois, &$next_web, &$next_academic, &$added, &$cuts_now, $drop ): void {
+            $source_type = sanitize_key( (string) ( $prepared['source_type'] ?? '' ) );
+            $kind        = (string) ( $prepared['kind'] ?? 'internal' );
+            $title       = trim( (string) ( $prepared['title'] ?? '' ) );
+            $url         = trim( (string) ( $prepared['url'] ?? '' ) );
+            $label       = '' !== $title ? $title : $url;
+            $stat_map    = [ 'web_search' => 'web', 'academic' => 'academic', 'social_post' => 'social', 'document' => 'document', 'archive' => 'archive' ];
+            $stat_kind   = $stat_map[ $source_type ] ?? $kind;
+            if ( ! self::is_citable_source_type( $source_type ) ) {
+                $drop( $stat_kind, 'not_citable', $label, $url, $title );
+                return;
+            }
+            if ( '' === $url ) {
+                $drop( $stat_kind, 'no_public_link', $label, '', $title );
+                return;
+            }
+            $url_key = self::discovery_url_key( $url );
+            if ( '' !== $url_key && isset( $seen_urls[ $url_key ] ) ) {
+                $drop( $stat_kind, 'duplicate', $label, $url, $title );
+                return;
+            }
+            $doi = strtolower( trim( (string) ( $prepared['doi'] ?? '' ) ) );
+            if ( '' !== $doi && isset( $seen_dois[ $doi ] ) ) {
+                $drop( $stat_kind, 'duplicate', $label, $url, $title );
+                return;
+            }
+            $fixed_ref = trim( (string) ( $prepared['ref'] ?? '' ) );
+            if ( '' !== $fixed_ref && ( isset( $seen_refs[ $fixed_ref ] ) || isset( $seen_ids[ sanitize_key( $fixed_ref ) ] ) ) ) {
+                $drop( $stat_kind, 'duplicate', $label, $url, $title );
+                return;
+            }
+            if ( '' !== $fixed_ref ) {
+                $ref = $fixed_ref;
+            } else {
+                $prefix = 'academic' === $source_type ? 'academic' : 'web';
+                $n      = 'academic' === $prefix ? $next_academic : $next_web;
+                do {
+                    $n++;
+                    $candidate = $prefix . ':' . $n;
+                } while ( isset( $seen_refs[ $candidate ] ) || isset( $seen_ids[ sanitize_key( $candidate ) ] ) );
+                if ( 'academic' === $prefix ) {
+                    $next_academic = $n;
+                } else {
+                    $next_web = $n;
+                }
+                $ref = $candidate;
+            }
+            $id = sanitize_key( $ref );
+
+            $content = (string) ( $prepared['content'] ?? '' );
+            $limit   = max( 1, (int) ( $prepared['limit'] ?? self::WEB_SOURCE_CHARS ) );
+            $need    = function_exists( 'mb_strlen' ) ? mb_strlen( $content ) : strlen( $content );
+            if ( $need > $limit ) {
+                $local_cuts = [];
+                $content    = self::clip( $content, $limit, (string) ( $prepared['clip_label'] ?? 'discovery source' ) . ' ' . $ref, $local_cuts );
+                foreach ( $local_cuts as $one ) {
+                    $pack['cuts'][] = $one;
+                    $cuts_now[]     = $one;
+                }
+            } elseif ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                PressHub_AI_Knowledge_Cuts::forget_material( self::ACTION, (string) ( $prepared['clip_label'] ?? 'discovery source' ) . ' ' . $ref );
+            }
+
+            $language = sanitize_key( (string) ( $prepared['language'] ?? '' ) );
+            $source   = array_merge( [
+                'ref'         => $ref,
+                'kind'        => $kind,
+                'source_type' => $source_type,
+                'title'       => $title,
+                'url'         => $url,
+                'date'        => (string) ( $prepared['date'] ?? '' ),
+                'snippet'     => (string) ( $prepared['snippet'] ?? '' ),
+                'content'     => $content,
+                'quotes'      => [],
+                'citable'     => true,
+            ], is_array( $prepared['source_extra'] ?? null ) ? $prepared['source_extra'] : [] );
+            if ( '' !== $language ) {
+                $source['language'] = $language;
+            }
+            $publisher = trim( (string) ( $prepared['publisher'] ?? '' ) );
+            if ( '' === $publisher ) {
+                $publisher = self::publisher_for_source( $source_type, $source );
+            }
+            $verified_row = array_merge( [
+                'ref'         => $ref,
+                'url'         => $url,
+                'title'       => $title,
+                'publisher'   => $publisher,
+                'date'        => (string) ( $prepared['date'] ?? '' ),
+                'source_type' => $source_type,
+                'kind'        => $kind,
+                'language'    => $language,
+            ], is_array( $prepared['verified_extra'] ?? null ) ? $prepared['verified_extra'] : [] );
+
+            $pack['sources'][]          = $source;
+            $pack['verified_sources'][] = $verified_row;
+            $request['verified_sources'][] = [
+                'id'          => $id,
+                'title'       => $title,
+                'url'         => esc_url_raw( $url ),
+                'publisher'   => $publisher,
+                'date'        => (string) ( $prepared['date'] ?? '' ),
+                'language'    => $language,
+                'type'        => sanitize_key( $kind ),
+                'source_type' => $source_type,
+                'text'        => $content,
+            ];
+            if ( ! isset( $pack['source_stats'][ $stat_kind ] ) || ! is_array( $pack['source_stats'][ $stat_kind ] ) ) {
+                $pack['source_stats'][ $stat_kind ] = [ 'label' => self::source_kind_label( $stat_kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [] ];
+            }
+            self::stat_keep( $pack['source_stats'], $stat_kind );
+            $seen_refs[ $ref ] = true;
+            $seen_ids[ $id ]   = true;
+            if ( '' !== $url_key ) {
+                $seen_urls[ $url_key ] = true;
+            }
+            if ( '' !== $doi ) {
+                $seen_dois[ $doi ] = true;
+            }
+            $added[] = [
+                'ref'         => $ref,
+                'id'          => $id,
+                'url'         => $url,
+                'title'       => $title,
+                'source_type' => $source_type,
+                'tier'        => self::source_tier( $verified_row ),
+            ];
+        };
+
+        if ( 'web_search' === $tool ) {
+            foreach ( (array) ( $payload['sources'] ?? [] ) as $src ) {
+                if ( ! is_array( $src ) ) {
+                    continue;
+                }
+                $url     = trim( (string) ( $src['url'] ?? '' ) );
+                $title   = self::clean( (string) ( $src['title'] ?? '' ) );
+                $snippet = self::clean( (string) ( $src['snippet'] ?? '' ) );
+                $label   = '' !== $title ? $title : $url;
+                if ( '' === $url ) {
+                    $drop( 'web', 'no_public_link', $label, '', $title );
+                    continue;
+                }
+                if ( isset( $seen_urls[ self::discovery_url_key( $url ) ] ) ) {
+                    $drop( 'web', 'duplicate', $label, $url, $title );
+                    continue;
+                }
+                $valid = PressHub_AI_Research_Web_Fetch::validate_url( $url );
+                if ( is_wp_error( $valid ) ) {
+                    $drop( 'web', 'unsafe_url', $label, $url, $title );
+                    continue;
+                }
+                $content = isset( $src['content'] ) && is_string( $src['content'] ) ? trim( $src['content'] ) : '';
+                if ( '' === $content ) {
+                    $fetched = PressHub_AI_Research_Web_Fetch::fetch( $url );
+                    if ( is_wp_error( $fetched ) ) {
+                        $drop( 'web', 'no_page_text', $label, $url, $title );
+                        continue;
+                    }
+                    $content = trim( (string) ( $fetched['text'] ?? '' ) );
+                    if ( ! empty( $fetched['url'] ) && is_scalar( $fetched['url'] ) ) {
+                        $url = trim( (string) $fetched['url'] );
+                    }
+                }
+                if ( '' === $content ) {
+                    $drop( 'web', 'no_page_text', $label, $url, $title );
+                    continue;
+                }
+                $content = PressHub_AI_Web_Search::clean_text( $content );
+                if ( '' === $content ) {
+                    $drop( 'web', 'empty', $label, $url, $title );
+                    continue;
+                }
+                $lang = self::discovery_language( (string) ( $src['language'] ?? '' ), $title . ' ' . $snippet . ' ' . $content );
+                $extra_source = [];
+                if ( isset( $src['score'] ) && is_numeric( $src['score'] ) ) {
+                    $extra_source['score'] = (float) $src['score'];
+                }
+                if ( isset( $src['authority'] ) && is_numeric( $src['authority'] ) ) {
+                    $extra_source['authority'] = (int) $src['authority'];
+                }
+                $accept( [
+                    'kind' => 'web', 'source_type' => 'web_search', 'title' => $title, 'url' => $url,
+                    'date' => sanitize_text_field( (string) ( $src['date'] ?? '' ) ), 'snippet' => $snippet,
+                    'content' => $content, 'language' => $lang, 'publisher' => (string) ( $src['publisher'] ?? '' ),
+                    'limit' => self::WEB_SOURCE_CHARS, 'clip_label' => 'discovery web source', 'source_extra' => $extra_source,
+                ] );
+            }
+        } elseif ( 'fetch_source' === $tool ) {
+            $url     = trim( (string) ( $payload['url'] ?? '' ) );
+            $content = trim( (string) ( $payload['text'] ?? '' ) );
+            $title   = trim( (string) ( $payload['title'] ?? '' ) );
+            if ( '' === $url ) {
+                $drop( 'web', 'no_public_link', $title, '', $title );
+            } elseif ( is_wp_error( PressHub_AI_Research_Web_Fetch::validate_url( $url ) ) ) {
+                $drop( 'web', 'unsafe_url', $title, $url, $title );
+            } elseif ( '' === $content ) {
+                $drop( 'web', 'no_page_text', $title, $url, $title );
+            } else {
+                $content = PressHub_AI_Web_Search::clean_text( $content );
+                if ( '' === $content ) {
+                    $drop( 'web', 'empty', $title, $url, $title );
+                } else {
+                    if ( '' === $title ) {
+                        $parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- fallback when WordPress is not loaded.
+                        $host  = self::source_domain( $url );
+                        $path  = is_array( $parts ) ? trim( (string) ( $parts['path'] ?? '' ), '/' ) : '';
+                        $title = '' !== $host ? $host . ( '' !== $path ? '/' . $path : '' ) : $url;
+                    }
+                    $lang = self::discovery_language( '', $title . ' ' . $content );
+                    $accept( [
+                        'kind' => 'web', 'source_type' => 'web_search', 'title' => self::clean( $title ), 'url' => $url,
+                        'date' => $date, 'snippet' => '', 'content' => $content, 'language' => $lang,
+                        'limit' => self::WEB_SOURCE_CHARS, 'clip_label' => 'discovery web source',
+                    ] );
+                }
+            }
+        } elseif ( 'academic_search' === $tool ) {
+            foreach ( (array) ( $payload['sources'] ?? [] ) as $src ) {
+                if ( ! is_array( $src ) ) {
+                    continue;
+                }
+                $url   = trim( (string) ( $src['url'] ?? '' ) );
+                $title = self::clean( (string) ( $src['title'] ?? '' ) );
+                $label = '' !== $title ? $title : $url;
+                if ( '' === $url ) {
+                    $drop( 'academic', 'no_public_link', $label, '', $title );
+                    continue;
+                }
+                if ( is_wp_error( PressHub_AI_Research_Web_Fetch::validate_url( $url ) ) ) {
+                    $drop( 'academic', 'unsafe_url', $label, $url, $title );
+                    continue;
+                }
+                $content = trim( (string) ( $src['content'] ?? '' ) );
+                if ( '' === $content ) {
+                    $content = trim( (string) ( $src['abstract'] ?? '' ) );
+                }
+                if ( '' === $content ) {
+                    $drop( 'academic', 'no_page_text', $label, $url, $title );
+                    continue;
+                }
+                $language = self::discovery_language( (string) ( $src['language'] ?? '' ), $title . ' ' . $content );
+                $doi      = strtolower( trim( (string) ( $src['doi'] ?? '' ) ) );
+                $source_extra = [];
+                foreach ( [ 'authors', 'year', 'venue', 'publisher', 'doi', 'abstract', 'origin' ] as $meta_key ) {
+                    if ( isset( $src[ $meta_key ] ) && '' !== $src[ $meta_key ] ) {
+                        $source_extra[ $meta_key ] = $src[ $meta_key ];
+                    }
+                }
+                $verified_extra = [];
+                foreach ( [ 'doi', 'authors', 'year', 'venue', 'publisher', 'origin' ] as $meta_key ) {
+                    if ( isset( $src[ $meta_key ] ) && '' !== $src[ $meta_key ] ) {
+                        $verified_extra[ $meta_key ] = $src[ $meta_key ];
+                    }
+                }
+                $accept( [
+                    'kind' => 'academic', 'source_type' => 'academic', 'title' => $title, 'url' => $url,
+                    'date' => (string) ( $src['date'] ?? '' ), 'snippet' => (string) ( $src['snippet'] ?? '' ),
+                    'content' => self::clean( $content ), 'language' => $language, 'doi' => $doi,
+                    'publisher' => (string) ( $src['publisher'] ?? ( $src['venue'] ?? '' ) ),
+                    'limit' => self::WEB_SOURCE_CHARS, 'clip_label' => 'discovery academic source',
+                    'source_extra' => $source_extra, 'verified_extra' => $verified_extra,
+                ] );
+            }
+        } elseif ( 'social_monitor' === $tool ) {
+            $posts = array_is_list( $payload ) ? $payload : array_values( $payload );
+            foreach ( $posts as $post ) {
+                if ( ! is_array( $post ) ) {
+                    continue;
+                }
+                $text  = self::clean( (string) ( $post['text'] ?? '' ) );
+                $label = '@' . ltrim( self::clean( (string) ( $post['handle'] ?? '' ) ), '@' ) . ' (' . self::clean( (string) ( $post['platform'] ?? '' ) ) . ')';
+                if ( '' === $text ) {
+                    $drop( 'social', 'empty', $label, '', $label );
+                    continue;
+                }
+                if ( $terms ) {
+                    $haystack = $text . ' ' . self::clean( (string) ( $post['platform'] ?? '' ) ) . ' ' . self::clean( (string) ( $post['handle'] ?? '' ) );
+                    if ( self::relevance_score( $haystack, $terms ) < 1 ) {
+                        $drop( 'social', 'not_relevant', $label, '', $label );
+                        continue;
+                    }
+                }
+                $url = trim( (string) ( $post['url'] ?? '' ) );
+                if ( '' === $url ) {
+                    $drop( 'social', 'no_public_link', $label, '', $label );
+                    continue;
+                }
+                if ( is_wp_error( PressHub_AI_Research_Web_Fetch::validate_url( $url ) ) ) {
+                    $drop( 'social', 'unsafe_url', $label, $url, $label );
+                    continue;
+                }
+                $id_raw = trim( (string) ( $post['id'] ?? '' ) );
+                if ( '' === $id_raw ) {
+                    $id_raw = substr( md5( $url ), 0, 8 );
+                }
+                $ts   = (int) ( $post['created_ts'] ?? 0 );
+                $lang = self::discovery_language( (string) ( $post['language'] ?? '' ), $text );
+                $accept( [
+                    'kind' => 'internal', 'source_type' => 'social_post', 'ref' => 'social:' . $id_raw,
+                    'title' => $label, 'url' => $url, 'date' => $ts > 0 ? gmdate( 'Y-m-d', $ts ) : $date,
+                    'snippet' => '', 'content' => $text, 'language' => $lang, 'publisher' => '',
+                    'limit' => self::INTERNAL_SOURCE_CHARS, 'clip_label' => 'discovery social post',
+                ] );
+            }
+        } elseif ( 'document_portal' === $tool ) {
+            $docs = array_is_list( $payload ) ? $payload : array_values( $payload );
+            foreach ( $docs as $doc ) {
+                if ( ! is_array( $doc ) ) {
+                    continue;
+                }
+                $title = self::clean( (string) ( $doc['title'] ?? '' ) );
+                $label = '' !== $title ? $title : (string) ( $doc['source_name'] ?? '' );
+                if ( '' === $title ) {
+                    $drop( 'document', 'empty', $label, '', $label );
+                    continue;
+                }
+                if ( $terms ) {
+                    $haystack = $title . ' ' . self::clean( (string) ( $doc['source_name'] ?? '' ) );
+                    if ( self::relevance_score( $haystack, $terms ) < 1 ) {
+                        $drop( 'document', 'not_relevant', $label, '', $title );
+                        continue;
+                    }
+                }
+                $id   = trim( (string) ( $doc['id'] ?? '' ) );
+                $prefix = class_exists( 'PressHub_AI_Document_Portal' ) && defined( 'PressHub_AI_Document_Portal::OPTION_BODY_PREFIX' ) ? (string) PressHub_AI_Document_Portal::OPTION_BODY_PREFIX : 'presshub_ai_document_portal_body_';
+                $body = isset( $doc['text'] ) && '' !== trim( (string) $doc['text'] )
+                    ? (string) $doc['text']
+                    : ( '' !== $id ? (string) get_option( $prefix . $id, '' ) : '' );
+                $body = trim( $body );
+                if ( '' === $body ) {
+                    $drop( 'document', 'empty', $label, (string) ( $doc['url'] ?? '' ), $title );
+                    continue;
+                }
+                $url = trim( (string) ( $doc['url'] ?? '' ) );
+                if ( '' === $url ) {
+                    $drop( 'document', 'no_public_link', $label, '', $title );
+                    continue;
+                }
+                if ( is_wp_error( PressHub_AI_Research_Web_Fetch::validate_url( $url ) ) ) {
+                    $drop( 'document', 'unsafe_url', $label, $url, $title );
+                    continue;
+                }
+                if ( '' === $id ) {
+                    $id = substr( md5( $url ), 0, 8 );
+                }
+                $ts   = (int) ( $doc['ingested_ts'] ?? 0 );
+                $lang = self::discovery_language( '', $title . ' ' . $body );
+                $accept( [
+                    'kind' => 'internal', 'source_type' => 'document', 'ref' => 'document:' . $id,
+                    'title' => $title, 'url' => $url, 'date' => $ts > 0 ? gmdate( 'Y-m-d', $ts ) : $date,
+                    'snippet' => self::clean( (string) ( $doc['source_name'] ?? '' ) ), 'content' => self::clean( $body ),
+                    'language' => $lang, 'publisher' => self::clean( (string) ( $doc['source_name'] ?? '' ) ),
+                    'limit' => self::INTERNAL_SOURCE_CHARS, 'clip_label' => 'discovery document',
+                ] );
+            }
+        } elseif ( 'archive_search' === $tool ) {
+            $items = isset( $payload['results'] ) && is_array( $payload['results'] ) ? $payload['results'] : ( array_is_list( $payload ) ? $payload : array_values( $payload ) );
+            foreach ( $items as $item ) {
+                if ( ! is_array( $item ) ) {
+                    continue;
+                }
+                $pid   = (int) ( $item['id'] ?? 0 );
+                $title = self::clean( (string) ( $item['title'] ?? '' ) );
+                if ( $pid <= 0 ) {
+                    $drop( 'archive', 'empty', $title, '', $title );
+                    continue;
+                }
+                if ( $pid === $exclude_post_id ) {
+                    $drop( 'archive', 'current_article', $title, '', $title );
+                    continue;
+                }
+                $post = function_exists( 'get_post' ) ? get_post( $pid ) : null;
+                if ( ! $post ) {
+                    $drop( 'archive', 'not_public', $title, '', $title );
+                    continue;
+                }
+                $status = (string) ( is_object( $post ) ? ( $post->post_status ?? '' ) : ( $post['post_status'] ?? '' ) );
+                $ptype  = (string) ( is_object( $post ) ? ( $post->post_type ?? '' ) : ( $post['post_type'] ?? '' ) );
+                if ( '' !== $status && 'publish' !== $status ) {
+                    $drop( 'archive', 'not_published', $title, '', $title );
+                    continue;
+                }
+                if ( '' !== $ptype && 'post' !== $ptype ) {
+                    $drop( 'archive', 'not_research_article', $title, '', $title );
+                    continue;
+                }
+                if ( '' === $title ) {
+                    $title = self::clean( (string) ( is_object( $post ) ? ( $post->post_title ?? '' ) : ( $post['post_title'] ?? '' ) ) );
+                }
+                $body = (string) ( is_object( $post ) ? ( $post->post_content ?? '' ) : ( $post['post_content'] ?? '' ) );
+                $body = trim( PressHub_AI_Research_Web_Fetch::strip_html( $body ) );
+                $content = trim( $title . ( '' !== $body ? "\n" . $body : '' ) );
+                if ( '' === $content ) {
+                    $drop( 'archive', 'empty', $title, '', $title );
+                    continue;
+                }
+                $url = function_exists( 'get_permalink' ) ? (string) get_permalink( $pid ) : (string) ( $item['url'] ?? '' );
+                if ( '' === $url || is_wp_error( PressHub_AI_Research_Web_Fetch::validate_url( $url ) ) ) {
+                    $drop( 'archive', '' === $url ? 'no_public_link' : 'unsafe_url', $title, $url, $title );
+                    continue;
+                }
+                $item_date = (string) ( $item['date'] ?? '' );
+                if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $item_date ) ) {
+                    $pd = (string) ( is_object( $post ) ? ( $post->post_date ?? '' ) : ( $post['post_date'] ?? '' ) );
+                    $item_date = preg_match( '/^\d{4}-\d{2}-\d{2}/', $pd ) ? substr( $pd, 0, 10 ) : $date;
+                }
+                $lang = self::discovery_language( '', $content );
+                $accept( [
+                    'kind' => 'internal', 'source_type' => 'archive', 'ref' => 'archive:' . $pid,
+                    'title' => $title, 'url' => $url, 'date' => $item_date, 'snippet' => '',
+                    'content' => $content, 'language' => $lang, 'publisher' => 'PressHub',
+                    'limit' => self::INTERNAL_SOURCE_CHARS, 'clip_label' => 'discovery archive post',
+                ] );
+            }
+        }
+
+        return [
+            'pack'    => $pack,
+            'request' => $request,
+            'added'   => $added,
+            'dropped' => $dropped_now,
+            'cuts'    => $cuts_now,
+        ];
+    }
+
     public static function today(): string {
         return function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', time() ) : gmdate( 'Y-m-d' );
     }
@@ -189,6 +892,7 @@ class PressHub_AI_Research_Evidence {
         $map   = [
             'web_search'    => 'web',
             'archive'       => 'archive',
+            'academic'      => 'academic',
             'social_post'   => 'social',
             'memory'        => 'memory',
             'dossier_story' => 'dossier',

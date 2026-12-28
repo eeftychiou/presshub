@@ -762,6 +762,23 @@ class PressHub_AI_Research_Articles {
             if ( is_wp_error( $out ) ) {
                 return self::failed_topic( $topic, $out->get_error_message(), $post_id, $all_records, $out->get_error_message() );
             }
+            // #554 slice 1: keep the verified discovery sources merged into the
+            // evidence pack and work request through the draft/Πηγές/history.
+            if ( isset( $out['context'] ) && is_array( $out['context'] ) ) {
+                $before_req_ids = array_values( array_map( 'strval', array_column( (array) ( $base_req['verified_sources'] ?? [] ), 'id' ) ) );
+                if ( isset( $out['context']['evidence_pack'] ) && is_array( $out['context']['evidence_pack'] ) ) {
+                    $pack = $out['context']['evidence_pack'];
+                    $topic['evidence_pack'] = $pack;
+                    $topic['source_stats']  = self::pack_source_stats( $pack );
+                }
+                if ( isset( $out['context']['request'] ) && is_array( $out['context']['request'] ) ) {
+                    $base_req = $out['context']['request'];
+                }
+                $after_req_ids = array_values( array_map( 'strval', array_column( (array) ( $base_req['verified_sources'] ?? [] ), 'id' ) ) );
+                if ( $after_req_ids !== $before_req_ids && class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'record_work_request' ) ) {
+                    PressHub_AI_Journalist_History::record_work_request( $post_id, $base_req, $pack );
+                }
+            }
             $all_records = self::merge_records( $post_id, $all_records, (array) ( $out['generation_record_ids'] ?? [] ) );
             $prompt_refs = array_values( array_unique( array_merge( $prompt_refs, (array) ( $out['prompt_version_refs'] ?? [] ) ), SORT_REGULAR ) );
 
@@ -1739,8 +1756,8 @@ class PressHub_AI_Research_Articles {
         $html  = '<div class="presshub-orchestrator-rounds" id="presshub-orchestrator-rounds-' . (int) $post_id . '">';
         $html .= '<p class="presshub-orchestrator-usage"><strong>' . esc_html__( 'Orchestrator usage:', 'presshub-ai-editor' ) . '</strong> ';
         $html .= esc_html( sprintf(
-            /* translators: 1: article turns, 2: article turn limit, 3: round turns, 4: round turn limit, 5: round searches, 6: search guidance, 7: loop limit, 8: article cost, 9: article cost limit, 10: day cost, 11: day cost limit */
-            __( 'turns %1$d/%2$d on this article, %3$d/%4$d in the round; searches %5$d in the round (guidance %6$d); revision loops up to %7$d per round; estimated cost $%8$.2f/$%9$.2f on the article and $%10$.2f/$%11$.2f today.', 'presshub-ai-editor' ),
+            /* translators: 1: article turns, 2: article turn limit, 3: round turns, 4: round turn limit, 5: round searches, 6: search guidance, 7: loop limit, 8: article cost, 9: article cost limit, 10: day cost, 11: day cost limit, 12: Round-1 discovery searches */
+            __( 'turns %1$d/%2$d on this article, %3$d/%4$d in the round; %12$d Round-1 discovery searches; approval-round searches %5$d in the round (guidance %6$d); revision loops up to %7$d per round; estimated cost $%8$.2f/$%9$.2f on the article and $%10$.2f/$%11$.2f today.', 'presshub-ai-editor' ),
             (int) $usage['article_turns'],
             (int) $article_limit,
             (int) $usage['round_turns'],
@@ -1751,7 +1768,8 @@ class PressHub_AI_Research_Articles {
             (float) $usage['cost_article_usd'],
             (float) $limits['max_cost_per_article'],
             (float) $usage['cost_day_usd'],
-            (float) $limits['max_cost_per_day']
+            (float) $limits['max_cost_per_day'],
+            (int) ( $usage['round1_searches'] ?? 0 )
         ) );
         $html .= '</p>';
 

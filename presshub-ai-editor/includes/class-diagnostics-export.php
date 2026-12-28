@@ -3395,6 +3395,7 @@ class PressHub_AI_Diagnostics_Export {
                 'round'            => (int) ( $usage['round'] ?? 0 ),
                 'round_turns'      => (int) ( $usage['round_turns'] ?? 0 ),
                 'round_searches'   => (int) ( $usage['round_searches'] ?? 0 ),
+                'round1_searches'  => (int) ( $usage['round1_searches'] ?? 0 ),
                 'extra_turns'      => (int) ( $usage['extra_turns'] ?? 0 ),
                 'cost_article_usd' => (float) ( $usage['cost_article_usd'] ?? 0 ),
             ];
