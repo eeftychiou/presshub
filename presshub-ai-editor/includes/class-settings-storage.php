@@ -1173,6 +1173,12 @@ class PressHub_AI_Settings_Storage {
         // Only these two sections are printed field by field (by
         // render_section_with_fields()); every other section renders its own
         // rows, so it registers no add_settings_field() calls (#237).
+        // The Settings API UI functions live in wp-admin, which REST requests
+        // and WP-CLI do not load. Every option is already registered above, so
+        // skip only the UI registration there (#557).
+        if ( ! function_exists( 'add_settings_section' ) || ! function_exists( 'add_settings_field' ) ) {
+            return;
+        }
         add_settings_section( 'presshub_ai_github', __( 'Plugin Updates & GitHub Integration', 'presshub-ai-editor' ), [ $render, 'render_github_section' ], 'presshub-ai' );
         add_settings_section( 'presshub_ai_social', __( 'Social & OpenGraph Metadata', 'presshub-ai-editor' ), [ $render, 'render_social_section' ], 'presshub-ai' );
 
