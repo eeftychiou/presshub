@@ -2,7 +2,8 @@
 /**
  * DeepSeek Web Tools adapter for Daily News Research Articles (#452 / #411 D6).
  *
- * One Chat Completions call on deepseek-flash with the server-side
+ * One Chat Completions call per language/localization group (#554 slice 2) on
+ * deepseek-flash with the server-side
  * deepseek_web_search and deepseek_read_url tools and thinking enabled: the
  * model searches the web and opens pages itself inside the model call. The
  * adapter normalises the returned sources (search `sources` and opened `page`
@@ -86,7 +87,10 @@ class PressHub_AI_Search_DeepSeek_Tools implements PressHub_AI_Web_Search_Provid
         foreach ( $queries as $i => $query ) {
             $lines[] = ( $i + 1 ) . '. ' . $query;
         }
-        $user = __( 'Research these queries and answer factually from the sources you find:', 'presshub-ai-editor' ) . "\n" . implode( "\n", $lines );
+        $context = class_exists( 'PressHub_AI_Web_Search' ) ? PressHub_AI_Web_Search::search_context_line( $options ) : '';
+        $user = __( 'Research these queries and answer factually from the sources you find:', 'presshub-ai-editor' ) . "\n"
+            . ( '' !== $context ? $context . "\n" : '' )
+            . implode( "\n", $lines );
 
         $body = [
             'model'    => $model,

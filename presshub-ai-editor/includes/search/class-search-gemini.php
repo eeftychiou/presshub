@@ -3,7 +3,8 @@
  * Google Gemini Search Grounding adapter for Daily News Research Articles
  * (#411, Slice 1).
  *
- * One generateContent request per topic with the google_search tool. Parses
+ * One generateContent request per language/localization group (#554 slice 2)
+ * with the google_search tool; the facade groups queries before calling the adapter. Parses
  * the grounded answer, the grounding chunks (cited pages) and the grounding
  * supports (snippets), resolves Google grounding redirect links through the
  * safe-fetch guard, and records the call.
@@ -56,7 +57,10 @@ class PressHub_AI_Search_Gemini implements PressHub_AI_Web_Search_Provider {
         foreach ( $queries as $i => $query ) {
             $lines[] = ( $i + 1 ) . '. ' . $query;
         }
-        $user = __( 'Research these queries and answer factually from the sources you find:', 'presshub-ai-editor' ) . "\n" . implode( "\n", $lines );
+        $context = class_exists( 'PressHub_AI_Web_Search' ) ? PressHub_AI_Web_Search::search_context_line( $options ) : '';
+        $user = __( 'Research these queries and answer factually from the sources you find:', 'presshub-ai-editor' ) . "\n"
+            . ( '' !== $context ? $context . "\n" : '' )
+            . implode( "\n", $lines );
 
         $body = [
             'contents'        => [ [ 'role' => 'user', 'parts' => [ [ 'text' => $user ] ] ] ],

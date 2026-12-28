@@ -891,6 +891,26 @@ class PressHub_AI_Journalist_Research_Profile {
                 implode( ', ', $missing_langs )
             );
         }
+        // #554 slice 2: when the pack has a source above daily-news/archive tier,
+        // citing only daily-news/archive sources is a visible guidance warning,
+        // never a stop (soft checks stay guidance, #536 slice 3).
+        if ( class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'source_tier' ) ) {
+            $higher_available = false;
+            $higher_cited     = false;
+            foreach ( $sources as $sid => $source ) {
+                $tier = PressHub_AI_Research_Evidence::source_tier( $source );
+                if ( in_array( $tier, [ 'daily_news_outlet', 'archive' ], true ) ) {
+                    continue;
+                }
+                $higher_available = true;
+                if ( ! empty( $ids[ $sid ] ) ) {
+                    $higher_cited = true;
+                }
+            }
+            if ( $higher_available && ! $higher_cited ) {
+                $warnings[] = 'The draft cites only daily-news or archive sources although the evidence pack includes a primary/official, academic, international or social source; cite at least one non-daily source when available. The article continues with this warning.';
+            }
+        }
         $html = '<h2>Πηγές</h2><ul>';
         foreach ( array_keys( $sources ) as $id ) {
             if ( empty( $ids[ $id ] ) ) {

@@ -733,9 +733,10 @@ class PressHub_AI_Research_Topic_Selector {
                 $q_text = trim( (string) $entry['query'] );
                 $q_lang = sanitize_key( trim( (string) $entry['language'] ) );
                 $queries[] = [
-                    'query'    => $q_text,
-                    'language' => $q_lang,
-                    'reason'   => isset( $entry['reason'] ) && is_scalar( $entry['reason'] ) ? trim( (string) $entry['reason'] ) : '',
+                    'query'        => $q_text,
+                    'language'     => $q_lang,
+                    'reason'       => isset( $entry['reason'] ) && is_scalar( $entry['reason'] ) ? trim( (string) $entry['reason'] ) : '',
+                    'localization' => isset( $entry['localization'] ) && is_scalar( $entry['localization'] ) ? trim( (string) $entry['localization'] ) : '',
                 ];
             }
             $queries_valid = class_exists( 'PressHub_AI_Web_Search' )
