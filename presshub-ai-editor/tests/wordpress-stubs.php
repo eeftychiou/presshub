@@ -971,7 +971,9 @@ if ( ! function_exists( 'wp_unslash' ) ) {
     }
 }
 
-if ( ! function_exists( 'add_settings_section' ) ) {
+// REST and WP-CLI requests load no wp-admin, so the Settings API UI
+// functions are absent; PRESSHUB_TEST_NO_SETTINGS_API simulates that (#557).
+if ( ! defined( 'PRESSHUB_TEST_NO_SETTINGS_API' ) && ! function_exists( 'add_settings_section' ) ) {
     function add_settings_section( $id, $title, $callback, $page ) {
         $GLOBALS['SECTIONS'][ $page ][] = [ 'id' => $id, 'title' => $title, 'callback' => $callback ];
         // Same shape as WordPress, for renderers that print one section at a time.
@@ -980,20 +982,20 @@ if ( ! function_exists( 'add_settings_section' ) ) {
     }
 }
 
-if ( ! function_exists( 'add_settings_field' ) ) {
+if ( ! defined( 'PRESSHUB_TEST_NO_SETTINGS_API' ) && ! function_exists( 'add_settings_field' ) ) {
     function add_settings_field( $id, $title, $callback, $page, $section, $args = [] ) {
         $GLOBALS['FIELDS'][ $page ][ $section ][] = [ 'id' => $id, 'title' => $title, 'callback' => $callback, 'args' => $args ];
         return true;
     }
 }
 
-if ( ! function_exists( 'do_settings_sections' ) ) {
+if ( ! defined( 'PRESSHUB_TEST_NO_SETTINGS_API' ) && ! function_exists( 'do_settings_sections' ) ) {
     function do_settings_sections( $page ) {
         $GLOBALS['RENDERED_SECTIONS'][ $page ] = true;
     }
 }
 
-if ( ! function_exists( 'do_settings_fields' ) ) {
+if ( ! defined( 'PRESSHUB_TEST_NO_SETTINGS_API' ) && ! function_exists( 'do_settings_fields' ) ) {
     function do_settings_fields( $page, $section ) {
         $fields = $GLOBALS['FIELDS'][ $page ][ $section ] ?? [];
         foreach ( $fields as $field ) {
@@ -1021,7 +1023,7 @@ if ( ! function_exists( 'wp_nonce_url' ) ) {
     }
 }
 
-if ( ! function_exists( 'settings_fields' ) ) {
+if ( ! defined( 'PRESSHUB_TEST_NO_SETTINGS_API' ) && ! function_exists( 'settings_fields' ) ) {
     function settings_fields( $option_group ) {
         $GLOBALS['RENDERED_SETTINGS_FIELDS'][ $option_group ] = true;
     }
