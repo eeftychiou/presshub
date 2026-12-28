@@ -4,8 +4,9 @@
  *
  * Reads replies from a dedicated approval mailbox login (Connections →
  * Approval mailbox), separate from the Press release inbox and from the
- * send-only QA alert email setting. A reply acts only when the sender and
- * Reply-To exactly equal the chosen Approval Editor's WordPress email, the
+ * send-only QA alert email setting. A reply acts only when the sender (From)
+ * exactly equals the chosen Approval Editor's WordPress email, and Reply-To,
+ * when present, also equals it (RFC 5322 makes Reply-To optional), the
  * per-request reply code matches a current unexpired unused approval round,
  * the reply is in the request's thread when thread headers are present,
  * provider SPF/DKIM/DMARC results do not fail, the body is plain text with no
@@ -412,16 +413,25 @@ class PressHub_AI_Approval_Mailbox {
         }
         $folders = method_exists( $this->client, 'list_folders' ) ? $this->client->list_folders() : [];
         $folders = is_wp_error( $folders ) || ! is_array( $folders ) ? [] : $folders;
+        $prefix  = method_exists( $this->client, 'get_personal_namespace_prefix' ) ? (string) $this->client->get_personal_namespace_prefix() : '';
+        $delim   = method_exists( $this->client, 'get_delimiter' ) ? (string) $this->client->get_delimiter() : '';
+        $full    = '' !== $prefix && 0 !== strpos( $wanted, $prefix ) ? $prefix . $wanted : $wanted;
+        $candidates = array_values( array_unique( array_filter( [ $wanted, $full ] ) ) );
         foreach ( $folders as $folder ) {
-            if ( 0 === strcasecmp( (string) $folder, $wanted ) ) {
-                return (string) $folder;
+            $folder = (string) $folder;
+            foreach ( $candidates as $candidate ) {
+                if ( 0 === strcasecmp( $folder, $candidate ) ) {
+                    return $folder;
+                }
+                $suffix = $delim . $candidate;
+                if ( '' !== $delim && 0 !== strpos( $candidate, $delim ) && strlen( $folder ) > strlen( $suffix ) && 0 === strcasecmp( substr( $folder, -strlen( $suffix ) ), $suffix ) ) {
+                    return $folder;
+                }
             }
         }
-        $prefix = method_exists( $this->client, 'get_personal_namespace_prefix' ) ? (string) $this->client->get_personal_namespace_prefix() : '';
-        $full   = '' !== $prefix && 0 !== strpos( $wanted, $prefix ) ? $prefix . $wanted : $wanted;
         if ( method_exists( $this->client, 'create_folder' ) ) {
             $created = $this->client->create_folder( $full );
-            if ( is_wp_error( $created ) ) {
+            if ( is_wp_error( $created ) && false === stripos( $created->get_error_message(), 'ALREADYEXISTS' ) && false === stripos( $created->get_error_message(), 'already exists' ) ) {
                 self::log( 'warning', sprintf( 'Approval mailbox: could not create folder "%s": %s', $full, $created->get_error_message() ) );
             }
         }
@@ -518,7 +528,7 @@ class PressHub_AI_Approval_Mailbox {
      */
     public function parse_reply( string $raw ): array {
         $out = [
-            'error' => '', 'subject' => '', 'from' => '', 'to' => '', 'reply_to' => '', 'message_id' => '',
+            'error' => '', 'subject' => '', 'from' => '', 'to' => '', 'reply_to' => '', 'reply_to_present' => false, 'message_id' => '',
             'in_reply_to' => '', 'references' => '', 'code' => '', 'action' => '', 'content' => '',
             'auth' => '', 'attachments' => 0, 'markers' => [], 'body' => '',
         ];
@@ -528,10 +538,20 @@ class PressHub_AI_Approval_Mailbox {
         $from_raw          = (string) ( $headers_all['from'][0] ?? '' );
         $from_emails       = preg_match_all( '/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', $from_raw, $fm ) ? $fm[0] : [];
         $out['from']       = 1 === count( $from_emails ) ? strtolower( trim( (string) $from_emails[0] ) ) : strtolower( trim( (string) ( $msg['from_email'] ?? '' ) ) );
-        $reply_to_raw      = (string) ( $headers_all['reply-to'][0] ?? '' );
-        $rt_emails         = preg_match_all( '/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', $reply_to_raw, $rm ) ? $rm[0] : [];
-        $rt                = '' !== $reply_to_raw ? PressHub_AI_Mime_Parser::parse_address( $reply_to_raw ) : [ '', '' ];
-        $out['reply_to']   = 1 === count( $rt_emails ) ? strtolower( trim( (string) $rt_emails[0] ) ) : ( count( $rt_emails ) > 1 ? 'ambiguous' : '' );
+        $reply_to_headers  = array_values( (array) ( $headers_all['reply-to'] ?? [] ) );
+        $out['reply_to_present'] = ! empty( $reply_to_headers );
+        if ( $out['reply_to_present'] ) {
+            $reply_to_raw = implode( ', ', array_map( 'strval', $reply_to_headers ) );
+            $rt_emails    = preg_match_all( '/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', $reply_to_raw, $rm ) ? $rm[0] : [];
+            if ( 1 === count( $rt_emails ) ) {
+                $parsed_rt      = PressHub_AI_Mime_Parser::parse_address( $reply_to_raw );
+                $out['reply_to'] = '' !== (string) $parsed_rt[1] ? strtolower( trim( (string) $parsed_rt[1] ) ) : 'invalid';
+            } elseif ( count( $rt_emails ) > 1 ) {
+                $out['reply_to'] = 'ambiguous';
+            } else {
+                $out['reply_to'] = 'invalid';
+            }
+        }
         if ( count( $from_emails ) > 1 ) {
             $out['from'] = 'ambiguous';
         }
@@ -612,6 +632,26 @@ class PressHub_AI_Approval_Mailbox {
             $out['error'] = $code_error;
         }
         return $out;
+    }
+
+    /**
+     * Sender check: From must exactly equal the expected approver address;
+     * Reply-To is optional per RFC 5322, but when the header is present it
+     * must parse to that same single address (absent is accepted).
+     */
+    private static function sender_matches( array $parsed, string $email ): bool {
+        if ( '' === $email ) {
+            return false;
+        }
+        $from = (string) ( $parsed['from'] ?? '' );
+        if ( '' === $from || $from !== $email ) {
+            return false;
+        }
+        if ( ! empty( $parsed['reply_to_present'] ) ) {
+            $reply_to = (string) ( $parsed['reply_to'] ?? '' );
+            return '' !== $reply_to && $reply_to === $email;
+        }
+        return true;
     }
 
     /** Extract all recognized action markers from the unquoted plain-text body. */
@@ -738,7 +778,7 @@ class PressHub_AI_Approval_Mailbox {
         $approver_id = (int) $token['user_id'];
         $user = function_exists( 'get_userdata' ) ? get_userdata( $approver_id ) : null;
         $email = $user && isset( $user->user_email ) ? strtolower( trim( (string) $user->user_email ) ) : '';
-        if ( '' === $email || '' === $parsed['from'] || '' === $parsed['reply_to'] || $parsed['from'] !== $email || $parsed['reply_to'] !== $email ) {
+        if ( ! self::sender_matches( $parsed, $email ) ) {
             return $this->reject( 'sender_mismatch', $parsed, $post_id );
         }
         $thread_present = '' !== trim( (string) $parsed['in_reply_to'] ) || '' !== trim( (string) $parsed['references'] );
@@ -822,7 +862,7 @@ class PressHub_AI_Approval_Mailbox {
         $uid   = (int) ( $row['reply_user_id'] ?? 0 );
         $user  = $uid > 0 && function_exists( 'get_userdata' ) ? get_userdata( $uid ) : null;
         $email = $user && isset( $user->user_email ) ? strtolower( trim( (string) $user->user_email ) ) : '';
-        if ( '' === $email || '' === (string) $parsed['from'] || '' === (string) $parsed['reply_to'] || (string) $parsed['from'] !== $email || (string) $parsed['reply_to'] !== $email ) {
+        if ( ! self::sender_matches( $parsed, $email ) ) {
             return $this->reject_question( 'sender_mismatch', $parsed, $row );
         }
         if ( ! $user || ( function_exists( 'user_can' ) && ! user_can( $uid, PressHub_Capabilities::briefing() ) ) ) {
@@ -950,7 +990,7 @@ class PressHub_AI_Approval_Mailbox {
         }
         $subject = '[' . self::site_name() . '] ' . __( 'Question reply not accepted', 'presshub-ai-editor' );
         $reasons = [
-            'sender_mismatch'          => __( 'the sender or Reply-To address does not exactly match the editor this question was sent to', 'presshub-ai-editor' ),
+            'sender_mismatch'          => __( 'the sender address does not exactly match the editor this question was sent to (and Reply-To, when present, must match it too)', 'presshub-ai-editor' ),
             'recipient_inactive'       => __( 'the editor this question was sent to is no longer an active editor or approver', 'presshub-ai-editor' ),
             'thread_mismatch'          => __( 'the reply is not in the question email thread', 'presshub-ai-editor' ),
             'reply_code_missing'       => __( 'the reply code is missing', 'presshub-ai-editor' ),
@@ -1080,7 +1120,7 @@ class PressHub_AI_Approval_Mailbox {
         }
         $subject = '[' . self::site_name() . '] ' . __( 'Approval reply not accepted', 'presshub-ai-editor' );
         $reasons = [
-            'sender_mismatch' => __( 'the sender or Reply-To address does not exactly match the chosen Approval Editor email', 'presshub-ai-editor' ),
+            'sender_mismatch' => __( 'the sender address does not exactly match the chosen Approval Editor email (and Reply-To, when present, must match it too)', 'presshub-ai-editor' ),
             'reply_code_missing' => __( 'the reply code is missing', 'presshub-ai-editor' ),
             'reply_code_ambiguous' => __( 'the reply has more than one reply code', 'presshub-ai-editor' ),
             'invalid_reply_code' => __( 'the reply code is not valid for a current approval round', 'presshub-ai-editor' ),

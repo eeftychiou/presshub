@@ -138,12 +138,14 @@ $reply_raw = static function ( array $o ): string {
         'Subject: ' . ( $o['subject'] ?? 'Re: approval' ),
         'Date: ' . gmdate( 'D, d M Y H:i:s +0000' ),
         'Message-ID: <reply-' . uniqid() . '@example.test>',
-        'Reply-To: ' . ( $o['reply_to'] ?? $from ),
         'In-Reply-To: <' . ( $o['in_reply_to'] ?? 'none@example.test' ) . '>',
         'Authentication-Results: mx.example; spf=pass; dkim=pass; dmarc=pass',
         'MIME-Version: 1.0',
         'Content-Type: text/plain; charset=UTF-8',
     ];
+    if ( empty( $o['no_reply_to'] ) ) {
+        $headers[] = 'Reply-To: ' . ( $o['reply_to'] ?? $from );
+    }
     return implode( "\r\n", $headers ) . "\r\n\r\n" . ( $o['body'] ?? 'APPROVE' );
 };
 
@@ -154,7 +156,7 @@ $reply_raw = static function ( array $o ): string {
 $p1 = $make_post( 5491 );
 PressHub_AI_Journalist_Approval::start_approval( $p1 );
 $mail1 = $latest_mail();
-$right_raw = $reply_raw( [ 'body' => "APPROVE\n\nReply code: " . $mail1['code'] . "\nApproved from email.", 'in_reply_to' => $mail1['message_id'], 'subject' => 'Re: Approval needed [reply-code: ' . $mail1['code'] . ']' ] );
+$right_raw = $reply_raw( [ 'no_reply_to' => true, 'body' => "APPROVE\n\nReply code: " . $mail1['code'] . "\nApproved from email.", 'in_reply_to' => $mail1['message_id'], 'subject' => 'Re: Approval needed [reply-code: ' . $mail1['code'] . ']' ] );
 $client1 = new AMR_Fake_Imap_Client();
 $uid1 = $client1->add( $right_raw );
 $poll1 = ( new PressHub_AI_Approval_Mailbox( $client1, $mailbox_cfg ) )->poll();
