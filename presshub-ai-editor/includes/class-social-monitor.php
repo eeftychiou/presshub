@@ -70,6 +70,593 @@ class PressHub_AI_Social_Monitor {
     /** First path segments of facebook.com that are not a Page or profile. */
     const FACEBOOK_RESERVED = [ 'groups', 'watch', 'events', 'marketplace', 'gaming', 'reel', 'reels', 'photo', 'photo.php', 'photos', 'videos', 'video.php', 'story.php', 'permalink.php', 'share', 'sharer', 'sharer.php', 'login', 'login.php', 'home.php', 'search', 'hashtag', 'stories', 'notifications', 'messages', 'friends', 'bookmarks', 'help', 'policies', 'privacy', 'settings', 'pages', 'people', 'profile.php', 'plugins', 'dialog', 'l.php' ];
 
+    /** Worker capability of the on-demand topic social search (#565, worker 1.21.0+). */
+    const RESEARCH_CAPABILITY = 'research_social_search';
+
+    /** Runtime queue of topic social search jobs (not autoloaded). */
+    const OPTION_RESEARCH_QUEUE = 'presshub_ai_social_monitor_research_queue';
+
+    /** Runtime cache of topic social search results, one option per date (prefix + Y-m-d). */
+    const OPTION_RESEARCH_RESULTS_PREFIX = 'presshub_ai_social_search_';
+
+    /** Protocol constant: days of recent posts a topic social search asks for. */
+    const RESEARCH_SEARCH_DAYS = 7;
+
+    /** Protocol constant: most posts kept from one topic social search. */
+    const RESEARCH_SEARCH_MAX_POSTS = 12;
+
+    /** Protocol constant: platforms the on-demand worker search reads. */
+    const RESEARCH_SEARCH_PLATFORMS = [ 'x', 'tiktok' ];
+
+    /** Protocol constant: a topic social search job not taken in this time is dropped (s). */
+    const RESEARCH_TTL = 21600;
+
+    /** Protocol constant: a claimed topic social search not reported in this time is handed out again (s). */
+    const RESEARCH_CLAIM_TIMEOUT = 1800;
+
+    /** Protocol constant: tries per topic social search job. */
+    const RESEARCH_MAX_ATTEMPTS = 3;
+
+    /** Protocol constant: seconds a failed topic social search waits before another try. */
+    const RESEARCH_RETRY_DELAY = 300;
+
+    /** Protocol constant: default/maximum rows returned by the filtered fast-path search. */
+    const FILTER_DEFAULT_LIMIT = 30;
+    const FILTER_MAX_LIMIT     = 100;
+
+    /** Clock override for tests (the research search queue/cache). */
+    private static ?int $now = null;
+
+    public static function set_now( ?int $now ): void {
+        self::$now = $now;
+    }
+
+    private static function clock(): int {
+        return self::$now ?? time();
+    }
+
+    /* ------------------------------------------------------------------
+     * Topic-scoped fast-path filter and on-demand worker search (#565)
+     * ---------------------------------------------------------------- */
+
+    /** Language of a stored/social post (detected from its text when not stored). */
+    private static function post_language( array $post ): string {
+        $given = isset( $post['language'] ) && is_scalar( $post['language'] ) ? sanitize_key( (string) $post['language'] ) : '';
+        if ( '' !== $given ) {
+            return $given;
+        }
+        $text = trim( (string) ( $post['text'] ?? '' ) );
+        if ( '' === $text ) {
+            return 'unknown';
+        }
+        if ( class_exists( 'PressHub_AI_Web_Search' ) && method_exists( 'PressHub_AI_Web_Search', 'detect_language' ) ) {
+            return (string) PressHub_AI_Web_Search::detect_language( $text );
+        }
+        if ( preg_match( '/\p{Greek}/u', $text ) ) {
+            return 'el';
+        }
+        if ( preg_match( '/\p{Arabic}/u', $text ) ) {
+            return 'ar';
+        }
+        if ( preg_match( '/\p{Cyrillic}/u', $text ) ) {
+            return 'ru';
+        }
+        if ( preg_match( '/\p{Han}/u', $text ) ) {
+            return 'zh';
+        }
+        return 'en';
+    }
+
+    /** ISO date (Y-m-d) as UTC day bounds [00:00:00, 23:59:59]; null when invalid. */
+    private static function day_bounds( string $date ): ?array {
+        if ( ! preg_match( '/^(\d{4})-(\d{2})-(\d{2})$/', $date, $m ) || ! checkdate( (int) $m[2], (int) $m[3], (int) $m[1] ) ) {
+            return null;
+        }
+        $start = strtotime( $date . ' 00:00:00 UTC' );
+        if ( false === $start ) {
+            return null;
+        }
+        return [ $start, $start + 86399 ];
+    }
+
+    /**
+     * Filter the stored monitor posts by topic/keyword, language and date
+     * window (#565 fast path). Read-only: never marks posts as used and never
+     * writes the store.
+     *
+     * Args: query/topic/keywords (text or list; any term matches),
+     * language (el/en/tr/...), date (UTC day), since/until (UTC days inclusive),
+     * limit (1-100, default 30).
+     *
+     * @return array<int,array> Matching stored posts, newest first.
+     */
+    public static function search( array $args = [] ): array {
+        $store = self::load();
+        $terms = [];
+        foreach ( [ 'query', 'topic', 'keywords', 'q' ] as $key ) {
+            if ( ! array_key_exists( $key, $args ) ) {
+                continue;
+            }
+            $value = $args[ $key ];
+            $items = is_array( $value ) ? $value : [ $value ];
+            foreach ( $items as $item ) {
+                if ( ! is_scalar( $item ) ) {
+                    continue;
+                }
+                $text = trim( (string) $item );
+                if ( '' === $text ) {
+                    continue;
+                }
+                $parts = preg_split( '/[\s,]+/u', $text, -1, PREG_SPLIT_NO_EMPTY ) ?: [];
+                foreach ( $parts as $part ) {
+                    $part = trim( (string) $part, "\"'“”" );
+                    $len  = function_exists( 'mb_strlen' ) ? mb_strlen( $part ) : strlen( $part );
+                    if ( $len >= 2 ) {
+                        $terms[] = function_exists( 'mb_strtolower' ) ? mb_strtolower( $part, 'UTF-8' ) : strtolower( $part );
+                    }
+                }
+            }
+        }
+        $terms = array_values( array_unique( $terms ) );
+
+        $language = isset( $args['language'] ) && is_scalar( $args['language'] ) ? sanitize_key( (string) $args['language'] ) : '';
+        $bounds   = [ null, null ];
+        if ( isset( $args['date'] ) && is_scalar( $args['date'] ) ) {
+            $day = self::day_bounds( trim( (string) $args['date'] ) );
+            if ( null !== $day ) {
+                $bounds = $day;
+            }
+        }
+        if ( isset( $args['since'] ) && is_scalar( $args['since'] ) ) {
+            $day = self::day_bounds( trim( (string) $args['since'] ) );
+            if ( null !== $day ) {
+                $bounds[0] = $day[0];
+            }
+        }
+        if ( isset( $args['until'] ) && is_scalar( $args['until'] ) ) {
+            $day = self::day_bounds( trim( (string) $args['until'] ) );
+            if ( null !== $day ) {
+                $bounds[1] = $day[1];
+            }
+        }
+        $limit = isset( $args['limit'] ) && is_numeric( $args['limit'] ) ? (int) $args['limit'] : self::FILTER_DEFAULT_LIMIT;
+        $limit = max( 1, min( self::FILTER_MAX_LIMIT, $limit ) );
+
+        $matches = [];
+        foreach ( $store as $post ) {
+            if ( ! is_array( $post ) ) {
+                continue;
+            }
+            $text = trim( (string) ( $post['text'] ?? '' ) );
+            if ( '' === $text ) {
+                continue;
+            }
+            if ( $terms ) {
+                $hay = $text . ' ' . (string) ( $post['author_name'] ?? '' ) . ' ' . (string) ( $post['handle'] ?? '' );
+                $hay = function_exists( 'mb_strtolower' ) ? mb_strtolower( $hay, 'UTF-8' ) : strtolower( $hay );
+                $hit = false;
+                foreach ( $terms as $term ) {
+                    if ( false !== strpos( $hay, $term ) ) {
+                        $hit = true;
+                        break;
+                    }
+                }
+                if ( ! $hit ) {
+                    continue;
+                }
+            }
+            if ( '' !== $language && self::post_language( $post ) !== $language ) {
+                continue;
+            }
+            $ts = (int) ( $post['created_ts'] ?? 0 );
+            if ( null !== $bounds[0] || null !== $bounds[1] ) {
+                if ( $ts <= 0 ) {
+                    continue;
+                }
+                if ( null !== $bounds[0] && $ts < $bounds[0] ) {
+                    continue;
+                }
+                if ( null !== $bounds[1] && $ts > $bounds[1] ) {
+                    continue;
+                }
+            }
+            $matches[] = $post;
+        }
+        usort( $matches, static function ( $a, $b ) {
+            return ( (int) ( $b['created_ts'] ?? 0 ) <=> (int) ( $a['created_ts'] ?? 0 ) )
+                ?: strcmp( (string) ( $a['id'] ?? '' ), (string) ( $b['id'] ?? '' ) );
+        } );
+        return array_slice( $matches, 0, $limit );
+    }
+
+    /**
+     * Topic search args from the topic/Orchestrator's chosen language and
+     * locale (first web query entry when the topic has no explicit fields).
+     * Never hard-codes Cyprus or lang:el.
+     *
+     * @return array{query:string,language:string,locale:string,since:string,until:string,platforms:string[],max_posts:int}
+     */
+    public static function research_topic_search_args( array $topic, string $date = '' ): array {
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            $date = isset( $topic['date'] ) && is_scalar( $topic['date'] ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', (string) $topic['date'] )
+                ? (string) $topic['date']
+                : gmdate( 'Y-m-d' );
+        }
+        $entry = [];
+        if ( ! empty( $topic['web_queries'] ) && is_array( $topic['web_queries'] ) ) {
+            foreach ( $topic['web_queries'] as $candidate ) {
+                if ( is_array( $candidate ) && isset( $candidate['query'] ) && is_scalar( $candidate['query'] ) && '' !== trim( (string) $candidate['query'] ) ) {
+                    $entry = $candidate;
+                    break;
+                }
+                if ( is_scalar( $candidate ) && '' !== trim( (string) $candidate ) ) {
+                    $entry = [ 'query' => trim( (string) $candidate ) ];
+                    break;
+                }
+            }
+        }
+        $query = '';
+        foreach ( [ 'social_query', 'search_query', 'query' ] as $key ) {
+            if ( isset( $topic[ $key ] ) && is_scalar( $topic[ $key ] ) && '' !== trim( (string) $topic[ $key ] ) ) {
+                $query = trim( (string) $topic[ $key ] );
+                break;
+            }
+        }
+        if ( '' === $query && ! empty( $entry['query'] ) && is_scalar( $entry['query'] ) ) {
+            $query = trim( (string) $entry['query'] );
+        }
+        if ( '' === $query && ! empty( $topic['title'] ) && is_scalar( $topic['title'] ) ) {
+            $query = trim( (string) $topic['title'] );
+        }
+        if ( '' === $query && ! empty( $topic['matched_entities'] ) && is_array( $topic['matched_entities'] ) ) {
+            $names = [];
+            foreach ( $topic['matched_entities'] as $name ) {
+                if ( is_scalar( $name ) && '' !== trim( (string) $name ) ) {
+                    $names[] = trim( (string) $name );
+                }
+            }
+            $query = implode( ' ', array_slice( $names, 0, 5 ) );
+        }
+        $query = function_exists( 'mb_substr' ) ? mb_substr( $query, 0, 200 ) : substr( $query, 0, 200 );
+
+        $language = '';
+        foreach ( [ 'language', 'lang' ] as $key ) {
+            if ( isset( $topic[ $key ] ) && is_scalar( $topic[ $key ] ) && '' !== trim( (string) $topic[ $key ] ) ) {
+                $language = sanitize_key( (string) $topic[ $key ] );
+                break;
+            }
+        }
+        if ( '' === $language && ! empty( $entry['language'] ) && is_scalar( $entry['language'] ) ) {
+            $language = sanitize_key( (string) $entry['language'] );
+        }
+        $locale = '';
+        foreach ( [ 'locale', 'localization' ] as $key ) {
+            if ( isset( $topic[ $key ] ) && is_scalar( $topic[ $key ] ) && '' !== trim( (string) $topic[ $key ] ) ) {
+                $locale = trim( (string) $topic[ $key ] );
+                break;
+            }
+        }
+        if ( '' === $locale && ! empty( $entry['localization'] ) && is_scalar( $entry['localization'] ) ) {
+            $locale = trim( (string) $entry['localization'] );
+        }
+        if ( '' !== $locale && class_exists( 'PressHub_AI_Web_Search' ) && method_exists( 'PressHub_AI_Web_Search', 'sanitize_localization' ) ) {
+            $locale = (string) PressHub_AI_Web_Search::sanitize_localization( $locale );
+        }
+        if ( '' === $locale && '' !== $language && class_exists( 'PressHub_AI_Web_Search' ) && method_exists( 'PressHub_AI_Web_Search', 'default_localization_for_language' ) ) {
+            $locale = (string) PressHub_AI_Web_Search::default_localization_for_language( $language );
+        }
+        if ( '' === $language && '' !== $locale ) {
+            $parts    = explode( '-', $locale );
+            $language = sanitize_key( (string) ( $parts[0] ?? '' ) );
+        }
+        $since_ts = strtotime( $date . ' 00:00:00 UTC' );
+        if ( false === $since_ts ) {
+            $since_ts = (int) strtotime( gmdate( 'Y-m-d' ) . ' 00:00:00 UTC' );
+        }
+        return [
+            'query'     => $query,
+            'language'  => $language,
+            'locale'    => $locale,
+            'since'     => gmdate( 'Y-m-d', $since_ts - self::RESEARCH_SEARCH_DAYS * 86400 ),
+            'until'     => $date,
+            'platforms' => self::RESEARCH_SEARCH_PLATFORMS,
+            'max_posts' => self::RESEARCH_SEARCH_MAX_POSTS,
+        ];
+    }
+
+    /** Runtime queue of topic social search jobs. */
+    public static function get_research_queue(): array {
+        $queue = get_option( self::OPTION_RESEARCH_QUEUE, [] );
+        return is_array( $queue ) ? $queue : [];
+    }
+
+    /** Runtime cache of one day's topic social search results. */
+    public static function get_research_results_cache( string $date ): array {
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            return [];
+        }
+        $cache = get_option( self::OPTION_RESEARCH_RESULTS_PREFIX . $date, [] );
+        return is_array( $cache ) ? $cache : [];
+    }
+
+    /**
+     * Queue one topic social search job before Round 1 (idempotent: a waiting
+     * job or an already cached result covers it). The worker claims it only
+     * when it reports RESEARCH_CAPABILITY.
+     */
+    public static function queue_research_search( string $date, string $slug, array $args ): bool {
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            return false;
+        }
+        $slug = sanitize_title( $slug );
+        if ( '' === $slug ) {
+            $slug = 'topic';
+        }
+        if ( isset( self::get_research_results_cache( $date )[ $slug ] ) ) {
+            return true;
+        }
+        $query = isset( $args['query'] ) && is_scalar( $args['query'] ) ? trim( (string) $args['query'] ) : '';
+        if ( '' === $query ) {
+            return false;
+        }
+        $id    = 'social_search:' . $date . ':' . $slug;
+        $queue = self::get_research_queue();
+        if ( isset( $queue[ $id ] ) ) {
+            return true;
+        }
+        $platforms = isset( $args['platforms'] ) && is_array( $args['platforms'] )
+            ? array_values( array_intersect( self::RESEARCH_SEARCH_PLATFORMS, array_map( 'strval', $args['platforms'] ) ) )
+            : self::RESEARCH_SEARCH_PLATFORMS;
+        if ( empty( $platforms ) ) {
+            $platforms = self::RESEARCH_SEARCH_PLATFORMS;
+        }
+        $queue[ $id ] = [
+            'id'         => $id,
+            'kind'       => 'social_search',
+            'date'       => $date,
+            'slug'       => $slug,
+            'query'      => function_exists( 'mb_substr' ) ? mb_substr( $query, 0, 200 ) : substr( $query, 0, 200 ),
+            'language'   => isset( $args['language'] ) && is_scalar( $args['language'] ) ? sanitize_key( (string) $args['language'] ) : '',
+            'locale'     => isset( $args['locale'] ) && is_scalar( $args['locale'] ) ? trim( (string) $args['locale'] ) : '',
+            'since'      => isset( $args['since'] ) && is_scalar( $args['since'] ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', (string) $args['since'] ) ? (string) $args['since'] : '',
+            'until'      => isset( $args['until'] ) && is_scalar( $args['until'] ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', (string) $args['until'] ) ? (string) $args['until'] : $date,
+            'platforms'  => $platforms,
+            'max_posts'  => isset( $args['max_posts'] ) && is_numeric( $args['max_posts'] ) ? max( 1, min( 50, (int) $args['max_posts'] ) ) : self::RESEARCH_SEARCH_MAX_POSTS,
+            'queued_at'  => self::clock(),
+            'attempts'   => 0,
+            'claimed_at' => 0,
+            'not_before' => 0,
+            'last_error' => '',
+        ];
+        if ( count( $queue ) > 100 ) {
+            uasort( $queue, static function ( $a, $b ) {
+                return (int) ( $a['queued_at'] ?? 0 ) <=> (int) ( $b['queued_at'] ?? 0 );
+            } );
+            $queue = array_slice( $queue, -100, null, true );
+        }
+        update_option( self::OPTION_RESEARCH_QUEUE, $queue, false );
+        return true;
+    }
+
+    /** Whether a job holds a current claim (attempt guard like Memory_Bridge). */
+    private static function holds_research_claim( array $job, int $attempt ): bool {
+        if ( empty( $job['claimed_at'] ) ) {
+            return false;
+        }
+        return $attempt <= 0 || $attempt === (int) ( $job['attempts'] ?? 0 );
+    }
+
+    /**
+     * Hand out one topic social search job only to a worker that reports the
+     * new capability. Older workers do not declare it and never receive it.
+     */
+    public static function claim_research_search( array $capabilities ): ?array {
+        if ( ! in_array( self::RESEARCH_CAPABILITY, array_map( 'strval', $capabilities ), true ) ) {
+            return null;
+        }
+        $queue = self::get_research_queue();
+        $now   = self::clock();
+        $dirty = false;
+        $picked = null;
+        uasort( $queue, static function ( $a, $b ) {
+            return ( (int) ( $a['queued_at'] ?? 0 ) <=> (int) ( $b['queued_at'] ?? 0 ) )
+                ?: strcmp( (string) ( $a['id'] ?? '' ), (string) ( $b['id'] ?? '' ) );
+        } );
+        foreach ( $queue as $id => $job ) {
+            if ( 'social_search' !== (string) ( $job['kind'] ?? '' ) ) {
+                continue;
+            }
+            if ( (int) ( $job['queued_at'] ?? 0 ) + self::RESEARCH_TTL < $now ) {
+                unset( $queue[ $id ] );
+                $dirty = true;
+                self::log( 'info', sprintf( 'Social search: topic job %s expired before the worker took it.', (string) $id ) );
+                continue;
+            }
+            $claimed = (int) ( $job['claimed_at'] ?? 0 );
+            if ( $claimed > 0 && $claimed + self::RESEARCH_CLAIM_TIMEOUT > $now ) {
+                continue;
+            }
+            if ( (int) ( $job['not_before'] ?? 0 ) > $now ) {
+                continue;
+            }
+            if ( (int) ( $job['attempts'] ?? 0 ) >= self::RESEARCH_MAX_ATTEMPTS ) {
+                unset( $queue[ $id ] );
+                $dirty = true;
+                self::log( 'warning', sprintf( 'Social search: topic job %s dropped after %d attempts.', (string) $id, self::RESEARCH_MAX_ATTEMPTS ) );
+                continue;
+            }
+            $job['claimed_at'] = $now;
+            $job['attempts']   = (int) ( $job['attempts'] ?? 0 ) + 1;
+            $queue[ $id ]      = $job;
+            $dirty             = true;
+            $picked            = [
+                'id'        => (string) $id,
+                'kind'      => 'social_search',
+                'attempt'   => (int) $job['attempts'],
+                'date'      => (string) $job['date'],
+                'slug'      => (string) $job['slug'],
+                'query'     => (string) $job['query'],
+                'language'  => (string) $job['language'],
+                'locale'    => (string) $job['locale'],
+                'since'     => (string) $job['since'],
+                'until'     => (string) $job['until'],
+                'platforms' => array_values( (array) $job['platforms'] ),
+                'max_posts' => (int) $job['max_posts'],
+            ];
+            break;
+        }
+        if ( $dirty ) {
+            update_option( self::OPTION_RESEARCH_QUEUE, $queue, false );
+        }
+        return $picked;
+    }
+
+    /** Normalise worker search posts into the stored social post shape (without touching the monitor store). */
+    private static function clean_research_posts( array $posts, int $max ): array {
+        $out  = [];
+        $seen = [];
+        $posts = array_values( array_filter( array_slice( $posts, 0, 500 ), 'is_array' ) );
+        usort( $posts, static function ( $a, $b ) {
+            $ta = is_numeric( $a['created_at'] ?? null ) ? (int) $a['created_at'] : (int) strtotime( (string) ( $a['created_at'] ?? '' ) );
+            $tb = is_numeric( $b['created_at'] ?? null ) ? (int) $b['created_at'] : (int) strtotime( (string) ( $b['created_at'] ?? '' ) );
+            return $tb <=> $ta;
+        } );
+        foreach ( $posts as $raw ) {
+            $platform = strtolower( trim( (string) ( $raw['platform'] ?? '' ) ) );
+            if ( ! in_array( $platform, self::RESEARCH_SEARCH_PLATFORMS, true ) ) {
+                continue;
+            }
+            $post_id = (string) ( $raw['id'] ?? ( $raw['post_id'] ?? '' ) );
+            if ( ! preg_match( '/^\d{1,25}$/', $post_id ) ) {
+                continue;
+            }
+            $handle = strtolower( ltrim( (string) ( $raw['handle'] ?? '' ), '@' ) );
+            if ( '' !== $handle && ! preg_match( '/^[a-z0-9_.\-]{1,100}$/', $handle ) ) {
+                $handle = '';
+            }
+            $text = self::clean_text( (string) ( $raw['text'] ?? '' ), 5000 );
+            if ( '' === $text ) {
+                continue;
+            }
+            $created = $raw['created_at'] ?? ( $raw['created_ts'] ?? 0 );
+            $created_ts = is_numeric( $created ) ? (int) $created : (int) strtotime( (string) $created );
+            if ( $created_ts <= 0 ) {
+                continue;
+            }
+            $store_id = $platform . '_' . $post_id;
+            if ( isset( $seen[ $store_id ] ) ) {
+                continue;
+            }
+            $seen[ $store_id ] = true;
+            $url = 'x' === $platform
+                ? 'https://x.com/' . ( '' !== $handle ? $handle : 'i' ) . '/status/' . $post_id
+                : 'https://www.tiktok.com/@' . $handle . '/video/' . $post_id;
+            if ( 'tiktok' === $platform && preg_match( '#^https://(www\.)?tiktok\.com/@[A-Za-z0-9_.]+/(video|photo)/\d+#', (string) ( $raw['url'] ?? '' ) ) ) {
+                $url = (string) $raw['url'];
+            }
+            $author = self::clean_text( (string) ( $raw['author_name'] ?? ( '' !== $handle ? '@' . $handle : '' ) ), 120 );
+            $media  = is_array( $raw['media'] ?? null ) ? $raw['media'] : [];
+            $mtype  = in_array( $media['type'] ?? '', [ 'video', 'image' ], true ) ? (string) $media['type'] : 'none';
+            $out[]  = [
+                'id'              => $store_id,
+                'platform'        => $platform,
+                'post_id'         => $post_id,
+                'handle'          => $handle,
+                'author_name'     => $author,
+                'source_name'     => $author,
+                'url'             => $url,
+                'text'            => $text,
+                'created_ts'      => $created_ts,
+                'received_ts'     => self::clock(),
+                'media_type'      => $mtype,
+                'duration_sec'    => max( 0, (int) ( $media['duration_sec'] ?? 0 ) ),
+                'transcript'      => '',
+                'media_failed'    => '',
+                'used_in'         => '',
+                'local_requested' => 0,
+            ];
+            if ( count( $out ) >= $max ) {
+                break;
+            }
+        }
+        return $out;
+    }
+
+    /** Store the results of a claimed topic social search job. */
+    public static function complete_research_search( string $id, array $posts, int $attempt = 0 ): bool {
+        $queue = self::get_research_queue();
+        $job   = $queue[ $id ] ?? null;
+        if ( ! is_array( $job ) || ! self::holds_research_claim( $job, $attempt ) ) {
+            return false;
+        }
+        unset( $queue[ $id ] );
+        update_option( self::OPTION_RESEARCH_QUEUE, $queue, false );
+        $date  = (string) ( $job['date'] ?? '' );
+        $slug  = (string) ( $job['slug'] ?? '' );
+        $clean = self::clean_research_posts( $posts, (int) ( $job['max_posts'] ?? self::RESEARCH_SEARCH_MAX_POSTS ) );
+        $cache = self::get_research_results_cache( $date );
+        $cache[ $slug ] = [ 'at' => self::clock(), 'posts' => $clean ];
+        update_option( self::OPTION_RESEARCH_RESULTS_PREFIX . $date, $cache, false );
+        self::log( 'info', sprintf( 'Social search: topic job %s returned %d post(s).', $id, count( $clean ) ), [ 'id' => $id, 'date' => $date, 'slug' => $slug, 'posts' => count( $clean ) ] );
+        return true;
+    }
+
+    /** Report a failed topic social search; handed out again after the retry delay. */
+    public static function fail_research_search( string $id, string $error, int $attempt = 0 ): bool {
+        $queue = self::get_research_queue();
+        $job   = $queue[ $id ] ?? null;
+        if ( ! is_array( $job ) || ! self::holds_research_claim( $job, $attempt ) ) {
+            return false;
+        }
+        $queue[ $id ]['claimed_at'] = 0;
+        $queue[ $id ]['not_before'] = self::clock() + self::RESEARCH_RETRY_DELAY * max( 1, (int) ( $job['attempts'] ?? 1 ) );
+        $queue[ $id ]['last_error'] = function_exists( 'mb_substr' ) ? mb_substr( $error, 0, 300 ) : substr( $error, 0, 300 );
+        update_option( self::OPTION_RESEARCH_QUEUE, $queue, false );
+        self::log( 'warning', sprintf( 'Social search: topic job %s failed (attempt %d of %d): %s', $id, (int) ( $job['attempts'] ?? 0 ), self::RESEARCH_MAX_ATTEMPTS, (string) ( $queue[ $id ]['last_error'] ?? '' ) ) );
+        return true;
+    }
+
+    /** Cached posts of one topic social search (never calls the worker). */
+    public static function research_search_results( string $date, string $slug ): array {
+        $slug  = sanitize_title( $slug );
+        $cache = self::get_research_results_cache( $date );
+        $entry = $cache[ $slug ] ?? null;
+        return is_array( $entry ) && is_array( $entry['posts'] ?? null ) ? array_values( $entry['posts'] ) : [];
+    }
+
+    /** Topic slugs that have no cached social search result for the date. */
+    public static function research_search_missing( string $date, array $slugs ): array {
+        $cache   = self::get_research_results_cache( $date );
+        $missing = [];
+        foreach ( array_values( array_unique( array_map( 'strval', $slugs ) ) ) as $slug ) {
+            if ( ! isset( $cache[ sanitize_title( $slug ) ] ) ) {
+                $missing[] = $slug;
+            }
+        }
+        return $missing;
+    }
+
+    /** Whether any topic social search job for these slugs is still queued or out with the worker. */
+    public static function research_search_pending( string $date, array $slugs, ?int $now = null ): bool {
+        $wanted = [];
+        foreach ( $slugs as $slug ) {
+            $wanted[ sanitize_title( (string) $slug ) ] = true;
+        }
+        $now = $now ?? self::clock();
+        foreach ( self::get_research_queue() as $job ) {
+            if ( 'social_search' !== (string) ( $job['kind'] ?? '' ) || (string) ( $job['date'] ?? '' ) !== $date ) {
+                continue;
+            }
+            if ( ! isset( $wanted[ sanitize_title( (string) ( $job['slug'] ?? '' ) ) ] ) ) {
+                continue;
+            }
+            if ( (int) ( $job['queued_at'] ?? 0 ) + self::RESEARCH_TTL >= $now ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /* ------------------------------------------------------------------
      * Targets
      * ---------------------------------------------------------------- */
@@ -746,6 +1333,38 @@ class PressHub_AI_Social_Monitor {
             'callback'            => [ __CLASS__, 'rest_transcript' ],
             'permission_callback' => $auth,
         ] );
+        register_rest_route( $ns, '/worker/social-search/claim', [
+            'methods'             => 'POST',
+            'callback'            => [ __CLASS__, 'rest_research_search_claim' ],
+            'permission_callback' => $auth,
+        ] );
+        register_rest_route( $ns, '/worker/social-search/complete', [
+            'methods'             => 'POST',
+            'callback'            => [ __CLASS__, 'rest_research_search_complete' ],
+            'permission_callback' => $auth,
+        ] );
+        register_rest_route( $ns, '/worker/social-search/fail', [
+            'methods'             => 'POST',
+            'callback'            => [ __CLASS__, 'rest_research_search_fail' ],
+            'permission_callback' => $auth,
+        ] );
+    }
+
+    /** POST /worker/social-search/claim { capabilities: [ research_social_search ] } -> { enabled, job } */
+    public static function rest_research_search_claim( $request ) {
+        $caps = self::param( $request, 'capabilities' );
+        return [ 'enabled' => true, 'job' => self::claim_research_search( is_array( $caps ) ? $caps : [] ) ];
+    }
+
+    /** POST /worker/social-search/complete { id, attempt?, posts: [...] } */
+    public static function rest_research_search_complete( $request ) {
+        $posts = self::param( $request, 'posts' );
+        return [ 'ok' => self::complete_research_search( (string) self::param( $request, 'id' ), is_array( $posts ) ? $posts : [], (int) self::param( $request, 'attempt' ) ) ];
+    }
+
+    /** POST /worker/social-search/fail { id, attempt?, error } */
+    public static function rest_research_search_fail( $request ) {
+        return [ 'ok' => self::fail_research_search( (string) self::param( $request, 'id' ), (string) self::param( $request, 'error' ), (int) self::param( $request, 'attempt' ) ) ];
     }
 
     private static function param( $request, string $key ) {

@@ -64,6 +64,10 @@ PRESSHUB_HINDSIGHT_URL=http://127.0.0.1:9178
 # Set to true to disable editorial memory sync on this worker
 PRESSHUB_MEMORY_DISABLED=false
 
+# Research topic social search (worker 1.21.0+): claims topic-scoped social search jobs
+# after topic selection and runs them with the job's language/locale. Set to true to disable.
+PRESSHUB_SOCIAL_SEARCH_DISABLED=false
+
 # On-demand export pull (PressHub -> Connections -> Automation worker -> Export Pull Token)
 # Dedicated read-only token, not PRESSHUB_WORKER_SECRET; read from .env only (no --token flag).
 PRESSHUB_EXPORT_PULL_TOKEN=your-export-pull-token-here
@@ -208,6 +212,10 @@ Files land in `PRESSHUB_EXPORT_DIR` (default `/home/presshub/presshub-exports`) 
 
 ### Document portals (PDF / DOCX)
 News Sources of type **Document Portal (PDF / DOCX)** (such as Cyprus Parliament plenary agendas and committee weekly programs) are scanned on the worker in Chrome (`sessions-reader/chrome-profile-documents`, honoring `PRESSHUB_HEADLESS`) so Cloudflare-protected portals can be read reliably. The worker polls `GET /wp-json/presshub-social/v1/documents/targets`, seeds existing links on a portal's first run without downloading the archive, extracts unseen `.pdf`/`.docx` links from main content, verifies `%PDF`/`PK` magic bytes, saves a local copy on disk (`downloads/documents/YYYY-MM-DD/`, or `PRESSHUB_DOCUMENTS_DIR`, automatically pruned after 180 days / `PRESSHUB_DOCUMENTS_RETENTION_DAYS`), and uploads one document per request to `POST /wp-json/presshub-social/v1/documents/ingest`. `PRESSHUB_DOCUMENTS_DISABLED=true` turns it off on this worker.
+
+### Research topic social search (worker 1.21.0+)
+
+After the topic chooser picks a research topic, WordPress queues a topic-scoped social search job. The worker claims it from `POST /wp-json/presshub-social/v1/worker/social-search/claim` declaring the `research_social_search` capability (older workers never receive it), runs the shared Trending Playwright search on X and TikTok using the topic's own `language` and `locale` (the X query uses `lang:<language>` only when the job carries a language; `Accept-Language` uses the job locale — no hard-coded `lang:el` or Cyprus), and reports the posts to `/worker/social-search/complete` (or `/fail` with the claim attempt). Results are verified and tagged `social_primary` by WordPress. `PRESSHUB_SOCIAL_SEARCH_DISABLED=true` turns it off on this worker.
 
 ### Podcast MP3 files
 Gemini voices come back as WAV, so WordPress saves each morning and noon episode as a WAV file (about 32 MB for 11 minutes), and the site's host has no MP3 encoder. On every poll the worker asks `POST /wp-json/presshub-social/v1/worker/audio/claim` for one waiting episode, downloads the WAV, encodes a mono MP3 with the bundled ffmpeg at the bitrate WordPress sends (PressHub → Settings → Daily Briefing → **Podcast MP3 bitrate**, default 64 kbps: about 5 MB) and sends it to `POST /worker/audio/complete`. WordPress then plays the MP3 in the post, gives it to the social jobs and deletes the WAV a day later. A failed conversion goes to `POST /worker/audio/fail` and is tried again on a later poll, three times in all. Episodes made while the worker is off are converted when it comes back. `PRESSHUB_MP3_DISABLED=true` turns it off on this worker.

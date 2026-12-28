@@ -14,6 +14,7 @@ import { TrendingClient } from './trending/trending-client';
 import { DocumentPortalClient } from './documents/document-client';
 import { Mp3Converter } from './media/mp3-converter';
 import { MemoryBridge } from './memory/memory-bridge';
+import { SocialSearchClient } from './research/social-search-client';
 import { uploadToYouTube, YouTubeUploadMeta, YouTubeUploadOptions, YouTubeUploadResult } from './youtube/uploader';
 import { findUpload, recordUpload } from './youtube/upload-log';
 import { ShortRenderCache, shortRenderKey, SHORT_CACHE_DIRNAME, DEFAULT_SHORT_CACHE_TTL_MS } from './media/short-cache';
@@ -151,6 +152,8 @@ export interface PollerOptions {
   mp3?: Mp3Converter;
   /** Syncs editorial memory with Hindsight (retain dossiers, recall context), beside job polling. */
   memory?: MemoryBridge;
+  /** Runs topic-scoped research social search jobs from WordPress (worker 1.21.0+). */
+  socialSearch?: SocialSearchClient;
 }
 
 export interface PollStats {
@@ -196,6 +199,7 @@ export class PressHubPoller {
   private readonly documents?: DocumentPortalClient;
   private readonly mp3?: Mp3Converter;
   private readonly memory?: MemoryBridge;
+  private readonly socialSearch?: SocialSearchClient;
   private scansRunning = false;
 
   private pollTimer?: NodeJS.Timeout;
@@ -241,6 +245,7 @@ export class PressHubPoller {
     this.documents = options.documents;
     this.mp3 = options.mp3;
     this.memory = options.memory;
+    this.socialSearch = options.socialSearch;
   }
 
   /**
@@ -1063,7 +1068,7 @@ export class PressHubPoller {
    * the previous one is still running.
    */
   private runMonitor(): void {
-    if ((!this.monitor && !this.trending && !this.documents) || this.scansRunning) return;
+    if ((!this.monitor && !this.trending && !this.documents && !this.socialSearch) || this.scansRunning) return;
     this.scansRunning = true;
     // One browser scan at a time: the monitor first, then the trending roundup, then document portals.
     (async () => {
@@ -1080,6 +1085,11 @@ export class PressHubPoller {
       if (this.documents) {
         await this.documents.runOnce().catch((err: any) => {
           WorkerLogger.warn('Poller', `Document portal cycle failed: ${err.message}`);
+        });
+      }
+      if (this.socialSearch) {
+        await this.socialSearch.runOnce().catch((err: any) => {
+          WorkerLogger.warn('Poller', `Research social search cycle failed: ${err.message}`);
         });
       }
     })().finally(() => {

@@ -1210,6 +1210,7 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_deepseek_fetch_top_field(); ?></td>
                             </tr>
                             <tr>
+
                                 <th scope="row"><label for="presshub_ai_research_search_routing"><?php echo esc_html__( 'Web search routing', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_search_routing_field(); ?></td>
                             </tr>
@@ -1222,7 +1223,7 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_pdf_max_pages_field(); ?></td>
                             </tr>
                             <tr>
-                                <th scope="row"><label for="presshub_ai_research_memory_wait_min"><?php echo esc_html__( 'Wait for long-term memory (minutes)', 'presshub-ai-editor' ); ?></label></th>
+                                <th scope="row"><label for="presshub_ai_research_memory_wait_min"><?php echo esc_html__( 'Wait for memory and social search (minutes)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_memory_wait_min_field(); ?></td>
                             </tr>
                             <tr>
@@ -5298,7 +5299,7 @@ class PressHub_AI_Settings_Render {
         $value  = PressHub_AI_Settings_Storage::get_research_memory_wait_min();
         ?>
         <input type="number" min="0" max="30" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
-        <p class="description"><?php echo esc_html__( 'How long PressHub waits for cached long-term memory recall before using cached memories and local material (0 to 30 minutes). 0 uses whatever is cached now. Default: 10.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'How long PressHub waits, within one shared bound, for cached long-term memory recall and the topic social search before using cached and local material (0 to 30 minutes). 0 uses whatever is cached now. Default: 10.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 
