@@ -427,7 +427,7 @@ class PressHub_AI_Research_Evidence {
         $dropped_now = [];
         $cuts_now    = [];
 
-        $drop = function ( string $stat_kind, string $reason, string $label, string $url = '', string $title = '' ) use ( $tool, &$pack, &$cuts_now, &$dropped_now ): void {
+        $drop = function ( string $stat_kind, string $reason, string $label, string $url = '', string $title = '', string $detail = '' ) use ( $tool, &$pack, &$cuts_now, &$dropped_now ): void {
             if ( ! isset( $pack['source_stats'][ $stat_kind ] ) || ! is_array( $pack['source_stats'][ $stat_kind ] ) ) {
                 $pack['source_stats'][ $stat_kind ] = [ 'label' => self::source_kind_label( $stat_kind ), 'kept' => 0, 'dropped' => 0, 'reasons' => [], 'notes' => [] ];
             }
@@ -451,6 +451,9 @@ class PressHub_AI_Research_Evidence {
                 PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, $item, 'no_room', 0, 1 );
             }
             $row = [ 'ref' => '', 'url' => $url, 'title' => $title, 'reason' => $reason ];
+            if ( '' !== $detail ) {
+                $row['detail'] = $detail;
+            }
             $pack['dropped'][] = $row;
             $dropped_now[]     = $row;
         };
@@ -608,9 +611,10 @@ class PressHub_AI_Research_Evidence {
                 }
                 $content = isset( $src['content'] ) && is_string( $src['content'] ) ? trim( $src['content'] ) : '';
                 if ( '' === $content ) {
-                    $fetched = PressHub_AI_Research_Web_Fetch::fetch( $url );
+                    $fetched = PressHub_AI_Research_Web_Fetch::fetch( $url, [ 'post_id' => (int) ( $options['post_id'] ?? $exclude_post_id ), 'date' => $date ] );
                     if ( is_wp_error( $fetched ) ) {
-                        $drop( 'web', 'no_page_text', $label, $url, $title );
+                        $fail = self::fetch_failure_reason( $fetched );
+                        $drop( 'web', $fail['reason'], $label, $url, $title, $fail['detail'] );
                         continue;
                     }
                     $content = trim( (string) ( $fetched['text'] ?? '' ) );
@@ -878,6 +882,47 @@ class PressHub_AI_Research_Evidence {
             'dropped' => $dropped_now,
             'cuts'    => $cuts_now,
         ];
+    }
+
+    /** Latest token log row id (0 when token logging is unavailable). */
+    private static function latest_token_log_id(): int {
+        if ( ! class_exists( 'PressHub_AI_Token_Logger' ) ) {
+            return 0;
+        }
+        $logs  = PressHub_AI_Token_Logger::get_logs( [ 'per_page' => 1, 'page' => 1 ] );
+        $first = $logs['items'][0] ?? null;
+        return is_array( $first ) ? (int) ( $first['id'] ?? 0 ) : 0;
+    }
+
+    /** Cost of PDF reader token rows after a token log id. */
+    private static function pdf_cost_since( int $after_id ): float {
+        if ( ! class_exists( 'PressHub_AI_Token_Logger' ) || ! class_exists( 'PressHub_AI_Research_Web_Fetch' ) ) {
+            return 0.0;
+        }
+        $logs  = PressHub_AI_Token_Logger::get_logs( [ 'per_page' => 200, 'page' => 1 ] );
+        $total = 0.0;
+        foreach ( (array) ( $logs['items'] ?? [] ) as $row ) {
+            if ( (int) ( $row['id'] ?? 0 ) > $after_id && PressHub_AI_Research_Web_Fetch::PDF_ACTION === (string) ( $row['action_trigger'] ?? '' ) ) {
+                $total += (float) ( $row['cost_usd'] ?? 0.0 );
+            }
+        }
+        return round( $total, 6 );
+    }
+
+    /**
+     * Map a safe-fetch WP_Error to the recorded drop reason and detail (#564):
+     * consent/paywall pages get their own reason; PDF limit/extraction failures
+     * stay no_page_text with the specific detail.
+     *
+     * @return array{reason:string,detail:string}
+     */
+    public static function fetch_failure_reason( WP_Error $error ): array {
+        $code = (string) $error->get_error_code();
+        if ( 'consent_wall_or_paywall' === $code ) {
+            $data = $error->get_error_data();
+            return [ 'reason' => 'consent_or_paywall', 'detail' => is_array( $data ) ? (string) ( $data['subtype'] ?? '' ) : '' ];
+        }
+        return [ 'reason' => 'no_page_text', 'detail' => $code ];
     }
 
     public static function today(): string {
@@ -1194,6 +1239,26 @@ class PressHub_AI_Research_Evidence {
             ] );
             return new WP_Error( 'research_invalid_queries', $query_check->get_error_message(), [ 'reason' => $query_check->get_error_code() ] );
         }
+        // #564: primary-source queries (Optional) are marked primary so the
+        // tier/language router sends them to DeepSeek; they join the search
+        // just like web queries.
+        $primary_entries = PressHub_AI_Web_Search::normalize_queries( (array) ( $topic['primary_queries'] ?? [] ) );
+        if ( ! empty( $primary_entries ) ) {
+            foreach ( $primary_entries as $pi => $entry ) {
+                $primary_entries[ $pi ]['primary'] = true;
+            }
+            $primary_check = PressHub_AI_Web_Search::validate_query_entries( $primary_entries, 0 );
+            if ( is_wp_error( $primary_check ) ) {
+                self::log( 'error', 'Research evidence: primary queries do not match the search language settings.', [
+                    'action'     => self::ACTION,
+                    'date'       => $date,
+                    'topic_key'  => sanitize_title( (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) ),
+                    'error_code' => $primary_check->get_error_code(),
+                ] );
+                return new WP_Error( 'research_invalid_queries', $primary_check->get_error_message(), [ 'reason' => $primary_check->get_error_code() ] );
+            }
+        }
+        $search_entries = array_merge( $query_entries, $primary_entries );
 
         $slug      = sanitize_title( (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? ( $topic['title'] ?? '' ) ) ) );
         if ( '' === $slug ) {
@@ -1219,10 +1284,15 @@ class PressHub_AI_Research_Evidence {
             : max( 0, (int) ( $topic['post_id'] ?? 0 ) );
         $archive_by_post_id = [];
 
+        $record_post_id = isset( $options['post_id'] ) && is_numeric( $options['post_id'] )
+            ? max( 0, (int) $options['post_id'] )
+            : $exclude_post_id;
+        $pdf_cost_start = self::latest_token_log_id();
+
         // ------------------------------------------------------------------
         // 1. Web search results (Slice 1) + page text + balanced language turns.
         // ------------------------------------------------------------------
-        $search = PressHub_AI_Web_Search::search( $query_entries, [ 'defer_selection' => true ] );
+        $search = PressHub_AI_Web_Search::search( $search_entries, [ 'defer_selection' => true ] );
         if ( is_wp_error( $search ) ) {
             self::log( 'error', 'Research evidence: web search failed; the topic cannot proceed.', [
                 'action'     => self::ACTION,
@@ -1377,9 +1447,11 @@ class PressHub_AI_Research_Evidence {
         foreach ( $selected as $cand ) {
             $url     = (string) $cand['url'];
             $content = (string) $cand['content'];
+            $fetch_error = null;
             if ( '' === $content && $fetch_pages ) {
-                $fetched = PressHub_AI_Research_Web_Fetch::fetch( $url );
+                $fetched = PressHub_AI_Research_Web_Fetch::fetch( $url, [ 'post_id' => $record_post_id, 'date' => $date ] );
                 if ( is_wp_error( $fetched ) ) {
+                    $fetch_error = $fetched;
                     self::log( 'warning', 'Research evidence: safe page fetch failed; the source has no page text.', [
                         'action'     => self::ACTION,
                         'ref'        => 'web:candidate-' . (int) $cand['index'],
@@ -1393,8 +1465,13 @@ class PressHub_AI_Research_Evidence {
                 }
             }
             if ( '' === $content ) {
-                $dropped[] = [ 'ref' => 'web:candidate-' . (int) $cand['index'], 'url' => $url, 'title' => (string) $cand['title'], 'reason' => 'no_page_text' ];
-                self::stat_drop( $source_stats, 'web', 'no_page_text' );
+                $fail     = $fetch_error instanceof WP_Error ? self::fetch_failure_reason( $fetch_error ) : [ 'reason' => 'no_page_text', 'detail' => '' ];
+                $drop_row = [ 'ref' => 'web:candidate-' . (int) $cand['index'], 'url' => $url, 'title' => (string) $cand['title'], 'reason' => $fail['reason'] ];
+                if ( '' !== $fail['detail'] ) {
+                    $drop_row['detail'] = $fail['detail'];
+                }
+                $dropped[] = $drop_row;
+                self::stat_drop( $source_stats, 'web', $fail['reason'] );
                 continue;
             }
             // Search/page text is untrusted outside text: clean it before it is
@@ -1488,6 +1565,127 @@ class PressHub_AI_Research_Evidence {
                 ] );
             }
         }
+        // ------------------------------------------------------------------
+        // 1b. Academic pre-loop (#564 slice 3): when the Academic search
+        //     connection is configured, run academic_queries before the loop.
+        //     Results go through the Slice 1 pipeline (safe URL/verify,
+        //     source_id, tier academic). Missing connection or failure is
+        //     skipped and logged; it never fails the topic.
+        // ------------------------------------------------------------------
+        $academic_summary = [ 'skipped' => true, 'reason' => '', 'kept' => 0, 'dropped' => 0, 'queries' => [] ];
+        $academic_queries = self::string_list( $topic['academic_queries'] ?? [] );
+        if ( empty( $academic_queries ) ) {
+            $academic_summary['reason'] = 'no_queries';
+            self::log( 'info', 'Research evidence: academic pre-loop skipped', [
+                'action' => self::ACTION, 'date' => $date, 'topic_key' => $slug, 'reason' => 'no_queries',
+            ] );
+        } elseif ( ! class_exists( 'PressHub_AI_Academic_Search' ) ) {
+            $academic_summary['reason'] = 'unavailable';
+            self::log( 'info', 'Research evidence: academic pre-loop skipped', [
+                'action' => self::ACTION, 'date' => $date, 'topic_key' => $slug, 'reason' => 'unavailable',
+            ] );
+        } elseif ( ! PressHub_AI_Academic_Search::is_enabled() ) {
+            $academic_summary['reason'] = 'disabled';
+            self::log( 'info', 'Research evidence: academic pre-loop skipped', [
+                'action' => self::ACTION, 'date' => $date, 'topic_key' => $slug, 'reason' => 'disabled',
+            ] );
+        } else {
+            $academic_config = PressHub_AI_Academic_Search::configuration();
+            if ( is_wp_error( $academic_config ) ) {
+                $academic_summary['reason'] = $academic_config->get_error_code();
+                self::log( 'info', 'Research evidence: academic pre-loop skipped', [
+                    'action' => self::ACTION, 'date' => $date, 'topic_key' => $slug, 'reason' => $academic_config->get_error_code(),
+                ] );
+            } else {
+                $academic_entries = PressHub_AI_Web_Search::normalize_queries( $academic_queries );
+                $academic_result  = PressHub_AI_Academic_Search::search( $academic_entries );
+                if ( is_wp_error( $academic_result ) ) {
+                    $academic_summary['reason'] = $academic_result->get_error_code();
+                    self::log( 'warning', 'Research evidence: academic pre-loop search failed; continuing without academic sources.', [
+                        'action' => self::ACTION, 'date' => $date, 'topic_key' => $slug, 'reason' => $academic_result->get_error_code(),
+                    ] );
+                } else {
+                    $acad_sources = isset( $academic_result['sources'] ) && is_array( $academic_result['sources'] ) ? $academic_result['sources'] : [];
+                    foreach ( $acad_sources as $ai => $asrc ) {
+                        if ( ! is_array( $asrc ) ) {
+                            continue;
+                        }
+                        $has_text = isset( $asrc['content'] ) && '' !== trim( (string) $asrc['content'] );
+                        if ( ! $has_text && isset( $asrc['abstract'] ) && '' !== trim( (string) $asrc['abstract'] ) ) {
+                            $has_text = true;
+                        }
+                        if ( ! $has_text && ! empty( $asrc['url'] ) && ! is_wp_error( PressHub_AI_Research_Web_Fetch::validate_url( (string) $asrc['url'] ) ) ) {
+                            $fetched = PressHub_AI_Research_Web_Fetch::fetch( (string) $asrc['url'], [ 'post_id' => $record_post_id, 'date' => $date ] );
+                            if ( is_wp_error( $fetched ) ) {
+                                self::log( 'warning', 'Research evidence: academic page fetch failed; recorded as no page text.', [
+                                    'action' => self::ACTION, 'date' => $date, 'topic_key' => $slug, 'error_code' => $fetched->get_error_code(),
+                                ] );
+                                $academic_result['sources'][ $ai ]['content'] = '';
+                            } else {
+                                $academic_result['sources'][ $ai ]['content'] = trim( (string) ( $fetched['text'] ?? '' ) );
+                            }
+                        }
+                    }
+                    $academic_pack = [
+                        'date'            => $date,
+                        'topic'           => [ 'topic_key' => $slug, 'title' => $title ],
+                        'sources'         => $sources,
+                        'verified_sources'=> [],
+                        'cuts'            => $cuts,
+                        'dropped'         => $dropped,
+                        'source_stats'    => $source_stats,
+                    ];
+                    $merged_academic = self::merge_discovery_result( 'academic_search', $academic_result, $academic_pack, [], [
+                        'date'            => $date,
+                        'post_id'         => $exclude_post_id,
+                        'exclude_post_id' => $exclude_post_id,
+                        'topic'           => $topic,
+                    ] );
+                    $sources         = (array) ( $merged_academic['pack']['sources'] ?? $sources );
+                    $cuts            = (array) ( $merged_academic['pack']['cuts'] ?? $cuts );
+                    $dropped         = (array) ( $merged_academic['pack']['dropped'] ?? $dropped );
+                    $source_stats    = (array) ( $merged_academic['pack']['source_stats'] ?? $source_stats );
+                    $acad_added      = (array) ( $merged_academic['added'] ?? [] );
+                    $academic_summary = [
+                        'skipped' => false,
+                        'reason'  => '',
+                        'kept'    => count( $acad_added ),
+                        'dropped' => count( (array) ( $merged_academic['dropped'] ?? [] ) ),
+                        'cuts'    => count( (array) ( $merged_academic['cuts'] ?? [] ) ),
+                        'queries' => $academic_queries,
+                    ];
+                    // Keep language/website accounting in step with added academic sources.
+                    foreach ( (array) $merged_academic['pack']['sources'] as $src_row ) {
+                        if ( 'academic' !== ( $src_row['source_type'] ?? '' ) ) {
+                            continue;
+                        }
+                        $alang = sanitize_key( (string) ( $src_row['language'] ?? '' ) );
+                        if ( '' !== $alang && in_array( $alang, $supported_langs, true ) && ! isset( $language_counts[ $alang ] ) ) {
+                            $language_counts[ $alang ] = 0;
+                        }
+                        $asite = self::source_website( (string) ( $src_row['url'] ?? '' ) );
+                        if ( '' !== $alang && '' !== $asite ) {
+                            $language_website_sets[ $alang ][ $asite ] = true;
+                            $language_counts[ $alang ] = count( $language_website_sets[ $alang ] );
+                        }
+                    }
+                    self::log( 'info', 'Research evidence: academic pre-loop finished', [
+                        'action' => self::ACTION, 'date' => $date, 'topic_key' => $slug,
+                        'kept' => $academic_summary['kept'], 'dropped' => $academic_summary['dropped'],
+                    ] );
+                }
+            }
+        }
+
+        // #564: pre-loop PDF extraction is a priced model call; record its
+        // cost toward the per-article/day ceilings when the caller (pre-loop
+        // evidence build) asks for it. Orchestrator tool calls are counted by
+        // the loop's own token-log delta, so they leave record_cost off.
+        $pdf_cost_usd = self::pdf_cost_since( $pdf_cost_start );
+        if ( $pdf_cost_usd > 0.0 && ! empty( $options['record_cost'] ) && $record_post_id > 0 && class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'record_cost' ) ) {
+            PressHub_AI_Research_Orchestrator::record_cost( $record_post_id, $date, $pdf_cost_usd );
+        }
+
         $external_usable = count( array_filter( $sources, static function ( $s ) {
             return in_array( (string) ( $s['kind'] ?? '' ), [ 'web', 'academic' ], true ) && '' !== (string) ( $s['content'] ?? '' );
         } ) );
@@ -2075,7 +2273,7 @@ class PressHub_AI_Research_Evidence {
             if ( '' === $publisher ) {
                 $publisher = self::publisher_for_source( $source_type, $sources[ $i ] );
             }
-            $verified[] = [
+            $verified_row = [
                 'ref'         => (string) ( $source['ref'] ?? '' ),
                 'url'         => (string) $sources[ $i ]['url'],
                 'title'       => (string) ( $sources[ $i ]['title'] ?? '' ),
@@ -2085,6 +2283,14 @@ class PressHub_AI_Research_Evidence {
                 'kind'        => (string) ( $sources[ $i ]['kind'] ?? '' ),
                 'language'    => (string) ( $sources[ $i ]['language'] ?? '' ),
             ];
+            if ( 'academic' === $source_type ) {
+                foreach ( [ 'doi', 'authors', 'year', 'venue', 'origin' ] as $meta_key ) {
+                    if ( isset( $sources[ $i ][ $meta_key ] ) && '' !== $sources[ $i ][ $meta_key ] ) {
+                        $verified_row[ $meta_key ] = $sources[ $i ][ $meta_key ];
+                    }
+                }
+            }
+            $verified[] = $verified_row;
         }
 
         $type_guidance = [];
@@ -2156,7 +2362,9 @@ class PressHub_AI_Research_Evidence {
                 'provider'               => (string) ( $search['provider'] ?? '' ),
                 'model'                  => (string) ( $search['model'] ?? '' ),
                 'queries_run'            => (array) ( $search['queries_run'] ?? [] ),
-                'queries'                => $query_entries,
+                'queries'                => $search_entries,
+                'academic'               => $academic_summary,
+                'pdf_cost_usd'           => round( $pdf_cost_usd, 6 ),
                 'search_languages'       => PressHub_AI_Settings_Storage::get_research_search_languages(),
                 'extra_languages_enabled'=> PressHub_AI_Settings_Storage::get_research_extra_search_languages(),
                 'min_source_languages'   => (int) $min_languages,

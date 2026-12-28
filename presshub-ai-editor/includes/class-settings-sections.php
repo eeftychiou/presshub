@@ -154,6 +154,15 @@ class PressHub_Settings_Sections {
         'presshub_ai_research_search_provider'       => 'ai-models',
         'presshub_ai_research_search_model'          => 'ai-models',
         'presshub_ai_research_search_timeout'        => 'ai-models',
+        // #564 slice 3: DeepSeek router backend and PDF reader model rows.
+        'presshub_ai_research_search_deepseek_provider' => 'ai-models',
+        'presshub_ai_research_search_deepseek_model'    => 'ai-models',
+        'presshub_ai_research_search_deepseek_timeout'  => 'ai-models',
+        'presshub_ai_research_pdf_provider'             => 'ai-models',
+        'presshub_ai_research_pdf_model'                => 'ai-models',
+        'presshub_ai_research_pdf_temperature'          => 'ai-models',
+        'presshub_ai_research_pdf_max_tokens'           => 'ai-models',
+        'presshub_ai_research_pdf_timeout'              => 'ai-models',
         // AI journalist team model rows (#428/#430): edited only in AI models.
         'presshub_ai_journalist_editor_provider'         => 'ai-models',
         'presshub_ai_journalist_editor_model'            => 'ai-models',
