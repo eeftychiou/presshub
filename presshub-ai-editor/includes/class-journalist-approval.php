@@ -624,6 +624,10 @@ class PressHub_AI_Journalist_Approval {
         $orch_meta = is_array( $orch_meta ) ? $orch_meta : [];
         $warnings  = (array) get_post_meta( $post_id, PressHub_AI_Research_Articles::META_WARNINGS, true );
         $warnings  = array_values( array_filter( array_map( 'strval', $warnings ), 'strlen' ) );
+        $evidence_pack   = ( class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'latest_evidence_pack' ) )
+            ? PressHub_AI_Journalist_History::latest_evidence_pack( $post_id )
+            : [];
+        $evidence_pack   = is_array( $evidence_pack ) ? $evidence_pack : [];
         $legal_action    = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_qa_legal_action() : 'alert';
         $legal_fail_risk = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_qa_legal_fail_risk() : 'high';
         $reviews         = is_array( $orch_meta['reviews'] ?? null ) ? $orch_meta['reviews'] : [];
@@ -668,6 +672,8 @@ class PressHub_AI_Journalist_Approval {
             'sources'        => $sources,
             'source_mix_line' => class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'source_mix_line' ) ? PressHub_AI_Research_Evidence::source_mix_line( $sources ) : '',
             'source_mix_summary' => class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'source_mix_summary' ) ? PressHub_AI_Research_Evidence::source_mix_summary( $sources ) : '',
+            'source_mix_full' => class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'source_mix_full' ) ? PressHub_AI_Research_Evidence::source_mix_full( $sources, $evidence_pack ) : [],
+            'source_mix_full_lines' => class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'source_mix_full_lines' ) ? PressHub_AI_Research_Evidence::source_mix_full_lines( $sources, $evidence_pack ) : [],
             'warnings'       => $warnings,
             'legal_setting'  => [
                 'action'    => $legal_action,
@@ -1017,6 +1023,18 @@ class PressHub_AI_Journalist_Approval {
             $body .= '<p><strong>' . esc_html__( 'Source mix:', 'presshub-ai-editor' ) . '</strong> ' . esc_html( (string) $package['source_mix_summary'] ) . '</p>';
         } elseif ( ! empty( $package['source_mix_line'] ) ) {
             $body .= '<p>' . esc_html( (string) $package['source_mix_line'] ) . '</p>';
+        }
+        $mix_full_lines = isset( $package['source_mix_full_lines'] ) && is_array( $package['source_mix_full_lines'] ) ? $package['source_mix_full_lines'] : null;
+        if ( null === $mix_full_lines && class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'source_mix_full_lines' ) ) {
+            $mix_pack       = ( class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'latest_evidence_pack' ) )
+                ? PressHub_AI_Journalist_History::latest_evidence_pack( $post_id )
+                : [];
+            $mix_full_lines = PressHub_AI_Research_Evidence::source_mix_full_lines( (array) ( $package['sources'] ?? [] ), is_array( $mix_pack ) ? $mix_pack : [] );
+        }
+        foreach ( (array) $mix_full_lines as $mix_full_line ) {
+            if ( '' !== trim( (string) $mix_full_line ) ) {
+                $body .= '<p>' . esc_html( (string) $mix_full_line ) . '</p>';
+            }
         }
         if ( ! empty( $package['orchestrator']['open_doubts'] ) || ! empty( $package['orchestrator']['could_not_find'] ) ) {
             $body .= '<p><strong>' . esc_html__( 'Orchestrator notes:', 'presshub-ai-editor' ) . '</strong> ';
