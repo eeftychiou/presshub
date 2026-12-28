@@ -52,6 +52,9 @@ class PressHub_AI_Research_Orchestrator {
     /** Hard cap on consecutive blocked/refused tool calls per run, so refunded turns cannot loop forever (#503). */
     const MAX_BLOCKED_TOOL_CALLS = 20;
 
+    /** Discovery tools whose verified results merge into the writer evidence (#554 slice 1). */
+    const DISCOVERY_TOOLS = [ 'web_search', 'academic_search', 'fetch_source', 'archive_search', 'social_monitor', 'document_portal' ];
+
     private static bool $hooks_registered = false;
 
     public static function table(): string {
@@ -277,6 +280,7 @@ class PressHub_AI_Research_Orchestrator {
             'round'            => max( 1, $round ),
             'round_turns'      => 0,
             'round_searches'   => 0,
+            'round1_searches'  => 0,
             'extra_turns'      => 0,
             'cost_article_usd' => 0.0,
             'cost_day_date'    => $date,
@@ -289,6 +293,7 @@ class PressHub_AI_Research_Orchestrator {
                 $usage['round']            = max( 1, (int) ( $meta['round'] ?? $round ) );
                 $usage['round_turns']      = max( 0, (int) ( $meta['round_turns'] ?? 0 ) );
                 $usage['round_searches']   = max( 0, (int) ( $meta['round_searches'] ?? 0 ) );
+                $usage['round1_searches']  = max( 0, (int) ( $meta['round1_searches'] ?? 0 ) );
                 $usage['extra_turns']      = max( 0, (int) ( $meta['extra_turns'] ?? 0 ) );
                 $usage['cost_article_usd'] = max( 0.0, (float) ( $meta['cost_article_usd'] ?? 0.0 ) );
             }
@@ -312,6 +317,7 @@ class PressHub_AI_Research_Orchestrator {
                 'round'            => max( 1, (int) $usage['round'] ),
                 'round_turns'      => max( 0, (int) $usage['round_turns'] ),
                 'round_searches'   => max( 0, (int) ( $usage['round_searches'] ?? 0 ) ),
+                'round1_searches'  => max( 0, (int) ( $usage['round1_searches'] ?? 0 ) ),
                 'extra_turns'      => max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ),
                 'cost_article_usd' => round( max( 0.0, (float) $usage['cost_article_usd'] ), 6 ),
             ] );
@@ -364,6 +370,7 @@ class PressHub_AI_Research_Orchestrator {
         $usage['round']          = 1;
         $usage['round_turns']    = 0;
         $usage['round_searches'] = 0;
+        $usage['round1_searches'] = 0;
         $usage['extra_turns']    = 0;
         self::save_usage( $post_id, $date, $usage );
         return $usage;
@@ -1020,6 +1027,19 @@ class PressHub_AI_Research_Orchestrator {
             if ( isset( $data['cuts'] ) && is_array( $data['cuts'] ) ) {
                 $bits[] = 'cuts=' . count( $data['cuts'] );
             }
+            if ( isset( $data['evidence_merge'] ) && is_array( $data['evidence_merge'] ) ) {
+                $merge_added = (array) ( $data['evidence_merge']['added'] ?? [] );
+                $bits[] = 'citable_added=' . count( $merge_added );
+                if ( $merge_added ) {
+                    $ids = array_values( array_filter( array_column( $merge_added, 'id' ), 'strlen' ) );
+                    if ( $ids ) {
+                        $bits[] = 'citable_ids=' . implode( ',', array_slice( $ids, 0, 8 ) );
+                    }
+                }
+                if ( ! empty( $data['evidence_merge']['dropped'] ) ) {
+                    $bits[] = 'unverified_dropped=' . (int) $data['evidence_merge']['dropped'];
+                }
+            }
         }
         $summary = implode( '; ', $bits );
         $len = function_exists( 'mb_strlen' ) ? mb_strlen( $summary ) : strlen( $summary );
@@ -1302,7 +1322,7 @@ class PressHub_AI_Research_Orchestrator {
 
             if ( 'ready' === $decision || 'report' === $decision ) {
                 if ( 'ready' === $decision && ! $draft_dirty && ! empty( $context['request'] ) && is_array( $context['request'] ) && class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
-                    $written = self::writer_round_draft( $context, $latest_draft, $records, $prompt_refs );
+                    $written = self::writer_round_draft( $context, $latest_draft, $records, $prompt_refs, (string) ( $plan['reason'] ?? '' ) );
                     if ( empty( $written['ok'] ) ) {
                         return self::escalate(
                             $context,
@@ -1390,14 +1410,65 @@ class PressHub_AI_Research_Orchestrator {
             $result_id  = self::make_result_id( $post_id, $round, $turn, $seq );
             $before_id  = self::latest_token_log_id();
             $is_search_tool = in_array( $tool, [ 'web_search', 'academic_search', 'fetch_source', 'memory_recall', 'archive_search' ], true );
-            if ( ! empty( $context['is_approval_round'] ) && $is_search_tool ) {
-                // #536 slice 3: the approval-round search cap is guidance shown
-                // in the view, not a hard refusal (cost/turn caps still apply).
-                $usage['round_searches'] = (int) ( $usage['round_searches'] ?? 0 ) + 1;
+            if ( $is_search_tool ) {
+                if ( ! empty( $context['is_approval_round'] ) ) {
+                    // #536 slice 3: the approval-round search cap is guidance shown
+                    // in the view, not a hard refusal (cost/turn caps still apply).
+                    $usage['round_searches'] = (int) ( $usage['round_searches'] ?? 0 ) + 1;
+                } else {
+                    // #554 slice 1: Round-1 discovery searches are counted
+                    // separately and never consume the approval-round guidance.
+                    $usage['round1_searches'] = (int) ( $usage['round1_searches'] ?? 0 ) + 1;
+                }
                 self::save_usage( $post_id, $date, $usage );
             }
             $execution = self::execute_tool( $tool, $args, $context, $result_id );
             $blocked = empty( $execution['ok'] );
+            $merge_result = null;
+            if ( ! $blocked
+                && in_array( $tool, self::DISCOVERY_TOOLS, true )
+                && ! empty( $context['request'] ) && is_array( $context['request'] )
+                && class_exists( 'PressHub_AI_Research_Evidence' )
+                && method_exists( 'PressHub_AI_Research_Evidence', 'merge_discovery_result' ) ) {
+                $merge_result = PressHub_AI_Research_Evidence::merge_discovery_result(
+                    $tool,
+                    (array) ( $execution['payload'] ?? [] ),
+                    (array) ( $context['evidence_pack'] ?? [] ),
+                    (array) $context['request'],
+                    [
+                        'date'            => $date,
+                        'post_id'         => $post_id,
+                        'round'           => $round,
+                        'topic'           => (array) ( $context['topic'] ?? [] ),
+                        'exclude_post_id' => $post_id,
+                    ]
+                );
+                if ( is_array( $merge_result ) ) {
+                    $context['evidence_pack'] = $merge_result['pack'];
+                    $context['request']       = $merge_result['request'];
+                    if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                        PressHub_AI_Logger::info( 'Research Orchestrator merged verified discovery sources into the writer evidence.', [
+                            'action'  => self::ACTION,
+                            'post_id' => $post_id,
+                            'date'    => $date,
+                            'round'   => $round,
+                            'tool'    => $tool,
+                            'added'   => count( (array) ( $merge_result['added'] ?? [] ) ),
+                            'dropped' => count( (array) ( $merge_result['dropped'] ?? [] ) ),
+                            'cuts'    => count( (array) ( $merge_result['cuts'] ?? [] ) ),
+                        ] );
+                    }
+                    if ( is_array( $execution['payload'] ?? null ) ) {
+                        $execution['payload']['evidence_merge'] = [
+                            'added'   => array_map( static function ( $a ) {
+                                return [ 'ref' => (string) ( $a['ref'] ?? '' ), 'id' => (string) ( $a['id'] ?? '' ), 'url' => (string) ( $a['url'] ?? '' ), 'source_type' => (string) ( $a['source_type'] ?? '' ), 'tier' => (string) ( $a['tier'] ?? '' ) ];
+                            }, (array) ( $merge_result['added'] ?? [] ) ),
+                            'dropped' => count( (array) ( $merge_result['dropped'] ?? [] ) ),
+                            'cuts'    => count( (array) ( $merge_result['cuts'] ?? [] ) ),
+                        ];
+                    }
+                }
+            }
             if ( ! $blocked && is_array( $execution['payload'] ?? null ) ) {
                 if ( 'worker_role' === $tool && is_array( $execution['payload']['parsed'] ?? null ) ) {
                     $w_role = sanitize_key( (string) ( $args['role'] ?? '' ) );
@@ -1450,7 +1521,7 @@ class PressHub_AI_Research_Orchestrator {
                 ] );
             }
 
-            $summaries[] = [
+            $summary_row = [
                 'result_id' => $result_id,
                 'tool'      => $tool,
                 'ok'        => ! empty( $execution['ok'] ),
@@ -1458,6 +1529,11 @@ class PressHub_AI_Research_Orchestrator {
                 'summary'   => $summary,
                 'opened'    => $is_open,
             ];
+            if ( is_array( $merge_result ) ) {
+                $summary_row['verified_added']   = count( (array) ( $merge_result['added'] ?? [] ) );
+                $summary_row['verified_dropped'] = count( (array) ( $merge_result['dropped'] ?? [] ) );
+            }
+            $summaries[] = $summary_row;
 
             $cost_delta = self::cost_from_token_logs_since( $before_id );
             if ( $cost_delta > 0 ) {
@@ -1554,7 +1630,7 @@ class PressHub_AI_Research_Orchestrator {
      *
      * @return array{ok:bool,draft?:array,code?:string,reason?:string,details?:array}
      */
-    private static function writer_round_draft( array $context, ?array $latest_draft, array &$records, array &$prompt_refs ): array {
+    private static function writer_round_draft( array $context, ?array $latest_draft, array &$records, array &$prompt_refs, string $ready_reason = '' ): array {
         if ( ! class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
             return [ 'ok' => false, 'code' => 'writer_unavailable', 'reason' => __( 'The writer role is unavailable.', 'presshub-ai-editor' ), 'details' => [] ];
         }
@@ -1563,13 +1639,19 @@ class PressHub_AI_Research_Orchestrator {
             return [ 'ok' => false, 'code' => 'missing_request', 'reason' => __( 'No work request is available to draft from.', 'presshub-ai-editor' ), 'details' => [] ];
         }
         $w_instr = '';
+        $lines   = [];
+        $ready_reason = trim( $ready_reason );
+        if ( '' !== $ready_reason ) {
+            $lines[] = $ready_reason;
+        }
         if ( ! empty( $context['sorted_comments'] ) && is_array( $context['sorted_comments'] ) ) {
-            $lines = [];
             foreach ( $context['sorted_comments'] as $sc ) {
                 if ( 'cannot_do' !== (string) ( $sc['kind'] ?? '' ) ) {
                     $lines[] = '- ' . (string) ( $sc['text'] ?? '' );
                 }
             }
+        }
+        if ( $lines ) {
             $w_instr = implode( "\n", $lines );
         }
         $w_res = PressHub_AI_Journalist_Pipeline::run_single_role( 'writer', $request, [
@@ -2003,6 +2085,7 @@ class PressHub_AI_Research_Orchestrator {
                 'turns_round_used'     => $usage['round_turns'],
                 'turns_round_limit'    => $limits['max_turns_per_round'],
                 'round_searches_used'  => (int) ( $usage['round_searches'] ?? 0 ),
+                'round1_searches_used' => (int) ( $usage['round1_searches'] ?? 0 ),
                 'cost_article_usd'     => round( (float) $usage['cost_article_usd'], 4 ),
                 'cost_article_limit'   => $limits['max_cost_per_article'],
                 'cost_day_usd'         => round( (float) $usage['cost_day_usd'], 4 ),
@@ -2015,14 +2098,26 @@ class PressHub_AI_Research_Orchestrator {
                 'angle' => (string) ( $context['topic']['angle'] ?? '' ),
             ];
         }
-        if ( ! empty( $context['evidence_pack']['verified_sources'] ) && is_array( $context['evidence_pack']['verified_sources'] ) ) {
-            $view['evidence_sources'] = array_map( static function ( $s ) {
+        $verified_sources = ! empty( $context['evidence_pack']['verified_sources'] ) && is_array( $context['evidence_pack']['verified_sources'] )
+            ? array_values( $context['evidence_pack']['verified_sources'] )
+            : [];
+        if ( $verified_sources ) {
+            $evidence_tiers = class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'source_tier' );
+            $evidence_domain = class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'source_domain' );
+            $view['evidence_sources'] = array_map( static function ( $s ) use ( $evidence_tiers, $evidence_domain ) {
+                $url = trim( (string) ( $s['url'] ?? '' ) );
                 return [
-                    'id'    => (string) ( $s['id'] ?? $s['ref'] ?? '' ),
-                    'title' => (string) ( $s['title'] ?? '' ),
-                    'kind'  => (string) ( $s['source_type'] ?? $s['kind'] ?? '' ),
+                    'id'          => sanitize_key( (string) ( $s['id'] ?? $s['ref'] ?? '' ) ),
+                    'title'       => (string) ( $s['title'] ?? '' ),
+                    'kind'        => (string) ( $s['source_type'] ?? $s['kind'] ?? '' ),
+                    'domain'      => $evidence_domain ? PressHub_AI_Research_Evidence::source_domain( $url ) : '',
+                    'language'    => sanitize_key( (string) ( $s['language'] ?? '' ) ),
+                    'source_tier' => $evidence_tiers ? PressHub_AI_Research_Evidence::source_tier( $s ) : '',
                 ];
-            }, array_slice( $context['evidence_pack']['verified_sources'], 0, 20 ) );
+            }, $verified_sources );
+        }
+        if ( class_exists( 'PressHub_AI_Research_Evidence' ) && method_exists( 'PressHub_AI_Research_Evidence', 'source_mix' ) ) {
+            $view['source_mix'] = PressHub_AI_Research_Evidence::source_mix( $verified_sources );
         }
         if ( ! empty( $context['draft'] ) && is_array( $context['draft'] ) ) {
             $view['draft'] = [
@@ -2623,6 +2718,7 @@ class PressHub_AI_Research_Orchestrator {
 
         $run_out = null;
         if ( ! empty( $actionable ) ) {
+            $before_verified_ids = array_values( array_map( 'strval', array_column( (array) ( $context['request']['verified_sources'] ?? [] ), 'id' ) ) );
             $run_ctx = array_merge( $context, [
                 'is_approval_round' => true,
                 'sorted_comments'   => $sorted,
@@ -2631,6 +2727,28 @@ class PressHub_AI_Research_Orchestrator {
             $run_out = self::run( $run_ctx, $options );
             if ( is_wp_error( $run_out ) ) {
                 return $run_out;
+            }
+            // #554 slice 1: persist verified discovery sources added during the round.
+            if ( is_array( $run_out['context'] ?? null ) ) {
+                $merged_ctx   = $run_out['context'];
+                $merged_req   = is_array( $merged_ctx['request'] ?? null ) ? $merged_ctx['request'] : null;
+                $merged_pack  = is_array( $merged_ctx['evidence_pack'] ?? null ) ? $merged_ctx['evidence_pack'] : null;
+                if ( null !== $merged_req && null !== $merged_pack ) {
+                    $after_verified_ids = array_values( array_map( 'strval', array_column( (array) ( $merged_req['verified_sources'] ?? [] ), 'id' ) ) );
+                    if ( $after_verified_ids !== $before_verified_ids && ! empty( $context['post_id'] ) ) {
+                        $pid = max( 0, (int) $context['post_id'] );
+                        if ( $pid > 0 && class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'record_work_request' ) ) {
+                            PressHub_AI_Journalist_History::record_work_request( $pid, $merged_req, $merged_pack );
+                        }
+                        if ( $pid > 0 && function_exists( 'update_post_meta' ) ) {
+                            $verified_meta = array_values( (array) ( $merged_pack['verified_sources'] ?? [] ) );
+                            if ( class_exists( 'PressHub_AI_Research_Articles' ) && defined( 'PressHub_AI_Research_Articles::META_SOURCES' ) ) {
+                                update_post_meta( $pid, PressHub_AI_Research_Articles::META_SOURCES, $verified_meta );
+                            }
+                            update_post_meta( $pid, '_sources', $verified_meta );
+                        }
+                    }
+                }
             }
         }
 
@@ -2647,6 +2765,10 @@ class PressHub_AI_Research_Orchestrator {
                     $search_failures++;
                     if ( false !== stripos( (string) ( $sum['error'] ?? '' ), 'limit' ) ) {
                         $search_limited = true;
+                    }
+                } elseif ( array_key_exists( 'verified_added', $sum ) ) {
+                    if ( (int) $sum['verified_added'] > 0 ) {
+                        $sources_added[] = (string) ( $sum['result_id'] ?? '' );
                     }
                 } elseif ( false === strpos( (string) ( $sum['summary'] ?? '' ), 'sources=0' ) ) {
                     $sources_added[] = (string) ( $sum['result_id'] ?? '' );
@@ -2746,6 +2868,7 @@ class PressHub_AI_Research_Orchestrator {
             'reviews'               => $round_reviews,
             'generation_record_ids' => is_array( $run_out ) ? (array) ( $run_out['generation_record_ids'] ?? [] ) : [],
             'prompt_version_refs'   => is_array( $run_out ) ? (array) ( $run_out['prompt_version_refs'] ?? [] ) : [],
+            'context'               => is_array( $run_out ) && isset( $run_out['context'] ) ? $run_out['context'] : $context,
         ];
     }
 
