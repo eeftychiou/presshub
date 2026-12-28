@@ -30,9 +30,16 @@ echo "Router:         {$router_file}\n";
 echo "Press Ctrl+C to stop the server.\n";
 echo "=================================================================\n\n";
 
+// OPcache keeps compiled plugin code in memory between requests, so a page
+// load does not parse every PHP file again (a cold load could pass the 30 s
+// limit). Timestamps are checked on every request, so edits show at once.
+$opcache = extension_loaded( 'Zend OPcache' ) ? '' : '-d zend_extension=opcache ';
+$opcache .= '-d opcache.enable_cli=1 -d opcache.validate_timestamps=1 -d opcache.revalidate_freq=0 -d opcache.memory_consumption=256 -d opcache.max_accelerated_files=20000';
+
 $cmd = sprintf(
-    '%s -S %s:%d -t %s %s',
+    '%s %s -S %s:%d -t %s %s',
     escapeshellarg( PHP_BINARY ),
+    $opcache,
     $host,
     $port,
     escapeshellarg( $wp_dir ),
