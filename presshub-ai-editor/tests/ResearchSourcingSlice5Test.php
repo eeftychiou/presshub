@@ -296,7 +296,8 @@ s5_check( 'Help explains the originality/source-tier principle and full Source M
 $docs = (string) file_get_contents( dirname( $root ) . '/docs/research-orchestrator.md' );
 s5_check( 'research orchestrator docs record slice 5 behaviour', false !== strpos( $docs, 'Originality & Source-Tier Diversity' ) && false !== strpos( $docs, 'daily_news_outlet' ) && false !== stripos( $docs, 'kept/dropped' ) && false !== strpos( $docs, 'slice 5' ) && false !== strpos( $docs, '#566' ) );
 $plugin_src = (string) file_get_contents( $root . '/presshub-ai-editor.php' );
-s5_check( 'plugin version bumped to 2.143.42 in header and constant', false !== strpos( $plugin_src, 'Version: 2.143.42' ) && false !== strpos( $plugin_src, "define( 'PRESSHUB_AI_VERSION', '2.143.42' )" ) && '2.143.42' === PRESSHUB_AI_VERSION );
+$s5_has_bump = 1 === preg_match( '/\* Version:\s*([0-9.]+)/', $plugin_src, $s5_vh ) && 1 === preg_match( "/define\( 'PRESSHUB_AI_VERSION', '([^']+)' \);/", $plugin_src, $s5_vc );
+s5_check( 'plugin version is bumped above 2.143.42 in header and constant', $s5_has_bump && version_compare( $s5_vh[1], '2.143.42', '>' ) && $s5_vh[1] === $s5_vc[1] && PRESSHUB_AI_VERSION === $s5_vh[1] );
 
 echo "ResearchSourcingSlice5Test: {$checks} checks, {$failures} failed.\n";
 if ( 0 === $failures ) {

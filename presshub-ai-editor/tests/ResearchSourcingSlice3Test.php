@@ -478,6 +478,48 @@ $GLOBALS['CAPTURE_FILTER'] = static function ( $existing, $req ) {
 $bad_secondary = $W::search( [ [ 'query' => 'ελληνική έρευνα', 'language' => 'el', 'reason' => '' ] ] );
 s3_check( 'a configured but invalid DeepSeek router backend fails loudly without calling any provider', is_wp_error( $bad_secondary ) && 'missing_search_api_key' === $bad_secondary->get_error_code() && empty( $GLOBALS['CAPTURED_REQUESTS'] ) );
 
+// B3c. Router outlet dedup across both search services (#572): one source per
+// registrable outlet family; every dropped duplicate is recorded as outlet_duplicate.
+s3_reset( [
+    'presshub_ai_research_search_mode' => 'gemini_search',
+    'presshub_ai_research_search_provider' => 'gemini-main',
+    'presshub_ai_research_search_model' => 'gemini-3.6-flash',
+    'presshub_ai_research_search_deepseek_provider' => 'deepseek-main',
+    'presshub_ai_research_search_deepseek_model' => 'deepseek-chat',
+    'presshub_ai_research_search_routing' => 'tier_language',
+    'presshub_ai_research_search_languages' => [ 'el', 'en' ],
+    'presshub_ai_research_deepseek_fetch_top' => '0',
+] );
+$GLOBALS['CAPTURE_FILTER'] = static function ( $existing, $req ) {
+    [ $url, $args ] = $req;
+    $body = json_decode( (string) ( $args['body'] ?? '' ), true );
+    if ( false !== strpos( (string) $url, 'generativelanguage.googleapis.com' ) ) {
+        return s3_gemini_answer( 'Απάντηση', [
+            [ 'uri' => 'https://en.news.com.cy/gemini-story', 'title' => 'Daily EN' ],
+            [ 'uri' => 'https://www.worldwire.org/unique-gemini', 'title' => 'World unique' ],
+        ] );
+    }
+    if ( 'https://api.deepseek.com/v1/tools/search' === $url ) {
+        return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'results' => [
+            [ 'title' => 'Daily Greek', 'url' => 'https://www.news.com.cy/deepseek-story', 'snippet' => 'S', 'score' => 3.4 ],
+            [ 'title' => 'Other outlet', 'url' => 'https://other.example/deepseek-unique', 'snippet' => 'S', 'score' => 3.0 ],
+        ] ] ) ];
+    }
+    if ( 'https://api.deepseek.com/v1/tools/fetch' === $url ) {
+        return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'content' => 'Fetched text' ] ) ];
+    }
+    return [ 'response' => [ 'code' => 404 ], 'body' => 'unexpected' ];
+};
+$outlet_res = $W::search( [
+    [ 'query' => 'ελληνική έρευνα', 'language' => 'el', 'reason' => '', 'localization' => 'el-CY' ],
+    [ 'query' => 'english research', 'language' => 'en', 'reason' => '', 'localization' => 'en-GB' ],
+] );
+$outlet_urls = is_array( $outlet_res ) ? array_column( (array) ( $outlet_res['sources'] ?? [] ), 'url' ) : [];
+$outlet_family_urls = array_values( array_filter( $outlet_urls, static function ( $u ) { return false !== strpos( (string) $u, 'news.com.cy' ); } ) );
+$outlet_drops = is_array( $outlet_res ) ? array_values( array_filter( (array) ( $outlet_res['dropped'] ?? [] ), static function ( $d ) { return 'outlet_duplicate' === ( $d['reason'] ?? '' ); } ) ) : [];
+s3_check( 'router deduplicates results from both services by registrable outlet family', is_array( $outlet_res ) && 1 === count( $outlet_family_urls ) && in_array( 'https://www.worldwire.org/unique-gemini', $outlet_urls, true ) && in_array( 'https://other.example/deepseek-unique', $outlet_urls, true ) );
+s3_check( 'each dropped router outlet duplicate is recorded with reason outlet_duplicate and its address', 1 === count( $outlet_drops ) && in_array( (string) ( $outlet_drops[0]['url'] ?? '' ), [ 'https://en.news.com.cy/gemini-story', 'https://www.news.com.cy/deepseek-story' ], true ) && ! in_array( (string) ( $outlet_drops[0]['url'] ?? '' ), $outlet_urls, true ) );
+
 // B4. Operator retry: a query with site:/-site:/lang: operators that returns 0 results is retried once without them.
 s3_reset();
 $operator_bodies = [];
@@ -549,6 +591,8 @@ s3_check( 'PDF extraction sends the PDF inline to the PDF model with a prompt as
 $pdf_records = array_values( array_filter( s3_record_rows(), static function ( $r ) { return 'research_pdf_extract' === ( $r['kind'] ?? '' ); } ) );
 $pdf_tokens  = PressHub_AI_Token_Logger::get_logs( [ 'action' => 'research_pdf_extract', 'per_page' => 10 ] );
 s3_check( 'PDF extraction call writes one generation record and one priced token row', 1 === count( $pdf_records ) && 1 === count( (array) ( $pdf_tokens['items'] ?? [] ) ) && s3_logs_cost( $pdf_tokens ) > 0.0 && 'gemini-3.6-flash' === (string) ( $pdf_tokens['items'][0]['model'] ?? '' ) );
+$known_pdf_labels = PressHub_AI_Token_Logger::known_actions();
+s3_check( 'PDF extraction generation kind and action have readable labels in generation records and usage logs', in_array( 'research_pdf_extract', PressHub_AI_Generation_Recorder::KINDS, true ) && 'Research PDF extraction' === PressHub_AI_Generation_Inspector::kind_label( 'research_pdf_extract' ) && isset( $known_pdf_labels['research_pdf_extract'] ) && 'Research PDF extraction' === $known_pdf_labels['research_pdf_extract'] && 'Research PDF extraction' === PressHub_AI_Token_Logger::action_label( 'research_pdf_extract' ) );
 
 // C2. PDF over the byte and page limits is dropped and recorded (never silent).
 s3_reset( [ 'presshub_ai_research_pdf_max_bytes' => 65536 ] );

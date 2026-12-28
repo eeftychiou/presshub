@@ -617,13 +617,28 @@ class PressHub_AI_Web_Search {
             if ( ! is_array( $result ) ) {
                 return new WP_Error( 'search_bad_result', __( 'The web search provider returned an unusable result.', 'presshub-ai-editor' ) );
             }
+            // #572: the router merges results from both search services, so
+            // keep one source per registrable outlet family and record every
+            // dropped duplicate as outlet_duplicate (never silent).
+            $outlet_dropped = [];
+            $result['sources'] = self::dedupe_outlet_families( (array) ( $result['sources'] ?? [] ), $outlet_dropped );
+            $result['dropped'] = array_merge( (array) ( $result['dropped'] ?? [] ), $outlet_dropped );
             $result['routing'] = [
                 'mode'               => self::ROUTING_TIER_LANGUAGE,
                 'gemini_configured'  => $has_gemini,
                 'deepseek_configured'=> $has_deepseek,
                 'gemini_queries'     => count( (array) $routes['gemini'] ),
                 'deepseek_queries'   => count( (array) $routes['deepseek'] ),
+                'outlet_duplicates'  => count( $outlet_dropped ),
             ];
+            if ( $outlet_dropped ) {
+                self::log_event( 'info', 'Router web search dropped duplicate outlet-family sources', [
+                    'action' => self::ACTION,
+                    'mode'   => $mode,
+                    'count'  => count( $outlet_dropped ),
+                    'urls'   => array_column( $outlet_dropped, 'url' ),
+                ] );
+            }
         } else {
             $config = self::resolve_provider_config( $mode );
             if ( is_wp_error( $config ) ) {
@@ -1069,6 +1084,38 @@ class PressHub_AI_Web_Search {
         }
         $enabled = PressHub_AI_Provider_Store::get_all( true );
         return $enabled[0] ?? null;
+    }
+
+    /**
+     * Keep one source per registrable outlet family across router results
+     * (#572). Literal IP hosts and empty hosts are not treated as an outlet
+     * family. Sources stay in their ranked order; each dropped duplicate is
+     * returned as a dropped entry with reason outlet_duplicate.
+     *
+     * @param array $sources Source rows in ranked order.
+     * @param array $dropped Set to the dropped duplicate entries.
+     * @return array Kept sources.
+     */
+    private static function dedupe_outlet_families( array $sources, array &$dropped ): array {
+        $seen    = [];
+        $kept    = [];
+        $dropped = [];
+        foreach ( $sources as $source ) {
+            if ( ! is_array( $source ) || empty( $source['url'] ) || ! is_scalar( $source['url'] ) ) {
+                continue;
+            }
+            $domain = self::site_key( (string) $source['url'] );
+            $is_ip  = '' !== $domain && false !== filter_var( trim( $domain, '[]' ), FILTER_VALIDATE_IP );
+            if ( '' !== $domain && ! $is_ip ) {
+                if ( isset( $seen[ $domain ] ) ) {
+                    $dropped[] = self::dropped_entry( $source, 'outlet_duplicate' );
+                    continue;
+                }
+                $seen[ $domain ] = true;
+            }
+            $kept[] = $source;
+        }
+        return $kept;
     }
 
     /**
