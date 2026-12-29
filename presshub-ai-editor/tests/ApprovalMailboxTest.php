@@ -114,17 +114,45 @@ foreach ( $conn as $key ) {
     am_check( "setting {$key} registered active/rendered in Connections", is_array( $all[ $key ] ?? null ) && 'active' === ( $all[ $key ]['status'] ?? '' ) && $rendered_ok && 'connections' === PressHub_Settings_Sections::section_of( $key ) );
 }
 am_check( 'approval mailbox password is secret and separate from press inbox', ! empty( $all['presshub_ai_approval_mailbox_password']['secret'] ) && 'presshub_ai_press_inbox_password' !== 'presshub_ai_approval_mailbox_password' && false === strpos( (string) ( $all['presshub_ai_approval_mailbox_password']['help'] ?? '' ), 'press' ) );
-foreach ( [ 'presshub_ai_approval_mailbox_enabled', 'presshub_ai_approval_mailbox_folder', 'presshub_ai_approval_mailbox_processed_folder', 'presshub_ai_approval_mailbox_max_messages' ] as $key ) {
+foreach ( [ 'presshub_ai_approval_mailbox_enabled', 'presshub_ai_approval_mailbox_folder', 'presshub_ai_approval_mailbox_processed_folder', 'presshub_ai_approval_mailbox_max_messages', 'presshub_ai_approval_mailbox_poll_minutes' ] as $key ) {
     $e = $all[ $key ] ?? null;
     am_check( "setting {$key} registered in Research articles", is_array( $e ) && 'active' === ( $e['status'] ?? '' ) && ! empty( $e['rendered'] ) && 'daily-briefing' === PressHub_Settings_Sections::section_of( $key ) );
     am_check( "setting {$key} has no retired team dependency", empty( $e['depends_on'] ) );
 }
 am_check( 'mailbox reading is off by default', 0 === (int) ( $all['presshub_ai_approval_mailbox_enabled']['default'] ?? -1 ) && false === $M::is_enabled() && false === $M::is_configured() );
-am_check( 'approval mailbox getters/sanitizers', 993 === $S::sanitize_approval_mailbox_port( 'abc' ) && 65535 === $S::sanitize_approval_mailbox_port( 99999 ) && 'ssl' === $S::sanitize_approval_mailbox_encryption( 'bad' ) && 30 === $S::sanitize_approval_mailbox_timeout( 'abc' ) && 20 === $S::sanitize_approval_mailbox_max_messages( 'abc' ) && 'INBOX' === $S::sanitize_approval_mailbox_folder( '' ) && 'Processed' === $S::sanitize_approval_mailbox_processed_folder( '' ) );
+am_check( 'approval mailbox getters/sanitizers', 993 === $S::sanitize_approval_mailbox_port( 'abc' ) && 65535 === $S::sanitize_approval_mailbox_port( 99999 ) && 'ssl' === $S::sanitize_approval_mailbox_encryption( 'bad' ) && 30 === $S::sanitize_approval_mailbox_timeout( 'abc' ) && 20 === $S::sanitize_approval_mailbox_max_messages( 'abc' ) && 5 === $S::sanitize_approval_mailbox_poll_minutes( 'abc' ) && 1 === $S::sanitize_approval_mailbox_poll_minutes( 0 ) && 60 === $S::sanitize_approval_mailbox_poll_minutes( 999 ) && 5 === $S::get_approval_mailbox_poll_minutes() && 'INBOX' === $S::sanitize_approval_mailbox_folder( '' ) && 'Processed' === $S::sanitize_approval_mailbox_processed_folder( '' ) );
 $conn_html = presshub_test_render_section( 'connections' );
 am_check( 'Connections renders the approval mailbox login with test connection and never the password', false !== strpos( $conn_html, 'name="presshub_ai_approval_mailbox_host"' ) && false !== strpos( $conn_html, 'name="presshub_ai_approval_mailbox_password"' ) && false !== strpos( $conn_html, 'presshub-ai-test-approval-mailbox' ) && false !== strpos( $conn_html, 'Approval mailbox' ) );
 $research_html = presshub_test_render_section( 'daily-briefing' );
-am_check( 'Research articles renders the approval mailbox reading rows', false !== strpos( $research_html, 'name="presshub_ai_approval_mailbox_enabled"' ) && false !== strpos( $research_html, 'name="presshub_ai_approval_mailbox_folder"' ) && false !== strpos( $research_html, 'name="presshub_ai_approval_mailbox_max_messages"' ) );
+am_check( 'Research articles renders the approval mailbox reading rows', false !== strpos( $research_html, 'name="presshub_ai_approval_mailbox_enabled"' ) && false !== strpos( $research_html, 'name="presshub_ai_approval_mailbox_folder"' ) && false !== strpos( $research_html, 'name="presshub_ai_approval_mailbox_max_messages"' ) && false !== strpos( $research_html, 'name="presshub_ai_approval_mailbox_poll_minutes"' ) );
+
+// Poll interval cron schedule & rescheduling (default 5 min, configurable 1..60 min).
+delete_option( 'presshub_ai_approval_mailbox_poll_minutes' );
+$sched_default = $M::register_cron_schedule( [] );
+am_check( 'register_cron_schedule defaults to 300 seconds (5 min)', isset( $sched_default[ $M::POLL_SCHEDULE ] ) && 300 === (int) $sched_default[ $M::POLL_SCHEDULE ]['interval'] );
+update_option( 'presshub_ai_approval_mailbox_poll_minutes', 15 );
+$sched_15 = $M::register_cron_schedule( [] );
+am_check( 'register_cron_schedule reflects updated interval (15 min = 900s)', isset( $sched_15[ $M::POLL_SCHEDULE ] ) && 900 === (int) $sched_15[ $M::POLL_SCHEDULE ]['interval'] );
+update_option( 'presshub_ai_approval_mailbox_poll_minutes', 5 );
+$saved_opts = $GLOBALS['OPTIONS_STORE'];
+$GLOBALS['OPTIONS_STORE']['presshub_ai_approval_mailbox_enabled'] = 1;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_approval_mailbox_host'] = 'imap.example.test';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_approval_mailbox_username'] = 'approvals@example.test';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_approval_mailbox_password'] = 'secret';
+$GLOBALS['NEXT_SCHEDULED'] = [];
+$GLOBALS['RECURRING_EVENTS'] = [];
+$GLOBALS['CLEARED_HOOKS'] = [];
+$M::sync_schedule();
+$ev_poll = array_values( array_filter( $GLOBALS['RECURRING_EVENTS'], static function ( $e ) use ( $M ) { return ( $e['hook'] ?? '' ) === $M::POLL_HOOK; } ) );
+am_check( 'sync_schedule uses the custom approval mailbox interval instead of hourly', 1 === count( $ev_poll ) && $M::POLL_SCHEDULE === ( $ev_poll[0]['recurrence'] ?? '' ) );
+$GLOBALS['NEXT_SCHEDULED'][ $M::POLL_HOOK ] = time() + 300;
+$M::reschedule();
+$cleared_poll = array_values( array_filter( $GLOBALS['CLEARED_HOOKS'], static function ( $c ) use ( $M ) { return ( $c['hook'] ?? '' ) === $M::POLL_HOOK; } ) );
+am_check( 'reschedule clears the existing poll hook before re-scheduling', count( $cleared_poll ) >= 1 );
+$GLOBALS['OPTIONS_STORE'] = $saved_opts;
+$GLOBALS['NEXT_SCHEDULED'] = [];
+$GLOBALS['RECURRING_EVENTS'] = [];
+$GLOBALS['CLEARED_HOOKS'] = [];
 
 // ---------------------------------------------------------------------
 // 2. World helper.

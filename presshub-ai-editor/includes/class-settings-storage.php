@@ -3319,6 +3319,7 @@ class PressHub_AI_Settings_Storage {
             'presshub_ai_approval_mailbox_folder'            => [ __CLASS__, 'sanitize_approval_mailbox_folder' ],
             'presshub_ai_approval_mailbox_processed_folder'  => [ __CLASS__, 'sanitize_approval_mailbox_processed_folder' ],
             'presshub_ai_approval_mailbox_max_messages'      => [ __CLASS__, 'sanitize_approval_mailbox_max_messages' ],
+            'presshub_ai_approval_mailbox_poll_minutes'      => [ __CLASS__, 'sanitize_approval_mailbox_poll_minutes' ],
             'presshub_ai_approval_mailbox_smtp_host'         => [ __CLASS__, 'sanitize_approval_mailbox_smtp_host' ],
             'presshub_ai_approval_mailbox_smtp_port'         => [ __CLASS__, 'sanitize_approval_mailbox_smtp_port' ],
             'presshub_ai_approval_mailbox_smtp_encryption'   => [ __CLASS__, 'sanitize_approval_mailbox_smtp_encryption' ],
@@ -3391,6 +3392,10 @@ class PressHub_AI_Settings_Storage {
         return (int) self::clamp_int_option( $value, 1, 100, 20 );
     }
 
+    public static function sanitize_approval_mailbox_poll_minutes( $value ): int {
+        return (int) self::clamp_int_option( $value, 1, 60, 5 );
+    }
+
     public static function get_approval_mailbox_enabled(): bool {
         return 1 === (int) get_option( 'presshub_ai_approval_mailbox_enabled', 0 );
     }
@@ -3433,6 +3438,10 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_approval_mailbox_max_messages(): int {
         return self::sanitize_approval_mailbox_max_messages( get_option( 'presshub_ai_approval_mailbox_max_messages', 20 ) );
+    }
+
+    public static function get_approval_mailbox_poll_minutes(): int {
+        return self::sanitize_approval_mailbox_poll_minutes( get_option( 'presshub_ai_approval_mailbox_poll_minutes', 5 ) );
     }
 
     public static function sanitize_approval_mailbox_smtp_host( $value ): string {

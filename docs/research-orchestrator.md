@@ -579,3 +579,11 @@ No open questions remain from §14; cost defaults and academic source choice (Op
 - **3 MB web fetch cap:** `PressHub_AI_Research_Web_Fetch::MAX_BYTES` raised from 1 MB (`1048576`) to 3 MB (`3145728`) so large international news pages are no longer dropped as `response_too_large`.
 - **Tests:** `ResearchPublishingTest.php`, `ResearchSocialSearchTest.php`, `MemoryBridgeTest.php`, and `ResearchWebSearchTest.php`. Version bumped to `2.143.44`.
 
+---
+
+## 24. Implementation record (v2.143.45 — configurable approval mailbox check interval, default 5 min)
+
+- **Setting (`presshub_ai_approval_mailbox_poll_minutes`):** Added to **Daily Briefing → Research articles** (integer, `1`–`60` minutes, default `5`), registered in `settings-registry-data.php` with single clamping sanitizer/getter in `PressHub_AI_Settings_Storage`, field renderer in `PressHub_AI_Settings_Render`, regenerated `docs/settings-inventory.md` and `includes/settings-registry-strings.php`, and removed on uninstall.
+- **Dynamic WP-Cron schedule (`presshub_ai_approval_mailbox_interval`):** `PressHub_AI_Approval_Mailbox::register_cron_schedule()` registers the configured interval (default `300s`). `sync_schedule()` replaces any existing `'hourly'` schedule (or stale interval) automatically; updating/adding the option calls `reschedule()`.
+- **Tests:** `ApprovalMailboxTest.php`, `SettingsPageTest.php`, and settings-registry checks. Version bumped to `2.143.45`.
+

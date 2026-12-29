@@ -27,6 +27,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class PressHub_AI_Approval_Mailbox {
 
     const POLL_HOOK = 'presshub_ai_approval_mailbox_poll';
+    const POLL_SCHEDULE = 'presshub_ai_approval_mailbox_interval';
 
     private static bool $hooks_registered = false;
 
@@ -68,6 +69,7 @@ class PressHub_AI_Approval_Mailbox {
             'folder'           => $s::get_approval_mailbox_folder(),
             'processed_folder' => $s::get_approval_mailbox_processed_folder(),
             'max_messages'     => $s::get_approval_mailbox_max_messages(),
+            'poll_minutes'     => $s::get_approval_mailbox_poll_minutes(),
         ];
     }
 
@@ -139,14 +141,51 @@ class PressHub_AI_Approval_Mailbox {
         return 'question-' . max( 0, $post_id ) . '-' . max( 0, $question_id ) . '-' . $rand . '@' . self::message_host();
     }
 
+    /** Configured poll interval in seconds (clamped 1..60 minutes, default 5 minutes). */
+    public static function poll_interval_seconds(): int {
+        $minutes = class_exists( 'PressHub_AI_Settings_Storage' )
+            ? PressHub_AI_Settings_Storage::get_approval_mailbox_poll_minutes()
+            : 5;
+        return max( 1, (int) $minutes ) * 60;
+    }
+
+    /** Register the configurable WP-Cron interval for approval mailbox checks. */
+    public static function register_cron_schedule( array $schedules ): array { // phpcs:ignore WordPress.WP.CronInterval.CronSchedulesInterval -- configurable approval mailbox polling (default 5 min).
+        $seconds = self::poll_interval_seconds();
+        $minutes = max( 1, (int) round( $seconds / 60 ) );
+        $label   = sprintf( 'Every %d minute(s) (PressHub Approval Mailbox)', $minutes );
+        if ( function_exists( 'did_action' ) && did_action( 'init' ) && function_exists( '__' ) ) {
+            /* translators: %d: number of minutes between approval mailbox checks */
+            $label = sprintf( __( 'Every %d minute(s) (PressHub Approval Mailbox)', 'presshub-ai-editor' ), $minutes );
+        }
+        $schedules[ self::POLL_SCHEDULE ] = [
+            'interval' => $seconds,
+            'display'  => $label,
+        ];
+        return $schedules;
+    }
+
     public static function register_hooks(): void {
         if ( self::$hooks_registered || ! function_exists( 'add_action' ) ) {
             return;
         }
         self::$hooks_registered = true;
+        if ( function_exists( 'add_filter' ) ) {
+            add_filter( 'cron_schedules', [ __CLASS__, 'register_cron_schedule' ] );
+        }
         add_action( self::POLL_HOOK, [ __CLASS__, 'handle_poll' ] );
         add_action( 'update_option_presshub_ai_approval_mailbox_enabled', [ __CLASS__, 'sync_schedule' ], 10, 2 );
+        add_action( 'update_option_presshub_ai_approval_mailbox_poll_minutes', [ __CLASS__, 'reschedule' ], 10, 2 );
+        add_action( 'add_option_presshub_ai_approval_mailbox_poll_minutes', [ __CLASS__, 'reschedule' ], 10, 2 );
         add_action( 'init', [ __CLASS__, 'sync_schedule' ] );
+    }
+
+    /** Clear any existing poll event and re-schedule with the current interval. */
+    public static function reschedule(): void {
+        if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+            wp_clear_scheduled_hook( self::POLL_HOOK );
+        }
+        self::sync_schedule();
     }
 
     public static function sync_schedule(): void {
@@ -154,10 +193,26 @@ class PressHub_AI_Approval_Mailbox {
             return;
         }
         if ( self::is_enabled() && self::is_configured() ) {
-            if ( ! wp_next_scheduled( self::POLL_HOOK ) ) {
-                wp_schedule_event( time() + 300, 'hourly', self::POLL_HOOK );
+            $interval         = self::poll_interval_seconds();
+            $next             = wp_next_scheduled( self::POLL_HOOK );
+            $needs_reschedule = ! $next;
+            if ( $next && function_exists( 'wp_get_scheduled_event' ) ) {
+                $ev = wp_get_scheduled_event( self::POLL_HOOK );
+                if ( is_object( $ev ) && ( self::POLL_SCHEDULE !== (string) ( $ev->schedule ?? '' ) || $interval !== (int) ( $ev->interval ?? 0 ) ) ) {
+                    $needs_reschedule = true;
+                }
+            } elseif ( $next && function_exists( 'wp_get_schedule' ) ) {
+                if ( self::POLL_SCHEDULE !== (string) wp_get_schedule( self::POLL_HOOK ) ) {
+                    $needs_reschedule = true;
+                }
             }
-        } else {
+            if ( $needs_reschedule ) {
+                if ( $next && function_exists( 'wp_clear_scheduled_hook' ) ) {
+                    wp_clear_scheduled_hook( self::POLL_HOOK );
+                }
+                wp_schedule_event( time() + min( 60, $interval ), self::POLL_SCHEDULE, self::POLL_HOOK );
+            }
+        } elseif ( function_exists( 'wp_clear_scheduled_hook' ) ) {
             wp_clear_scheduled_hook( self::POLL_HOOK );
         }
     }

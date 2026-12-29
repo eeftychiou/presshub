@@ -112,6 +112,7 @@ $presshub_ai_options = [
     'presshub_ai_approval_mailbox_folder',
     'presshub_ai_approval_mailbox_processed_folder',
     'presshub_ai_approval_mailbox_max_messages',
+    'presshub_ai_approval_mailbox_poll_minutes',
     // #549: outgoing approval mailbox (SMTP) and Sent folder.
     'presshub_ai_approval_mailbox_smtp_host',
     'presshub_ai_approval_mailbox_smtp_port',

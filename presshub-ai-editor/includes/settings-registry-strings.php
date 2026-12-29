@@ -798,6 +798,8 @@ __( 'Move handled approval replies to', 'presshub-ai-editor' );
 __( 'The folder handled approval replies (accepted or rejected) are moved to; created if missing. Default: Processed.', 'presshub-ai-editor' );
 __( 'Approval replies per check', 'presshub-ai-editor' );
 __( 'Most approval replies read per check (1 to 100). Default: 20.', 'presshub-ai-editor' );
+__( 'Approval email check interval', 'presshub-ai-editor' );
+__( 'How often to check the approval mailbox for replies (1 to 60 minutes). Default: 5 minutes.', 'presshub-ai-editor' );
 __( 'Approval mailbox IMAP host', 'presshub-ai-editor' );
 __( 'IMAP server of the dedicated approval mailbox, for example imap.gmail.com.', 'presshub-ai-editor' );
 __( 'Approval mailbox IMAP port', 'presshub-ai-editor' );

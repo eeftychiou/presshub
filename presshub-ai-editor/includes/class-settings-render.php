@@ -1395,6 +1395,10 @@ class PressHub_AI_Settings_Render {
                         <th scope="row"><label for="presshub_ai_approval_mailbox_max_messages"><?php echo esc_html__( 'Approval replies per check', 'presshub-ai-editor' ); ?></label></th>
                         <td><?php $this->render_approval_mailbox_max_messages_field(); ?></td>
                     </tr>
+                    <tr>
+                        <th scope="row"><label for="presshub_ai_approval_mailbox_poll_minutes"><?php echo esc_html__( 'Approval email check interval', 'presshub-ai-editor' ); ?></label></th>
+                        <td><?php $this->render_approval_mailbox_poll_minutes_field(); ?></td>
+                    </tr>
                     <?php foreach ( $prompts as $role => $label ) : ?>
                         <?php
                         $option  = 'presshub_ai_journalist_team_prompt_' . $role;
@@ -1577,6 +1581,14 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="1" max="100" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_approval_mailbox_max_messages() ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'Most approval replies read per check (1 to 100). Default: 20.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    public function render_approval_mailbox_poll_minutes_field() {
+        $option = 'presshub_ai_approval_mailbox_poll_minutes';
+        ?>
+        <input type="number" min="1" max="60" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) PressHub_AI_Settings_Storage::get_approval_mailbox_poll_minutes() ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'How often to check the approval mailbox for replies (1 to 60 minutes). Default: 5 minutes.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

@@ -390,6 +390,7 @@ class SettingsPageTest
             'presshub_ai_approval_mailbox_folder',
             'presshub_ai_approval_mailbox_processed_folder',
             'presshub_ai_approval_mailbox_max_messages',
+            'presshub_ai_approval_mailbox_poll_minutes',
             'presshub_ai_approval_mailbox_host',
             'presshub_ai_approval_mailbox_port',
             'presshub_ai_approval_mailbox_encryption',
