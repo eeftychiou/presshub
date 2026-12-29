@@ -570,7 +570,7 @@ class PressHub_Social_Light_Story {
                     PressHub_Social_Logger::warning( sprintf( 'Daily light story: the image prompt for post #%d failed (%s); it goes out without a featured image.', $post_id, is_wp_error( $prompt ) ? $prompt->get_error_message() : 'empty prompt' ) );
                     return;
                 }
-                $img = $client->generate_featured_image( (string) $prompt, '', $post_id );
+                $img = $client->generate_featured_image( (string) $prompt, '', $post_id, [ 'template_id' => $tpl['id'] ] );
                 $att = ( is_wp_error( $img ) || empty( $img['id'] ) ) ? 0 : (int) $img['id'];
                 if ( 0 === $att ) {
                     PressHub_Social_Logger::warning( sprintf( 'Daily light story: the image for post #%d failed (%s); it goes out without a featured image.', $post_id, is_wp_error( $img ) ? $img->get_error_message() : 'no attachment' ) );

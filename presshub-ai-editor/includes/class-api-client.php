@@ -1200,14 +1200,75 @@ class PressHub_AI_API_Client {
      *                             read from $post_id (post text, or the podcast script).
      *                             'ai_metadata' => false skips the metadata LLM call and builds
      *                             it from 'description' (the image's own plan text) instead.
+     *                             #575: 'template_id', 'source_kind' (featured, tiktok_short,
+     *                             post_images), 'action' (generate_featured_image,
+     *                             generate_short_image, generate_social_image) and 'style'
+     *                             are stored on the attachment and used for Usage & logs.
      * @return array|WP_Error Array with 'id', 'url', 'prompt' on success, WP_Error on failure.
      */
     public function generate_featured_image( string $prompt, string $aspect_ratio = '', int $post_id = 0, array $context = [] ) {
         $t0     = self::begin_generation_record();
         $trace  = [];
         $result = $this->run_featured_image_generation( $prompt, $aspect_ratio, $post_id, $trace, $context );
-        $this->record_image_generation( $t0, 'generate_featured_image', $prompt, $result, $post_id, $trace );
+        $action = isset( $trace['action'] ) && is_string( $trace['action'] ) ? $trace['action'] : 'generate_featured_image';
+        $this->record_image_generation( $t0, $action, $prompt, $result, $post_id, $trace );
         return $result;
+    }
+
+    /** Source kind of a generated image (#575): featured, tiktok_short or post_images. */
+    private static function resolve_image_source_kind( array $context ): string {
+        $source = isset( $context['source_kind'] ) && is_scalar( $context['source_kind'] ) ? (string) $context['source_kind'] : '';
+        $source = function_exists( 'sanitize_key' ) ? sanitize_key( $source ) : strtolower( preg_replace( '/[^a-z0-9_\-]/i', '', $source ) );
+        return in_array( $source, [ 'featured', 'tiktok_short', 'post_images' ], true ) ? $source : 'featured';
+    }
+
+    /** Template id stored on a generated image: context, post studio template, source default. */
+    private static function resolve_image_template_id( array $context, string $source_kind, int $post_id ): string {
+        $template_id = isset( $context['template_id'] ) && is_scalar( $context['template_id'] ) ? trim( (string) $context['template_id'] ) : '';
+        if ( '' === $template_id && $post_id > 0 && function_exists( 'get_post_meta' ) ) {
+            $template_id = trim( (string) get_post_meta( $post_id, '_presshub_ai_image_template', true ) );
+        }
+        $template_id = function_exists( 'sanitize_key' ) ? sanitize_key( $template_id ) : strtolower( preg_replace( '/[^a-z0-9_\-]/i', '', $template_id ) );
+        if ( '' === $template_id ) {
+            if ( 'tiktok_short' === $source_kind ) {
+                return 'short';
+            }
+            if ( 'post_images' === $source_kind ) {
+                return 'post_image';
+            }
+            return 'editorial_photo';
+        }
+        return $template_id;
+    }
+
+    /** Usage & logs action of a generated image: featured, short or social post. */
+    private static function resolve_image_log_action( array $context, string $source_kind ): string {
+        $allowed  = [ 'generate_featured_image', 'generate_short_image', 'generate_social_image' ];
+        $explicit = isset( $context['action'] ) && is_scalar( $context['action'] ) ? (string) $context['action'] : '';
+        if ( in_array( $explicit, $allowed, true ) ) {
+            return $explicit;
+        }
+        if ( 'post_images' === $source_kind ) {
+            return 'generate_social_image';
+        }
+        if ( 'tiktok_short' === $source_kind ) {
+            return 'generate_short_image';
+        }
+        return 'generate_featured_image';
+    }
+
+    /**
+     * Style identity stored on a generated image (#575): the template id for featured
+     * images, or the sha256 of the normalized exact style string for Shorts/social.
+     */
+    private static function resolve_image_style_hash( array $context, string $source_kind, string $template_id ): string {
+        if ( 'featured' === $source_kind ) {
+            return $template_id;
+        }
+        $style = isset( $context['style'] ) && is_scalar( $context['style'] ) ? (string) $context['style'] : '';
+        $style = trim( (string) preg_replace( '/\s+/u', ' ', $style ) );
+        $style = function_exists( 'mb_strtolower' ) ? mb_strtolower( $style, 'UTF-8' ) : strtolower( $style );
+        return hash( 'sha256', $style );
     }
 
     /**
@@ -1291,8 +1352,16 @@ class PressHub_AI_API_Client {
         $trace['model']        = (string) $model;
         $trace['aspect_ratio'] = (string) $aspect_ratio;
 
+        $source_kind = self::resolve_image_source_kind( $context );
+        $template_id = self::resolve_image_template_id( $context, $source_kind, $post_id );
+        $action      = self::resolve_image_log_action( $context, $source_kind );
+        $style_hash  = self::resolve_image_style_hash( $context, $source_kind, $template_id );
+        $trace['source_kind'] = $source_kind;
+        $trace['template_id'] = $template_id;
+        $trace['style_hash']  = $style_hash;
+        $trace['action']      = $action;
+
         $start_time = microtime( true );
-        $action     = 'generate_featured_image';
         $image_data = null;
         $mime_type  = 'image/jpeg';
         $ext        = 'jpg';
@@ -1506,10 +1575,17 @@ class PressHub_AI_API_Client {
         }
 
         $media_id = (int) $sideload['id'];
+        PressHub_AI_SEO::apply_image_metadata( $media_id, $media_meta );
         if ( $media_id > 0 && function_exists( 'update_post_meta' ) ) {
             update_post_meta( $media_id, '_presshub_ai_image_prompt', $prompt );
+            // #575: source and style identity for the forward-only reuse slice.
+            update_post_meta( $media_id, '_presshub_ai_image_aspect', $aspect_ratio );
+            if ( '' !== $template_id ) {
+                update_post_meta( $media_id, '_presshub_ai_image_template', $template_id );
+            }
+            update_post_meta( $media_id, '_presshub_ai_image_source_kind', $source_kind );
+            update_post_meta( $media_id, '_presshub_ai_image_style_hash', $style_hash );
         }
-        PressHub_AI_SEO::apply_image_metadata( $media_id, $media_meta );
 
         if ( $post_id > 0 && function_exists( 'update_post_meta' ) ) {
             update_post_meta( $post_id, '_presshub_ai_image_prompt', $prompt );

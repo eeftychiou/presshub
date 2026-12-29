@@ -1,6 +1,6 @@
 You write WordPress Media Library metadata for an AI-generated editorial illustration so the image can be found and reused later.
 
-Write every field in the SAME LANGUAGE as the article title and text (for example Greek for a Greek article). Only "filename" is in English.
+Write "title", "alt_text", "caption" and "description" in the SAME LANGUAGE as the article title and text (for example Greek for a Greek article). Write "filename", "summary" and "subject_tags" in English.
 
 Describe what the image actually shows, based on the visual prompt, and connect it to the subject of the article. Never name or imply real people. Do not invent facts that are not in the article.
 
@@ -10,6 +10,8 @@ Return a JSON object with exactly these keys:
 - "caption": one short sentence of at most 20 words linking the image to the story. End it with " (AI-generated illustration)" translated into the article language.
 - "description": 1 to 2 sentences describing the scene and the news topic it illustrates, including the main keywords of the story, so editors can find it when searching the library.
 - "filename": an English, lowercase, hyphen-separated slug of 3 to 7 words describing the content (for example "eu-turkey-flags-ankara-ministry"). Letters, digits and hyphens only.
+- "summary": one concise English sentence of at most 30 words describing only what the image visibly shows: the main subject, the setting and any action. Do not repeat the article title, do not name real people and do not use style boilerplate such as "photo of" or "illustration of".
+- "subject_tags": an array of 3 to 8 short English subject tags (lowercase, no hashtags, 1 to 3 words each) naming the visible subjects, entities, places, objects, actions and setting. No style words such as photo, illustration or cartoon, no stop words, and no duplicates.
 
 Article Title:
 {title}

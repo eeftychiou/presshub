@@ -400,8 +400,9 @@ class PressHub_AI_Cost_Estimator {
             return self::result( (float) $price, true, false, 'music' );
         }
 
-        // Images: one price per image that came back.
-        if ( 'generate_featured_image' === $action || self::is_image_model( $model ) ) {
+        // Images: one price per image that came back. Featured, Shorts and social
+        // post generations share the image price table (#575 action split).
+        if ( in_array( $action, [ 'generate_featured_image', 'generate_short_image', 'generate_social_image' ], true ) || self::is_image_model( $model ) ) {
             if ( ! $is_ok ) {
                 return self::result( 0.0, true, false, 'none' );
             }

@@ -146,6 +146,17 @@ class PressHub_Social_Image_Library {
         // The description was written by the AI plan (post images, TikTok shorts),
         // so the Media Library metadata comes from it, not from another LLM call.
         $context += [ 'ai_metadata' => false, 'description' => $description ];
+        if ( '' !== $source ) {
+            if ( ! isset( $context['source_kind'] ) ) {
+                $context['source_kind'] = $source;
+            }
+            if ( ! isset( $context['action'] ) ) {
+                $context['action'] = 'post_images' === $source ? 'generate_social_image' : 'generate_short_image';
+            }
+        }
+        if ( ! isset( $context['style'] ) ) {
+            $context['style'] = $style;
+        }
         try {
             if ( null !== self::$generator ) {
                 $result = call_user_func( self::$generator, $prompt, $aspect, $post_id, $context );

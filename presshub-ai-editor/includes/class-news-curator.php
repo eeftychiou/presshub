@@ -1352,7 +1352,7 @@ class PressHub_AI_News_Curator {
                 $img_tpl    = PressHub_AI_Image_Prompt_Templates::resolve( PressHub_AI_Settings_Storage::get_briefing_edition_image_template( 'briefing', $edition ), 'briefing_text_' . $edition );
                 $gen_prompt = $client->analyze_article_for_image_prompt( $story_content, $post_title, $img_tpl['template'], $img_tpl['id'] );
                 if ( ! is_wp_error( $gen_prompt ) && ! empty( $gen_prompt ) ) {
-                    $img_res = $client->generate_featured_image( $gen_prompt, '', $post_id );
+                    $img_res = $client->generate_featured_image( $gen_prompt, '', $post_id, [ 'template_id' => $img_tpl['id'] ] );
                     if ( ! is_wp_error( $img_res ) && ! empty( $img_res['id'] ) ) {
                         if ( function_exists( 'set_post_thumbnail' ) ) {
                             set_post_thumbnail( $post_id, (int) $img_res['id'] );

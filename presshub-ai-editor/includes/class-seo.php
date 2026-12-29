@@ -90,10 +90,16 @@ class PressHub_AI_SEO {
     // Image metadata
     // ------------------------------------------------------------------
 
+    /** Post meta: concise one-sentence English visual summary of a generated image (#575). */
+    const META_IMAGE_SUMMARY = '_presshub_ai_image_summary';
+
+    /** Post meta: structured English subject tags of a generated image (#575). */
+    const META_IMAGE_SUBJECT_TAGS = '_presshub_ai_image_subject_tags';
+
     /**
      * Build Media Library metadata for a generated image.
      *
-     * @return array{title:string,alt_text:string,caption:string,description:string,filename:string,source:string}
+     * @return array{title:string,alt_text:string,caption:string,description:string,filename:string,summary:string,subject_tags:string[],source:string}
      */
     public static function generate_image_metadata( string $visual_prompt, string $title, string $content, int $post_id = 0 ): array {
         $fallback = self::fallback_image_metadata( $visual_prompt, $title );
@@ -118,13 +124,23 @@ class PressHub_AI_SEO {
             return $fallback;
         }
 
+        $summary = self::clean_line( (string) ( $data['summary'] ?? '' ), 200 );
+        if ( '' === $summary ) {
+            $summary = $fallback['summary'];
+        }
+        $subject_tags = self::normalize_subject_tags( $data['subject_tags'] ?? [], 8 );
+        if ( empty( $subject_tags ) ) {
+            $subject_tags = $fallback['subject_tags'];
+        }
         $meta = [
-            'title'       => self::clean_line( (string) ( $data['title'] ?? '' ), 120 ),
-            'alt_text'    => self::clean_line( (string) ( $data['alt_text'] ?? '' ), 125 ),
-            'caption'     => self::clean_line( (string) ( $data['caption'] ?? '' ), 250 ),
-            'description' => self::clean_line( (string) ( $data['description'] ?? '' ), 600 ),
-            'filename'    => self::slugify( (string) ( $data['filename'] ?? '' ) ),
-            'source'      => 'ai',
+            'title'        => self::clean_line( (string) ( $data['title'] ?? '' ), 120 ),
+            'alt_text'     => self::clean_line( (string) ( $data['alt_text'] ?? '' ), 125 ),
+            'caption'      => self::clean_line( (string) ( $data['caption'] ?? '' ), 250 ),
+            'description'  => self::clean_line( (string) ( $data['description'] ?? '' ), 600 ),
+            'filename'     => self::slugify( (string) ( $data['filename'] ?? '' ) ),
+            'summary'      => $summary,
+            'subject_tags' => $subject_tags,
+            'source'       => 'ai',
         ];
         foreach ( [ 'title', 'alt_text', 'caption', 'description', 'filename' ] as $key ) {
             if ( '' === $meta[ $key ] ) {
@@ -146,13 +162,104 @@ class PressHub_AI_SEO {
             $clean_title = self::clean_line( implode( ' ', array_slice( $prompt_words, 0, 10 ) ), 120 );
         }
         return [
-            'title'       => $clean_title,
-            'alt_text'    => self::clean_line( $first_sentence, 125 ),
-            'caption'     => $clean_title,
-            'description' => self::clean_line( $visual_prompt, 600 ),
-            'filename'    => self::slugify( implode( ' ', array_slice( $prompt_words, 0, 8 ) ) ),
-            'source'      => 'fallback',
+            'title'        => $clean_title,
+            'alt_text'     => self::clean_line( $first_sentence, 125 ),
+            'caption'      => $clean_title,
+            'description'  => self::clean_line( $visual_prompt, 600 ),
+            'filename'     => self::slugify( implode( ' ', array_slice( $prompt_words, 0, 8 ) ) ),
+            'summary'      => self::clean_line( $first_sentence, 200 ),
+            'subject_tags' => self::subject_tags_from_text( $visual_prompt ),
+            'source'       => 'fallback',
         ];
+    }
+
+    /**
+     * Normalise structured English subject tags: array or comma-separated input, no
+     * leading #, collapsed spaces, lowercase, deduplicated and capped.
+     *
+     * @param mixed $tags Raw tags.
+     * @return string[]
+     */
+    public static function normalize_subject_tags( $tags, int $max = 8 ): array {
+        if ( is_string( $tags ) ) {
+            $tags = preg_split( '/[,;\n]+/', $tags ) ?: [];
+        }
+        if ( ! is_array( $tags ) ) {
+            return [];
+        }
+        $max = max( 1, $max );
+        $out = [];
+        foreach ( $tags as $tag ) {
+            if ( ! is_scalar( $tag ) ) {
+                continue;
+            }
+            $tag = trim( (string) $tag );
+            $tag = ltrim( $tag, '#' );
+            $tag = trim( (string) preg_replace( '/\s+/u', ' ', $tag ) );
+            $tag = function_exists( 'mb_strtolower' ) ? mb_strtolower( $tag, 'UTF-8' ) : strtolower( $tag );
+            $tag = trim( $tag, " \t\n\r\0\x0B.,;:!?()[]{}\"'" );
+            if ( '' === $tag || strlen( $tag ) < 2 ) {
+                continue;
+            }
+            if ( function_exists( 'mb_strlen' ) && mb_strlen( $tag, 'UTF-8' ) > 40 ) {
+                $tag = mb_substr( $tag, 0, 40, 'UTF-8' );
+            }
+            if ( ! isset( $out[ $tag ] ) ) {
+                $out[ $tag ] = $tag;
+            }
+            if ( count( $out ) >= $max ) {
+                break;
+            }
+        }
+        return array_values( $out );
+    }
+
+    /**
+     * Deterministic English subject tags from an image prompt (boilerplate and
+     * stop words removed) for fallback/plan-described images.
+     *
+     * @return string[]
+     */
+    private static function subject_tags_from_text( string $text ): array {
+        $text = function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
+        $words = preg_split( '/[^\p{L}\p{N}]+/u', $text, -1, PREG_SPLIT_NO_EMPTY ) ?: [];
+        static $stop = [
+            'a' => 1, 'an' => 1, 'the' => 1, 'of' => 1, 'in' => 1, 'on' => 1, 'at' => 1, 'to' => 1, 'from' => 1, 'with' => 1,
+            'and' => 1, 'or' => 1, 'but' => 1, 'for' => 1, 'by' => 1, 'as' => 1, 'is' => 1, 'are' => 1, 'was' => 1, 'were' => 1,
+            'be' => 1, 'been' => 1, 'being' => 1, 'this' => 1, 'that' => 1, 'these' => 1, 'those' => 1, 'it' => 1, 'its' => 1,
+            'into' => 1, 'over' => 1, 'under' => 1, 'near' => 1, 'around' => 1, 'across' => 1, 'against' => 1, 'through' => 1,
+            'during' => 1, 'while' => 1, 'where' => 1, 'when' => 1, 'who' => 1, 'which' => 1, 'what' => 1, 'how' => 1,
+            'has' => 1, 'have' => 1, 'had' => 1, 'do' => 1, 'does' => 1, 'did' => 1, 'not' => 1, 'no' => 1, 'nor' => 1,
+            'so' => 1, 'than' => 1, 'then' => 1, 'too' => 1, 'very' => 1, 'can' => 1, 'could' => 1, 'should' => 1, 'would' => 1,
+            'will' => 1, 'just' => 1, 'also' => 1, 'more' => 1, 'most' => 1, 'some' => 1, 'any' => 1, 'all' => 1, 'each' => 1,
+            'every' => 1, 'both' => 1, 'few' => 1, 'many' => 1, 'much' => 1, 'one' => 1, 'two' => 1, 'three' => 1,
+            // Style/photo boilerplate is not a subject tag.
+            'photo' => 1, 'photograph' => 1, 'photorealistic' => 1, 'photographic' => 1, 'image' => 1, 'illustration' => 1,
+            'illustrated' => 1, 'cartoon' => 1, 'editorial' => 1, 'shot' => 1, 'wide' => 1, 'closeup' => 1, 'close' => 1,
+            'angle' => 1, 'view' => 1, 'viewed' => 1, 'looking' => 1, 'toward' => 1, 'towards' => 1, 'scene' => 1,
+            'style' => 1, 'natural' => 1, 'daylight' => 1, 'vertical' => 1, 'horizontal' => 1, 'landscape' => 1,
+            'portrait' => 1, 'square' => 1, 'photoreal' => 1, 'cinematic' => 1, 'documentary' => 1, '35mm' => 1,
+            'high' => 1, 'low' => 1, 'studio' => 1, 'background' => 1, 'foreground' => 1, 'bright' => 1, 'soft' => 1,
+            'warm' => 1, 'dark' => 1, 'light' => 1, 'detailed' => 1, 'realistic' => 1, 'minimal' => 1, 'clean' => 1,
+            'modern' => 1, 'rendered' => 1, 'no' => 1, 'text' => 1, 'logos' => 1, 'logo' => 1, 'words' => 1, 'letters' => 1,
+            'depicting' => 1, 'showing' => 1, 'image' => 1,
+        ];
+        $out = [];
+        foreach ( $words as $word ) {
+            if ( isset( $stop[ $word ] ) || strlen( $word ) < 2 || ctype_digit( $word ) ) {
+                continue;
+            }
+            if ( function_exists( 'mb_strlen' ) && mb_strlen( $word, 'UTF-8' ) > 40 ) {
+                continue;
+            }
+            if ( ! isset( $out[ $word ] ) ) {
+                $out[ $word ] = $word;
+            }
+            if ( count( $out ) >= 8 ) {
+                break;
+            }
+        }
+        return array_values( $out );
     }
 
     /**
@@ -177,6 +284,12 @@ class PressHub_AI_SEO {
         }
         if ( ! empty( $meta['alt_text'] ) && function_exists( 'update_post_meta' ) ) {
             update_post_meta( $attachment_id, '_wp_attachment_image_alt', (string) $meta['alt_text'] );
+        }
+        if ( ! empty( $meta['summary'] ) && function_exists( 'update_post_meta' ) ) {
+            update_post_meta( $attachment_id, self::META_IMAGE_SUMMARY, (string) $meta['summary'] );
+        }
+        if ( ! empty( $meta['subject_tags'] ) && is_array( $meta['subject_tags'] ) && function_exists( 'update_post_meta' ) ) {
+            update_post_meta( $attachment_id, self::META_IMAGE_SUBJECT_TAGS, array_values( array_map( 'strval', $meta['subject_tags'] ) ) );
         }
     }
 

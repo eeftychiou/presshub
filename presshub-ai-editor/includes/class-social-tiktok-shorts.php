@@ -1369,6 +1369,9 @@ class PressHub_Social_TikTok_Shorts {
                 continue;
             }
 
+            // #575: keep the Greek short so a translated job running first still names
+            // and describes the shared story image in the base language.
+            $base_short = $short;
             $slides_job = self::FORMAT_SLIDES === ( $metadata[ self::JOB_META_KEY ]['format'] ?? '' );
             $lang       = self::language_of( $job );
             if ( '' !== $lang && ! $slides_job ) {
@@ -1399,7 +1402,7 @@ class PressHub_Social_TikTok_Shorts {
             if ( isset( $images_by_index[ $index ] ) && $images_by_index[ $index ]['hash'] === $expected_images_hash ) {
                 $images = $images_by_index[ $index ];
             } else {
-                $images = self::get_images( $job, $short, $post_id );
+                $images = self::get_images( $job, $short, $post_id, $base_short );
                 $images_by_index[ $index ] = $images;
             }
 
@@ -2631,7 +2634,7 @@ class PressHub_Social_TikTok_Shorts {
         return $count;
     }
 
-    private static function get_images( array $job, array $short, int $post_id ): array {
+    private static function get_images( array $job, array $short, int $post_id, array $base_short = [] ): array {
         $count   = self::image_count( $short );
         $visuals = array_slice( (array) ( $short['visuals'] ?? [] ), 0, $count );
         $style   = self::image_style_for( (string) ( $short['mood'] ?? '' ) );
@@ -2660,8 +2663,8 @@ class PressHub_Social_TikTok_Shorts {
                     // The shared library reuses an image already made for this post with the
                     // same description and style, and keeps it for later features.
                     $result = PressHub_Social_Image_Library::get_or_create( $post_id, $visual, $style, '9:16', [
-                        'title'   => (string) $short['topic'],
-                        'content' => (string) preg_replace( '/\[\s*SPEAKER_[12]\s*\]\s*:/iu', '', (string) $short['script'] ),
+                        'title'   => (string) ( $base_short['topic'] ?? $short['topic'] ),
+                        'content' => (string) preg_replace( '/\[\s*SPEAKER_[12]\s*\]\s*:/iu', '', (string) ( $base_short['script'] ?? $short['script'] ) ),
                     ], 'tiktok_short' );
                 } else {
                     $result = new WP_Error( 'missing_image_library', 'PressHub_Social_Image_Library is not loaded.' );
