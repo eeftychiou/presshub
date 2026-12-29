@@ -2022,6 +2022,7 @@ class PressHub_AI_Journalist_Approval {
         if ( is_wp_error( $result ) ) {
             $state = self::get_state( $post_id );
             $state['approval_state'] = 'awaiting_approval';
+            $state['comment_round']  = max( 0, $next_round - 1 );
             $state['error']          = $result->get_error_message();
             self::save_state( $post_id, $state );
             self::set_marker( $post_id, 'awaiting_approval' );
@@ -2404,7 +2405,15 @@ class PressHub_AI_Journalist_Approval {
         return [ 'outcome' => 'failed', 'status' => 'failed', 'error' => $reason ];
     }
 
-    /** Run already-saved comments on a parked comments_open article (e.g. upgraded from multi-approver flow). */
+    /** Whether saved round_comments can be run/retried on this post state. */
+    public static function can_run_pending_comments( array $state ): bool {
+        return in_array( (string) ( $state['approval_state'] ?? '' ), [ 'comments_open', 'awaiting_approval' ], true )
+            && ! empty( $state['round_comments'] )
+            && is_array( $state['round_comments'] )
+            && empty( $state['conflicts'] );
+    }
+
+    /** Run already-saved comments on a parked comments_open or failed awaiting_approval article. */
     public static function run_pending_comments( int $post_id, int $user_id = 0 ) {
         $user_id  = $user_id > 0 ? $user_id : (int) get_current_user_id();
         $is_admin = self::is_site_admin( $user_id );
@@ -2412,7 +2421,7 @@ class PressHub_AI_Journalist_Approval {
             return new WP_Error( 'approval_forbidden', __( 'Only an active Research approver or site administrator can run pending comments.', 'presshub-ai-editor' ) );
         }
         $state = self::get_state( $post_id );
-        if ( 'comments_open' !== (string) ( $state['approval_state'] ?? '' ) || empty( $state['round_comments'] ) || ! is_array( $state['round_comments'] ) ) {
+        if ( ! self::can_run_pending_comments( $state ) ) {
             return new WP_Error( 'approval_no_pending_comments', __( 'There are no pending comments waiting to run on this article.', 'presshub-ai-editor' ) );
         }
         $round_comments = array_values( (array) $state['round_comments'] );
@@ -2455,6 +2464,7 @@ class PressHub_AI_Journalist_Approval {
         if ( is_wp_error( $result ) ) {
             $state = self::get_state( $post_id );
             $state['approval_state'] = 'awaiting_approval';
+            $state['comment_round']  = max( 0, $next_round - 1 );
             $state['error']          = $result->get_error_message();
             self::save_state( $post_id, $state );
             self::set_marker( $post_id, 'awaiting_approval' );
@@ -2868,7 +2878,7 @@ class PressHub_AI_Journalist_Approval {
             $html .= '</form>';
         }
         if ( $is_approver || $is_admin ) {
-            if ( 'comments_open' === (string) ( $state['approval_state'] ?? '' ) && ! empty( $state['round_comments'] ) ) {
+            if ( self::can_run_pending_comments( $state ) ) {
                 $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-approval-run-pending">';
                 $html .= '<input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '" />';
                 $html .= '<input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
@@ -2974,7 +2984,7 @@ class PressHub_AI_Journalist_Approval {
                 $line .= ' — ' . esc_html__( 'No departures from editorial principles.', 'presshub-ai-editor' );
             }
             $line .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $post_id . '&action=edit#presshub-approval' ) ) . '">' . esc_html__( 'Approval box', 'presshub-ai-editor' ) . '</a>';
-            if ( 'comments_open' === (string) ( $state['approval_state'] ?? '' ) && ! empty( $state['round_comments'] ) ) {
+            if ( self::can_run_pending_comments( $state ) ) {
                 $line .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-approval-run-pending">';
                 $line .= '<input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '" />';
                 $line .= '<input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';

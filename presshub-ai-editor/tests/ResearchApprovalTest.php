@@ -1012,6 +1012,56 @@ $pc_after = $A::get_state( $pc_post );
 $pc_fwd_tos = array_column( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['subject'] ?? '' ), 'Editor response' ); } ), 'to' );
 rap_check( 'run_pending_comments executes revision, advances comment_round, forwards notice, and sends fresh round', is_array( $pc_res ) && ! is_wp_error( $pc_res ) && 'awaiting_approval' === ( $pc_res['outcome'] ?? '' ) && 1 === (int) ( $pc_after['comment_round'] ?? 0 ) && in_array( 'approver@example.test', $pc_fwd_tos, true ) && in_array( 'other@example.test', $pc_fwd_tos, true ) );
 
+// v2.143.50: Failed revision reverts to awaiting_approval with saved round_comments, rolls back comment_round, and keeps Run pending comments available.
+$reset_world();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 10 ];
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_round_max_loops'] = 1;
+$pf_post = $make_ready_post();
+$A::start_approval( $pf_post );
+$pf_state = $A::get_state( $pf_post );
+$pf_state['approval_state'] = 'comments_open';
+$pf_state['comment_round']  = 0;
+$pf_state['round_comments'] = [
+    [
+        'comment_id'   => 'c_1_9_1',
+        'approver_id'  => 9,
+        'round'        => 1,
+        'version_hash' => (string) ( $pf_state['version_hash'] ?? '' ),
+        'text'         => 'Clarify headline and add background.',
+        'at'           => time(),
+        'via'          => 'mailbox_reply',
+    ],
+];
+update_post_meta( $pf_post, '_presshub_journalist_team_approval', $pf_state );
+update_post_meta( $pf_post, '_presshub_journalist_team_state', 'comments_open' );
+$queue_openai( [ json_encode( [ 'decision' => 'ask_editors', 'reason' => 'Stopped for test' ] ) ] );
+$pf_fail = $A::run_pending_comments( $pf_post, 9 );
+$pf_after_fail = $A::get_state( $pf_post );
+$pf_box = $A::render_box( get_post( $pf_post ) );
+$pf_hub = $A::render_hub_section( $date );
+rap_check(
+    'v2.143.50 failed revision reverts to awaiting_approval, rolls back comment_round, and keeps Run pending comments button',
+    is_wp_error( $pf_fail )
+    && 'awaiting_approval' === ( $pf_after_fail['approval_state'] ?? '' )
+    && 0 === (int) ( $pf_after_fail['comment_round'] ?? -1 )
+    && $A::can_run_pending_comments( $pf_after_fail )
+    && false !== strpos( $pf_box, 'value="run_pending_comments"' )
+    && false !== strpos( $pf_hub, 'value="run_pending_comments"' )
+);
+$pf_conflict_state = $pf_after_fail;
+$pf_conflict_state['conflicts'] = [ [ 'a' => 'add', 'b' => 'remove' ] ];
+rap_check( 'v2.143.50 can_run_pending_comments is false when conflicts exist', false === $A::can_run_pending_comments( $pf_conflict_state ) );
+$queue_openai( [ $orch_ready, $article_json( 'Retried after failed revision' ), $review_none, $good_qa ] );
+$pf_retry = $A::run_pending_comments( $pf_post, 9 );
+$pf_after_retry = $A::get_state( $pf_post );
+rap_check(
+    'v2.143.50 run_pending_comments retries from awaiting_approval and sends fresh round',
+    is_array( $pf_retry )
+    && ! is_wp_error( $pf_retry )
+    && 'awaiting_approval' === ( $pf_retry['outcome'] ?? '' )
+    && 1 === (int) ( $pf_after_retry['comment_round'] ?? 0 )
+);
+
 if ( $failures > 0 ) {
     echo "ResearchApprovalTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );
