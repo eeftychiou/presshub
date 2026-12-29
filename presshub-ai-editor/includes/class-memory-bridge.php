@@ -1193,15 +1193,15 @@ class PressHub_AI_Memory_Bridge {
         return empty( $kinds ) ? self::DEFAULT_KINDS : $kinds;
     }
 
-    /** Order of hand-out: editor corrections, recalls, live retains, the backfill. */
+    /** Order of hand-out: editor corrections, research recalls, other recalls, live retains, the backfill. */
     private static function priority( array $job ): int {
         if ( in_array( $job['kind'] ?? '', self::EDITOR_KINDS, true ) || 'correction' === ( $job['source'] ?? '' ) ) {
             return 0;
         }
         if ( 'recall' === ( $job['kind'] ?? '' ) ) {
-            return 1;
+            return 'research' === ( $job['source'] ?? '' ) ? 1 : 2;
         }
-        return empty( $job['backfill'] ) ? 2 : 3;
+        return empty( $job['backfill'] ) ? 3 : 4;
     }
 
     private static function claim_once( array $kinds = self::DEFAULT_KINDS ): ?array {

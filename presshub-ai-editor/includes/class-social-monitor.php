@@ -73,6 +73,12 @@ class PressHub_AI_Social_Monitor {
     /** Worker capability of the on-demand topic social search (#565, worker 1.21.0+). */
     const RESEARCH_CAPABILITY = 'research_social_search';
 
+    /** Runtime timestamp of the last pull worker heartbeat/claim advertising RESEARCH_CAPABILITY. */
+    const OPTION_RESEARCH_WORKER_SEEN = 'presshub_ai_social_search_worker_seen';
+
+    /** Seconds a worker presence/capability advertisement stays fresh before treating it as offline/stale. */
+    const RESEARCH_WORKER_TTL = 600;
+
     /** Runtime queue of topic social search jobs (not autoloaded). */
     const OPTION_RESEARCH_QUEUE = 'presshub_ai_social_monitor_research_queue';
 
@@ -446,11 +452,34 @@ class PressHub_AI_Social_Monitor {
         return $attempt <= 0 || $attempt === (int) ( $job['attempts'] ?? 0 );
     }
 
+    /** Record when a pull worker advertises the topic social search capability. */
+    public static function note_research_worker_capabilities( array $capabilities, ?int $now = null ): void {
+        if ( in_array( self::RESEARCH_CAPABILITY, array_map( 'strval', $capabilities ), true ) ) {
+            update_option( self::OPTION_RESEARCH_WORKER_SEEN, $now ?? self::clock(), false );
+        }
+    }
+
+    /**
+     * True only when an active pull worker is online (heartbeat within TTL)
+     * and has not advertised RESEARCH_CAPABILITY within TTL. Returns false
+     * when no worker is online or no heartbeat has been recorded.
+     */
+    public static function research_search_worker_incompatible( ?int $now = null ): bool {
+        $now         = $now ?? self::clock();
+        $worker_seen = (int) get_option( 'presshub_social_worker_last_seen', 0 );
+        if ( $worker_seen <= 0 || ( $now - $worker_seen ) > self::RESEARCH_WORKER_TTL ) {
+            return false;
+        }
+        $cap_seen = (int) get_option( self::OPTION_RESEARCH_WORKER_SEEN, 0 );
+        return $cap_seen <= 0 || ( $now - $cap_seen ) > self::RESEARCH_WORKER_TTL;
+    }
+
     /**
      * Hand out one topic social search job only to a worker that reports the
      * new capability. Older workers do not declare it and never receive it.
      */
     public static function claim_research_search( array $capabilities ): ?array {
+        self::note_research_worker_capabilities( $capabilities );
         if ( ! in_array( self::RESEARCH_CAPABILITY, array_map( 'strval', $capabilities ), true ) ) {
             return null;
         }
@@ -638,6 +667,9 @@ class PressHub_AI_Social_Monitor {
 
     /** Whether any topic social search job for these slugs is still queued or out with the worker. */
     public static function research_search_pending( string $date, array $slugs, ?int $now = null ): bool {
+        if ( self::research_search_worker_incompatible( $now ) ) {
+            return false;
+        }
         $wanted = [];
         foreach ( $slugs as $slug ) {
             $wanted[ sanitize_title( (string) $slug ) ] = true;

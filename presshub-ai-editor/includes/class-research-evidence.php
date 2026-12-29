@@ -2247,6 +2247,13 @@ class PressHub_AI_Research_Evidence {
             if ( '' !== (string) ( $social_args['query'] ?? '' ) ) {
                 PressHub_AI_Social_Monitor::queue_research_search( $date, $slug, $social_args );
                 $social_keys = [ $slug ];
+                if ( method_exists( 'PressHub_AI_Social_Monitor', 'research_search_worker_incompatible' ) && PressHub_AI_Social_Monitor::research_search_worker_incompatible() ) {
+                    self::log( 'warning', 'Research topic social search skipped waiting: the active pull worker has not advertised the research_social_search capability (update presshub-social-worker to 1.21.0+).', [
+                        'action'    => self::ACTION,
+                        'date'      => $date,
+                        'topic_key' => $slug,
+                    ] );
+                }
             }
         }
         $wait = array_key_exists( 'wait_seconds', $options ) && null !== $options['wait_seconds']

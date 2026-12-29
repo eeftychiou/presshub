@@ -233,6 +233,11 @@ class PressHub_Social_REST_Controller {
             }
             update_option( 'presshub_social_worker_sessions', $sanitized );
         }
+
+        $capabilities = self::get_param( $request, 'capabilities' );
+        if ( is_array( $capabilities ) && class_exists( 'PressHub_AI_Social_Monitor' ) && method_exists( 'PressHub_AI_Social_Monitor', 'note_research_worker_capabilities' ) ) {
+            PressHub_AI_Social_Monitor::note_research_worker_capabilities( $capabilities );
+        }
     }
 
     /**

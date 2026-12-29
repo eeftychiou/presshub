@@ -300,6 +300,31 @@ if ( $has_bg_wait && $has_queue && defined( $SM . '::RESEARCH_CAPABILITY' ) ) {
     $MB::set_sleeper( null );
     $MB::set_now( null );
     $SM::set_now( null );
+
+    // Incompatible online worker (heartbeat fresh, capability never advertised):
+    // wait returns immediately in 0 ticks instead of sleeping the full bound.
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_social_monitor_research_queue'] = [];
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_social_search_' . $rs_date] = [];
+    $GLOBALS['OPTIONS_STORE']['presshub_social_worker_last_seen'] = $rs_t;
+    delete_option( $SM::OPTION_RESEARCH_WORKER_SEEN );
+    $MB::set_now( $rs_t );
+    $SM::set_now( $rs_t );
+    $SM::queue_research_search( $rs_date, 'roads', [ 'query' => 'Road works', 'language' => 'en', 'locale' => 'en-GB', 'since' => '2026-12-13', 'until' => $rs_date ] );
+    $incompat_ticks = 0;
+    $MB::set_sleeper( static function () use ( &$incompat_ticks ): void {
+        $incompat_ticks++;
+    } );
+    $m_missing = [];
+    $s_missing = [];
+    $incompat_ready = $MB::wait_for_research_background( $rs_date, [], [ 'roads' ], 5, $m_missing, $s_missing );
+    rs_check( 'incompatible online worker skips waiting (0 ticks) instead of sleeping full bound', true === $SM::research_search_worker_incompatible( $rs_t ) && false === $SM::research_search_pending( $rs_date, [ 'roads' ], $rs_t ) && false === $incompat_ready && 0 === $incompat_ticks && [ 'roads' ] === $s_missing );
+    $SM::claim_research_search( [ $cap ] );
+    rs_check( 'worker advertising research_social_search clears incompatible flag', false === $SM::research_search_worker_incompatible( $rs_t ) );
+    $MB::set_sleeper( null );
+    $MB::set_now( null );
+    $SM::set_now( null );
+    delete_option( 'presshub_social_worker_last_seen' );
+    delete_option( $SM::OPTION_RESEARCH_WORKER_SEEN );
 }
 
 // =========================================================================

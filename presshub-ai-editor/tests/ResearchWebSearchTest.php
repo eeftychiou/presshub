@@ -329,6 +329,12 @@ if ( class_exists( 'PressHub_AI_Research_Web_Fetch' ) ) {
     rws_check( 'safe fetch stops after 3 redirects', is_wp_error( $v ) && 'too_many_redirects' === $v->get_error_code() && count( $GLOBALS['CAPTURED_GETS'] ) === 4 );
 
     $GLOBALS['GET_RESPONSE_FILTER'] = static function ( $url, $args ) use ( $fetch ) {
+        return [ 'response' => [ 'code' => 200 ], 'headers' => [ 'Content-Type' => 'text/html' ], 'body' => str_repeat( 'a', 2097152 ) ];
+    };
+    $v2 = $fetch::fetch( 'http://93.184.216.34/two-mb' );
+    rws_check( 'safe fetch accepts a 2 MB HTML page under the 3 MB cap', is_array( $v2 ) && strlen( (string) ( $v2['text'] ?? '' ) ) === 2097152 );
+
+    $GLOBALS['GET_RESPONSE_FILTER'] = static function ( $url, $args ) use ( $fetch ) {
         return [ 'response' => [ 'code' => 200 ], 'headers' => [ 'Content-Type' => 'text/html' ], 'body' => str_repeat( 'a', $fetch::MAX_BYTES + 1 ) ];
     };
     $v = $fetch::fetch( 'http://93.184.216.34/big' );
@@ -347,7 +353,7 @@ if ( class_exists( 'PressHub_AI_Research_Web_Fetch' ) ) {
     rws_check( 'safe fetch refuses a non-2xx response', is_wp_error( $v ) && 'http_error' === $v->get_error_code() );
 
     rws_check( 'safe fetch strip_html handles entities, comments and scripts', 'A & B' === trim( $fetch::strip_html( '<div><!--x--><script>bad()</script>A &amp; B</div>' ) ) );
-    rws_check( 'safe fetch class documents the 1 MB / 10 s / 3 redirect limits', $fetch::MAX_BYTES === 1048576 && $fetch::TIMEOUT === 10 && $fetch::MAX_REDIRECTS === 3 );
+    rws_check( 'safe fetch class documents the 3 MB / 10 s / 3 redirect limits', $fetch::MAX_BYTES === 3145728 && $fetch::TIMEOUT === 10 && $fetch::MAX_REDIRECTS === 3 );
 
     // Resolve redirect returns the final URL.
     $GLOBALS['CAPTURED_GETS'] = [];

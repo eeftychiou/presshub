@@ -131,6 +131,7 @@ $presshub_ai_options = [
     'presshub_ai_social_monitor_last_scan',
     'presshub_ai_social_monitor_scan_started',
     'presshub_ai_social_monitor_research_queue',
+    'presshub_ai_social_search_worker_seen',
     // Document portal ingestion store.
     'presshub_ai_document_portal_docs',
     'presshub_ai_document_portal_seen',

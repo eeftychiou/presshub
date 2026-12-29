@@ -421,6 +421,16 @@ mb_check( 'run finishes with both days stored', ! empty( $bf['finished_at'] ) &&
 $B::set_now( $now );
 $GLOBALS['wpdb'] = $saved_wpdb;
 
+// 13. Research recalls jump ahead of earlier person/fiche recalls (behind corrections, ahead of retains).
+mb_reset();
+$B::set_now( $now );
+$B::queue_recall( $date, 'person:one', 'Earlier person recall' );
+$B::set_now( $now + 5 );
+$B::queue_research_recall( $date, 'topic-a', 'Live research recall' );
+$p1 = $B::claim_next();
+$p2 = $B::claim_next();
+mb_check( 'research recall is claimed ahead of earlier person/fiche recall', is_array( $p1 ) && 0 === strpos( (string) ( $p1['id'] ?? '' ), 'recall:research:' ) && is_array( $p2 ) && 'recall:' . $date . ':person:one' === (string) ( $p2['id'] ?? '' ) );
+
 $B::set_now( null );
 if ( $failures > 0 ) {
     fwrite( STDERR, "{$failures} of {$checks} checks failed\n" );

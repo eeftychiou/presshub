@@ -8,7 +8,7 @@
  * userinfo, resolves the host and refuses loopback, private, link-local,
  * multicast, reserved and IPv4-mapped private addresses. Redirects are
  * followed manually (up to 3 hops) and every hop is checked again. Requests
- * carry no cookies or credentials, use a short timeout and a 1 MB size cap,
+ * carry no cookies or credentials, use a short timeout and a 3 MB size cap,
  * accept text content types and PDFs (the PDF is read by the PDF reader model
  * row in AI models within the configured byte/page limits), reject HTTP-200
  * consent-wall and paywall-stub pages, and HTML is stripped to plain text so
@@ -32,8 +32,8 @@ class PressHub_AI_Research_Web_Fetch {
     /** Request timeout in seconds. */
     const TIMEOUT = 10;
 
-    /** Largest response body accepted (1 MB). */
-    const MAX_BYTES = 1048576;
+    /** Largest response body accepted (3 MB). */
+    const MAX_BYTES = 3145728;
 
     /** User agent for safe research fetches. */
     const USER_AGENT = 'PressHub-AI-Research/1.0';

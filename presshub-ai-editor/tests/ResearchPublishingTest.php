@@ -262,6 +262,32 @@ $RA::on_morning_pipeline_complete( $date );
 $state_auto = $RA::get_run_state( $date );
 rp_check( 'enable switch on lets the morning completion trigger start the day run', is_array( $state_auto ) && 'no_topics' === ( $state_auto['status'] ?? '' ) );
 
+// Pending topics after morning completion schedule STEP_HOOK asynchronously instead of running synchronously.
+$reset_world( [ 'presshub_ai_research_articles_enabled' => 1 ] );
+$RA::save_run_state( $date, [
+    'date'       => $date,
+    'status'     => 'running',
+    'step'       => 'draft',
+    'topics'     => [ [ 'slug' => 'async-topic', 'topic_key' => 'async-topic', 'title' => 'Async Topic', 'status' => 'pending', 'attempts' => 0 ] ],
+    'attempts'   => 0,
+    'started_at' => time(),
+    'next_at'    => 0,
+    'error'      => '',
+    'mode'       => 'selected',
+    'rejections' => [],
+] );
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$GLOBALS['NEXT_SCHEDULED'] = [];
+$RA::on_morning_pipeline_complete( $date );
+$state_async = $RA::get_run_state( $date );
+$step_scheduled = false;
+foreach ( (array) ( $GLOBALS['SCHEDULED_EVENTS'] ?? [] ) as $ev ) {
+    if ( $RA::STEP_HOOK === ( $ev['hook'] ?? '' ) && [ $date ] === ( $ev['args'] ?? [] ) ) {
+        $step_scheduled = true;
+    }
+}
+rp_check( 'morning completion schedules STEP_HOOK asynchronously for pending topics without running them inline', is_array( $state_async ) && 'running' === ( $state_async['status'] ?? '' ) && 'pending' === ( $state_async['topics'][0]['status'] ?? '' ) && 0 === (int) ( $state_async['topics'][0]['attempts'] ?? -1 ) && $step_scheduled );
+
 // Curator and synthesizer call the shared helper; cron is scheduled and cleared.
 $curator_src = (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-news-curator.php' );
 $synth_src   = (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-audio-synthesizer.php' );

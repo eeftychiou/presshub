@@ -1663,17 +1663,45 @@ class PressHub_AI_Research_Articles {
         }
     }
 
-    /** Morning briefing/podcast completion event: resume an existing run, or start one when the enable switch is on. */
+    /** Morning briefing/podcast completion event: start or resume asynchronously so the podcast request never blocks on research. */
     public static function on_morning_pipeline_complete( $date = '' ): void {
         $date = is_string( $date ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
         if ( ! class_exists( 'PressHub_AI_Settings_Storage' ) || ! PressHub_AI_Settings_Storage::get_research_articles_enabled() ) {
             return;
         }
-        if ( null !== self::get_run_state( $date ) ) {
-            self::handle_step( $date );
+        $state = self::get_run_state( $date );
+        if ( null === $state ) {
+            $state = self::start_run( $date );
+            if ( is_wp_error( $state ) ) {
+                return;
+            }
+        }
+        $pending_count = 0;
+        foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
+            if ( 'pending' === (string) ( $topic['status'] ?? '' ) ) {
+                $pending_count++;
+            }
+        }
+        if ( $pending_count <= 0 ) {
             return;
         }
-        self::run_now( $date );
+        if ( function_exists( 'wp_schedule_single_event' ) ) {
+            $already = function_exists( 'wp_next_scheduled' ) && wp_next_scheduled( self::STEP_HOOK, [ $date ] );
+            if ( ! $already ) {
+                wp_schedule_single_event( time() + 10, self::STEP_HOOK, [ $date ] );
+            }
+            if ( function_exists( 'spawn_cron' ) ) {
+                spawn_cron();
+            }
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::info( 'Research articles run scheduled asynchronously after morning pipeline completion.', [
+                    'date'    => $date,
+                    'pending' => $pending_count,
+                ] );
+            }
+            return;
+        }
+        self::handle_step( $date );
     }
 
     /** Keep the post state marker in step with WordPress status changes (editor publish/schedule). */
