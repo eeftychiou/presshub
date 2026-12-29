@@ -2209,6 +2209,8 @@ class PressHub_AI_Journalist_Approval {
         $post    = get_post( $post_id );
         $summary = (string) ( $post->post_excerpt ?? '' );
         list( $clean_body, $removed_piges ) = self::strip_piges( $body );
+        $repaired_links = PressHub_AI_Journalist_Research_Profile::repair_links( $clean_body, $request, false );
+        $clean_body     = (string) $repaired_links['body'];
         $draft = [
             'headline'   => $title,
             'summary'    => $summary,
@@ -2231,7 +2233,12 @@ class PressHub_AI_Journalist_Approval {
         if ( $errors ) {
             return self::corrected_failed( $post_id, $title, $clean_body, $summary, $state, $user_id, implode( ' ', array_filter( $errors ) ), false );
         }
-        PressHub_AI_Research_Articles::save_article_warnings( $post_id, (array) ( $piges_check['warnings'] ?? [] ), [
+        $all_warnings = array_values( array_unique( array_filter( array_merge(
+            (array) ( $link_check['warnings'] ?? [] ),
+            (array) ( $quote_check['warnings'] ?? [] ),
+            (array) ( $piges_check['warnings'] ?? [] )
+        ), 'strlen' ) ) );
+        PressHub_AI_Research_Articles::save_article_warnings( $post_id, $all_warnings, [
             'date' => (string) get_post_meta( $post_id, '_presshub_research_article_date', true ),
             'via'  => 'corrected',
         ] );
@@ -2248,11 +2255,11 @@ class PressHub_AI_Journalist_Approval {
                 [ 'headline' => $title, 'summary' => $summary, 'body' => $clean_body ],
                 $review_topic,
                 [
-                    [ 'name' => 'links', 'passed' => true, 'reason' => '' ],
-                    [ 'name' => 'quotes', 'passed' => true, 'reason' => '' ],
-                    [ 'name' => 'sources', 'passed' => true, 'reason' => '' ],
+                    [ 'name' => 'links', 'passed' => true, 'reason' => '', 'warnings' => (array) ( $link_check['warnings'] ?? [] ) ],
+                    [ 'name' => 'quotes', 'passed' => true, 'reason' => '', 'warnings' => (array) ( $quote_check['warnings'] ?? [] ) ],
+                    [ 'name' => 'sources', 'passed' => true, 'reason' => '', 'warnings' => (array) ( $piges_check['warnings'] ?? [] ) ],
                 ],
-                (array) ( $piges_check['warnings'] ?? [] ),
+                $all_warnings,
                 md5( $content )
             );
         }
@@ -2548,6 +2555,8 @@ class PressHub_AI_Journalist_Approval {
         $title    = (string) $post->post_title;
         $content  = (string) $post->post_content;
         list( $body_clean ) = self::strip_piges( $content );
+        $repaired_links = PressHub_AI_Journalist_Research_Profile::repair_links( $body_clean, $request, false );
+        $body_clean     = (string) $repaired_links['body'];
         $draft = [ 'headline' => $title, 'summary' => (string) $post->post_excerpt, 'body' => $body_clean, 'source_ids' => (array) ( $current['source_ids'] ?? [] ) ];
         $errors = [];
         $links  = PressHub_AI_Journalist_Research_Profile::check_links( $draft, $request );
@@ -2560,7 +2569,12 @@ class PressHub_AI_Journalist_Approval {
             self::corrected_held_notify( $post_id, implode( ' ', array_filter( $errors ) ) );
             return;
         }
-        PressHub_AI_Research_Articles::save_article_warnings( $post_id, (array) ( $piges_ok['warnings'] ?? [] ), [
+        $all_warnings = array_values( array_unique( array_filter( array_merge(
+            (array) ( $links['warnings'] ?? [] ),
+            (array) ( $quotes['warnings'] ?? [] ),
+            (array) ( $piges_ok['warnings'] ?? [] )
+        ), 'strlen' ) ) );
+        PressHub_AI_Research_Articles::save_article_warnings( $post_id, $all_warnings, [
             'date' => (string) get_post_meta( $post_id, '_presshub_research_article_date', true ),
             'via'  => 'recheck',
         ] );
@@ -2578,11 +2592,11 @@ class PressHub_AI_Journalist_Approval {
                 [ 'headline' => $title, 'summary' => (string) $post->post_excerpt, 'body' => $body_clean ],
                 $review_topic,
                 [
-                    [ 'name' => 'links', 'passed' => true, 'reason' => '' ],
-                    [ 'name' => 'quotes', 'passed' => true, 'reason' => '' ],
-                    [ 'name' => 'sources', 'passed' => true, 'reason' => '' ],
+                    [ 'name' => 'links', 'passed' => true, 'reason' => '', 'warnings' => (array) ( $links['warnings'] ?? [] ) ],
+                    [ 'name' => 'quotes', 'passed' => true, 'reason' => '', 'warnings' => (array) ( $quotes['warnings'] ?? [] ) ],
+                    [ 'name' => 'sources', 'passed' => true, 'reason' => '', 'warnings' => (array) ( $piges_ok['warnings'] ?? [] ) ],
                 ],
-                (array) ( $piges_ok['warnings'] ?? [] ),
+                $all_warnings,
                 md5( $new_content )
             );
         }

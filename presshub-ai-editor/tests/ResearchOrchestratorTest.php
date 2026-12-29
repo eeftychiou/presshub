@@ -822,14 +822,40 @@ $rev_prompt_2 = (string) wp_json_encode( $GLOBALS['RO_REQUESTS'][1] ?? [] );
 ro_check( '#531 writer_round_draft revises once on quote failure and succeeds when fixed', is_array( $rev_run ) && 'ready' === ( $rev_run['status'] ?? '' ) && 2 === count( $GLOBALS['RO_REQUESTS'] ) && false !== stripos( $rev_prompt_2, 'quotes:' ) );
 
 $GLOBALS['RO_REQUESTS'] = [];
-$GLOBALS['RO_QUEUE']    = [ $bad_quote_draft_json, $bad_quote_draft_json ];
+$GLOBALS['RO_QUEUE']    = [ $bad_quote_draft_json, $bad_quote_draft_json, $fc_ok_532, $lr_ok_532 ];
 $fail_rev_run = $O::run(
     [ 'post_id' => 90, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'revise-quotes-fail', 'goal' => 'Test writer revise fail', 'request' => $req531 ],
     [ 'decide' => static function () {
         return [ 'decision' => 'ready', 'reason' => 'Draft ready' ];
     } ]
 );
-ro_check( '#531 writer_round_draft escalates if revised draft still fails quotes', is_array( $fail_rev_run ) && 'needs_editors' === ( $fail_rev_run['status'] ?? '' ) && 'code_checks_failed' === ( $fail_rev_run['reason_code'] ?? '' ) && 2 === count( $GLOBALS['RO_REQUESTS'] ) );
+ro_check( '#531 writer_round_draft retries once on quote warning and proceeds with non-blocking warning', is_array( $fail_rev_run ) && 'ready' === ( $fail_rev_run['status'] ?? '' ) && 4 === count( $GLOBALS['RO_REQUESTS'] ) && false !== stripos( implode( ' ', (array) ( $fail_rev_run['warnings'] ?? [] ) ), 'does not appear in the matching source' ) );
+
+// v2.143.49: Unverified inline link left after 1 Writer retry is unwrapped to plain text with warning instead of stopping.
+$bad_link_draft_json = wp_json_encode( [
+    'headline'   => 'Αλλαγές στους δρόμους της Λευκωσίας',
+    'summary'    => 'Νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης από τη Δευτέρα.',
+    'body'       => $body_base531 . '<p>Περισσότερα στο <a href="https://unverified.example/story">σχετικό δημοσίευμα</a>.</p>',
+    'source_ids' => [ 's1', 's2' ],
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $bad_link_draft_json, $bad_link_draft_json, $fc_ok_532, $lr_ok_532 ];
+$unlink_run = $O::run(
+    [ 'post_id' => 91, 'date' => '2026-12-26', 'round' => 1, 'topic_key' => 'unlink-after-retry', 'goal' => 'Test link auto-unlink', 'request' => $req531 ],
+    [ 'decide' => static function () {
+        return [ 'decision' => 'ready', 'reason' => 'Draft ready' ];
+    } ]
+);
+ro_check(
+    'v2.143.49 writer_round_draft unwraps unverified inline links after 1 retry instead of escalating',
+    is_array( $unlink_run )
+    && 'ready' === ( $unlink_run['status'] ?? '' )
+    && 4 === count( $GLOBALS['RO_REQUESTS'] )
+    && false === strpos( (string) ( $unlink_run['draft']['body'] ?? '' ), 'unverified.example' )
+    && false !== strpos( (string) ( $unlink_run['draft']['body'] ?? '' ), 'σχετικό δημοσίευμα' )
+    && false !== strpos( (string) ( $unlink_run['draft']['body'] ?? '' ), 'https://news.example.cy/road-changes' )
+    && false !== stripos( implode( ' ', (array) ( $unlink_run['warnings'] ?? [] ) ), 'unverified.example' )
+);
 
 // Regression: approval revision round 1 resets round_turns, skips can_draft_round_one, and executes discovery tools.
 ro_reset();
@@ -864,6 +890,10 @@ $rev_round_out  = $O::run_approval_round(
 $rev_u_after = $O::usage( 935, '2026-12-27', 1 );
 ro_check( 'approval revision resets round_turns, skips round-1 draft reserve, hydrates evidence_sources, and runs tools', is_array( $rev_round_out ) && $rev_tool_calls >= 2 && is_array( $rev_view_seen ) && 1 === (int) ( $rev_view_seen['limits']['turns_round_used'] ?? -1 ) && ! empty( $rev_view_seen['evidence_sources'] ) && 1 === count( array_filter( (array) ( $rev_round_out['summaries'] ?? [] ), static function ( $s ) { return 'test_echo' === ( $s['tool'] ?? '' ) && ! empty( $s['ok'] ); } ) ) && 10 === (int) $rev_u_after['article_turns'] && 2 === (int) $rev_u_after['round_turns'] );
 
+if ( $failures > 0 ) {
+    echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
+    exit( 1 );
+}
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

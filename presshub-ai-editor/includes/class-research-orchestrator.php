@@ -1756,20 +1756,46 @@ class PressHub_AI_Research_Orchestrator {
                 'details' => [],
             ];
         }
-        $w_draft = $w_res['parsed'];
-        if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
-            $w_draft['source_ids'] = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( (array) ( $w_draft['source_ids'] ?? [] ), $request, 'writer' );
-        }
+        $w_draft        = $w_res['parsed'];
+        $extra_warnings = [];
+        $normalize_draft = static function ( array $draft ) use ( $request ): array {
+            $warnings = [];
+            if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
+                $draft['source_ids'] = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( (array) ( $draft['source_ids'] ?? [] ), $request, 'writer' );
+                list( $clean_body, $stripped_piges ) = PressHub_AI_Journalist_Research_Profile::strip_writer_piges( (string) ( $draft['body'] ?? '' ) );
+                if ( $stripped_piges ) {
+                    $warnings[] = 'A Writer-generated Πηγές section was stripped so code could rebuild the verified Πηγές list.';
+                }
+                $repaired = PressHub_AI_Journalist_Research_Profile::repair_links( $clean_body, $request, false );
+                $draft['body'] = (string) $repaired['body'];
+            }
+            return [ $draft, $warnings ];
+        };
+        list( $w_draft, $extra_warnings ) = $normalize_draft( $w_draft );
         $checks = PressHub_AI_Journalist_Pipeline::run_final_checks( $w_draft, $request );
         $failed = array_values( array_filter( $checks, static function ( $c ) {
             return empty( $c['passed'] );
         } ) );
-        // #531: if final code checks fail (e.g. quote speaker/source mismatch),
-        // give the Writer one bounded revision attempt before escalating.
-        if ( ! empty( $failed ) ) {
-            $reasons = implode( '; ', array_filter( array_map( static function ( $c ) {
-                return trim( (string) ( $c['name'] ?? '' ) . ': ' . (string) ( $c['reason'] ?? '' ) );
-            }, $failed ) ) );
+        $quote_warnings = [];
+        foreach ( $checks as $c ) {
+            if ( 'quotes' === ( $c['name'] ?? '' ) ) {
+                $quote_warnings = array_values( array_filter( array_map( 'strval', (array) ( $c['warnings'] ?? [] ) ), 'strlen' ) );
+            }
+        }
+        // #531: if final code checks fail or quote warnings fire, give the Writer
+        // one bounded revision attempt before auto-repairing links / proceeding.
+        if ( ! empty( $failed ) || ! empty( $quote_warnings ) ) {
+            $reason_parts = [];
+            foreach ( $failed as $c ) {
+                $part = trim( (string) ( $c['name'] ?? '' ) . ': ' . (string) ( $c['reason'] ?? '' ) );
+                if ( '' !== $part ) {
+                    $reason_parts[] = $part;
+                }
+            }
+            foreach ( $quote_warnings as $qw ) {
+                $reason_parts[] = 'quotes: ' . $qw;
+            }
+            $reasons      = implode( '; ', $reason_parts );
             $revise_instr = trim( $w_instr . "\nFix these failed code checks before returning the draft: " . $reasons );
             $rev_res      = PressHub_AI_Journalist_Pipeline::run_single_role( 'writer', $request, [
                 'round'        => max( 1, (int) ( $context['round'] ?? 1 ) ),
@@ -1784,16 +1810,45 @@ class PressHub_AI_Research_Orchestrator {
                     $prompt_refs[] = $rev_res['prompt_version_ref'];
                 }
                 if ( ! empty( $rev_res['ok'] ) && is_array( $rev_res['parsed'] ?? null ) ) {
-                    $w_draft = $rev_res['parsed'];
-                    if ( class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
-                        $w_draft['source_ids'] = PressHub_AI_Journalist_Research_Profile::drop_unverified_source_ids( (array) ( $w_draft['source_ids'] ?? [] ), $request, 'writer' );
-                    }
+                    list( $w_draft, $extra_warnings ) = $normalize_draft( $rev_res['parsed'] );
                     $checks = PressHub_AI_Journalist_Pipeline::run_final_checks( $w_draft, $request );
                     $failed = array_values( array_filter( $checks, static function ( $c ) {
                         return empty( $c['passed'] );
                     } ) );
                 }
             }
+        }
+        // After retry, auto-unlink any remaining unverified inline links instead of hard-stopping.
+        $links_failed = false;
+        foreach ( $failed as $c ) {
+            if ( 'links' === ( $c['name'] ?? '' ) ) {
+                $links_failed = true;
+                break;
+            }
+        }
+        if ( $links_failed && class_exists( 'PressHub_AI_Journalist_Research_Profile' ) ) {
+            $unlinked_res = PressHub_AI_Journalist_Research_Profile::repair_links( (string) ( $w_draft['body'] ?? '' ), $request, true );
+            $w_draft['body'] = (string) $unlinked_res['body'];
+            $unlinked_urls   = array_values( array_unique( (array) ( $unlinked_res['unlinked'] ?? [] ) ) );
+            if ( ! empty( $unlinked_urls ) ) {
+                $unlink_warn = 'Unverified inline link(s) were converted to plain text because they did not match the verified source list: ' . implode( ', ', $unlinked_urls );
+                $extra_warnings[] = $unlink_warn;
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Research Orchestrator converted unverified inline links to plain text.', [
+                        'action'         => 'research_orchestrator',
+                        'post_id'        => (int) ( $context['post_id'] ?? 0 ),
+                        'unlinked_count' => count( $unlinked_res['unlinked'] ),
+                        'unlinked_urls'  => $unlinked_urls,
+                    ] );
+                }
+                if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
+                    PressHub_AI_Knowledge_Cuts::note_material( 'research_article', 'unverified inline links unlinked', 'no_room', 0, count( $unlinked_res['unlinked'] ) );
+                }
+            }
+            $checks = PressHub_AI_Journalist_Pipeline::run_final_checks( $w_draft, $request );
+            $failed = array_values( array_filter( $checks, static function ( $c ) {
+                return empty( $c['passed'] );
+            } ) );
         }
         if ( ! empty( $failed ) ) {
             $reasons = implode( '; ', array_filter( array_map( static function ( $c ) {
@@ -1806,7 +1861,26 @@ class PressHub_AI_Research_Orchestrator {
                 'details' => [ 'checks' => $checks ],
             ];
         }
-        $warnings = [];
+        if ( ! empty( $extra_warnings ) ) {
+            foreach ( $checks as $idx => $check ) {
+                if ( 'links' === ( $check['name'] ?? '' ) ) {
+                    $link_warns = array_values( array_filter( $extra_warnings, static function ( $w ) {
+                        return 0 === strpos( $w, 'Unverified inline link(s)' );
+                    } ) );
+                    if ( $link_warns ) {
+                        $checks[ $idx ]['warnings'] = array_values( array_unique( array_merge( (array) ( $check['warnings'] ?? [] ), $link_warns ) ) );
+                    }
+                } elseif ( 'sources' === ( $check['name'] ?? '' ) ) {
+                    $piges_warns = array_values( array_filter( $extra_warnings, static function ( $w ) {
+                        return 0 === strpos( $w, 'A Writer-generated Πηγές' );
+                    } ) );
+                    if ( $piges_warns ) {
+                        $checks[ $idx ]['warnings'] = array_values( array_unique( array_merge( (array) ( $check['warnings'] ?? [] ), $piges_warns ) ) );
+                    }
+                }
+            }
+        }
+        $warnings = $extra_warnings;
         foreach ( $checks as $check ) {
             foreach ( (array) ( $check['warnings'] ?? [] ) as $warning ) {
                 $warnings[] = (string) $warning;

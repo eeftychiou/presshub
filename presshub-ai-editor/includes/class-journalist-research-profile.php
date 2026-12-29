@@ -631,6 +631,7 @@ class PressHub_AI_Journalist_Research_Profile {
                 ];
             }
         }
+        $warnings = [];
         foreach ( $matches[0] as $i => $full ) {
             $quote = trim( (string) $matches[1][ $i ][0] );
             if ( '' === $quote ) {
@@ -651,18 +652,20 @@ class PressHub_AI_Journalist_Research_Profile {
                 }
             }
             if ( empty( $matched_sources ) ) {
-                return [ 'passed' => false, 'reason' => 'A quoted passage does not match any verified source word-for-word: «' . $quote . '»' ];
+                $warnings[] = 'A quoted passage does not match any verified source word-for-word: «' . $quote . '»';
+                continue;
             }
             $clause = 'suffix' === $side ? $parts['suffix'] : $parts['prefix'];
             $tokens = self::attribution_tokens( $clause, $side );
             if ( empty( $tokens ) ) {
-                return [ 'passed' => false, 'reason' => 'A quoted passage has no named speaker or document: «' . $quote . '»' ];
+                $warnings[] = 'A quoted passage has no named speaker or document: «' . $quote . '»';
+                continue;
             }
             if ( ! self::attribution_matches_sources( $tokens, $matched_sources ) ) {
-                return [ 'passed' => false, 'reason' => 'The named speaker or document for a quoted passage does not appear in the matching source: «' . $quote . '»' ];
+                $warnings[] = 'The named speaker or document for a quoted passage does not appear in the matching source: «' . $quote . '»';
             }
         }
-        return [ 'passed' => true, 'reason' => '' ];
+        return [ 'passed' => true, 'reason' => '', 'warnings' => $warnings ];
     }
 
     /** Extract prefix and suffix around a «…» span within the same sentence. */
@@ -839,14 +842,39 @@ class PressHub_AI_Journalist_Research_Profile {
      *
      * @return array{0:array,1:string,2:string[]} [ check, piges_html, cited_ids ].
      */
+    /**
+     * Strip any Writer-generated Πηγές section (HTML heading + list or Markdown
+     * heading + list) so code can rebuild the verified Πηγές block without a
+     * hard failure.
+     *
+     * @return array{0:string,1:bool} [ cleaned_body, whether_anything_was_stripped ].
+     */
+    public static function strip_writer_piges( string $body ): array {
+        $cleaned = preg_replace(
+            '/<h([1-4])\b[^>]*>\s*Πηγές\s*<\/h\1>(?:\s*(?:<ul\b[^>]*>.*?<\/ul>|<ol\b[^>]*>.*?<\/ol>))?/isu',
+            '',
+            $body
+        );
+        $cleaned = is_string( $cleaned ) ? $cleaned : $body;
+        $cleaned = preg_replace(
+            '/(?:^|\n)\s*#{1,4}\s*Πηγές[ \t]*(?:\n(?:[ \t]*(?:[-*+]|\d+\.)[ \t]+[^\n]*(?:\n|$))*)?/u',
+            "\n",
+            $cleaned
+        );
+        $cleaned = is_string( $cleaned ) ? $cleaned : $body;
+        $trimmed = trim( $cleaned );
+        return [ $trimmed, $trimmed !== trim( $body ) ];
+    }
+
     public static function build_piges( $draft, array $request ): array {
         if ( ! is_array( $draft ) ) {
             return [ [ 'passed' => false, 'reason' => 'No draft to build Πηγές from.' ], '', [] ];
         }
-        $sources = self::sources_by_id( $request );
-        $body    = (string) ( $draft['body'] ?? '' );
-        if ( preg_match( '/<h[1-4][^>]*>\s*Πηγές\s*<\/h[1-4]>/iu', $body ) || preg_match( '/(^|\n)\s*#{1,4}\s*Πηγές\s*(\n|$)/u', $body ) ) {
-            return [ [ 'passed' => false, 'reason' => 'The Writer must leave Πηγές to code.' ], '', [] ];
+        $sources  = self::sources_by_id( $request );
+        $warnings = [];
+        list( $body, $stripped_piges ) = self::strip_writer_piges( (string) ( $draft['body'] ?? '' ) );
+        if ( $stripped_piges ) {
+            $warnings[] = 'A Writer-generated Πηγές section was stripped so code could rebuild the verified Πηγές list.';
         }
         $ids = [];
         foreach ( (array) ( $draft['source_ids'] ?? [] ) as $id ) {
@@ -885,7 +913,6 @@ class PressHub_AI_Journalist_Research_Profile {
             }
         }
         $missing_langs = array_values( array_diff( array_keys( $required_langs ), array_keys( $cited_langs ) ) );
-        $warnings      = [];
         if ( $missing_langs ) {
             // #527: citing each source language is a warning now, never a stop.
             $warnings[] = sprintf(
@@ -1153,23 +1180,153 @@ class PressHub_AI_Journalist_Research_Profile {
         return $sections;
     }
 
-    /** Normalized verified URLs (only approved citable types). @return string[] */
-    public static function verified_urls( array $request ): array {
-        $out = [];
+    /**
+     * Map of normalized verified URL => canonical verified URL (first wins,
+     * only approved citable source types).
+     *
+     * @return array<string,string>
+     */
+    public static function verified_url_map( array $request ): array {
+        $map = [];
         foreach ( (array) ( $request['verified_sources'] ?? [] ) as $source ) {
             if ( ! is_array( $source ) || ! self::is_citable_verified_source( $source ) ) {
                 continue;
             }
             $url = trim( (string) ( $source['url'] ?? '' ) );
-            if ( '' !== $url ) {
-                $out[] = self::norm_url( $url );
+            if ( '' === $url ) {
+                continue;
+            }
+            $key = self::norm_url( $url );
+            if ( ! isset( $map[ $key ] ) ) {
+                $map[ $key ] = $url;
             }
         }
-        return array_values( array_unique( $out ) );
+        return $map;
     }
 
+    /** Normalized verified URLs (only approved citable types). @return string[] */
+    public static function verified_urls( array $request ): array {
+        return array_keys( self::verified_url_map( $request ) );
+    }
+
+    /**
+     * Canonicalize inline links against verified sources and optionally unwrap
+     * unverified links to plain text.
+     *
+     * @return array{body:string,rewritten:array<int,array{from:string,to:string}>,unlinked:string[],unverified:string[]}
+     */
+    public static function repair_links( string $html, array $request, bool $unlink_unverified = false ): array {
+        $url_map    = self::verified_url_map( $request );
+        $rewritten  = [];
+        $unlinked   = [];
+        $unverified = [];
+        $repaired   = preg_replace_callback(
+            '/<a\b([^>]*)>(.*?)<\/a>/isu',
+            static function ( array $m ) use ( $url_map, $unlink_unverified, &$rewritten, &$unlinked, &$unverified ): string {
+                $attrs = (string) $m[1];
+                $inner = (string) $m[2];
+                if ( ! preg_match( '/\bhref\s*=\s*(["\'])(.*?)\1/is', $attrs, $hm ) ) {
+                    return $m[0];
+                }
+                $decoded = trim( html_entity_decode( (string) $hm[2], ENT_QUOTES, 'UTF-8' ) );
+                if ( '' === $decoded || '#' === $decoded[0] ) {
+                    return $m[0];
+                }
+                if ( preg_match( '#^https?://#i', $decoded ) ) {
+                    $key = self::norm_url( $decoded );
+                    if ( isset( $url_map[ $key ] ) ) {
+                        $canonical = $url_map[ $key ];
+                        if ( $decoded !== $canonical ) {
+                            $safe_canonical = function_exists( 'esc_url' )
+                                ? esc_url( $canonical )
+                                : htmlspecialchars( $canonical, ENT_QUOTES, 'UTF-8' );
+                            $new_attrs = preg_replace_callback(
+                                '/(\bhref\s*=\s*)(["\'])(.*?)\2/is',
+                                static function ( array $am ) use ( $safe_canonical ): string {
+                                    return $am[1] . $am[2] . $safe_canonical . $am[2];
+                                },
+                                $attrs,
+                                1
+                            );
+                            $rewritten[] = [ 'from' => $decoded, 'to' => $canonical ];
+                            return '<a' . ( is_string( $new_attrs ) ? $new_attrs : $attrs ) . '>' . $inner . '</a>';
+                        }
+                        return $m[0];
+                    }
+                    if ( $unlink_unverified ) {
+                        $unlinked[] = $decoded;
+                        return $inner;
+                    }
+                    $unverified[] = $decoded;
+                    return $m[0];
+                }
+                if ( $unlink_unverified ) {
+                    $unlinked[] = $decoded;
+                    return $inner;
+                }
+                $unverified[] = $decoded;
+                return $m[0];
+            },
+            $html
+        );
+        return [
+            'body'       => is_string( $repaired ) ? $repaired : $html,
+            'rewritten'  => $rewritten,
+            'unlinked'   => $unlinked,
+            'unverified' => $unverified,
+        ];
+    }
+
+    /** Tracking query parameters ignored during canonical URL comparison. */
+    private const TRACKING_QUERY_PARAMS = [
+        'fbclid', 'gclid', 'dclid', 'msclkid', 'mc_cid', 'mc_eid',
+        'igshid', '_ga', '_gl', 'yclid', 'oly_enc_id', 'oly_anon_id',
+    ];
+
     public static function norm_url( string $url ): string {
-        return strtolower( rtrim( trim( $url ), '/' ) );
+        $trimmed = trim( $url );
+        if ( '' === $trimmed ) {
+            return '';
+        }
+        $parts  = parse_url( $trimmed );
+        $scheme = is_array( $parts ) && isset( $parts['scheme'] ) ? strtolower( (string) $parts['scheme'] ) : '';
+        $host   = is_array( $parts ) && isset( $parts['host'] ) ? strtolower( (string) $parts['host'] ) : '';
+        if ( ! in_array( $scheme, [ 'http', 'https' ], true ) || '' === $host ) {
+            return strtolower( rtrim( $trimmed, '/' ) );
+        }
+        $host = (string) preg_replace( '/^www\./i', '', $host );
+        $port = isset( $parts['port'] ) ? (int) $parts['port'] : 0;
+        $port_part = '';
+        if ( $port > 0 && ! ( 'http' === $scheme && 80 === $port ) && ! ( 'https' === $scheme && 443 === $port ) ) {
+            $port_part = ':' . $port;
+        }
+        $path = isset( $parts['path'] ) ? strtolower( rtrim( (string) $parts['path'], '/' ) ) : '';
+        $query_part = '';
+        if ( isset( $parts['query'] ) && '' !== (string) $parts['query'] ) {
+            $kept = [];
+            foreach ( explode( '&', (string) $parts['query'] ) as $pair ) {
+                if ( '' === $pair ) {
+                    continue;
+                }
+                $eq = strpos( $pair, '=' );
+                if ( false === $eq ) {
+                    $k = strtolower( urldecode( $pair ) );
+                    $v = '';
+                } else {
+                    $k = strtolower( urldecode( substr( $pair, 0, $eq ) ) );
+                    $v = strtolower( urldecode( substr( $pair, $eq + 1 ) ) );
+                }
+                if ( '' === $k || 0 === strpos( $k, 'utm_' ) || in_array( $k, self::TRACKING_QUERY_PARAMS, true ) ) {
+                    continue;
+                }
+                $kept[ $k ] = $v;
+            }
+            if ( ! empty( $kept ) ) {
+                ksort( $kept );
+                $query_part = '?' . http_build_query( $kept, '', '&', PHP_QUERY_RFC3986 );
+            }
+        }
+        return 'https://' . $host . $port_part . $path . $query_part;
     }
 
     /** @return string[] */

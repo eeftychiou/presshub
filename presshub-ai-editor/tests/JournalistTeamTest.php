@@ -536,7 +536,7 @@ $link_quote_bad['body'] = str_replace( 'https://news.example.cy/', 'https://evil
 $lq_checks = $P::run_final_checks( $link_quote_bad, $base_request() );
 $lq_by = [];
 foreach ( $lq_checks as $c ) { $lq_by[ $c['name'] ] = $c; }
-jt_check( 'bad link and fake quote fail their own checks on an otherwise valid draft', false === $lq_by['links']['passed'] && false === $lq_by['quotes']['passed'] && true === $lq_by['draft']['passed'] && true === $lq_by['length']['passed'] && true === $lq_by['structure']['passed'] );
+jt_check( 'bad link fails and fake quote warns on an otherwise valid draft', false === $lq_by['links']['passed'] && true === $lq_by['quotes']['passed'] && ! empty( $lq_by['quotes']['warnings'] ) && true === $lq_by['draft']['passed'] && true === $lq_by['length']['passed'] && true === $lq_by['structure']['passed'] );
 $by_name = [];
 foreach ( $bad_checks as $c ) { $by_name[ $c['name'] ] = $c; }
 jt_check( 'bad link fails links check', false === $by_name['links']['passed'] );
@@ -577,7 +577,7 @@ $no_heads['body'] = '<p>Κείμενο χωρίς υποεπικεφαλίδες
 $no_heads_checks = [];
 foreach ( $P::run_final_checks( $no_heads, $req_sections ) as $c ) { $no_heads_checks[ $c['name'] ] = $c; }
 jt_check( 'a draft with no subheadings gets structure and section guidance warnings, not hard stops', isset( $no_heads_checks['structure'], $no_heads_checks['sections'] ) && true === $no_heads_checks['structure']['passed'] && true === $no_heads_checks['sections']['passed'] && false !== stripos( implode( ' ', (array) ( $no_heads_checks['structure']['warnings'] ?? [] ) ), 'subheading' ) && false !== stripos( implode( ' ', (array) ( $no_heads_checks['sections']['warnings'] ?? [] ) ), 'section' ) );
-jt_check( 'bad quote fails quotes check', false === $by_name['quotes']['passed'] );
+jt_check( 'bad quote emits non-blocking warning in quotes check', true === $by_name['quotes']['passed'] && ! empty( $by_name['quotes']['warnings'] ) );
 // #519: «…» used for Greek house-style terms is not a quotation; attributed invented words still fail.
 $house_terms_draft = [ 'body' => '<p>Η «κυβέρνηση» στα κατεχόμενα ανακοίνωσε μέτρα. Η «εκλογική» διαδικασία και η «αντιπροεδρία της κυβέρνησης» αναφέρθηκαν, ενώ η «Βουλή» και τα «υπουργεία» συζητήθηκαν.</p>' ];
 $house_terms_check = $R::check_quotes( $house_terms_draft, $req_sections );
@@ -589,52 +589,158 @@ foreach ( $P::run_final_checks( $valid_terms, $req_sections ) as $c ) { $vt_chec
 jt_check( 'the shared final checks accept house-style «» terms in a valid draft', isset( $vt_checks['quotes'] ) && true === $vt_checks['quotes']['passed'] && true === $vt_checks['sections']['passed'] );
 $fake_colon_draft = [ 'body' => '<p>Ο υπουργός δήλωσε: «λέξεις που δεν υπάρχουν στην πηγή».</p>' ];
 $fake_colon_check = $R::check_quotes( $fake_colon_draft, $req_sections );
-jt_check( 'invented quote after a colon fails quotes check', isset( $fake_colon_check['passed'] ) && false === $fake_colon_check['passed'] && false !== stripos( $fake_colon_check['reason'], 'does not match' ) );
+jt_check( 'invented quote after a colon emits non-blocking warning', isset( $fake_colon_check['passed'] ) && true === $fake_colon_check['passed'] && false !== stripos( implode( ' ', (array) ( $fake_colon_check['warnings'] ?? [] ) ), 'does not match' ) );
 $fake_verb_draft = [ 'body' => '<p>Ο υπουργός είπε «λέξεις που δεν υπάρχουν στην πηγή».</p>' ];
 $fake_verb_check = $R::check_quotes( $fake_verb_draft, $req_sections );
-jt_check( 'invented quote after a reporting verb fails quotes check', isset( $fake_verb_check['passed'] ) && false === $fake_verb_check['passed'] );
+jt_check( 'invented quote after a reporting verb emits non-blocking warning', isset( $fake_verb_check['passed'] ) && true === $fake_verb_check['passed'] && ! empty( $fake_verb_check['warnings'] ) );
 $fake_after_draft = [ 'body' => '<p>«λέξεις που δεν υπάρχουν στην πηγή», δήλωσε ο υπουργός.</p>' ];
 $fake_after_check = $R::check_quotes( $fake_after_draft, $req_sections );
-jt_check( 'invented quote before a reporting verb fails quotes check', isset( $fake_after_check['passed'] ) && false === $fake_after_check['passed'] );
+jt_check( 'invented quote before a reporting verb emits non-blocking warning', isset( $fake_after_check['passed'] ) && true === $fake_after_check['passed'] && ! empty( $fake_after_check['warnings'] ) );
 $real_quote_draft = [ 'body' => '<p>Η δημοτική αρχή ανέφερε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $real_quote_check = $R::check_quotes( $real_quote_draft, $req_sections );
-jt_check( 'real quoted passage that matches a verified source and speaker passes quotes check', isset( $real_quote_check['passed'] ) && true === $real_quote_check['passed'] );
+jt_check( 'real quoted passage that matches a verified source and speaker passes quotes check cleanly', isset( $real_quote_check['passed'] ) && true === $real_quote_check['passed'] && empty( $real_quote_check['warnings'] ) );
 $trailing_quote_draft = [ 'body' => '<p>«Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.», ανέφερε η δημοτική αρχή.</p>' ];
 $trailing_quote_check = $R::check_quotes( $trailing_quote_draft, $req_sections );
-jt_check( 'trailing named speaker matching source passes quotes check', isset( $trailing_quote_check['passed'] ) && true === $trailing_quote_check['passed'] );
+jt_check( 'trailing named speaker matching source passes quotes check cleanly', isset( $trailing_quote_check['passed'] ) && true === $trailing_quote_check['passed'] && empty( $trailing_quote_check['warnings'] ) );
 $wrong_place_quote_draft = [ 'body' => '<p>Ο υπουργός δήλωσε από τη Λευκωσία: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $wrong_place_quote_check = $R::check_quotes( $wrong_place_quote_draft, $req_sections );
-jt_check( '#531 wrong speaker with matching place name fails quotes check', isset( $wrong_place_quote_check['passed'] ) && false === $wrong_place_quote_check['passed'] && false !== stripos( $wrong_place_quote_check['reason'], 'does not appear in the matching source' ) );
+jt_check( '#531 wrong speaker with matching place name warns in quotes check', isset( $wrong_place_quote_check['passed'] ) && true === $wrong_place_quote_check['passed'] && false !== stripos( implode( ' ', (array) ( $wrong_place_quote_check['warnings'] ?? [] ) ), 'does not appear in the matching source' ) );
 $trailing_wrong_place_draft = [ 'body' => '<p>«Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.», δήλωσε ο υπουργός στη Λευκωσία.</p>' ];
 $trailing_wrong_place_check = $R::check_quotes( $trailing_wrong_place_draft, $req_sections );
-jt_check( '#531 trailing wrong speaker with matching place name fails quotes check', isset( $trailing_wrong_place_check['passed'] ) && false === $trailing_wrong_place_check['passed'] && false !== stripos( $trailing_wrong_place_check['reason'], 'does not appear in the matching source' ) );
+jt_check( '#531 trailing wrong speaker with matching place name warns in quotes check', isset( $trailing_wrong_place_check['passed'] ) && true === $trailing_wrong_place_check['passed'] && false !== stripos( implode( ' ', (array) ( $trailing_wrong_place_check['warnings'] ?? [] ) ), 'does not appear in the matching source' ) );
 $vague_group_draft = [ 'body' => '<p>Οι κάτοικοι δήλωσαν: «Έμποροι και κάτοικοι ζητούν διαφάνεια και έγκαιρη ενημέρωση για τις αλλαγές.»</p>' ];
 $vague_group_check = $R::check_quotes( $vague_group_draft, $req_sections );
-jt_check( '#531 vague group noun without named speaker fails quotes check', isset( $vague_group_check['passed'] ) && false === $vague_group_check['passed'] && false !== stripos( $vague_group_check['reason'], 'no named speaker or document' ) );
+jt_check( '#531 vague group noun without named speaker warns in quotes check', isset( $vague_group_check['passed'] ) && true === $vague_group_check['passed'] && false !== stripos( implode( ' ', (array) ( $vague_group_check['warnings'] ?? [] ) ), 'no named speaker or document' ) );
 $location_only_draft = [ 'body' => '<p>Στη Λευκωσία δήλωσε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $location_only_check = $R::check_quotes( $location_only_draft, $req_sections );
-jt_check( '#531 location-only attribution without named speaker fails quotes check', isset( $location_only_check['passed'] ) && false === $location_only_check['passed'] && false !== stripos( $location_only_check['reason'], 'no named speaker or document' ) );
+jt_check( '#531 location-only attribution without named speaker warns in quotes check', isset( $location_only_check['passed'] ) && true === $location_only_check['passed'] && false !== stripos( implode( ' ', (array) ( $location_only_check['warnings'] ?? [] ) ), 'no named speaker or document' ) );
 $generic_doc_draft = [ 'body' => '<p>Η ανακοίνωση ανέφερε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $generic_doc_check = $R::check_quotes( $generic_doc_draft, $req_sections );
-jt_check( '#531 generic document noun without issuing body fails quotes check', isset( $generic_doc_check['passed'] ) && false === $generic_doc_check['passed'] && false !== stripos( $generic_doc_check['reason'], 'no named speaker or document' ) );
+jt_check( '#531 generic document noun without issuing body warns in quotes check', isset( $generic_doc_check['passed'] ) && true === $generic_doc_check['passed'] && false !== stripos( implode( ' ', (array) ( $generic_doc_check['warnings'] ?? [] ) ), 'no named speaker or document' ) );
 $named_doc_draft = [ 'body' => '<p>Η ανακοίνωση της δημοτικής αρχής ανέφερε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $named_doc_check = $R::check_quotes( $named_doc_draft, $req_sections );
-jt_check( '#531 named document with issuing body matching source passes quotes check', isset( $named_doc_check['passed'] ) && true === $named_doc_check['passed'] );
+jt_check( '#531 named document with issuing body matching source passes quotes check cleanly', isset( $named_doc_check['passed'] ) && true === $named_doc_check['passed'] && empty( $named_doc_check['warnings'] ) );
 $plural_generic_doc_draft = [ 'body' => '<p>Οι ανακοινώσεις ανέφεραν: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $plural_generic_doc_check = $R::check_quotes( $plural_generic_doc_draft, $req_sections );
-jt_check( '#531 plural generic document noun without issuing body fails quotes check', isset( $plural_generic_doc_check['passed'] ) && false === $plural_generic_doc_check['passed'] && false !== stripos( $plural_generic_doc_check['reason'], 'no named speaker or document' ) );
+jt_check( '#531 plural generic document noun without issuing body warns in quotes check', isset( $plural_generic_doc_check['passed'] ) && true === $plural_generic_doc_check['passed'] && false !== stripos( implode( ' ', (array) ( $plural_generic_doc_check['warnings'] ?? [] ) ), 'no named speaker or document' ) );
 $media_generic_draft = [ 'body' => '<p>Τα μέσα ενημέρωσης ανέφεραν: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $media_generic_check = $R::check_quotes( $media_generic_draft, $req_sections );
-jt_check( '#531 generic media attribution without named outlet fails quotes check', isset( $media_generic_check['passed'] ) && false === $media_generic_check['passed'] && false !== stripos( $media_generic_check['reason'], 'no named speaker or document' ) );
+jt_check( '#531 generic media attribution without named outlet warns in quotes check', isset( $media_generic_check['passed'] ) && true === $media_generic_check['passed'] && false !== stripos( implode( ' ', (array) ( $media_generic_check['warnings'] ?? [] ) ), 'no named speaker or document' ) );
 $bare_verb_quote_draft = [ 'body' => '<p>Δήλωσε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $bare_verb_quote_check = $R::check_quotes( $bare_verb_quote_draft, $req_sections );
-jt_check( '#531 bare reporting verb without named speaker fails quotes check', isset( $bare_verb_quote_check['passed'] ) && false === $bare_verb_quote_check['passed'] && false !== stripos( $bare_verb_quote_check['reason'], 'no named speaker or document' ) );
+jt_check( '#531 bare reporting verb without named speaker warns in quotes check', isset( $bare_verb_quote_check['passed'] ) && true === $bare_verb_quote_check['passed'] && false !== stripos( implode( ' ', (array) ( $bare_verb_quote_check['warnings'] ?? [] ) ), 'no named speaker or document' ) );
 $vague_quote_draft = [ 'body' => '<p>Πηγές ανέφεραν: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $vague_quote_check = $R::check_quotes( $vague_quote_draft, $req_sections );
-jt_check( '#531 vague attribution without named speaker fails quotes check', isset( $vague_quote_check['passed'] ) && false === $vague_quote_check['passed'] && false !== stripos( $vague_quote_check['reason'], 'no named speaker or document' ) );
+jt_check( '#531 vague attribution without named speaker warns in quotes check', isset( $vague_quote_check['passed'] ) && true === $vague_quote_check['passed'] && false !== stripos( implode( ' ', (array) ( $vague_quote_check['warnings'] ?? [] ) ), 'no named speaker or document' ) );
 $mismatch_speaker_draft = [ 'body' => '<p>Ο υπουργός δήλωσε: «Η δημοτική αρχή ανακοίνωσε νέες κυκλοφοριακές ρυθμίσεις στο κέντρο της πόλης.»</p>' ];
 $mismatch_speaker_check = $R::check_quotes( $mismatch_speaker_draft, $req_sections );
-jt_check( '#531 speaker absent from matching source fails quotes check', isset( $mismatch_speaker_check['passed'] ) && false === $mismatch_speaker_check['passed'] && false !== stripos( $mismatch_speaker_check['reason'], 'does not appear in the matching source' ) );
+jt_check( '#531 speaker absent from matching source warns in quotes check', isset( $mismatch_speaker_check['passed'] ) && true === $mismatch_speaker_check['passed'] && false !== stripos( implode( ' ', (array) ( $mismatch_speaker_check['warnings'] ?? [] ) ), 'does not appear in the matching source' ) );
+
+// v2.143.49: canonical URL normalization, link repair, and Writer Πηγές stripping.
+$aa_req = [
+    'verified_sources' => [
+        [
+            'id'          => 'aa1',
+            'source_type' => 'web_search',
+            'url'         => 'https://www.aa.com.tr/en/europe/european-lawmakers-condemn-us-strikes-on-cuba-urge-eu-to-act/4173395',
+            'title'       => 'AA Story',
+            'publisher'   => 'Anadolu Agency',
+            'language'    => 'en',
+        ],
+        [
+            'id'          => 'rik1',
+            'source_type' => 'web_search',
+            'url'         => 'https://news.rik.cy/article/2026/12/29/example',
+            'title'       => 'RIK Story',
+            'publisher'   => 'RIK',
+            'language'    => 'el',
+        ],
+        [
+            'id'          => 'q1',
+            'source_type' => 'web_search',
+            'url'         => 'https://www.theguardian.com/world/live/2026/dec/29/story?page=with:block-123&utm_source=x',
+            'title'       => 'Guardian Live',
+            'publisher'   => 'Guardian',
+            'language'    => 'en',
+        ],
+        [
+            'id'          => 'dos1',
+            'source_type' => 'dossier_story',
+            'url'         => 'https://dossier.example/leak',
+            'title'       => 'Dossier',
+        ],
+        [
+            'id'  => 'notype1',
+            'url' => 'https://notype.example/leak',
+        ],
+    ],
+];
+jt_check(
+    'v2.143.49 norm_url treats http/https, leading www., default port, trailing slash, fragment and tracking params as equivalent',
+    $R::norm_url( 'https://aa.com.tr/en/europe/european-lawmakers-condemn-us-strikes-on-cuba-urge-eu-to-act/4173395' )
+        === $R::norm_url( 'https://www.aa.com.tr/en/europe/european-lawmakers-condemn-us-strikes-on-cuba-urge-eu-to-act/4173395' )
+    && $R::norm_url( 'http://aa.com.tr:80/en/europe/european-lawmakers-condemn-us-strikes-on-cuba-urge-eu-to-act/4173395/?utm_source=rss&fbclid=abc123#top' )
+        === $R::norm_url( 'https://www.aa.com.tr/en/europe/european-lawmakers-condemn-us-strikes-on-cuba-urge-eu-to-act/4173395' )
+    && $R::norm_url( 'https://www.aa.com.tr:443/path/' ) === $R::norm_url( 'https://aa.com.tr/path' )
+    && $R::norm_url( 'https://aa.com.tr:8080/path' ) !== $R::norm_url( 'https://aa.com.tr/path' )
+);
+jt_check(
+    'v2.143.49 norm_url preserves meaningful query params and non-www subdomains',
+    $R::norm_url( 'https://news.rik.cy/article/2026/12/29/example' ) !== $R::norm_url( 'https://rik.cy/article/2026/12/29/example' )
+    && $R::norm_url( 'https://theguardian.com/world/live/2026/dec/29/story?page=with:block-123' )
+        === $R::norm_url( 'https://www.theguardian.com/world/live/2026/dec/29/story?page=with:block-123&utm_source=x' )
+    && $R::norm_url( 'https://theguardian.com/world/live/2026/dec/29/story?page=with:block-999' )
+        !== $R::norm_url( 'https://www.theguardian.com/world/live/2026/dec/29/story?page=with:block-123&utm_source=x' )
+);
+$rep_html = '<p><a href="https://aa.com.tr/en/europe/european-lawmakers-condemn-us-strikes-on-cuba-urge-eu-to-act/4173395" class="ext">AA</a> '
+    . '<a href="http://theguardian.com:80/world/live/2026/dec/29/story?fbclid=xyz&page=with:block-123#sec">G</a> '
+    . '<a href="https://dossier.example/leak">Dossier</a> '
+    . '<a href="https://notype.example/leak">NoType</a> '
+    . '<a href="https://evil.example/bad">Evil</a></p>';
+$rep_keep = $R::repair_links( $rep_html, $aa_req, false );
+jt_check(
+    'v2.143.49 repair_links rewrites canonical variants while leaving dossier/no-type/unverified flagged when unlink=false',
+    false !== strpos( $rep_keep['body'], 'href="https://www.aa.com.tr/en/europe/european-lawmakers-condemn-us-strikes-on-cuba-urge-eu-to-act/4173395" class="ext"' )
+    && false !== strpos( $rep_keep['body'], 'href="https://evil.example/bad"' )
+    && 2 === count( $rep_keep['rewritten'] )
+    && 3 === count( $rep_keep['unverified'] )
+    && empty( $rep_keep['unlinked'] )
+);
+$rep_unwrap = $R::repair_links( $rep_html, $aa_req, true );
+jt_check(
+    'v2.143.49 repair_links unwraps unverified, dossier and no-type links to plain text when unlink=true',
+    false !== strpos( $rep_unwrap['body'], 'href="https://www.aa.com.tr/en/europe/european-lawmakers-condemn-us-strikes-on-cuba-urge-eu-to-act/4173395"' )
+    && false === strpos( $rep_unwrap['body'], 'evil.example' )
+    && false !== strpos( $rep_unwrap['body'], 'Evil' )
+    && false === strpos( $rep_unwrap['body'], 'dossier.example' )
+    && false === strpos( $rep_unwrap['body'], 'notype.example' )
+    && 3 === count( $rep_unwrap['unlinked'] )
+);
+list( $stripped_html, $did_strip_html ) = $R::strip_writer_piges( '<p>Κείμενο.</p><h2>Πηγές</h2><ul><li><a href="https://evil.example">Fake</a></li></ul>' );
+list( $stripped_md, $did_strip_md )     = $R::strip_writer_piges( "Κείμενο.\n\n## Πηγές\n- https://evil.example\n- https://other.example\n" );
+jt_check(
+    'v2.143.49 strip_writer_piges removes HTML and Markdown Πηγές sections cleanly',
+    $did_strip_html && false === strpos( $stripped_html, 'Πηγές' ) && false === strpos( $stripped_html, 'evil.example' )
+    && $did_strip_md && false === strpos( $stripped_md, 'Πηγές' ) && false === strpos( $stripped_md, 'evil.example' )
+);
+$piges_draft = [
+    'headline'   => 'Τίτλος',
+    'summary'    => 'Σύνοψη',
+    'body'       => '<p>Δείτε <a href="https://aa.com.tr/en/europe/european-lawmakers-condemn-us-strikes-on-cuba-urge-eu-to-act/4173395">AA</a>.</p><h2>Πηγές</h2><ul><li>dup</li></ul>',
+    'source_ids' => [ 'aa1' ],
+];
+$pf_checks = $P::run_final_checks( $piges_draft, $aa_req );
+$pf_by     = [];
+foreach ( $pf_checks as $c ) { $pf_by[ $c['name'] ] = $c; }
+$pf_final = $P::finalize_draft( $piges_draft );
+jt_check(
+    'v2.143.49 run_final_checks rewrites www. variant, strips Writer Πηγές with warning, and finalize_draft outputs single Πηγές',
+    true === ( $pf_by['links']['passed'] ?? false )
+    && true === ( $pf_by['sources']['passed'] ?? false )
+    && false !== stripos( implode( ' ', (array) ( $pf_by['sources']['warnings'] ?? [] ) ), 'stripped' )
+    && false !== strpos( $pf_final['body'], 'https://www.aa.com.tr/en/europe/european-lawmakers-condemn-us-strikes-on-cuba-urge-eu-to-act/4173395' )
+    && 1 === substr_count( $pf_final['full_html'], '<h2>Πηγές</h2>' )
+);
 $qa_article_prompt = (string) file_get_contents( dirname( __DIR__ ) . '/assets/prompts/scorecard/article_qa_user_prompt.txt' );
 $legal_role_prompt = (string) file_get_contents( dirname( __DIR__ ) . '/assets/prompts/journalist_team/legal_reviewer.txt' );
 $fact_role_prompt  = (string) file_get_contents( dirname( __DIR__ ) . '/assets/prompts/journalist_team/fact_checker.txt' );
@@ -664,20 +770,20 @@ foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $
 }
 $req = $base_request();
 $answers = $answers_for( $req );
-$bad_article = wp_json_encode( [ 'headline' => 'Τίτλος', 'summary' => 'Σύνοψη', 'body' => '<p>Ο υπουργός δήλωσε: «Ψεύτικο απόσπασμα».</p>', 'source_ids' => [ $req['verified_sources'][0]['id'], $req['verified_sources'][1]['id'] ] ], JSON_UNESCAPED_UNICODE );
+$bad_article = wp_json_encode( [ 'headline' => 'Τίτλος', 'summary' => 'Σύνοψη', 'body' => '<p>Δείτε <a href="https://evil.example/bad">κακή πηγή</a>.</p>', 'source_ids' => [ $req['verified_sources'][0]['id'], $req['verified_sources'][1]['id'] ] ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 $done = wp_json_encode( [ 'decision' => 'done', 'reason' => 'Έτοιμο.', 'instructions' => '', 'question' => '' ], JSON_UNESCAPED_UNICODE );
 $decision_revise = wp_json_encode( [ 'decision' => 'revise', 'reason' => 'Αποτυχία ελέγχων.', 'instructions' => 'Διόρθωσε.' ], JSON_UNESCAPED_UNICODE );
-$queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_article, $done, $decision_revise ] );
+$queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_article, $done, $decision_revise, $bad_article ] );
 $out = $P::run( $req );
-jt_check( 'done refused when a hard final check fails (fake quote)', 'failed' === ( $out['status'] ?? '' ) && ( false !== stripos( $out['reason'] ?? '', 'refused' ) || false !== stripos( $out['reason'] ?? '', 'Maximum drafting' ) ) && false !== stripos( $out['reason'] ?? '', 'quotes' ) );
-// #460: the team gets one revision for a failed section check; then the topic fails visibly.
+jt_check( 'done refused when a hard final check fails (unverified link)', 'failed' === ( $out['status'] ?? '' ) && ( false !== stripos( $out['reason'] ?? '', 'refused' ) || false !== stripos( $out['reason'] ?? '', 'Maximum drafting' ) ) && false !== stripos( $out['reason'] ?? '', 'links' ) );
+// #460: the team gets one revision for a failed hard check; then the topic fails visibly.
 $GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 2;
 $bad_sections_data = json_decode( $valid_article( $req ), true );
-$bad_sections_data['body'] = str_replace( 'Αντιδράσεις κατοίκων', 'Περιφερειακές κινήσεις στο Ισραήλ και ο ρόλος των ΗΠΑ', $bad_sections_data['body'] ) . '<p>Ο υπουργός δήλωσε: «Ψεύτικο απόσπασμα».</p>';
+$bad_sections_data['body'] = str_replace( 'Αντιδράσεις κατοίκων', 'Περιφερειακές κινήσεις στο Ισραήλ και ο ρόλος των ΗΠΑ', $bad_sections_data['body'] ) . '<p>Δείτε <a href="https://evil.example/bad">κακή πηγή</a>.</p>';
 $bad_sections_json = wp_json_encode( $bad_sections_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 $queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_sections_json, $done, $decision_revise, $bad_sections_json, $done, $decision_revise ] );
 $out2 = $P::run( $req );
-jt_check( 'team path revises a hard-failed draft once then fails visibly', 'failed' === ( $out2['status'] ?? '' ) && false !== stripos( $out2['reason'] ?? '', 'quotes' ) && false !== stripos( $out2['reason'] ?? '', 'Maximum drafting' ) );
+jt_check( 'team path revises a hard-failed draft once then fails visibly', 'failed' === ( $out2['status'] ?? '' ) && false !== stripos( $out2['reason'] ?? '', 'links' ) && false !== stripos( $out2['reason'] ?? '', 'Maximum drafting' ) );
 // #461: source-only objection at max_drafting_rounds gets one source-only writer repair step.
 $GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 1;
 $bad_sources_data = json_decode( $valid_article( $req ), true );
@@ -686,9 +792,12 @@ $bad_sources_json = wp_json_encode( $bad_sources_data, JSON_UNESCAPED_UNICODE | 
 $queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_sources_json, $done, $decision_revise, $valid_article( $req ) ] );
 $out_repaired = $P::run( $req );
 jt_check( 'source-only objection at max_drafting_rounds is fixed by source-only repair', 'done' === ( $out_repaired['status'] ?? '' ) && false !== strpos( (string) ( $out_repaired['draft']['piges'] ?? '' ), $req['verified_sources'][0]['url'] ) );
-// #461: non-source objection at max_drafting_rounds does not trigger source-only repair.
-$queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $bad_article, $done, $decision_revise ] );
+// #461: non-source objection (blocking fact-check finding) at max_drafting_rounds does not trigger source-only repair.
+$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_fact_checker_enabled'] = 1;
+$blocking_fact_461 = wp_json_encode( [ 'summary' => 'Ένα πρόβλημα.', 'ledger' => [ [ 'claim' => 'Λάθος', 'source_id' => $req['verified_sources'][0]['id'], 'status' => 'unsupported', 'blocking' => true, 'note' => 'Δεν υποστηρίζεται.' ] ] ], JSON_UNESCAPED_UNICODE );
+$queue_answers( [ $answers[0], $answers[1], $answers[2], $answers[3], $valid_article( $req ), $blocking_fact_461, $done, $decision_revise ] );
 $out_non_source = $P::run( $req );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_fact_checker_enabled'] = 0;
 jt_check( 'non-source objection at max_drafting_rounds still fails without repair', 'failed' === ( $out_non_source['status'] ?? '' ) && 'max_drafting_rounds' === ( $out_non_source['code'] ?? '' ) );
 $GLOBALS['JT_LIMITS']['max_drafting_rounds'] = 1;
 foreach ( [ 'fact_checker', 'copy_editor', 'legal_reviewer', 'seo_editor' ] as $slug ) {

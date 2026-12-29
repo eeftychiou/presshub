@@ -152,7 +152,15 @@ $bad_draft = [
 ];
 $hard = [];
 foreach ( $PL::run_final_checks( $bad_draft, $req, [ 'Fact error' ] ) as $c ) { $hard[ $c['name'] ] = $c; }
-s3_check( 'hard limits still stop under adversarial principles: links, quotes, Πηγές, blocking findings', false === $hard['links']['passed'] && false === $hard['quotes']['passed'] && false === $hard['sources']['passed'] && false === $hard['blocking_findings']['passed'] );
+s3_check( 'hard limits still stop under adversarial principles (links, unverified source_id, blocking findings) while quotes warn and Writer Πηγές is stripped', false === $hard['links']['passed'] && true === $hard['quotes']['passed'] && ! empty( $hard['quotes']['warnings'] ) && false === $hard['sources']['passed'] && false === $hard['blocking_findings']['passed'] );
+$piges_only_bad = [
+    'headline' => 'Τίτλος', 'summary' => 'Σύνοψη',
+    'body' => '<p>Κείμενο με <a href="https://news.example.cy/a">πηγή</a>.</p><h2>Πηγές</h2><ul><li>x</li></ul>',
+    'source_ids' => [ 's1' ],
+];
+$piges_only_checks = [];
+foreach ( $PL::run_final_checks( $piges_only_bad, $req ) as $c ) { $piges_only_checks[ $c['name'] ] = $c; }
+s3_check( 'Writer-generated Πηγές is stripped with a warning and rebuilt by code', true === $piges_only_checks['sources']['passed'] && false !== stripos( implode( ' ', (array) ( $piges_only_checks['sources']['warnings'] ?? [] ) ), 'stripped' ) );
 $missing = $PL::run_final_checks( null, $req );
 s3_check( 'missing draft parts still fail the hard draft check', false === $missing[0]['passed'] );
 

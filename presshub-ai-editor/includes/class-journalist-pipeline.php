@@ -1439,16 +1439,29 @@ class PressHub_AI_Journalist_Pipeline {
             ];
         };
 
+        $stripped_piges = false;
+        if ( is_array( $draft ) && isset( $draft['body'] ) ) {
+            list( $clean_body, $stripped_piges ) = $profile::strip_writer_piges( (string) $draft['body'] );
+            $repaired_links = $profile::repair_links( $clean_body, $request, false );
+            $draft['body']  = (string) $repaired_links['body'];
+        }
+
         // 1. Draft exists and has headline/summary/body.
         $add( 'draft', $profile::check_draft( $draft ) );
         // 2. No unresolved blocking finding.
         $add( 'blocking_findings', [ 'passed' => empty( $blocking ), 'reason' => empty( $blocking ) ? '' : implode( '; ', $blocking ) ] );
         // 3. Verified-link allowlist.
         $add( 'links', $profile::check_links( $draft, $request ) );
-        // 4. Exact quote check.
+        // 4. Exact quote check (non-blocking warning surfaced for QA/editors).
         $add( 'quotes', $profile::check_quotes( $draft, $request ) );
-        // 5. Πηγές consistency and construction (code builds Πηγές).
+        // 5. Πηγές consistency and construction (code strips Writer Πηγές and builds Πηγές).
         [ $sources_check, $piges, $cited ] = $profile::build_piges( $draft, $request );
+        if ( $stripped_piges ) {
+            $sources_check['warnings'] = array_values( array_unique( array_merge(
+                (array) ( $sources_check['warnings'] ?? [] ),
+                [ 'A Writer-generated Πηγές section was stripped so code could rebuild the verified Πηγές list.' ]
+            ) ) );
+        }
         self::$last_piges     = (string) $piges;
         self::$last_cited_ids = array_values( (array) $cited );
         $add( 'sources', $sources_check );

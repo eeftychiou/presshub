@@ -573,17 +573,27 @@ $cc = $A::submit_corrected( $post_id, $tok, 'Διορθωμένος τίτλος
 $st = $A::get_state( $post_id );
 $hist = $H::history( $post_id );
 rap_check( 'valid Corrected version refreshes Πηγές and publishes on a passing gate', ! is_wp_error( $cc ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'Διορθωμένος τίτλος' === $GLOBALS['POSTS_STORE'][ $post_id ]['post_title'] && false !== strpos( (string) $GLOBALS['POSTS_STORE'][ $post_id ]['post_content'], '<h2>Πηγές</h2>' ) && 'published' === ( $st['approval_state'] ?? '' ) && 'published' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && count( array_filter( $hist, static function ( $r ) { return 'corrected_version' === ( $r['kind'] ?? '' ); } ) ) >= 1 );
-// Corrected version with an unsourced quote fails checks: not published, Held, text saved, editor + admin told.
+// Corrected version with an unverified link fails checks: not published, Held, text saved, editor + admin told.
 $reset_world();
 $post_id = $make_ready_post();
 $A::start_approval( $post_id );
 $tok = $raw_token_from_emails();
-$bad_body = '<p>Διορθωμένο κείμενο με «ψεύτικο απόσπασμα που δεν υπάρχει».</p><p><a href="https://news.example/a">Πρώτη πηγή</a> <a href="https://news.example/b">Δεύτερη πηγή</a></p>' . $article_body( 'ψεύτικο απόσπασμα που δεν υπάρχει' );
+$bad_body = '<p>Διορθωμένο κείμενο με <a href="https://evil.example/bad">μη επαληθευμένο σύνδεσμο</a>.</p><p><a href="https://news.example/a">Πρώτη πηγή</a> <a href="https://news.example/b">Δεύτερη πηγή</a></p>' . $article_body( 'διορθωμένο κείμενο' );
 $GLOBALS['SENT_EMAILS'] = [];
 $bad_c = $A::submit_corrected( $post_id, $tok, 'Κακός διορθωμένος τίτλος', $bad_body, 9 );
 $st = $A::get_state( $post_id );
 $hist = $H::history( $post_id );
 rap_check( 'Corrected version failing code checks is not published, stays Pending Held, saves text and notifies editor/admin', ! is_wp_error( $bad_c ) && 'failed' === ( $bad_c['status'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'held' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'held_qa' === ( $st['approval_state'] ?? '' ) && count( array_filter( $hist, static function ( $r ) { return 'corrected_version' === ( $r['kind'] ?? '' ); } ) ) >= 1 && false !== strpos( wp_json_encode( array_column( $GLOBALS['SENT_EMAILS'], 'to' ) ), 'approver@example.test' ) && ( false !== strpos( wp_json_encode( array_column( $GLOBALS['SENT_EMAILS'], 'to' ) ), 'site-admin@example.test' ) || false !== strpos( wp_json_encode( array_column( $GLOBALS['SENT_EMAILS'], 'to' ) ), 'qa-editor@example.test' ) ) );
+// v2.143.49: Corrected version with an unverified quote passes code checks and saves the quote warning.
+$reset_world();
+$post_id = $make_ready_post();
+$A::start_approval( $post_id );
+$tok = $raw_token_from_emails();
+$quote_warn_body = '<p>Ο υπουργός δήλωσε: «ψεύτικο απόσπασμα που δεν υπάρχει».</p><p><a href="https://news.example/a">Πρώτη πηγή</a> <a href="https://news.example/b">Δεύτερη πηγή</a></p>' . $article_body( 'απόσπασμα για προειδοποίηση' );
+$queue_openai( [ $review_none, $good_qa ] );
+$qw_c = $A::submit_corrected( $post_id, $tok, 'Διορθωμένος τίτλος με προειδοποίηση', $quote_warn_body, 9 );
+$qw_meta = (array) get_post_meta( $post_id, PressHub_AI_Research_Articles::META_WARNINGS, true );
+rap_check( 'v2.143.49 corrected version with unverified quote proceeds and saves quote warning', ! is_wp_error( $qw_c ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && false !== stripos( implode( ' ', $qw_meta ), 'does not match any verified source' ) );
 // Corrected version with valid checks but held QA: not published, Held, notified.
 $reset_world();
 $post_id = $make_ready_post();
