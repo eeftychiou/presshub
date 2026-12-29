@@ -1682,6 +1682,52 @@ class PressHub_AI_Research_Articles {
         if ( 'waiting_question' !== (string) ( $topic['status'] ?? '' ) || (int) ( $topic['question_id'] ?? 0 ) !== $qid ) {
             return false;
         }
+        $reason_code   = sanitize_key( (string) ( $question['reason'] ?? '' ) );
+        $question_kind = class_exists( 'PressHub_AI_Journalist_Questions' ) && method_exists( 'PressHub_AI_Journalist_Questions', 'question_kind' )
+            ? PressHub_AI_Journalist_Questions::question_kind( $question )
+            : '';
+        $is_limit_stop = in_array( $question_kind, [ 'turn_limit', 'cost_limit' ], true )
+            || in_array( $reason_code, [ 'max_turns_per_round', 'max_turns_per_article', 'max_cost_per_article', 'max_cost_per_day' ], true );
+        if ( $is_limit_stop ) {
+            $summary = [
+                'id'         => $qid,
+                'question'   => (string) ( $question['question'] ?? '' ),
+                'reason'     => (string) ( $question['reason'] ?? '' ),
+                'blocking'   => false,
+                'asked_at'   => (int) ( $question['created_at'] ?? 0 ),
+                'expired_at' => (int) ( $question['expires_at'] ?? 0 ),
+                'status'     => 'open',
+            ];
+            $topic['open_questions']     = array_values( (array) ( $topic['open_questions'] ?? [] ) );
+            $topic['open_questions'][]   = $summary;
+            $topic['status']             = 'failed';
+            $topic['question_id']        = 0;
+            $topic['resume_question_id'] = 0;
+            $topic['resume_action']      = '';
+            $topic['error']              = sprintf(
+                /* translators: %s: escalation limit code */
+                __( 'Stopped after waiting for an editor decision (%s). Use Retry on the Daily Briefing Hub to resume.', 'presshub-ai-editor' ),
+                '' !== $reason_code ? $reason_code : $question_kind
+            );
+            if ( (int) ( $question['post_id'] ?? 0 ) > 0 && class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
+                $meta   = get_post_meta( (int) $question['post_id'], PressHub_AI_Journalist_Questions::META_OPEN_QUESTIONS, true );
+                $meta   = is_array( $meta ) ? $meta : [];
+                $meta[] = $summary;
+                update_post_meta( (int) $question['post_id'], PressHub_AI_Journalist_Questions::META_OPEN_QUESTIONS, $meta );
+            }
+            $run['topics'][ $idx ] = $topic;
+            $run = self::finalise_run_state( $run );
+            self::save_run_state( $date, $run );
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::info( 'Research limit escalation timed out without an editor reply; topic stopped instead of looping.', [
+                    'date'        => $date,
+                    'post_id'     => (int) ( $question['post_id'] ?? 0 ),
+                    'question_id' => $qid,
+                    'reason'      => $reason_code,
+                ] );
+            }
+            return true;
+        }
         if ( $blocking ) {
             $topic['status']              = 'pending';
             $topic['resume_question_id']  = 0;

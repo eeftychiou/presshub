@@ -1373,7 +1373,7 @@ class PressHub_AI_Journalist_Approval {
             return new WP_Error( 'approval_wrong_user', __( 'Only a configured Research approver or a site administrator can resend the approval email.', 'presshub-ai-editor' ) );
         }
         $marker = (string) get_post_meta( $post_id, self::META_STATE, true );
-        if ( 'awaiting_approval' !== $marker ) {
+        if ( ! in_array( $marker, [ 'awaiting_approval', 'comments_open' ], true ) ) {
             return new WP_Error( 'approval_not_awaiting', __( 'This article is not waiting for approval.', 'presshub-ai-editor' ) );
         }
         $info = self::current_version_info( $post_id );
@@ -2397,6 +2397,73 @@ class PressHub_AI_Journalist_Approval {
         return [ 'outcome' => 'failed', 'status' => 'failed', 'error' => $reason ];
     }
 
+    /** Run already-saved comments on a parked comments_open article (e.g. upgraded from multi-approver flow). */
+    public static function run_pending_comments( int $post_id, int $user_id = 0 ) {
+        $user_id  = $user_id > 0 ? $user_id : (int) get_current_user_id();
+        $is_admin = self::is_site_admin( $user_id );
+        if ( ! in_array( $user_id, self::active_approvers(), true ) && ! $is_admin ) {
+            return new WP_Error( 'approval_forbidden', __( 'Only an active Research approver or site administrator can run pending comments.', 'presshub-ai-editor' ) );
+        }
+        $state = self::get_state( $post_id );
+        if ( 'comments_open' !== (string) ( $state['approval_state'] ?? '' ) || empty( $state['round_comments'] ) || ! is_array( $state['round_comments'] ) ) {
+            return new WP_Error( 'approval_no_pending_comments', __( 'There are no pending comments waiting to run on this article.', 'presshub-ai-editor' ) );
+        }
+        $round_comments = array_values( (array) $state['round_comments'] );
+        $max_rounds     = PressHub_AI_Settings_Storage::get_research_round_max_loops();
+        $next_round     = (int) ( $state['comment_round'] ?? 0 ) + 1;
+        if ( $next_round > $max_rounds ) {
+            return new WP_Error( 'approval_comments_limit', __( 'The maximum number of approval revision loops has been reached; no automatic revision runs.', 'presshub-ai-editor' ) );
+        }
+        $combined = self::combine_comments( $round_comments );
+        if ( ! empty( $combined['conflicts'] ) ) {
+            $state['approval_state'] = 'awaiting_approval';
+            $state['conflicts']      = $combined['conflicts'];
+            $state['error']          = __( 'Approvers submitted conflicting requests; the orchestrator stopped without guessing. Decide between the conflicting positions before revising.', 'presshub-ai-editor' );
+            self::save_state( $post_id, $state );
+            self::set_marker( $post_id, 'awaiting_approval' );
+            self::audit( 'journalist_approval_conflict', $post_id, [ 'round' => (int) $state['round'], 'conflicts' => $combined['conflicts'] ] );
+            $conf_report = self::report_from_comments( $combined['pooled'], __( 'Conflicting requests; the article was not revised until the approvers decide.', 'presshub-ai-editor' ), 'conflict' );
+            self::record_comment_report( $post_id, $conf_report, [ 'outcome' => 'conflict', 'note' => (string) $state['error'], 'round' => (int) $state['round'], 'comment_round' => (int) $state['comment_round'] ] );
+            self::send_comment_report_email( $post_id, $conf_report, 'conflict', (string) $state['error'] );
+            self::notify_editors( $post_id, __( 'Research article approvers disagreed', 'presshub-ai-editor' ), (string) $state['error'] );
+            return [ 'outcome' => 'conflict', 'conflicts' => $combined['conflicts'], 'state' => $state ];
+        }
+        $texts = [];
+        foreach ( $round_comments as $rc ) {
+            $t = trim( (string) ( $rc['text'] ?? '' ) );
+            if ( '' !== $t ) {
+                $texts[] = $t;
+            }
+        }
+        $comments_text = implode( "\n\n", $texts );
+        $state['comment_round']  = $next_round;
+        $state['approval_state'] = 'comments_open';
+        $state['conflicts']      = [];
+        $state['error']          = '';
+        self::save_state( $post_id, $state );
+        self::set_marker( $post_id, 'comments_open' );
+        self::audit( 'journalist_approval_pending_comments_started', $post_id, [ 'round' => (int) $state['round'], 'comment_round' => $next_round, 'user_id' => $user_id ] );
+        self::forward_editor_response( $post_id, $user_id, 'comments', __( 'Pending comments started; the Research Orchestrator is revising the article now.', 'presshub-ai-editor' ), $comments_text, 'screen' );
+        $result = self::run_comments_revision( $post_id, $comments_text, $user_id, $next_round, $combined['pooled'] );
+        if ( is_wp_error( $result ) ) {
+            $state = self::get_state( $post_id );
+            $state['approval_state'] = 'awaiting_approval';
+            $state['error']          = $result->get_error_message();
+            self::save_state( $post_id, $state );
+            self::set_marker( $post_id, 'awaiting_approval' );
+            self::audit( 'journalist_approval_comments_failed', $post_id, [ 'reason' => $result->get_error_code(), 'comment_round' => $next_round, 'via' => 'screen' ] );
+            $after_state = self::get_state( $post_id );
+            $fail_report = ( ! empty( $after_state['comment_report'] ) && is_array( $after_state['comment_report'] ) )
+                ? (array) $after_state['comment_report']
+                : self::report_from_comments( (array) ( $combined['pooled'] ?? [] ), sprintf( /* translators: %s: error */ __( 'The comment revision could not finish: %s', 'presshub-ai-editor' ), $result->get_error_message() ) );
+            $fail_note   = sprintf( /* translators: %s: error */ __( 'The comment revision could not finish: %s. No fallback ran; the article stays Pending.', 'presshub-ai-editor' ), $result->get_error_message() );
+            self::record_comment_report( $post_id, $fail_report, [ 'outcome' => 'failed', 'note' => $fail_note, 'round' => (int) ( $state['round'] ?? 0 ), 'comment_round' => $next_round ] );
+            self::send_comment_report_email( $post_id, $fail_report, 'failed', $fail_note );
+            self::notify_editors( $post_id, __( 'Research article comment revision failed', 'presshub-ai-editor' ), sprintf( /* translators: %s: error */ __( 'The comment revision could not finish: %s. No fallback ran; the article stays Pending. You can approve the last complete version if its gate passed, submit a Corrected version, or edit/publish in WordPress.', 'presshub-ai-editor' ), $result->get_error_message() ) );
+        }
+        return $result;
+    }
+
     public static function handle_action(): void {
         if ( ! function_exists( 'current_user_can' ) || ! current_user_can( PressHub_Capabilities::briefing() ) ) {
             wp_die( esc_html__( 'You are not allowed to use the approval box.', 'presshub-ai-editor' ), 403 );
@@ -2414,6 +2481,8 @@ class PressHub_AI_Journalist_Approval {
         $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
         if ( 'resend' === $action ) {
             $result = self::resend_approval( $post_id, $user_id );
+        } elseif ( 'run_pending_comments' === $action ) {
+            $result = self::run_pending_comments( $post_id, $user_id );
         } elseif ( 'comments' === $action ) {
             $result = self::submit_comments( $post_id, $token, $comments, $user_id );
         } elseif ( 'corrected' === $action ) {
@@ -2785,7 +2854,15 @@ class PressHub_AI_Journalist_Approval {
             $html .= '</form>';
         }
         if ( $is_approver || $is_admin ) {
-            if ( 'awaiting_approval' === $marker ) {
+            if ( 'comments_open' === (string) ( $state['approval_state'] ?? '' ) && ! empty( $state['round_comments'] ) ) {
+                $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-approval-run-pending">';
+                $html .= '<input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '" />';
+                $html .= '<input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
+                $html .= '<input type="hidden" name="approval_action" value="run_pending_comments" />';
+                $html .= wp_nonce_field( self::ACTION, '_wpnonce', false, false );
+                $html .= '<p><button type="submit" class="button button-primary">' . esc_html__( 'Run pending comments', 'presshub-ai-editor' ) . '</button></p></form>';
+            }
+            if ( in_array( $marker, [ 'awaiting_approval', 'comments_open' ], true ) ) {
                 $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-approval-resend">';
                 $html .= '<input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '" />';
                 $html .= '<input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
@@ -2883,6 +2960,14 @@ class PressHub_AI_Journalist_Approval {
                 $line .= ' — ' . esc_html__( 'No departures from editorial principles.', 'presshub-ai-editor' );
             }
             $line .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $post_id . '&action=edit#presshub-approval' ) ) . '">' . esc_html__( 'Approval box', 'presshub-ai-editor' ) . '</a>';
+            if ( 'comments_open' === (string) ( $state['approval_state'] ?? '' ) && ! empty( $state['round_comments'] ) ) {
+                $line .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-approval-run-pending">';
+                $line .= '<input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '" />';
+                $line .= '<input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
+                $line .= '<input type="hidden" name="approval_action" value="run_pending_comments" />';
+                $line .= wp_nonce_field( self::ACTION, '_wpnonce', false, false );
+                $line .= '<button type="submit" class="button button-primary">' . esc_html__( 'Run pending comments', 'presshub-ai-editor' ) . '</button></form>';
+            }
             if ( 'awaiting_approval' === (string) $state['approval_state'] && (int) $state['round'] > 0 ) {
                 $line .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-approval-resend">';
                 $line .= '<input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '" />';

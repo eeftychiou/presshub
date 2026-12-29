@@ -1005,6 +1005,67 @@ $na_c5->add( $make_new_mail( [ 'subject' => 'Random note', 'text' => 'Just check
 $na_r5 = ( new $M( $na_c5, $mailbox_cfg ) )->poll();
 am_check( 'stray email without NEW ARTICLE/RESEARCH marker or reply code is rejected with reply_code_missing', 1 === (int) ( $na_r5['rejected'] ?? 0 ) && 'reply_code_missing' === ( $na_r5['messages'][0]['reason'] ?? '' ) );
 
+// ---------------------------------------------------------------------
+// v2.143.48: Any active Research approver can reply to a round reply-code;
+// rejections route to the token's actual approver with mismatch_detail.
+// ---------------------------------------------------------------------
+$enable_mailbox();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 10 ];
+$p_shared = $make_post();
+$start( $p_shared );
+$code_9 = '';
+$mid_9  = '';
+$sub_9  = '';
+$code_10 = '';
+$mid_10  = '';
+$sub_10  = '';
+foreach ( $GLOBALS['SENT_EMAILS'] as $sm ) {
+    $sm_to = (string) ( $sm['to'] ?? '' );
+    if ( preg_match( '/\[reply-code:\s*([A-F0-9]{12})\]/i', (string) ( $sm['subject'] ?? '' ), $smm ) ) {
+        $found_mid = '';
+        foreach ( (array) ( $sm['headers'] ?? [] ) as $hh ) {
+            if ( preg_match( '/^Message-ID:\s*(.+)$/i', (string) $hh, $mhh ) ) {
+                $found_mid = trim( $mhh[1] );
+            }
+        }
+        if ( 'approver@example.test' === $sm_to ) {
+            $code_9 = strtoupper( $smm[1] ); $sub_9 = (string) $sm['subject']; $mid_9 = $found_mid;
+        } elseif ( 'other@example.test' === $sm_to ) {
+            $code_10 = strtoupper( $smm[1] ); $sub_10 = (string) $sm['subject']; $mid_10 = $found_mid;
+        }
+    }
+}
+$GLOBALS['SENT_EMAILS'] = [];
+$c_shared = new AM_Fake_Imap_Client();
+$c_shared->add( $reply_raw( [ 'from' => 'other@example.test', 'reply_to' => 'other@example.test', 'subject' => 'Re: ' . $sub_9, 'text' => 'APPROVE', 'in_reply_to' => $mid_9 ] ) );
+$r_shared = ( new $M( $c_shared, $mailbox_cfg ) )->poll();
+$shared_state = $A::get_state( $p_shared );
+am_check( 'active approver 10 can approve using round reply-code from approver 9 email', 1 === (int) ( $r_shared['accepted'] ?? 0 ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $p_shared ]['post_status'] ?? '' ) && isset( $shared_state['approvals'][10] ) );
+
+// Rejection routes to token approver 10 (not approver 9) and records mismatch_detail + token_user_id.
+$enable_mailbox();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 10 ];
+$p_rej10 = $make_post();
+$start( $p_rej10 );
+$sub_r10 = '';
+$mid_r10 = '';
+foreach ( $GLOBALS['SENT_EMAILS'] as $sm ) {
+    if ( 'other@example.test' === (string) ( $sm['to'] ?? '' ) ) {
+        $sub_r10 = (string) $sm['subject'];
+        foreach ( (array) ( $sm['headers'] ?? [] ) as $hh ) {
+            if ( preg_match( '/^Message-ID:\s*(.+)$/i', (string) $hh, $mhh ) ) {
+                $mid_r10 = trim( $mhh[1] );
+            }
+        }
+    }
+}
+$GLOBALS['SENT_EMAILS'] = [];
+$c_rej10 = new AM_Fake_Imap_Client();
+$c_rej10->add( $reply_raw( [ 'from' => 'stranger@example.test', 'reply_to' => 'stranger@example.test', 'subject' => 'Re: ' . $sub_r10, 'text' => 'APPROVE', 'in_reply_to' => $mid_r10 ] ) );
+$r_rej10 = ( new $M( $c_rej10, $mailbox_cfg ) )->poll();
+$rej10_tos = array_column( $GLOBALS['SENT_EMAILS'], 'to' );
+am_check( 'sender_mismatch rejection notice routes to token approver 10 and includes mismatch_detail', 1 === (int) ( $r_rej10['rejected'] ?? 0 ) && 'sender_mismatch' === ( $r_rej10['messages'][0]['reason'] ?? '' ) && 'from_not_approver' === ( $r_rej10['messages'][0]['mismatch_detail'] ?? '' ) && 10 === (int) ( $r_rej10['messages'][0]['token_user_id'] ?? 0 ) && [ 'other@example.test' ] === $rej10_tos );
+
 if ( $failures > 0 ) {
     echo "ApprovalMailboxTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

@@ -912,6 +912,31 @@ $pm_started = $RA::start_run( $pm_date );
 $pm_slugs = is_array( $pm_started ) ? array_column( (array) ( $pm_started['topics'] ?? [] ), 'slug' ) : [];
 ri_check( 'pre-morning editor topic does not prevent start_run from selecting morning topics', is_array( $pm_q ) && is_array( $pm_started ) && true === ( $pm_started['morning_selected'] ?? false ) && in_array( 'early-editor-commission', $pm_slugs, true ) && in_array( 'morning-topic-1', $pm_slugs, true ) );
 
+// 13. v2.143.48: Unanswered turn-limit and cost-limit timeouts stop the topic cleanly instead of looping hourly.
+foreach ( [ 'max_turns_per_round', 'max_cost_per_article' ] as $lim_code ) {
+    $reset_world();
+    $lim_date = '2026-12-31';
+    $lim_post = $RA::ensure_working_post( $lim_date, $topic );
+    $sync_posts();
+    $lim_q = $seed_waiting_question( $lim_date, (int) $lim_post, $lim_code, $lim_code, [ 'topic_key' => 'roads' ] );
+    $lim_qid = (int) ( $lim_q['id'] ?? 0 );
+    $GLOBALS['RT_REQUESTS'] = [];
+    $GLOBALS['SENT_EMAILS'] = [];
+    $handled = $Q::handle_timeout( $lim_qid );
+    $lim_after_run = $RA::get_run_state( $lim_date );
+    $lim_pending_after = $Q::get_pending( (int) $lim_post );
+    ri_check(
+        "limit timeout ({$lim_code}) marks topic failed with no re-run, no new question, and no alert email",
+        true === $handled
+            && 'failed' === ( $lim_after_run['topics'][0]['status'] ?? '' )
+            && false !== strpos( (string) ( $lim_after_run['topics'][0]['error'] ?? '' ), $lim_code )
+            && 'failed' === ( $lim_after_run['status'] ?? '' )
+            && 0 === count( $lim_pending_after )
+            && 0 === count( $GLOBALS['RT_REQUESTS'] )
+            && 0 === count( $GLOBALS['SENT_EMAILS'] )
+    );
+}
+
 if ( $failures > 0 ) {
     echo "ResearchIntegrationTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

@@ -972,6 +972,36 @@ $rt_res = $A::submit_comments( $rt_post, $rt_tok, 'Please run additional researc
 $rt_usage = PressHub_AI_Research_Orchestrator::usage( $rt_post, $date, 1 );
 rap_check( 'submit_comments runs web_search tool even when round 1 finished at 8/8 round_turns', is_array( $rt_res ) && ! is_wp_error( $rt_res ) && 'awaiting_approval' === ( $rt_res['outcome'] ?? '' ) && 1 === (int) ( $rt_usage['round_searches'] ?? 0 ) && (int) ( $rt_usage['article_turns'] ?? 0 ) >= 9 && 1 === (int) ( $rt_usage['round_turns'] ?? 0 ) );
 
+// v2.143.48: One-click Run pending comments recovery on a parked comments_open post.
+$reset_world( [ 'presshub_ai_research_approvers' => [ 9, 10 ], 'presshub_ai_research_round_max_loops' => 2 ] );
+$pc_post = $make_ready_post();
+$A::start_approval( $pc_post );
+$pc_state = $A::get_state( $pc_post );
+$pc_state['approval_state'] = 'comments_open';
+$pc_state['comment_round']  = 0;
+$pc_state['round_comments'] = [
+    [
+        'comment_id'   => 'c_1_9_1',
+        'approver_id'  => 9,
+        'round'        => 1,
+        'version_hash' => (string) ( $pc_state['version_hash'] ?? '' ),
+        'text'         => 'Add more background and clarify title.',
+        'at'           => time(),
+        'via'          => 'mailbox_reply',
+    ],
+];
+update_post_meta( $pc_post, '_presshub_journalist_team_approval', $pc_state );
+update_post_meta( $pc_post, '_presshub_journalist_team_state', 'comments_open' );
+$pc_box_html = $A::render_box( get_post( $pc_post ) );
+$pc_hub_html = $A::render_hub_section( $date );
+rap_check( 'parked comments_open post renders Run pending comments and Resend buttons', false !== strpos( $pc_box_html, 'value="run_pending_comments"' ) && false !== strpos( $pc_box_html, 'value="resend"' ) && false !== strpos( $pc_hub_html, 'value="run_pending_comments"' ) );
+$queue_openai( [ $orch_ready, $article_json( 'Revised from pending comments' ), $review_none, $good_qa ] );
+$GLOBALS['SENT_EMAILS'] = [];
+$pc_res = $A::run_pending_comments( $pc_post, 9 );
+$pc_after = $A::get_state( $pc_post );
+$pc_fwd_tos = array_column( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['subject'] ?? '' ), 'Editor response' ); } ), 'to' );
+rap_check( 'run_pending_comments executes revision, advances comment_round, forwards notice, and sends fresh round', is_array( $pc_res ) && ! is_wp_error( $pc_res ) && 'awaiting_approval' === ( $pc_res['outcome'] ?? '' ) && 1 === (int) ( $pc_after['comment_round'] ?? 0 ) && in_array( 'approver@example.test', $pc_fwd_tos, true ) && in_array( 'other@example.test', $pc_fwd_tos, true ) );
+
 if ( $failures > 0 ) {
     echo "ResearchApprovalTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

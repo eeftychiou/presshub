@@ -1047,32 +1047,62 @@ class PressHub_AI_Approval_Mailbox {
             return in_array( (string) ( $m['action'] ?? '' ), [ 'approve', 'comments', 'corrected' ], true );
         } ) );
         $post_id = (int) $token['post_id'];
+        $token_uid = (int) ( $token['user_id'] ?? 0 );
         if ( empty( $approval ) ) {
-            return $this->reject( 'marker_missing', $parsed, $post_id );
+            return $this->reject( 'marker_missing', $parsed, $post_id, $token_uid );
         }
         if ( count( $approval ) > 1 ) {
-            return $this->reject( 'marker_multiple', $parsed, $post_id );
+            return $this->reject( 'marker_multiple', $parsed, $post_id, $token_uid );
         }
         $marker = $approval[0];
         $action = (string) $marker['action'];
         $content = 'approve' === $action ? '' : trim( (string) ( $marker['content'] ?? '' ) );
         if ( 'approve' !== $action && '' === $content ) {
-            return $this->reject( 'comments' === $action ? 'empty_comments' : 'empty_corrected', $parsed, $post_id );
+            return $this->reject( 'comments' === $action ? 'empty_comments' : 'empty_corrected', $parsed, $post_id, $token_uid );
         }
         $parsed['action']  = $action;
         $parsed['content'] = $content;
-        $approver_id = (int) $token['user_id'];
+        $approver_id = $token_uid;
         $user = function_exists( 'get_userdata' ) ? get_userdata( $approver_id ) : null;
         $email = $user && isset( $user->user_email ) ? strtolower( trim( (string) $user->user_email ) ) : '';
         if ( ! self::sender_matches( $parsed, $email ) ) {
-            return $this->reject( 'sender_mismatch', $parsed, $post_id );
+            $matched_active = 0;
+            if ( class_exists( 'PressHub_AI_Journalist_Approval' ) && method_exists( 'PressHub_AI_Journalist_Approval', 'active_approvers' ) ) {
+                foreach ( PressHub_AI_Journalist_Approval::active_approvers() as $cand_aid ) {
+                    $cand_aid = (int) $cand_aid;
+                    if ( $cand_aid === $token_uid || $cand_aid <= 0 ) {
+                        continue;
+                    }
+                    $cand_user  = function_exists( 'get_userdata' ) ? get_userdata( $cand_aid ) : null;
+                    $cand_email = $cand_user && isset( $cand_user->user_email ) ? strtolower( trim( (string) $cand_user->user_email ) ) : '';
+                    if ( '' !== $cand_email && self::sender_matches( $parsed, $cand_email ) ) {
+                        $matched_active = $cand_aid;
+                        break;
+                    }
+                }
+            }
+            if ( $matched_active > 0 ) {
+                $approver_id = $matched_active;
+            } else {
+                if ( 'ambiguous' === (string) ( $parsed['from'] ?? '' ) ) {
+                    $mismatch_detail = 'from_ambiguous';
+                } elseif ( ! empty( $parsed['reply_to_present'] ) && ( (string) ( $parsed['reply_to'] ?? '' ) !== (string) ( $parsed['from'] ?? '' ) ) ) {
+                    $mismatch_detail = 'reply_to_mismatch';
+                } else {
+                    $mismatch_detail = 'from_not_approver';
+                }
+                return $this->reject( 'sender_mismatch', $parsed, $post_id, $token_uid, [
+                    'mismatch_detail' => $mismatch_detail,
+                    'token_user_id'   => $token_uid,
+                ] );
+            }
         }
         $thread_present = '' !== trim( (string) $parsed['in_reply_to'] ) || '' !== trim( (string) $parsed['references'] );
         if ( $thread_present ) {
             $stored_mid = strtolower( trim( (string) ( $token['message_id'] ?? '' ) ) );
             $ids = self::normalized_msg_ids( (string) $parsed['in_reply_to'] . ' ' . (string) $parsed['references'] );
             if ( '' === $stored_mid || ! in_array( $stored_mid, $ids, true ) ) {
-                return $this->reject( 'thread_mismatch', $parsed, $post_id );
+                return $this->reject( 'thread_mismatch', $parsed, $post_id, $token_uid );
             }
         }
         $title = '';
@@ -1097,7 +1127,7 @@ class PressHub_AI_Approval_Mailbox {
             ]
         );
         if ( is_wp_error( $result ) ) {
-            return $this->reject( (string) $result->get_error_code(), $parsed, $post_id );
+            return $this->reject( (string) $result->get_error_code(), $parsed, $post_id, $token_uid );
         }
         self::audit( 'journalist_approval_reply_accepted', $post_id, [
             'action'          => $action,
@@ -1382,20 +1412,27 @@ class PressHub_AI_Approval_Mailbox {
         return $this->process_reply( $raw, $meta );
     }
 
-    private function reject( string $reason, array $parsed, int $post_id ): array {
-        self::audit( 'journalist_approval_reply_rejected', $post_id, [
+    private function reject( string $reason, array $parsed, int $post_id, int $target_approver_id = 0, array $extra = [] ): array {
+        $details = array_merge( [
             'reason'     => $reason,
             'message_id' => (string) ( $parsed['message_id'] ?? '' ),
             'has_code'   => '' !== (string) ( $parsed['code'] ?? '' ),
-        ] );
-        self::log( 'warning', 'Approval reply rejected (' . $reason . '): no state changed; use the secure link.', [ 'reason' => $reason, 'post_id' => $post_id ] );
-        $this->send_rejection_notice( $reason, $post_id );
-        return [ 'status' => 'rejected', 'reason' => $reason, 'post_id' => $post_id ];
+        ], $extra );
+        self::audit( 'journalist_approval_reply_rejected', $post_id, $details );
+        self::log( 'warning', 'Approval reply rejected (' . $reason . '): no state changed; use the secure link.', array_merge( [ 'reason' => $reason, 'post_id' => $post_id ], $extra ) );
+        $this->send_rejection_notice( $reason, $post_id, $target_approver_id );
+        return array_merge( [ 'status' => 'rejected', 'reason' => $reason, 'post_id' => $post_id ], $extra );
     }
 
-    private function send_rejection_notice( string $reason, int $post_id = 0 ): void {
+    private function send_rejection_notice( string $reason, int $post_id = 0, int $target_approver_id = 0 ): void {
         $to = '';
-        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+        if ( $target_approver_id > 0 && function_exists( 'get_userdata' ) ) {
+            $target_user = get_userdata( $target_approver_id );
+            if ( $target_user && ! empty( $target_user->user_email ) ) {
+                $to = (string) $target_user->user_email;
+            }
+        }
+        if ( '' === $to && class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
             $active = PressHub_AI_Journalist_Approval::active_approvers();
             $approver_id = (int) ( $active[0] ?? 0 );
             $user = $approver_id > 0 && function_exists( 'get_userdata' ) ? get_userdata( $approver_id ) : null;
