@@ -958,6 +958,20 @@ foreach ( (array) ( $handoff_pkg2['pre_publish_checklist'] ?? [] ) as $chk_item 
 $handoff_box2 = $A::render_box( get_post( $handoff_post ) );
 rap_check( '#532 quotes_sources requires verified code checks and sought_no_reply renders plain label', is_array( $qs_item2 ) && false === ( $qs_item2['done'] ?? true ) && false !== strpos( $handoff_box2, 'right of reply: Response sought' ) );
 
+// Regression: submit_comments() runs web_search tool even when initial round-1 drafting already consumed 8/8 round_turns.
+$reset_world( [ 'presshub_ai_research_round_max_loops' => 2, 'presshub_ai_research_orchestrator_max_turns_per_round' => 8, 'presshub_ai_research_orchestrator_max_turns_per_article' => 20 ] );
+$rt_post = $make_ready_post();
+update_post_meta( $rt_post, PressHub_AI_Research_Orchestrator::USAGE_META, [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 0, 'round1_searches' => 2, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$A::start_approval( $rt_post );
+$rt_tok = $raw_token_from_emails( 'approver@example.test' );
+$GLOBALS['SENT_EMAILS'] = [];
+$orch_search_rt = wp_json_encode( [ 'decision' => 'continue', 'reason' => 'additional search requested', 'assignment' => [ 'tool' => 'web_search', 'args' => [ 'queries' => [ 'έργα κέντρο' ] ] ] ], JSON_UNESCAPED_UNICODE );
+$search_ok_rt   = wp_json_encode( [ 'sources' => [ [ 'title' => 'Επιπλέον πηγή', 'url' => 'https://news.example/extra', 'date' => '2026-12-20', 'snippet' => 'Επιπλέον στοιχεία.' ] ] ], JSON_UNESCAPED_UNICODE );
+$queue_openai( [ $orch_search_rt, $search_ok_rt, $orch_ready, $article_json( 'Revised with extra search' ), $review_none, $good_qa ] );
+$rt_res = $A::submit_comments( $rt_post, $rt_tok, 'Please run additional research and searches.', 9 );
+$rt_usage = PressHub_AI_Research_Orchestrator::usage( $rt_post, $date, 1 );
+rap_check( 'submit_comments runs web_search tool even when round 1 finished at 8/8 round_turns', is_array( $rt_res ) && ! is_wp_error( $rt_res ) && 'awaiting_approval' === ( $rt_res['outcome'] ?? '' ) && 1 === (int) ( $rt_usage['round_searches'] ?? 0 ) && (int) ( $rt_usage['article_turns'] ?? 0 ) >= 9 && 1 === (int) ( $rt_usage['round_turns'] ?? 0 ) );
+
 if ( $failures > 0 ) {
     echo "ResearchApprovalTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

@@ -413,6 +413,11 @@ class PressHub_AI_Approval_Mailbox {
         if ( 'unmatched' === $kind && $this->looks_like_question_mail( $parsed ) ) {
             $kind = 'question_reply';
         }
+        if ( 'unmatched' === $kind && ( 'new_article' === (string) ( $result['action'] ?? '' ) || self::is_new_article_candidate( $parsed ) ) ) {
+            $kind        = 'new_article';
+            $post_id     = (int) ( $result['post_id'] ?? $post_id );
+            $approver_id = (int) ( $result['approver_id'] ?? 0 );
+        }
         return [ 'post_id' => max( 0, $post_id ), 'round' => max( 0, $round ), 'approver_id' => max( 0, $approver_id ), 'kind' => $kind ];
     }
 
@@ -585,7 +590,7 @@ class PressHub_AI_Approval_Mailbox {
         $out = [
             'error' => '', 'subject' => '', 'from' => '', 'to' => '', 'reply_to' => '', 'reply_to_present' => false, 'message_id' => '',
             'in_reply_to' => '', 'references' => '', 'code' => '', 'action' => '', 'content' => '',
-            'auth' => '', 'attachments' => 0, 'markers' => [], 'body' => '',
+            'auth' => '', 'attachments' => 0, 'markers' => [], 'body' => '', 'clean_body' => '',
         ];
         $headers_all = $this->raw_headers_all( $raw );
         $msg = PressHub_AI_Mime_Parser::parse( $raw );
@@ -622,6 +627,7 @@ class PressHub_AI_Approval_Mailbox {
         $body_text = trim( (string) ( $msg['text'] ?? '' ) );
         $out['body'] = '' !== $body_text ? $body_text : trim( (string) ( $msg['html'] ?? '' ) );
         $clean     = '' !== $body_text ? self::strip_quoted_history( $body_text ) : '';
+        $out['clean_body'] = $clean;
         // Best-effort code/marker extraction even for structural failures so
         // rejected question replies can be routed to the question audit/notice.
         $extract_codes = static function ( string $search ): array {
@@ -684,7 +690,11 @@ class PressHub_AI_Approval_Mailbox {
             }
         }
         if ( '' !== $code_error ) {
-            $out['error'] = $code_error;
+            if ( 'reply_code_missing' === $code_error && self::is_new_article_candidate( $out ) ) {
+                $out['action'] = 'new_article';
+            } else {
+                $out['error'] = $code_error;
+            }
         }
         return $out;
     }
@@ -733,6 +743,8 @@ class PressHub_AI_Approval_Mailbox {
                 $m = [ 'action' => 'write_now', 'rest' => trim( $mm[1] ) ];
             } elseif ( preg_match( '/^STOP\b(.*)$/i', $trimmed, $mm ) ) {
                 $m = [ 'action' => 'stop', 'rest' => trim( $mm[1] ) ];
+            } elseif ( preg_match( '/^(?:NEW\s+ARTICLE|RESEARCH)\s*:(.*)$/i', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'new_article', 'rest' => trim( $mm[1] ) ];
             }
             if ( null !== $m ) {
                 $after = array_slice( $lines, $i + 1 );
@@ -779,12 +791,18 @@ class PressHub_AI_Approval_Mailbox {
                 // stored recipient to trust: notice goes to the internal fallback.
                 return $this->reject_question( $parsed_error, $parsed, null );
             }
+            if ( null === $token && self::is_new_article_candidate( $parsed ) ) {
+                return $this->reject_new_article( $parsed_error, $parsed );
+            }
             return $this->reject( $parsed_error, $parsed, 0 );
         }
         if ( null !== $token && ! empty( $questions ) ) {
             return $this->reject_question( 'reply_code_ambiguous_type', $parsed, null );
         }
         if ( null === $token && empty( $questions ) ) {
+            if ( self::is_new_article_candidate( $parsed ) ) {
+                return $this->process_new_article_email( $parsed, $meta );
+            }
             if ( $question_like ) {
                 return $this->reject_question( 'invalid_reply_code', $parsed, null );
             }
@@ -797,6 +815,219 @@ class PressHub_AI_Approval_Mailbox {
             return $this->process_approval_reply( $parsed, $token, $meta );
         }
         return $this->process_question_reply( $parsed, $questions[0], $meta );
+    }
+
+    private static function parse_new_article_subject( string $subject ): ?string {
+        if ( 1 === preg_match( '/^\s*(?:NEW\s+ARTICLE|RESEARCH)\s*:\s*(.*)$/iu', trim( $subject ), $m ) ) {
+            return trim( (string) $m[1] );
+        }
+        return null;
+    }
+
+    private static function is_new_article_candidate( array $parsed ): bool {
+        if ( '' !== (string) ( $parsed['code'] ?? '' ) ) {
+            return false;
+        }
+        if ( null !== self::parse_new_article_subject( (string) ( $parsed['subject'] ?? '' ) ) ) {
+            return true;
+        }
+        foreach ( (array) ( $parsed['markers'] ?? [] ) as $m ) {
+            if ( 'new_article' === (string) ( $m['action'] ?? '' ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Authenticate and queue an editor-commissioned new research article email. */
+    private function process_new_article_email( array $parsed, array $meta ): array {
+        $new_markers = array_values( array_filter( (array) ( $parsed['markers'] ?? [] ), static function ( $m ) {
+            return 'new_article' === (string) ( $m['action'] ?? '' );
+        } ) );
+        if ( count( $new_markers ) > 1 ) {
+            return $this->reject_new_article( 'marker_multiple', $parsed );
+        }
+        $matched_aid = 0;
+        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+            foreach ( PressHub_AI_Journalist_Approval::active_approvers() as $aid ) {
+                $user  = function_exists( 'get_userdata' ) ? get_userdata( (int) $aid ) : null;
+                $email = $user && isset( $user->user_email ) ? strtolower( trim( (string) $user->user_email ) ) : '';
+                if ( '' !== $email && self::sender_matches( $parsed, $email ) ) {
+                    $matched_aid = (int) $aid;
+                    break;
+                }
+            }
+        }
+        if ( $matched_aid <= 0 ) {
+            return $this->reject_new_article( 'sender_mismatch', $parsed );
+        }
+        $subject_title = self::parse_new_article_subject( (string) ( $parsed['subject'] ?? '' ) );
+        if ( ! empty( $new_markers ) ) {
+            $instructions = trim( (string) ( $new_markers[0]['content'] ?? '' ) );
+            $title        = ( null !== $subject_title && '' !== $subject_title ) ? $subject_title : trim( (string) ( $parsed['subject'] ?? '' ) );
+            if ( '' === $title || null !== self::parse_new_article_subject( $title ) ) {
+                $first_line = strtok( $instructions, "\r\n" );
+                $title      = false !== $first_line ? trim( $first_line ) : '';
+            }
+        } else {
+            $title        = (string) $subject_title;
+            $instructions = trim( (string) ( $parsed['clean_body'] ?? $parsed['body'] ?? '' ) );
+        }
+        $title        = mb_substr( trim( $title ), 0, 160 );
+        $instructions = mb_substr( trim( $instructions ), 0, 4000 );
+        if ( '' === $title && '' === $instructions ) {
+            return $this->reject_new_article( 'empty_new_article', $parsed );
+        }
+        if ( '' === $instructions ) {
+            $instructions = $title;
+        }
+        if ( '' === $title ) {
+            $first_line = strtok( $instructions, "\r\n" );
+            $title      = mb_substr( false !== $first_line ? trim( $first_line ) : $instructions, 0, 120 );
+        }
+        if ( ! class_exists( 'PressHub_AI_Research_Articles' ) || ! method_exists( 'PressHub_AI_Research_Articles', 'enqueue_editor_topic' ) ) {
+            return $this->reject_new_article( 'new_article_queue_failed', $parsed );
+        }
+        $queued = PressHub_AI_Research_Articles::enqueue_editor_topic( [
+            'title'        => $title,
+            'instructions' => $instructions,
+            'approver_id'  => $matched_aid,
+            'message_id'   => (string) ( $parsed['message_id'] ?? '' ),
+            'via'          => 'email',
+        ] );
+        if ( is_wp_error( $queued ) ) {
+            return $this->reject_new_article( 'new_article_queue_failed', $parsed );
+        }
+        $post_id   = (int) ( $queued['post_id'] ?? 0 );
+        $duplicate = ! empty( $queued['duplicate'] );
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( 'journalist_new_article_email_accepted', 'research_article', (string) $post_id, [
+                'post_id'     => $post_id,
+                'approver_id' => $matched_aid,
+                'slug'        => (string) ( $queued['slug'] ?? '' ),
+                'date'        => (string) ( $queued['date'] ?? '' ),
+                'duplicate'   => $duplicate,
+                'message_id'  => (string) ( $parsed['message_id'] ?? '' ),
+            ] );
+        }
+        self::log( 'info', sprintf( 'New research article commissioned by email (post #%d, approver #%d%s).', $post_id, $matched_aid, $duplicate ? ', duplicate' : '' ), [
+            'post_id'     => $post_id,
+            'approver_id' => $matched_aid,
+            'slug'        => (string) ( $queued['slug'] ?? '' ),
+        ] );
+        if ( ! $duplicate ) {
+            $this->send_new_article_confirmation( $queued, $matched_aid, $instructions );
+        }
+        return [
+            'status'      => 'accepted',
+            'action'      => 'new_article',
+            'post_id'     => $post_id,
+            'approver_id' => $matched_aid,
+            'slug'        => (string) ( $queued['slug'] ?? '' ),
+            'outcome'     => $duplicate ? 'duplicate' : 'queued',
+        ];
+    }
+
+    private function reject_new_article( string $reason, array $parsed ): array {
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( 'journalist_new_article_email_rejected', 'research_article', '0', [
+                'reason'     => $reason,
+                'message_id' => (string) ( $parsed['message_id'] ?? '' ),
+                'from'       => (string) ( $parsed['from'] ?? '' ),
+            ] );
+        }
+        self::log( 'warning', 'New research article email rejected (' . $reason . '): no topic queued.', [ 'reason' => $reason ] );
+        $to = $this->question_fallback_recipient();
+        if ( '' !== $to && class_exists( 'PressHub_AI_Approval_Mailer' ) ) {
+            $reasons = [
+                'sender_mismatch'          => __( 'the sender address does not exactly match an active Research approver email (and Reply-To, when present, must match it too)', 'presshub-ai-editor' ),
+                'auth_fail'                => __( 'the email authentication results (SPF/DKIM/DMARC) failed', 'presshub-ai-editor' ),
+                'html_only'                => __( 'only a plain-text email is accepted (not HTML-only)', 'presshub-ai-editor' ),
+                'attachments'              => __( 'emails with attachments are not accepted', 'presshub-ai-editor' ),
+                'forwarded'                => __( 'forwarded messages are not accepted', 'presshub-ai-editor' ),
+                'empty_body'               => __( 'the email body is empty', 'presshub-ai-editor' ),
+                'empty_new_article'        => __( 'no topic title or instructions were found after NEW ARTICLE: / RESEARCH:', 'presshub-ai-editor' ),
+                'marker_multiple'          => __( 'the email has more than one NEW ARTICLE: / RESEARCH: marker', 'presshub-ai-editor' ),
+                'new_article_queue_failed' => __( 'the topic could not be queued in WordPress', 'presshub-ai-editor' ),
+            ];
+            $why  = $reasons[ $reason ] ?? $reason;
+            $body = sprintf(
+                /* translators: %s: plain rejection reason */
+                __( "Your new research article email could not be accepted: %s.\n\nNo topic was queued. Send a plain-text email from an active Research approver address with NEW ARTICLE: or RESEARCH: in the subject or body.", 'presshub-ai-editor' ),
+                $why
+            );
+            PressHub_AI_Approval_Mailer::send( [
+                'to'           => $to,
+                'subject'      => '[' . self::site_name() . '] ' . __( 'New research article request not accepted', 'presshub-ai-editor' ),
+                'body'         => $body,
+                'content_type' => 'text/plain',
+                'post_id'      => 0,
+                'kind'         => 'notice',
+            ] );
+        }
+        return [ 'status' => 'rejected', 'action' => 'new_article', 'reason' => $reason, 'post_id' => 0 ];
+    }
+
+    private function send_new_article_confirmation( array $queued, int $approver_id, string $instructions ): void {
+        if ( ! class_exists( 'PressHub_AI_Approval_Mailer' ) ) {
+            return;
+        }
+        $recipients = [];
+        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+            foreach ( PressHub_AI_Journalist_Approval::active_approvers() as $aid ) {
+                $user = function_exists( 'get_userdata' ) ? get_userdata( (int) $aid ) : null;
+                if ( $user && ! empty( $user->user_email ) ) {
+                    $em = sanitize_email( (string) $user->user_email );
+                    if ( '' !== $em ) {
+                        $recipients[] = $em;
+                    }
+                }
+            }
+        }
+        $secondary = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_qa_editor_email() : '';
+        if ( '' === $secondary ) {
+            $secondary = sanitize_email( (string) get_option( 'admin_email', '' ) );
+        }
+        if ( '' !== $secondary && ( function_exists( 'is_email' ) ? is_email( $secondary ) : true ) ) {
+            $recipients[] = $secondary;
+        }
+        $recipients = array_values( array_unique( array_filter( $recipients ) ) );
+        if ( empty( $recipients ) ) {
+            return;
+        }
+        $actor = $approver_id > 0 && function_exists( 'get_userdata' ) ? get_userdata( $approver_id ) : null;
+        $actor_name = $actor && ! empty( $actor->display_name ) ? (string) $actor->display_name : ( $actor && ! empty( $actor->user_login ) ? (string) $actor->user_login : ( 'Editor #' . $approver_id ) );
+        $post_id = (int) ( $queued['post_id'] ?? 0 );
+        $title   = (string) ( $queued['title'] ?? '' );
+        $link    = $post_id > 0 ? admin_url( 'post.php?post=' . $post_id . '&action=edit#presshub-approval' ) : '';
+        $subject = '[' . self::site_name() . '] ' . sprintf( /* translators: %s: topic title */ __( 'New research article queued: %s', 'presshub-ai-editor' ), wp_html_excerpt( $title, 80, '…' ) );
+        $lines   = [
+            __( 'The Research Orchestrator received a new article request by email and queued it to run asynchronously.', 'presshub-ai-editor' ),
+            '',
+            __( 'Requested by:', 'presshub-ai-editor' ) . ' ' . $actor_name,
+            __( 'Topic:', 'presshub-ai-editor' ) . ' ' . $title,
+            '',
+            __( 'Instructions:', 'presshub-ai-editor' ),
+            $instructions,
+            '',
+            __( 'Next steps: the Orchestrator will research, draft, run QA, and submit the approval package to all active Research approvers.', 'presshub-ai-editor' ),
+        ];
+        if ( '' !== $link ) {
+            $lines[] = __( 'Draft link:', 'presshub-ai-editor' ) . ' ' . $link;
+        }
+        $lines[] = __( 'This notice contains no approval token or reply code.', 'presshub-ai-editor' );
+        $body    = implode( "\n", $lines );
+        foreach ( $recipients as $to ) {
+            PressHub_AI_Approval_Mailer::send( [
+                'to'           => $to,
+                'subject'      => $subject,
+                'body'         => $body,
+                'content_type' => 'text/plain',
+                'post_id'      => $post_id,
+                'round'        => 0,
+                'kind'         => 'notice',
+            ] );
+        }
     }
 
     private function looks_like_question_mail( array $parsed ): bool {

@@ -831,6 +831,39 @@ $fail_rev_run = $O::run(
 );
 ro_check( '#531 writer_round_draft escalates if revised draft still fails quotes', is_array( $fail_rev_run ) && 'needs_editors' === ( $fail_rev_run['status'] ?? '' ) && 'code_checks_failed' === ( $fail_rev_run['reason_code'] ?? '' ) && 2 === count( $GLOBALS['RO_REQUESTS'] ) );
 
+// Regression: approval revision round 1 resets round_turns, skips can_draft_round_one, and executes discovery tools.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['POSTS_STORE'][935] = [ 'ID' => 935, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Rev tool test', 'post_content' => '' ];
+update_post_meta( 935, $O::USAGE_META, [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 0, 'round1_searches' => 2, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$rev_tool_calls = 0;
+$rev_view_seen  = null;
+$GLOBALS['RO_QUEUE'] = [ $good_quote_draft_json ];
+$rev_round_out  = $O::run_approval_round(
+    [
+        'post_id'         => 935,
+        'date'            => '2026-12-27',
+        'round'           => 1,
+        'loop'            => 1,
+        'request'         => $req531,
+        'draft'           => [ 'headline' => 'Αρχικός τίτλος', 'summary' => 'Σύνοψη', 'body' => $body_base531, 'source_ids' => [ 's1', 's2' ] ],
+        'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Search more data on this topic.' ] ],
+    ],
+    [ 'decide' => static function ( array $view ) use ( &$rev_tool_calls, &$rev_view_seen ) {
+        if ( null === $rev_view_seen ) {
+            $rev_view_seen = $view;
+        }
+        $rev_tool_calls++;
+        if ( 1 === $rev_tool_calls ) {
+            return [ 'decision' => 'continue', 'reason' => 'Run requested search', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'Extra research', 'args' => [ 'value' => 'new data' ] ] ];
+        }
+        return [ 'decision' => 'ready', 'reason' => 'Done researching', 'waivers' => [ 'fact_check' => [ 'waived' => true, 'reason' => 'Test fixture' ], 'legal_review' => [ 'waived' => true, 'reason' => 'Test fixture' ] ] ];
+    } ]
+);
+$rev_u_after = $O::usage( 935, '2026-12-27', 1 );
+ro_check( 'approval revision resets round_turns, skips round-1 draft reserve, hydrates evidence_sources, and runs tools', is_array( $rev_round_out ) && $rev_tool_calls >= 2 && is_array( $rev_view_seen ) && 1 === (int) ( $rev_view_seen['limits']['turns_round_used'] ?? -1 ) && ! empty( $rev_view_seen['evidence_sources'] ) && 1 === count( array_filter( (array) ( $rev_round_out['summaries'] ?? [] ), static function ( $s ) { return 'test_echo' === ( $s['tool'] ?? '' ) && ! empty( $s['ok'] ); } ) ) && 10 === (int) $rev_u_after['article_turns'] && 2 === (int) $rev_u_after['round_turns'] );
+
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

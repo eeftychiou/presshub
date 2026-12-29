@@ -1694,6 +1694,7 @@ class PressHub_AI_Research_Orchestrator {
     /** Whether round 1 has a work request and the writer role available to draft from current evidence (#503). */
     private static function can_draft_round_one( array $context, int $round ): bool {
         return 1 === $round
+            && empty( $context['is_approval_round'] )
             && class_exists( 'PressHub_AI_Journalist_Pipeline' )
             && ! empty( $context['request'] )
             && is_array( $context['request'] );
@@ -1718,6 +1719,10 @@ class PressHub_AI_Research_Orchestrator {
         $ready_reason = trim( $ready_reason );
         if ( '' !== $ready_reason ) {
             $lines[] = $ready_reason;
+        }
+        $editor_instructions = trim( (string) ( $request['brief']['editor_instructions'] ?? '' ) );
+        if ( '' !== $editor_instructions ) {
+            $lines[] = "Editor commissioning instructions (editorial guidance — cite only verified sources):\n" . $editor_instructions;
         }
         if ( ! empty( $context['sorted_comments'] ) && is_array( $context['sorted_comments'] ) ) {
             foreach ( $context['sorted_comments'] as $sc ) {
@@ -2183,10 +2188,19 @@ class PressHub_AI_Research_Orchestrator {
             ],
         ];
         if ( ! empty( $context['topic'] ) && is_array( $context['topic'] ) ) {
-            $view['topic'] = [
+            $topic_view = [
                 'title' => (string) ( $context['topic']['title'] ?? '' ),
                 'angle' => (string) ( $context['topic']['angle'] ?? '' ),
             ];
+            $ed_instr = trim( (string) ( $context['topic']['editor_instructions'] ?? '' ) );
+            if ( '' !== $ed_instr ) {
+                $topic_view['editor_instructions'] = $ed_instr;
+            }
+            $comm_via = trim( (string) ( $context['topic']['commissioned_via'] ?? '' ) );
+            if ( '' !== $comm_via ) {
+                $topic_view['commissioned_via'] = $comm_via;
+            }
+            $view['topic'] = $topic_view;
         }
         $verified_sources = ! empty( $context['evidence_pack']['verified_sources'] ) && is_array( $context['evidence_pack']['verified_sources'] )
             ? array_values( $context['evidence_pack']['verified_sources'] )
@@ -2808,12 +2822,32 @@ class PressHub_AI_Research_Orchestrator {
 
         $run_out = null;
         if ( ! empty( $actionable ) ) {
+            $date_for_usage = (string) ( $context['date'] ?? '' );
+            // Each approval revision loop gets a fresh round-turn budget while
+            // preserving article_turns, round_searches, extra_turns, and costs.
+            if ( $post_id > 0 ) {
+                $u = self::usage( $post_id, $date_for_usage, $round );
+                $u['round_turns']       = 0;
+                $u['extra_round_turns'] = 0;
+                self::save_usage( $post_id, $date_for_usage, $u );
+            }
             $before_verified_ids = array_values( array_map( 'strval', array_column( (array) ( $context['request']['verified_sources'] ?? [] ), 'id' ) ) );
             $run_ctx = array_merge( $context, [
                 'is_approval_round' => true,
                 'sorted_comments'   => $sorted,
                 'goal'              => (string) ( $context['goal'] ?? 'Handle approver comments for round ' . $round ),
             ] );
+            if ( empty( $run_ctx['evidence_pack'] ) || ! is_array( $run_ctx['evidence_pack'] ) ) {
+                $hydrated = ( $post_id > 0 && class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'latest_evidence_pack' ) )
+                    ? PressHub_AI_Journalist_History::latest_evidence_pack( $post_id )
+                    : [];
+                if ( is_array( $hydrated ) && ! empty( $hydrated ) ) {
+                    $run_ctx['evidence_pack'] = $hydrated;
+                } elseif ( ! empty( $context['request']['verified_sources'] ) && is_array( $context['request']['verified_sources'] ) ) {
+                    $vs = array_values( $context['request']['verified_sources'] );
+                    $run_ctx['evidence_pack'] = [ 'verified_sources' => $vs, 'sources' => $vs ];
+                }
+            }
             $run_out = self::run( $run_ctx, $options );
             if ( is_wp_error( $run_out ) ) {
                 return $run_out;

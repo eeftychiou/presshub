@@ -868,6 +868,50 @@ exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $child ) . ' 2>&1', $
 @unlink( $child );
 ri_check( 'uninstall removes research run/lock/index options and keeps unrelated', 0 === $child_rc && false !== strpos( implode( "\n", $child_out ), 'GONE|KEEP' ) );
 
+// ---------------------------------------------------------------------
+// 12. Email-commissioned editor topic: propagates instructions & preserves morning start_run().
+// ---------------------------------------------------------------------
+$reset_world();
+$ed_date = '2026-12-29';
+$ed_q = $RA::enqueue_editor_topic( [
+    'title'        => 'Renewable grid upgrades in Cyprus',
+    'instructions' => 'Focus on storage costs and regulator decisions in 2026.',
+    'approver_id'  => 9,
+    'date'         => $ed_date,
+    'message_id'   => '<ed-topic-1@example.test>',
+    'via'          => 'email',
+] );
+$sync_posts();
+$ed_post = (int) ( $ed_q['post_id'] ?? 0 );
+$ed_state_before = $RA::get_run_state( $ed_date );
+$queue_openai( [ $orch_ready, $article_json( 'Renewable grid upgrades' ) ] );
+$ed_step = $RA::step( $ed_date );
+$ed_orch_req_json = wp_json_encode( $GLOBALS['RT_REQUESTS'][0] ?? [] );
+$ed_writer_req_json = wp_json_encode( $GLOBALS['RT_REQUESTS'][1] ?? [] );
+ri_check( 'enqueue_editor_topic runs orchestrator and writer with editor_instructions as guidance', is_array( $ed_q ) && $ed_post > 0 && false === ( $ed_state_before['morning_selected'] ?? true ) && is_array( $ed_step ) && 'done' === ( $ed_step['topics'][0]['status'] ?? '' ) && false !== strpos( $ed_orch_req_json, 'storage costs' ) && false !== strpos( $ed_writer_req_json, 'storage costs' ) );
+
+// Pre-morning editor topic does not suppress start_run() from appending daily morning topics.
+$reset_world();
+$pm_date = '2026-12-30';
+$pm_q = $RA::enqueue_editor_topic( [
+    'title'        => 'Early editor commission',
+    'instructions' => 'Cover early morning policy news.',
+    'approver_id'  => 9,
+    'date'         => $pm_date,
+    'message_id'   => '<pm-ed-1@example.test>',
+    'via'          => 'email',
+] );
+$pm_selector_json = wp_json_encode( [
+    'topics' => [
+        array_merge( $topic, [ 'slug' => 'morning-topic-1', 'topic_key' => 'morning-topic-1', 'title' => 'Morning Topic One' ] ),
+    ],
+    'reason' => 'Selected',
+], JSON_UNESCAPED_UNICODE );
+$queue_openai( [ $pm_selector_json ] );
+$pm_started = $RA::start_run( $pm_date );
+$pm_slugs = is_array( $pm_started ) ? array_column( (array) ( $pm_started['topics'] ?? [] ), 'slug' ) : [];
+ri_check( 'pre-morning editor topic does not prevent start_run from selecting morning topics', is_array( $pm_q ) && is_array( $pm_started ) && true === ( $pm_started['morning_selected'] ?? false ) && in_array( 'early-editor-commission', $pm_slugs, true ) && in_array( 'morning-topic-1', $pm_slugs, true ) );
+
 if ( $failures > 0 ) {
     echo "ResearchIntegrationTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

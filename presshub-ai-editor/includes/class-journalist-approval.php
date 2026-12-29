@@ -2085,12 +2085,25 @@ class PressHub_AI_Journalist_Approval {
         }
         $cur_state      = self::get_state( $post_id );
         $approval_cycle = max( 1, (int) ( $cur_state['approval_cycle'] ?? $cur_state['round'] ?? 1 ) );
+        $evidence_pack  = ( class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'latest_evidence_pack' ) )
+            ? PressHub_AI_Journalist_History::latest_evidence_pack( $post_id )
+            : [];
+        if ( ! is_array( $evidence_pack ) || empty( $evidence_pack ) ) {
+            $vs            = ! empty( $request['verified_sources'] ) && is_array( $request['verified_sources'] ) ? array_values( $request['verified_sources'] ) : [];
+            $evidence_pack = ! empty( $vs ) ? [ 'verified_sources' => $vs, 'sources' => $vs ] : [];
+        }
         $out = PressHub_AI_Research_Orchestrator::run_approval_round( [
             'post_id'         => $post_id,
             'date'            => $date,
             'round'           => $approval_cycle,
             'loop'            => max( 1, (int) $comment_round ),
             'request'         => $request,
+            'evidence_pack'   => $evidence_pack,
+            'topic'           => [
+                'title'               => (string) ( $request['brief']['title'] ?? $post->post_title ),
+                'angle'               => (string) ( $request['brief']['angle'] ?? '' ),
+                'editor_instructions' => (string) ( $request['brief']['editor_instructions'] ?? '' ),
+            ],
             'draft'           => $draft_in,
             'pooled_comments' => $pooled_comments,
         ], $options );

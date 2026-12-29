@@ -935,6 +935,76 @@ am_check( 'Help explains replying to the approval email and the approval mailbox
 $uninstall = file_get_contents( dirname( __DIR__ ) . '/uninstall.php' );
 am_check( 'uninstall removes approval mailbox settings and poll hook', false !== strpos( $uninstall, "'presshub_ai_approval_mailbox_host'" ) && false !== strpos( $uninstall, "'presshub_ai_approval_mailbox_enabled'" ) && false !== strpos( $uninstall, "presshub_ai_approval_mailbox_poll" ) );
 
+// ---------------------------------------------------------------------
+// New research article requests by email (NEW ARTICLE: / RESEARCH:).
+// ---------------------------------------------------------------------
+$today_na = PressHub_AI_Research_Articles::today();
+$make_new_mail = static function ( array $opts = [] ): string {
+    $from    = $opts['from'] ?? 'approver@example.test';
+    $subject = $opts['subject'] ?? 'Weekly policy brief';
+    $text    = $opts['text'] ?? "NEW ARTICLE:\nInvestigate Cyprus energy interconnection costs and EU funding timelines.";
+    $mid     = $opts['message_id'] ?? '<na-' . uniqid() . '@example.test>';
+    $auth    = $opts['auth'] ?? 'Authentication-Results: mx.test; spf=pass; dkim=pass; dmarc=pass';
+    $rt      = ! empty( $opts['no_reply_to'] ) ? '' : "Reply-To: {$from}\r\n";
+    return "From: {$from}\r\n" . $rt . "To: approvals@example.test\r\nSubject: {$subject}\r\nMessage-ID: {$mid}\r\n{$auth}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n{$text}\r\n";
+};
+
+// 1. Body marker NEW ARTICLE: from active approver queues working post, schedules step, records kind=new_article, notifies all editors.
+$enable_mailbox();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 10 ];
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$GLOBALS['SENT_EMAILS'] = [];
+$na_mid1 = '<na-body-1@example.test>';
+$na_c1 = new AM_Fake_Imap_Client();
+$na_c1->add( $make_new_mail( [ 'subject' => 'Energy interconnection', 'message_id' => $na_mid1 ] ) );
+$na_r1 = ( new $M( $na_c1, $mailbox_cfg ) )->poll();
+$na_pid1 = (int) ( $na_r1['messages'][0]['post_id'] ?? 0 );
+$na_run1 = $RA::get_run_state( $today_na );
+$na_fwd_tos = array_column( $GLOBALS['SENT_EMAILS'], 'to' );
+$na_step_events = array_values( array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) { return PressHub_AI_Research_Articles::STEP_HOOK === ( $e['hook'] ?? '' ); } ) );
+$na_store_rows = PressHub_AI_Approval_Mail_Store::for_post( $na_pid1 );
+am_check( 'NEW ARTICLE body marker from active approver queues topic, schedules step, stores kind=new_article, and notifies all editors', 1 === (int) ( $na_r1['accepted'] ?? 0 ) && 'new_article' === ( $na_r1['messages'][0]['action'] ?? '' ) && $na_pid1 > 0 && is_array( $na_run1 ) && ! empty( $na_run1['topics'] ) && false !== strpos( (string) get_post_meta( $na_pid1, '_presshub_research_editor_instructions', true ), 'interconnection' ) && ! empty( $na_step_events ) && in_array( 'approver@example.test', $na_fwd_tos, true ) && in_array( 'other@example.test', $na_fwd_tos, true ) && ! empty( array_filter( $na_store_rows, static function ( $r ) { return 'new_article' === ( $r['kind'] ?? '' ); } ) ) );
+
+// 2. Duplicate Message-ID does not create a second post or duplicate topic.
+$na_count_before = count( (array) ( $RA::get_run_state( $today_na )['topics'] ?? [] ) );
+$na_cdup = new AM_Fake_Imap_Client();
+$na_cdup->add( $make_new_mail( [ 'subject' => 'Energy interconnection', 'message_id' => $na_mid1 ] ) );
+$na_rdup = ( new $M( $na_cdup, $mailbox_cfg ) )->poll();
+$na_count_after = count( (array) ( $RA::get_run_state( $today_na )['topics'] ?? [] ) );
+am_check( 'duplicate Message-ID on NEW ARTICLE email is idempotent (no second topic)', 1 === (int) ( $na_rdup['accepted'] ?? 0 ) && 'duplicate' === ( $na_rdup['messages'][0]['outcome'] ?? '' ) && $na_count_before === $na_count_after );
+
+// 3. Subject prefix RESEARCH: with plain body instructions (no reply code, no Reply-To header).
+$GLOBALS['SENT_EMAILS'] = [];
+$na_c2 = new AM_Fake_Imap_Client();
+$na_c2->add( $make_new_mail( [
+    'subject'     => 'RESEARCH: Water desalination capacity in Cyprus',
+    'text'        => 'Compare 2025 vs 2026 desalination output and official ministry statements.',
+    'no_reply_to' => true,
+    'message_id'  => '<na-subj-2@example.test>',
+] ) );
+$na_r2 = ( new $M( $na_c2, $mailbox_cfg ) )->poll();
+$na_pid2 = (int) ( $na_r2['messages'][0]['post_id'] ?? 0 );
+am_check( 'RESEARCH subject prefix with plain body is accepted and stores instructions', 1 === (int) ( $na_r2['accepted'] ?? 0 ) && $na_pid2 > 0 && 'Water desalination capacity in Cyprus' === (string) ( $GLOBALS['POSTS_STORE'][ $na_pid2 ]['post_title'] ?? '' ) && false !== strpos( (string) get_post_meta( $na_pid2, '_presshub_research_editor_instructions', true ), 'desalination output' ) );
+
+// 4. Non-approver sender is rejected with sender_mismatch (no new topic queued).
+$na_topics_pre = count( (array) ( $RA::get_run_state( $today_na )['topics'] ?? [] ) );
+$na_c3 = new AM_Fake_Imap_Client();
+$na_c3->add( $make_new_mail( [ 'from' => 'stranger@outside.test', 'message_id' => '<na-bad-sender@example.test>' ] ) );
+$na_r3 = ( new $M( $na_c3, $mailbox_cfg ) )->poll();
+am_check( 'NEW ARTICLE email from non-approver is rejected with sender_mismatch', 1 === (int) ( $na_r3['rejected'] ?? 0 ) && 'sender_mismatch' === ( $na_r3['messages'][0]['reason'] ?? '' ) && $na_topics_pre === count( (array) ( $RA::get_run_state( $today_na )['topics'] ?? [] ) ) );
+
+// 5. Auth fail on NEW ARTICLE email is rejected with auth_fail.
+$na_c4 = new AM_Fake_Imap_Client();
+$na_c4->add( $make_new_mail( [ 'auth' => 'Authentication-Results: mx.test; spf=fail', 'message_id' => '<na-bad-auth@example.test>' ] ) );
+$na_r4 = ( new $M( $na_c4, $mailbox_cfg ) )->poll();
+am_check( 'NEW ARTICLE email failing SPF/DKIM/DMARC is rejected with auth_fail', 1 === (int) ( $na_r4['rejected'] ?? 0 ) && 'auth_fail' === ( $na_r4['messages'][0]['reason'] ?? '' ) && $na_topics_pre === count( (array) ( $RA::get_run_state( $today_na )['topics'] ?? [] ) ) );
+
+// 6. Stray email without marker and without reply code is still rejected with reply_code_missing.
+$na_c5 = new AM_Fake_Imap_Client();
+$na_c5->add( $make_new_mail( [ 'subject' => 'Random note', 'text' => 'Just checking in.', 'message_id' => '<na-stray@example.test>' ] ) );
+$na_r5 = ( new $M( $na_c5, $mailbox_cfg ) )->poll();
+am_check( 'stray email without NEW ARTICLE/RESEARCH marker or reply code is rejected with reply_code_missing', 1 === (int) ( $na_r5['rejected'] ?? 0 ) && 'reply_code_missing' === ( $na_r5['messages'][0]['reason'] ?? '' ) );
+
 if ( $failures > 0 ) {
     echo "ApprovalMailboxTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

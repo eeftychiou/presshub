@@ -401,14 +401,33 @@ class PressHub_AI_Research_Articles {
             return new WP_Error( 'research_invalid_date', __( 'Invalid research date.', 'presshub-ai-editor' ) );
         }
         $existing = self::get_run_state( $date );
+        $has_morning_topics = false;
         if ( is_array( $existing ) && ! empty( $existing['topics'] ) ) {
-            return $existing;
+            if ( ! empty( $existing['morning_selected'] ) ) {
+                $has_morning_topics = true;
+            } else {
+                foreach ( (array) $existing['topics'] as $et ) {
+                    if ( is_array( $et ) && 'editor_email' !== (string) ( $et['source'] ?? '' ) ) {
+                        $has_morning_topics = true;
+                        break;
+                    }
+                }
+            }
+            if ( $has_morning_topics ) {
+                return $existing;
+            }
         }
+        $existing_editor_topics = ( is_array( $existing ) && ! empty( $existing['topics'] ) )
+            ? array_values( (array) $existing['topics'] )
+            : [];
         if ( ! class_exists( 'PressHub_AI_Research_Topic_Selector' ) ) {
             return new WP_Error( 'research_topic_chooser_unavailable', __( 'The research topic chooser is unavailable.', 'presshub-ai-editor' ) );
         }
         $selected = PressHub_AI_Research_Topic_Selector::select( [ 'date' => $date ] );
         if ( is_wp_error( $selected ) ) {
+            if ( ! empty( $existing_editor_topics ) ) {
+                return $existing;
+            }
             self::save_run_state( $date, [
                 'date' => $date, 'status' => 'failed', 'step' => 'topics', 'topics' => [],
                 'attempts' => 0, 'started_at' => time(), 'next_at' => 0,
@@ -416,13 +435,19 @@ class PressHub_AI_Research_Articles {
             ] );
             return $selected;
         }
-        $topics = [];
+        $topics = $existing_editor_topics;
+        $existing_slugs = [];
+        foreach ( $existing_editor_topics as $et ) {
+            if ( is_array( $et ) && ! empty( $et['slug'] ) ) {
+                $existing_slugs[ (string) $et['slug'] ] = true;
+            }
+        }
         foreach ( (array) ( $selected['topics'] ?? [] ) as $topic ) {
             if ( ! is_array( $topic ) ) {
                 continue;
             }
             $slug = sanitize_title( (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) );
-            if ( '' === $slug ) {
+            if ( '' === $slug || isset( $existing_slugs[ $slug ] ) ) {
                 continue;
             }
             $topic['slug']                  = $slug;
@@ -464,19 +489,238 @@ class PressHub_AI_Research_Articles {
             }
         }
         $state = [
-            'date'       => $date,
-            'status'     => empty( $topics ) ? 'no_topics' : 'running',
-            'step'       => 'draft',
-            'topics'     => $topics,
-            'attempts'   => 0,
-            'started_at' => time(),
-            'next_at'    => 0,
-            'error'      => (string) ( $selected['reason'] ?? '' ),
-            'mode'       => (string) ( $selected['status'] ?? '' ),
-            'rejections' => array_values( (array) ( $selected['rejected_slots'] ?? [] ) ),
+            'date'             => $date,
+            'status'           => empty( $topics ) ? 'no_topics' : 'running',
+            'step'             => 'draft',
+            'topics'           => $topics,
+            'attempts'         => 0,
+            'started_at'       => is_array( $existing ) && ! empty( $existing['started_at'] ) ? (int) $existing['started_at'] : time(),
+            'next_at'          => 0,
+            'error'            => (string) ( $selected['reason'] ?? '' ),
+            'mode'             => (string) ( $selected['status'] ?? '' ),
+            'morning_selected' => true,
+            'rejections'       => array_values( (array) ( $selected['rejected_slots'] ?? [] ) ),
         ];
         self::save_run_state( $date, $state );
         return $state;
+    }
+
+    /** Detect a script-matched supported search language for a seed query text. */
+    public static function detect_query_language( string $text ): string {
+        $text = trim( $text );
+        if ( '' === $text ) {
+            return '';
+        }
+        if ( 1 === preg_match( '/\p{Greek}/u', $text ) ) {
+            return 'el';
+        }
+        if ( 1 === preg_match( '/\p{Cyrillic}/u', $text ) ) {
+            return 'ru';
+        }
+        if ( 1 === preg_match( '/\p{Arabic}/u', $text ) ) {
+            return 'ar';
+        }
+        if ( 1 === preg_match( '/\p{Hebrew}/u', $text ) ) {
+            return 'he';
+        }
+        if ( 1 === preg_match( '/\p{Han}/u', $text ) ) {
+            return 'zh';
+        }
+        if ( 1 === preg_match( '/[A-Za-z]/', $text ) ) {
+            return 1 === preg_match( '/[çğıİöşüÇĞÖŞÜ]/u', $text ) ? 'tr' : 'en';
+        }
+        return '';
+    }
+
+    /**
+     * Enqueue an ad-hoc research article commissioned by an active editor (e.g. via email).
+     * Creates the working post immediately, stores editorial instructions as guidance (never
+     * as a verified source), warms discovery queues, and schedules STEP_HOOK asynchronously.
+     *
+     * @return array|WP_Error
+     */
+    public static function enqueue_editor_topic( array $args ) {
+        $date = isset( $args['date'] ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', (string) $args['date'] )
+            ? (string) $args['date']
+            : self::today();
+        $title        = mb_substr( trim( sanitize_text_field( (string) ( $args['title'] ?? '' ) ) ), 0, 160 );
+        $instructions = mb_substr( trim( sanitize_textarea_field( (string) ( $args['instructions'] ?? '' ) ) ), 0, 4000 );
+        $approver_id  = max( 0, (int) ( $args['approver_id'] ?? 0 ) );
+        $message_id   = trim( (string) ( $args['message_id'] ?? '' ) );
+        $via          = sanitize_key( (string) ( $args['via'] ?? 'email' ) );
+        if ( '' === $via ) {
+            $via = 'email';
+        }
+        if ( '' === $title && '' === $instructions ) {
+            return new WP_Error( 'empty_new_article', __( 'A new article request needs a topic title or instructions.', 'presshub-ai-editor' ) );
+        }
+        if ( '' === $title ) {
+            $first_line = '';
+            foreach ( preg_split( '/\r\n|\r|\n/', $instructions ) ?: [] as $ln ) {
+                $ln = trim( $ln );
+                if ( '' !== $ln ) {
+                    $first_line = $ln;
+                    break;
+                }
+            }
+            $title = mb_substr( '' !== $first_line ? $first_line : $instructions, 0, 120 );
+        }
+        if ( '' === $instructions ) {
+            $instructions = $title;
+        }
+        $state = self::get_run_state( $date );
+        if ( '' !== $message_id && is_array( $state ) ) {
+            foreach ( (array) ( $state['topics'] ?? [] ) as $existing_topic ) {
+                if ( is_array( $existing_topic ) && $message_id === (string) ( $existing_topic['message_id'] ?? '' ) ) {
+                    return [
+                        'duplicate' => true,
+                        'post_id'   => (int) ( $existing_topic['post_id'] ?? 0 ),
+                        'date'      => $date,
+                        'slug'      => (string) ( $existing_topic['slug'] ?? '' ),
+                        'title'     => (string) ( $existing_topic['title'] ?? $title ),
+                        'topic'     => $existing_topic,
+                    ];
+                }
+            }
+        }
+        $base_slug = sanitize_title( wp_html_excerpt( $title, 60, '' ) );
+        $base_slug = preg_replace( '/[^a-z0-9\-]/', '', strtolower( $base_slug ) );
+        $base_slug = trim( (string) $base_slug, '-' );
+        if ( '' === $base_slug ) {
+            $base_slug = 'editor-' . substr( md5( $title . '|' . microtime( true ) ), 0, 8 );
+        }
+        $used_slugs = [];
+        if ( is_array( $state ) ) {
+            foreach ( (array) ( $state['topics'] ?? [] ) as $existing_topic ) {
+                if ( is_array( $existing_topic ) && ! empty( $existing_topic['slug'] ) ) {
+                    $used_slugs[ (string) $existing_topic['slug'] ] = true;
+                }
+            }
+        }
+        $slug = $base_slug;
+        $seq  = 2;
+        while ( isset( $used_slugs[ $slug ] ) ) {
+            $slug = $base_slug . '-' . $seq;
+            $seq++;
+        }
+
+        $seed_query = trim( wp_html_excerpt( $title, 120, '' ) );
+        $seed_lang  = self::detect_query_language( $seed_query );
+        if ( '' === $seed_lang ) {
+            foreach ( preg_split( '/\r\n|\r|\n/', $instructions ) ?: [] as $ln ) {
+                $cand_lang = self::detect_query_language( $ln );
+                if ( '' !== $cand_lang ) {
+                    $seed_query = trim( wp_html_excerpt( $ln, 120, '' ) );
+                    $seed_lang  = $cand_lang;
+                    break;
+                }
+            }
+        }
+        if ( '' === $seed_lang ) {
+            $seed_query = trim( $seed_query . ' Cyprus' );
+            $seed_lang  = 'en';
+        }
+        $editor_urls = [];
+        if ( preg_match_all( '#https://[^\s<>"\')]+#i', $instructions, $um ) ) {
+            foreach ( $um[0] as $u ) {
+                $clean_u = esc_url_raw( rtrim( (string) $u, '.,;:!?]' ) );
+                if ( '' !== $clean_u ) {
+                    $editor_urls[] = $clean_u;
+                }
+            }
+            $editor_urls = array_values( array_unique( $editor_urls ) );
+        }
+
+        $topic = [
+            'slug'                  => $slug,
+            'topic_key'             => $slug,
+            'story_key'             => $slug,
+            'title'                 => $title,
+            'angle'                 => wp_html_excerpt( $instructions, 280, '…' ),
+            'story_summary'         => wp_html_excerpt( $instructions, 400, '…' ),
+            'editor_instructions'   => $instructions,
+            'editor_urls'           => $editor_urls,
+            'commissioned_by'       => $approver_id,
+            'commissioned_via'      => $via,
+            'message_id'            => $message_id,
+            'source'                => 'editor_email',
+            'web_queries'           => [ [ 'query' => $seed_query, 'language' => $seed_lang ] ],
+            'key_questions'         => [],
+            'hindsight_queries'     => [ $seed_query ],
+            'status'                => 'pending',
+            'post_id'               => 0,
+            'attempts'              => 0,
+            'next_at'               => 0,
+            'path'                  => 'orchestrator',
+            'fallback'              => false,
+            'error'                 => '',
+            'generation_record_ids' => [],
+            'prompt_version_refs'   => [],
+        ];
+
+        $post = self::ensure_working_post( $date, $topic );
+        if ( is_wp_error( $post ) ) {
+            return $post;
+        }
+        $post_id          = (int) $post;
+        $topic['post_id'] = $post_id;
+        update_post_meta( $post_id, '_presshub_research_editor_instructions', $instructions );
+        update_post_meta( $post_id, '_presshub_research_commissioned_by', $approver_id );
+
+        if ( ! is_array( $state ) ) {
+            $state = [
+                'date'             => $date,
+                'status'           => 'running',
+                'step'             => 'draft',
+                'topics'           => [ $topic ],
+                'attempts'         => 0,
+                'started_at'       => time(),
+                'next_at'          => 0,
+                'error'            => '',
+                'mode'             => 'editor_email',
+                'morning_selected' => false,
+                'rejections'       => [],
+            ];
+        } else {
+            $state['topics']   = array_values( (array) ( $state['topics'] ?? [] ) );
+            $state['topics'][] = $topic;
+            $state['status']   = 'running';
+            $state['step']     = 'draft';
+            $state['error']    = '';
+        }
+        self::save_run_state( $date, $state );
+
+        if ( class_exists( 'PressHub_AI_Memory_Bridge' ) && method_exists( 'PressHub_AI_Memory_Bridge', 'queue_research_topic' ) ) {
+            PressHub_AI_Memory_Bridge::queue_research_topic( $date, $slug, [ $seed_query ] );
+        }
+        if ( class_exists( 'PressHub_AI_Social_Monitor' ) && method_exists( 'PressHub_AI_Social_Monitor', 'queue_research_search' ) && method_exists( 'PressHub_AI_Social_Monitor', 'research_topic_search_args' ) ) {
+            PressHub_AI_Social_Monitor::queue_research_search(
+                $date,
+                $slug,
+                PressHub_AI_Social_Monitor::research_topic_search_args( $topic, $date )
+            );
+        }
+        if ( function_exists( 'wp_schedule_single_event' ) ) {
+            wp_schedule_single_event( time() + 1, self::STEP_HOOK, [ $date ] );
+        }
+        if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
+            PressHub_AI_Audit_Logger::log( 'research_editor_topic_queued', 'research_article', (string) $post_id, [
+                'post_id'     => $post_id,
+                'date'        => $date,
+                'slug'        => $slug,
+                'approver_id' => $approver_id,
+                'via'         => $via,
+                'message_id'  => $message_id,
+            ] );
+        }
+        return [
+            'duplicate' => false,
+            'post_id'   => $post_id,
+            'date'      => $date,
+            'slug'      => $slug,
+            'title'     => $title,
+            'topic'     => $topic,
+        ];
     }
 
     /** Run now: start (if needed) and process the day's pending topics. */
@@ -774,7 +1018,9 @@ class PressHub_AI_Research_Articles {
                 'human_answers' => $human_answers,
                 'force_draft'   => 'write_now' === $resume_action,
                 'resume_action' => $resume_action,
-                'goal'          => sprintf( 'Research and draft one verified article for topic "%s"', (string) ( $topic['title'] ?? $slug ) ),
+                'goal'          => ! empty( $topic['editor_instructions'] )
+                    ? sprintf( 'Research and draft one verified article commissioned by an editor: "%s". Follow the editor instructions in topic.editor_instructions using web_search, academic_search, fetch_source, archive_search, and social_monitor as needed.', (string) ( $topic['title'] ?? $slug ) )
+                    : sprintf( 'Research and draft one verified article for topic "%s"', (string) ( $topic['title'] ?? $slug ) ),
             ] );
             if ( is_wp_error( $out ) ) {
                 return self::failed_topic( $topic, $out->get_error_message(), $post_id, $all_records, $out->get_error_message() );
