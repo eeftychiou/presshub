@@ -755,10 +755,44 @@ $cc_res = $Q::respond( $cc_id, 'CONTINUE', false, '', 9, [ 'strict' => true, 'vi
 $cc_row = $Q::get_question( $cc_id );
 rq_check( '#502 B cost-limit CONTINUE is rejected with no claim', is_wp_error( $cc_res ) && 'question_marker_invalid' === $cc_res->get_error_code() && 'pending' === $cc_row['status'] && 0 === (int) $cc_row['reply_used_at'] );
 // reset_round_budget clears stale extra_turns while keeping article/cost totals.
-update_post_meta( $cont_post, '_presshub_research_orchestrator_usage', [ 'article_turns' => 9, 'round' => 2, 'round_turns' => 3, 'round_searches' => 2, 'extra_turns' => 8, 'cost_article_usd' => 0.5 ] );
+update_post_meta( $cont_post, '_presshub_research_orchestrator_usage', [ 'article_turns' => 9, 'round' => 2, 'round_turns' => 3, 'round_searches' => 2, 'extra_turns' => 8, 'extra_round_turns' => 4, 'cost_article_usd' => 0.5 ] );
 $O::reset_round_budget( $cont_post, $date );
 $reset_u = $O::usage( $cont_post, $date, 1 );
-rq_check( '#502 B reset_round_budget clears extra_turns/round counters and keeps article/cost totals', 9 === (int) $reset_u['article_turns'] && 1 === (int) $reset_u['round'] && 0 === (int) $reset_u['round_turns'] && 0 === (int) $reset_u['round_searches'] && 0 === (int) $reset_u['extra_turns'] && 0.5 === (float) $reset_u['cost_article_usd'] );
+rq_check( '#502 B reset_round_budget clears extra_turns/round counters and keeps article/cost totals', 9 === (int) $reset_u['article_turns'] && 1 === (int) $reset_u['round'] && 0 === (int) $reset_u['round_turns'] && 0 === (int) $reset_u['round_searches'] && 0 === (int) $reset_u['extra_turns'] && 0 === (int) $reset_u['extra_round_turns'] && 0.5 === (float) $reset_u['cost_article_usd'] );
+
+// Screen UI + forwarding + 2× cap on turn-limit escalations (regression for post #3976).
+$reset_world( [
+    'presshub_ai_research_approvers'                          => [ 9, 10 ],
+    'presshub_ai_research_orchestrator_max_turns_per_article' => 8,
+    'presshub_ai_research_orchestrator_max_turns_per_round'   => 8,
+] );
+$GLOBALS['MOCK_USERS'][10] = (object) [
+    'ID' => 10, 'user_email' => 'other@example.test', 'display_name' => 'Other Editor',
+    'roles' => [ 'editor' ],
+    'allcaps' => [ 'read' => true, 'edit_posts' => true, PressHub_Capabilities::briefing() => true ],
+];
+$scr_post = 260;
+$GLOBALS['POSTS_STORE'][ $scr_post ] = [ 'ID' => $scr_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα οθόνης 2x', 'post_content' => '' ];
+update_post_meta( $scr_post, '_presshub_research_orchestrator_usage', [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 2, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$scr_notice = array_merge( $cost_notice, [ 'code' => 'max_turns_per_round', 'post_id' => $scr_post, 'round' => 1, 'article_turns' => 8, 'round_turns' => 8, 'limits' => [ 'max_turns_per_article' => 8, 'max_turns_per_round' => 8, 'round_max_searches' => 2 ] ] );
+$scr_q = $Q::ask( [ 'post_id' => $scr_post, 'work_key' => $date . ':scr', 'date' => $date, 'topic_key' => 'scr', 'question' => 'Turn limit reached.', 'reason' => 'max_turns_per_round', 'blocking' => false, 'state' => [ 'orchestrator_notice' => $scr_notice ] ] );
+$scr_id = (int) ( $scr_q['id'] ?? 0 );
+$seed_state( $date, [ 'post_id' => $scr_post, 'status' => 'waiting_question', 'question_id' => $scr_id, 'path' => 'orchestrator', 'round' => 1 ] );
+$scr_html = $Q::render_hub_section( $date );
+rq_check( 'turn-limit screen form renders continue, write_now, and stop buttons when under 2x', false !== strpos( $scr_html, 'name="run_action" value="continue"' ) && false !== strpos( $scr_html, 'name="run_action" value="write_now"' ) && false !== strpos( $scr_html, 'name="run_action" value="stop"' ) );
+$GLOBALS['SENT_EMAILS'] = [];
+$scr_res = $Q::respond( $scr_id, 'CONTINUE', false, '', 9, [ 'via' => 'screen', 'action' => 'continue' ] );
+$scr_fwd_tos = array_column( $GLOBALS['SENT_EMAILS'], 'to' );
+$scr_usage = $O::usage( $scr_post, $date, 2 );
+rq_check( 'screen continue grants extra turns up to 2x and forwards answer to all editors', ! is_wp_error( $scr_res ) && 8 === (int) $scr_usage['extra_turns'] && in_array( 'qa-editor@example.test', $scr_fwd_tos, true ) && in_array( 'other@example.test', $scr_fwd_tos, true ) );
+// Once 2× article turns are reached, continue is removed from allowed actions/HTML and refused cleanly.
+update_post_meta( $scr_post, '_presshub_research_orchestrator_usage', [ 'article_turns' => 16, 'round' => 2, 'round_turns' => 8, 'round_searches' => 2, 'extra_turns' => 8, 'extra_round_turns' => 0, 'cost_article_usd' => 0.2 ] );
+$scr_q2 = $Q::ask( [ 'post_id' => $scr_post, 'work_key' => $date . ':scr2', 'date' => $date, 'topic_key' => 'scr', 'question' => 'Maxed out.', 'reason' => 'max_turns_per_round', 'blocking' => false, 'state' => [ 'orchestrator_notice' => array_merge( $scr_notice, [ 'round' => 2, 'article_turns' => 16, 'round_turns' => 8 ] ) ] ] );
+$scr_id2 = (int) ( $scr_q2['id'] ?? 0 );
+$seed_state( $date, [ 'post_id' => $scr_post, 'status' => 'waiting_question', 'question_id' => $scr_id2, 'path' => 'orchestrator', 'round' => 2 ] );
+$scr_html2 = $Q::render_hub_section( $date );
+$scr_max_res = $Q::respond( $scr_id2, 'CONTINUE', false, '', 9, [ 'via' => 'screen', 'action' => 'continue' ] );
+rq_check( 'at 2x max turns continue is omitted from allowed actions/screen form and refused', [ 'write_now', 'stop' ] === $Q::allowed_reply_actions( $scr_q2 ) && false === strpos( $scr_html2, 'name="run_action" value="continue"' ) && false !== strpos( $scr_html2, 'name="run_action" value="write_now"' ) && is_wp_error( $scr_max_res ) && 'question_turn_limit_maxed' === $scr_max_res->get_error_code() );
 
 // #502 B migration: a 1.0 row survives the 1.1 upgrade with defaults for the new columns.
 $reset_world( array_merge( [ 'presshub_ai_journalist_team_max_human_questions' => 3 ], $mbx_on ) );

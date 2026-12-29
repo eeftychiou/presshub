@@ -1793,7 +1793,9 @@ class PressHub_AI_Research_Articles {
         $round      = is_array( $usage_meta ) ? max( 1, (int) ( $usage_meta['round'] ?? 1 ) ) : 1;
         $usage      = $O::usage( $post_id, $date, $round );
         $limits     = $O::limits();
-        $article_limit = max( 0, (int) $limits['max_turns_per_article'] ) + max( 0, (int) ( $usage['extra_turns'] ?? 0 ) );
+        $eff_limits    = $O::effective_turn_limits( $usage, $limits );
+        $article_limit = (int) $eff_limits['article_limit'];
+        $round_limit   = (int) $eff_limits['round_limit'];
         $results    = $O::results_for_post( $post_id );
         $state   = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::get_state( $post_id ) : [];
         $notice  = get_post_meta( $post_id, $O::NOTICE_META, true );
@@ -1806,7 +1808,7 @@ class PressHub_AI_Research_Articles {
             (int) $usage['article_turns'],
             (int) $article_limit,
             (int) $usage['round_turns'],
-            (int) $limits['max_turns_per_round'],
+            (int) $round_limit,
             (int) ( $usage['round_searches'] ?? 0 ),
             (int) ( $limits['round_max_searches'] ?? 2 ),
             (int) ( $limits['round_max_loops'] ?? 2 ),

@@ -361,7 +361,7 @@ class PressHub_AI_Help_Admin {
                 PressHub_AI_Settings_Storage::get_research_max_sources_per_website()
             ),
             __( 'After the draft, the same post is prepared as Pending: its featured image flow runs with the research template, automatic SEO refreshes its metadata, internal links are added, Πηγές is rebuilt, and the existing quality gate reviews it. A gate hold or error leaves the post Pending in Held by QA and alerts the editor; nothing publishes on a hold.', 'presshub-ai-editor' ),
-            __( 'Every research article goes through the orchestrated approval loop and stays Pending until every active Research approver approves the same version; no old team or single-writer path runs as a fallback. The working post editor shows the Editor approval box when approval applies.', 'presshub-ai-editor' ),
+            __( 'Every research article goes through the orchestrated approval loop and stays Pending until one active Research approver replies (approve, request revisions, or submit a corrected version); every editor response is forwarded to all editors, and no old team or single-writer path runs as a fallback. The working post editor shows the Editor approval box when approval applies.', 'presshub-ai-editor' ),
             sprintf(
                 /* translators: 1: on/off state, 2: chosen AI-use page title or 'none' */
                 __( 'The reader-facing AI-assistance note and named sign-off is %1$s. When on, each newly published approved research article ends with the editable Greek note just before Πηγές, naming every approver who approved that exact version by their display names (never login or email) with the approval date, and linking to the chosen AI-use page (%2$s) when there is one. Turning it off stops adding notes to newly published articles; already published articles are left alone. The wording and the AI-use page are in Settings → Daily Briefing → Research articles.', 'presshub-ai-editor' ),
@@ -391,7 +391,7 @@ class PressHub_AI_Help_Admin {
                 $stagger,
                 $category
             ),
-            __( 'When an article is published (by unanimous approval or at its scheduled slot), the existing social posting and long-term memory retention follow using the final post and its research metadata. Drafts, previews, held and unpublished articles are never retained.', 'presshub-ai-editor' ),
+            __( 'When an article is published (by an active approver or at its scheduled slot), the existing social posting and long-term memory retention follow using the final post and its research metadata. Drafts, previews, held and unpublished articles are never retained.', 'presshub-ai-editor' ),
         ] );
         return self::section( 'research', $html );
     }
@@ -465,7 +465,7 @@ class PressHub_AI_Help_Admin {
             __( 'Editors see the question in a WordPress admin notice, the Daily Briefing Hub and the working post editor\'s question box. One question-alert email goes to the first valid Research approver when one is set, otherwise the Editor Notification Email or site administrator email. This alert is not an approval email and never contains an approval token or a working answer form without login.', 'presshub-ai-editor' ),
             __( 'Only users with the Daily Briefing permission can see or answer a question. Answers and declines need a WordPress security code and are audited; they are stored as human contributions and guidance, never as verified sources, so a quote or fact from an answer cannot be cited.', 'presshub-ai-editor' ),
             __( 'An answer resumes the stored topic step; a late answer is stored as a late contribution without restarting a finished run.', 'presshub-ai-editor' ),
-            __( 'When the Approval mailbox is switched on and the recipient is a WordPress editor, the question-alert email also carries a single-use reply code and lets the recipient reply in plain text: ANSWER: or COMMENTS: for a question, the escalation choices shown in the email (CONTINUE for a turn limit, WRITE NOW, STOP; cost limits offer STOP only), with a WordPress link fallback. Replies are accepted only from the recipient\'s exact From and Reply-To address, within the deadline, in the email thread when thread headers are present, and never when authentication fails, attachments or forwarded content appear, or the code was already used.', 'presshub-ai-editor' ),
+            __( 'When the Approval mailbox is switched on and the recipient is a WordPress editor, the question-alert email also carries a single-use reply code and lets the recipient reply in plain text: ANSWER: or COMMENTS: for a question, the escalation choices shown in the email (CONTINUE for a turn limit up to twice the configured max turns, WRITE NOW, STOP; cost limits offer STOP only), with a WordPress link fallback. Editor responses are forwarded to all active editors. Replies are accepted only from the recipient\'s exact From and Reply-To address, within the deadline, in the email thread when thread headers are present, and never when authentication fails, attachments or forwarded content appear, or the code was already used.', 'presshub-ai-editor' ),
         ] );
         return self::section( 'questions', $html );
     }
@@ -484,7 +484,7 @@ class PressHub_AI_Help_Admin {
                 $valid_cnt++;
             }
         }
-        $html  = self::p( __( 'When the Research Orchestrator finishes a draft and the quality gate passes, PressHub sends the approval package (draft, Πηγές, sources, orchestrator notes and any round comment report) to every configured Research approver with their own single-use approval links. The article publishes only when every active approver approves the same version.', 'presshub-ai-editor' ) );
+        $html  = self::p( __( 'When the Research Orchestrator finishes a draft and the quality gate passes, PressHub sends the approval package (draft, Πηγές, sources, orchestrator notes and any round comment report) to every configured Research approver with their own single-use approval links. One reply from any active approver is enough to approve, request revisions, or submit a corrected version, and every response is forwarded to all editors.', 'presshub-ai-editor' ) );
         $html .= self::ul( [
             sprintf(
                 /* translators: %d: valid approver count */
@@ -498,11 +498,11 @@ class PressHub_AI_Help_Admin {
                 $loops,
                 $searches
             ),
-            __( 'Comments from multiple approvers are pooled by comment id and sorted into editorial, research or cannot-do. The orchestrator runs the approval round, revises the same post, runs the code checks and QA gate, then sends a fresh package. A second approver can still submit comments while a round is open; a duplicate submit from the same approver shows "comments received, round N is running". Conflicting requests stop the round and report both positions instead of guessing. If research finds nothing, the article is sent without that element and the report lists the searches tried.', 'presshub-ai-editor' ),
+            __( 'Comments from an approver immediately start the orchestrator revision round and are forwarded to all editors (old tokens for that round are superseded when the new package is sent). Comments are sorted into editorial, research or cannot-do; conflicting requests stop the round and report both positions instead of guessing. If research finds nothing, the article is sent without that element and the report lists the searches tried.', 'presshub-ai-editor' ),
             __( 'Per-comment report back: every approver receives the per-comment report by email (done / done in part / not done, with reason and searches tried): it is attached to the new approval package on a revised round, or sent as its own report email when the round is held by QA, has a conflict, hits a limit or fails. The same report is stored in Team history and shown in the Briefing Hub round view.', 'presshub-ai-editor' ),
             sprintf(
                 /* translators: %d: spacing minutes */
-                __( 'Unanimous same-version approval publishes immediately when approval spacing is 0; when spacing is above 0 (now %d minutes) it reserves the next free future slot, never backdated and never colliding. A Corrected version also needs every active approver to approve the changed version before it publishes.', 'presshub-ai-editor' ),
+                __( 'Approval by any active approver publishes immediately when approval spacing is 0; when spacing is above 0 (now %d minutes) it reserves the next free future slot, never backdated and never colliding. A Corrected version passing QA also publishes/schedules immediately on one approver\'s submission and is forwarded to all editors.', 'presshub-ai-editor' ),
                 $stagger
             ),
             __( 'Approval mailbox replies: configured Research approvers can also reply to the approval email from a separate dedicated approval mailbox login (Connections → Approval mailbox, off by default; never the Press inbox or the QA alert email setting). The email carries a single-use reply code, Reply-To and Message-ID; a reply acts only when the sender (From) exactly equals an active approver email and Reply-To, when present, also equals it (an absent Reply-To is accepted), the reply code matches a current unused unexpired round, thread headers match, SPF/DKIM/DMARC do not fail, the body is plain text with no attachments or forwards, and exactly one marker is present: APPROVE, COMMENTS: or CORRECTED VERSION:. Rejected replies are logged, change nothing and send a short notice to use the secure link; secure links remain authoritative and fallback, and a mailbox read failure only logs a warning.', 'presshub-ai-editor' ),

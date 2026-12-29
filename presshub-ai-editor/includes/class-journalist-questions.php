@@ -545,6 +545,8 @@ class PressHub_AI_Journalist_Questions {
             $text = $map[ $code ];
             if ( self::is_cost_limit_escalation( $code ) ) {
                 $text .= ' ' . __( 'Cost limits are not raised by email; raise the limit in Settings to continue later.', 'presshub-ai-editor' );
+            } elseif ( self::is_turn_limit_escalation( $code ) && ! self::can_continue_turn_limit( $row ) ) {
+                $text .= ' ' . __( 'This article has already reached twice the maximum turn limit; choose WRITE NOW or STOP.', 'presshub-ai-editor' );
             }
             return $text;
         }
@@ -556,7 +558,7 @@ class PressHub_AI_Journalist_Questions {
     }
 
     /** @return array<string,string> Marker/choice => what happens on it. */
-    private static function escalation_actions( string $code, bool $is_escalation ): array {
+    private static function escalation_actions( string $code, bool $is_escalation, bool $can_continue = true ): array {
         if ( ! $is_escalation ) {
             return [
                 'ANSWER: <your answer>'   => __( 'store your answer as the human guidance and resume the team with it', 'presshub-ai-editor' ),
@@ -569,11 +571,13 @@ class PressHub_AI_Journalist_Questions {
             ];
         }
         if ( self::is_turn_limit_escalation( $code ) ) {
-            return [
-                'CONTINUE'  => __( 'authorize another round so the team keeps researching', 'presshub-ai-editor' ),
-                'WRITE NOW' => __( 'have the writer draft with the evidence gathered so far', 'presshub-ai-editor' ),
-                'STOP'      => __( 'drop this topic for today', 'presshub-ai-editor' ),
-            ];
+            $actions = [];
+            if ( $can_continue ) {
+                $actions['CONTINUE'] = __( 'authorize extra turns (up to twice the max turns limit) so the team keeps researching', 'presshub-ai-editor' );
+            }
+            $actions['WRITE NOW'] = __( 'have the writer draft with the evidence gathered so far', 'presshub-ai-editor' );
+            $actions['STOP']      = __( 'drop this topic for today', 'presshub-ai-editor' );
+            return $actions;
         }
         return [
             'ANSWER: <your guidance>'   => __( 'tell the team the fact or decision it needs so it can continue', 'presshub-ai-editor' ),
@@ -746,7 +750,7 @@ class PressHub_AI_Journalist_Questions {
             'summary'       => $summary,
             'is_escalation' => $is_escalation,
             'reason_text'   => self::reason_text( $row, $state, $is_escalation ),
-            'actions'       => self::escalation_actions( $reason_code, $is_escalation ),
+            'actions'       => self::escalation_actions( $reason_code, $is_escalation, self::can_continue_turn_limit( $row ) ),
             'progress'      => $progress,
         ];
     }
@@ -940,13 +944,32 @@ class PressHub_AI_Journalist_Questions {
         return $user_id > 0 ? 'user_' . $user_id : 'system';
     }
 
+    /** Whether a turn-limit question may still be extended via CONTINUE (capped at 2× max turns). */
+    public static function can_continue_turn_limit( array $row ): bool {
+        if ( 'turn_limit' !== self::question_kind( $row ) ) {
+            return false;
+        }
+        $post_id = (int) ( $row['post_id'] ?? 0 );
+        $date    = (string) ( $row['date'] ?? '' );
+        $code    = trim( (string) ( $row['reason'] ?? '' ) );
+        if ( '' === $code ) {
+            $state  = self::decoded_row_state( $row );
+            $notice = is_array( $state['orchestrator_notice'] ?? null ) ? $state['orchestrator_notice'] : [];
+            $code   = trim( (string) ( $notice['code'] ?? '' ) );
+        }
+        if ( $post_id > 0 && class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'can_authorize_extra_turns' ) ) {
+            return PressHub_AI_Research_Orchestrator::can_authorize_extra_turns( $post_id, $date, $code );
+        }
+        return true;
+    }
+
     /** Allowed reply markers for one question kind. */
     public static function allowed_reply_actions( array $row ): array {
         switch ( self::question_kind( $row ) ) {
             case 'cost_limit':
                 return [ 'stop' ];
             case 'turn_limit':
-                return [ 'continue', 'write_now', 'stop' ];
+                return self::can_continue_turn_limit( $row ) ? [ 'continue', 'write_now', 'stop' ] : [ 'write_now', 'stop' ];
             case 'escalation':
                 return [ 'answer', 'comments', 'write_now', 'stop' ];
             default:
@@ -1085,7 +1108,21 @@ class PressHub_AI_Journalist_Questions {
                 return new WP_Error( $active_err, $messages[ $active_err ] ?? __( 'This question can no longer be answered.', 'presshub-ai-editor' ) );
             }
             if ( '' !== $action && ! in_array( $action, self::allowed_reply_actions( $row ), true ) ) {
+                if ( 'turn_limit' === self::question_kind( $row ) && 'continue' === $action && ! self::can_continue_turn_limit( $row ) ) {
+                    return new WP_Error( 'question_turn_limit_maxed', __( 'This article has already reached twice the maximum turn limit; choose WRITE NOW or STOP instead.', 'presshub-ai-editor' ) );
+                }
                 return new WP_Error( 'question_marker_invalid', __( 'That reply marker is not valid for this question.', 'presshub-ai-editor' ) );
+            }
+        } elseif ( '' !== $action ) {
+            if ( 'continue' === $action ) {
+                if ( 'turn_limit' !== self::question_kind( $row ) ) {
+                    return new WP_Error( 'question_marker_invalid', __( 'That action is not valid for this question.', 'presshub-ai-editor' ) );
+                }
+                if ( ! self::can_continue_turn_limit( $row ) ) {
+                    return new WP_Error( 'question_turn_limit_maxed', __( 'This article has already reached twice the maximum turn limit; choose WRITE NOW or STOP instead.', 'presshub-ai-editor' ) );
+                }
+            } elseif ( ! in_array( $action, self::allowed_reply_actions( $row ), true ) ) {
+                return new WP_Error( 'question_marker_invalid', __( 'That action is not valid for this question.', 'presshub-ai-editor' ) );
             }
         }
         $expired  = (int) $row['expires_at'] > 0 && (int) $row['expires_at'] <= $now;
@@ -1250,10 +1287,98 @@ class PressHub_AI_Journalist_Questions {
             'via'     => $via,
             'action'  => $action,
         ] );
+        self::forward_response_to_editors( $saved, $user_id, $action, $answer, $decline, $reason, $via );
         if ( 'stop' !== $action && function_exists( 'wp_schedule_single_event' ) && class_exists( 'PressHub_AI_Research_Articles' ) ) {
             wp_schedule_single_event( time() + 1, PressHub_AI_Research_Articles::STEP_HOOK, [ (string) $row['date'] ] );
         }
         return [ 'outcome' => 'active', 'row' => $saved, 'contribution' => $contrib, 'run_saved' => $run_saved ];
+    }
+
+    /** Forward an editor's response to a team question or escalation to all editors (no tokens/reply codes). */
+    private static function forward_response_to_editors( array $row, int $user_id, string $action, string $answer, bool $decline, string $reason, string $via ): void {
+        $recipients = [];
+        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) && method_exists( 'PressHub_AI_Journalist_Approval', 'active_approvers' ) ) {
+            foreach ( PressHub_AI_Journalist_Approval::active_approvers() as $aid ) {
+                $user = function_exists( 'get_userdata' ) ? get_userdata( (int) $aid ) : null;
+                if ( $user && ! empty( $user->user_email ) ) {
+                    $em = sanitize_email( (string) $user->user_email );
+                    if ( '' !== $em && ( function_exists( 'is_email' ) ? is_email( $em ) : true ) ) {
+                        $recipients[] = $em;
+                    }
+                }
+            }
+        }
+        $secondary = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_qa_editor_email() : '';
+        if ( '' === $secondary ) {
+            $secondary = sanitize_email( (string) get_option( 'admin_email', '' ) );
+        }
+        if ( '' !== $secondary && ( function_exists( 'is_email' ) ? is_email( $secondary ) : true ) ) {
+            $recipients[] = $secondary;
+        }
+        $recipients = array_values( array_unique( array_filter( $recipients ) ) );
+        if ( 'email' === $via && $user_id > 0 && function_exists( 'get_userdata' ) ) {
+            $actor = get_userdata( $user_id );
+            $actor_email = $actor && ! empty( $actor->user_email ) ? strtolower( trim( (string) $actor->user_email ) ) : '';
+            if ( '' !== $actor_email ) {
+                $recipients = array_values( array_filter( $recipients, static function ( $addr ) use ( $actor_email ) {
+                    return strtolower( trim( (string) $addr ) ) !== $actor_email;
+                } ) );
+            }
+        }
+        if ( empty( $recipients ) ) {
+            return;
+        }
+        $post_id = (int) ( $row['post_id'] ?? 0 );
+        $post    = $post_id > 0 ? get_post( $post_id ) : null;
+        $title   = $post && '' !== trim( (string) ( $post->post_title ?? '' ) ) ? (string) $post->post_title : ( '#' . $post_id );
+        $site    = function_exists( 'get_bloginfo' ) ? (string) get_bloginfo( 'name' ) : (string) get_option( 'blogname', '' );
+        $site    = '' !== $site ? $site : 'PressHub';
+        $subject = '[' . $site . '] ' . sprintf( /* translators: %s: article title */ __( 'Editor response on research question: %s', 'presshub-ai-editor' ), wp_html_excerpt( $title, 80, '…' ) );
+        if ( '' !== $action ) {
+            $action_label = strtoupper( str_replace( '_', ' ', $action ) );
+        } elseif ( $decline ) {
+            $action_label = __( 'Continued without an answer', 'presshub-ai-editor' );
+        } else {
+            $action_label = __( 'Answered', 'presshub-ai-editor' );
+        }
+        $lines = [
+            __( 'Article:', 'presshub-ai-editor' ) . ' ' . $title,
+            __( 'Editor:', 'presshub-ai-editor' ) . ' ' . self::user_display_name( $user_id ),
+            __( 'Question:', 'presshub-ai-editor' ) . ' ' . (string) ( $row['question'] ?? '' ),
+            __( 'Action:', 'presshub-ai-editor' ) . ' ' . $action_label . ( '' !== $via ? ' (' . $via . ')' : '' ),
+        ];
+        $response_text = $decline ? $reason : $answer;
+        if ( '' !== trim( $response_text ) ) {
+            $lines[] = '';
+            $lines[] = __( 'Response:', 'presshub-ai-editor' );
+            $lines[] = $response_text;
+        }
+        if ( $post_id > 0 ) {
+            $lines[] = '';
+            $lines[] = __( 'Open the article:', 'presshub-ai-editor' ) . ' ' . admin_url( 'post.php?post=' . $post_id . '&action=edit#presshub-team-question' );
+        }
+        $lines[] = __( 'This notice contains no approval token or reply code.', 'presshub-ai-editor' );
+        $body = implode( "\n", $lines );
+        foreach ( $recipients as $to ) {
+            $sent = false;
+            if ( class_exists( 'PressHub_AI_Approval_Mailer' ) ) {
+                $res = PressHub_AI_Approval_Mailer::send( [
+                    'to'           => $to,
+                    'subject'      => $subject,
+                    'body'         => $body,
+                    'content_type' => 'text/plain',
+                    'post_id'      => $post_id,
+                    'round'        => 0,
+                    'kind'         => 'notice',
+                ] );
+                $sent = true === $res;
+            } elseif ( function_exists( 'wp_mail' ) ) {
+                $sent = (bool) wp_mail( $to, $subject, $body, [ 'Content-Type: text/plain; charset=UTF-8' ] );
+            }
+            if ( ! $sent && class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Team question response forwarding email failed.', [ 'question_id' => (int) ( $row['id'] ?? 0 ), 'to' => $to ] );
+            }
+        }
     }
 
     public static function handle_answer(): void {
@@ -1262,15 +1387,42 @@ class PressHub_AI_Journalist_Questions {
         }
         check_admin_referer( self::ANSWER_ACTION );
         // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked above.
-        $id      = isset( $_POST['question_id'] ) ? (int) $_POST['question_id'] : ( isset( $_POST['id'] ) ? (int) $_POST['id'] : 0 );
-        $answer  = isset( $_POST['answer'] ) ? sanitize_textarea_field( wp_unslash( (string) $_POST['answer'] ) ) : '';
-        $reason  = isset( $_POST['reason'] ) ? sanitize_textarea_field( wp_unslash( (string) $_POST['reason'] ) ) : '';
-        $decision = isset( $_POST['decision'] ) ? sanitize_key( wp_unslash( (string) $_POST['decision'] ) ) : '';
-        $decline = ! empty( $_POST['decline'] ) || ! empty( $_POST['continue_without_answer'] ) || ! empty( $_POST['skip'] ) || in_array( $decision, [ 'decline', 'continue', 'skip' ], true );
+        $id         = isset( $_POST['question_id'] ) ? (int) $_POST['question_id'] : ( isset( $_POST['id'] ) ? (int) $_POST['id'] : 0 );
+        $answer     = isset( $_POST['answer'] ) ? sanitize_textarea_field( wp_unslash( (string) $_POST['answer'] ) ) : '';
+        $reason     = isset( $_POST['reason'] ) ? sanitize_textarea_field( wp_unslash( (string) $_POST['reason'] ) ) : '';
+        $decision   = isset( $_POST['decision'] ) ? sanitize_key( wp_unslash( (string) $_POST['decision'] ) ) : '';
+        $run_action = isset( $_POST['run_action'] ) ? sanitize_key( wp_unslash( (string) $_POST['run_action'] ) ) : '';
+        $decline    = ! empty( $_POST['decline'] ) || ! empty( $_POST['continue_without_answer'] ) || ! empty( $_POST['skip'] ) || in_array( $decision, [ 'decline', 'continue', 'skip' ], true );
         // phpcs:enable WordPress.Security.NonceVerification.Missing
         $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
         $row     = self::get_question( $id );
-        $result  = self::respond( $id, $answer, $decline, $reason, $user_id );
+        if ( '' === $run_action && $row && 'turn_limit' === self::question_kind( $row ) && ! $decline ) {
+            $trimmed = trim( $answer );
+            if ( preg_match( '/^WRITE\s+NOW\b/i', $trimmed ) ) {
+                $run_action = 'write_now';
+            } elseif ( preg_match( '/^STOP\b/i', $trimmed ) ) {
+                $run_action = 'stop';
+            } elseif ( '' !== $trimmed && self::can_continue_turn_limit( $row ) ) {
+                $run_action = 'continue';
+            }
+        }
+        if ( 'continue' === $run_action ) {
+            $decline = false;
+            if ( '' === trim( $answer ) ) {
+                $answer = 'CONTINUE';
+            }
+        } elseif ( 'write_now' === $run_action ) {
+            $decline = false;
+            if ( '' === trim( $answer ) ) {
+                $answer = 'WRITE NOW';
+            }
+        } elseif ( 'stop' === $run_action ) {
+            $decline = true;
+            if ( '' === trim( $reason ) ) {
+                $reason = 'STOP: drop this topic';
+            }
+        }
+        $result = self::respond( $id, $answer, $decline, $reason, $user_id, [ 'via' => 'screen', 'action' => $run_action ] );
         $back    = $row && (int) $row['post_id'] > 0
             ? admin_url( 'post.php?post=' . (int) $row['post_id'] . '&action=edit#presshub-team-question' )
             : admin_url( 'admin.php?page=presshub-ai&section=daily-briefing#presshub-research-articles-card' );
@@ -1382,6 +1534,7 @@ class PressHub_AI_Journalist_Questions {
             : esc_html__( 'not blocking: if nobody answers, an open question is recorded and the team continues.', 'presshub-ai-editor' );
         $html .= '</p>';
         if ( $with_form && 'pending' === (string) $row['status'] ) {
+            $kind = self::question_kind( $row );
             $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-team-question-answer">';
             $html .= '<input type="hidden" name="action" value="' . esc_attr( self::ANSWER_ACTION ) . '" />';
             $html .= '<input type="hidden" name="question_id" value="' . esc_attr( (string) (int) $row['id'] ) . '" />';
@@ -1390,8 +1543,26 @@ class PressHub_AI_Journalist_Questions {
             $html .= '<textarea name="answer" id="presshub-team-question-answer-' . (int) $row['id'] . '" rows="4" class="large-text"></textarea></p>';
             $html .= '<p><label for="presshub-team-question-reason-' . (int) $row['id'] . '">' . esc_html__( 'Optional note (or reason for continuing without an answer):', 'presshub-ai-editor' ) . '</label>';
             $html .= '<input type="text" name="reason" id="presshub-team-question-reason-' . (int) $row['id'] . '" class="regular-text" /></p>';
-            $html .= '<p><button type="submit" class="button button-primary">' . esc_html__( 'Answer question', 'presshub-ai-editor' ) . '</button> ';
-            $html .= '<button type="submit" name="decision" value="decline" class="button button-secondary">' . esc_html__( 'Continue without an answer', 'presshub-ai-editor' ) . '</button></p>';
+            if ( 'turn_limit' === $kind ) {
+                if ( self::can_continue_turn_limit( $row ) ) {
+                    $html .= '<p><button type="submit" name="run_action" value="continue" class="button button-primary">' . esc_html__( 'Authorize extra turns & continue (up to 2× max turns)', 'presshub-ai-editor' ) . '</button> ';
+                } else {
+                    $html .= '<p class="description"><strong>' . esc_html__( 'Twice the maximum turn limit has been reached. Choose Write now or Stop.', 'presshub-ai-editor' ) . '</strong></p><p>';
+                }
+                $html .= '<button type="submit" name="run_action" value="write_now" class="button button-secondary">' . esc_html__( 'Write now', 'presshub-ai-editor' ) . '</button> ';
+                $html .= '<button type="submit" name="run_action" value="stop" class="button button-secondary">' . esc_html__( 'Stop (drop topic)', 'presshub-ai-editor' ) . '</button></p>';
+            } elseif ( 'cost_limit' === $kind ) {
+                $html .= '<p class="description">' . esc_html__( 'Cost limits are not raised from this box; raise the limit in Settings to continue later.', 'presshub-ai-editor' ) . '</p>';
+                $html .= '<p><button type="submit" name="run_action" value="stop" class="button button-secondary">' . esc_html__( 'Stop (drop topic)', 'presshub-ai-editor' ) . '</button></p>';
+            } elseif ( 'escalation' === $kind ) {
+                $html .= '<p><button type="submit" class="button button-primary">' . esc_html__( 'Answer question', 'presshub-ai-editor' ) . '</button> ';
+                $html .= '<button type="submit" name="decision" value="decline" class="button button-secondary">' . esc_html__( 'Continue without an answer', 'presshub-ai-editor' ) . '</button> ';
+                $html .= '<button type="submit" name="run_action" value="write_now" class="button button-secondary">' . esc_html__( 'Write now', 'presshub-ai-editor' ) . '</button> ';
+                $html .= '<button type="submit" name="run_action" value="stop" class="button button-secondary">' . esc_html__( 'Stop (drop topic)', 'presshub-ai-editor' ) . '</button></p>';
+            } else {
+                $html .= '<p><button type="submit" class="button button-primary">' . esc_html__( 'Answer question', 'presshub-ai-editor' ) . '</button> ';
+                $html .= '<button type="submit" name="decision" value="decline" class="button button-secondary">' . esc_html__( 'Continue without an answer', 'presshub-ai-editor' ) . '</button></p>';
+            }
             $html .= '</form>';
         } elseif ( 'open' === (string) $row['status'] ) {
             $html .= '<p class="description">' . esc_html__( 'Open question: the deadline passed. A late answer is saved in the record and does not restart the run.', 'presshub-ai-editor' ) . '</p>';

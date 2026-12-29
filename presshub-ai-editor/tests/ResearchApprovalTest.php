@@ -505,9 +505,11 @@ $GLOBALS['SENT_EMAILS'] = [];
 $c1 = $A::submit_comments( $post_id, $tok1, 'Διόρθωσε την πρώτη παράγραφο.', 9 );
 $st = $A::get_state( $post_id );
 $versions = $H::versions( $post_id );
-rap_check( 'Comments runs the orchestrator revision, creates a new version, runs QA and emails a fresh round', ! is_wp_error( $c1 ) && 1 === (int) $st['comment_round'] && 'awaiting_approval' === ( $st['approval_state'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && count( $versions ) >= 2 && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'approver@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && count( array_filter( $H::history( $post_id ), static function ( $r ) { return 'approval_answer' === ( $r['kind'] ?? '' ) && 'comments' === ( $r['data']['action'] ?? '' ); } ) ) >= 1 );
+$c1_pkg_mails = array_values( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['message'] ?? '' ), 'presshub_approval=' ); } ) );
+$c1_fwd_mails = array_values( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['subject'] ?? '' ), 'Editor response' ); } ) );
+rap_check( 'Comments runs the orchestrator revision, creates a new version, runs QA and emails a fresh round', ! is_wp_error( $c1 ) && 1 === (int) $st['comment_round'] && 'awaiting_approval' === ( $st['approval_state'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && count( $versions ) >= 2 && 1 === count( $c1_pkg_mails ) && 'approver@example.test' === ( $c1_pkg_mails[0]['to'] ?? '' ) && ! empty( $c1_fwd_mails ) && count( array_filter( $H::history( $post_id ), static function ( $r ) { return 'approval_answer' === ( $r['kind'] ?? '' ) && 'comments' === ( $r['data']['action'] ?? '' ); } ) ) >= 1 );
 $report_rows = array_values( array_filter( $H::history( $post_id ), static function ( $r ) { return 'comment_report' === ( $r['kind'] ?? '' ); } ) );
-rap_check( 'successful Comments round includes the per-comment report in the approval email and History', false !== strpos( (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' ), 'Διόρθωσε την πρώτη παράγραφο.' ) && false !== strpos( (string) ( $GLOBALS['SENT_EMAILS'][0]['message'] ?? '' ), 'done' ) && ! empty( $report_rows ) && 'Διόρθωσε την πρώτη παράγραφο.' === (string) ( $report_rows[0]['data']['comment_report'][0]['text'] ?? '' ) && 'awaiting_approval' === ( $report_rows[0]['data']['outcome'] ?? '' ) );
+rap_check( 'successful Comments round includes the per-comment report in the approval email and History', false !== strpos( (string) ( $c1_pkg_mails[0]['message'] ?? '' ), 'Διόρθωσε την πρώτη παράγραφο.' ) && false !== strpos( (string) ( $c1_pkg_mails[0]['message'] ?? '' ), 'done' ) && ! empty( $report_rows ) && 'Διόρθωσε την πρώτη παράγραφο.' === (string) ( $report_rows[0]['data']['comment_report'][0]['text'] ?? '' ) && 'awaiting_approval' === ( $report_rows[0]['data']['outcome'] ?? '' ) );
 $tok2 = $raw_token_from_emails();
 $comment_tokens = $A::get_tokens( $post_id );
 rap_check( 'Comments token old round consumed and new round token issued', $tok2 !== $tok1 && 2 === count( $comment_tokens ) && 0 < (int) $comment_tokens[0]['used_at'] && 0 === (int) $comment_tokens[1]['used_at'] );
@@ -516,7 +518,8 @@ $queue_openai( [ $orch_ready, $article_json( 'Διορθωμένος τίτλο�
 $GLOBALS['SENT_EMAILS'] = [];
 $c2 = $A::submit_comments( $post_id, $tok2, 'Δεύτερος γύρος σχολίων.', 9 );
 $st = $A::get_state( $post_id );
-rap_check( 'second Comments round works and sends another fresh email', ! is_wp_error( $c2 ) && 2 === (int) $st['comment_round'] && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'awaiting_approval' === ( $st['approval_state'] ?? '' ) );
+$c2_pkg_mails = array_values( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['message'] ?? '' ), 'presshub_approval=' ); } ) );
+rap_check( 'second Comments round works and sends another fresh email', ! is_wp_error( $c2 ) && 2 === (int) $st['comment_round'] && 1 === count( $c2_pkg_mails ) && 'awaiting_approval' === ( $st['approval_state'] ?? '' ) );
 $tok3 = $raw_token_from_emails();
 // Third comment round hits the max; no AI calls and no new version.
 $versions_before = count( $H::versions( $post_id ) );
@@ -539,7 +542,7 @@ $cf = $A::submit_comments( $post_id, $tok, 'Σχόλια που αποτυγχά
 $hist = $H::history( $post_id );
 rap_check( 'comment revision failure does not run a fallback and tells the editor', is_wp_error( $cf ) && 0 === count( array_filter( $hist, static function ( $r ) { return 'system_fallback' === ( $r['kind'] ?? '' ); } ) ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && 'awaiting_approval' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && ! empty( $GLOBALS['SENT_EMAILS'] ) );
 $fail_reports = array_values( array_filter( $hist, static function ( $r ) { return 'comment_report' === ( $r['kind'] ?? '' ) && 'failed' === ( $r['data']['outcome'] ?? '' ); } ) );
-$fail_mail = array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) $m['message'], 'Σχόλια που αποτυγχάνουν.' ); } );
+$fail_mail = array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) $m['message'], 'Σχόλια που αποτυγχάνουν.' ) && false !== strpos( (string) $m['message'], 'not_done' ); } );
 rap_check( 'failed comment revision emails the per-comment report once and stores it in History', ! empty( $fail_reports ) && ! empty( $fail_mail ) && false !== strpos( (string) array_values( $fail_mail )[0]['message'], 'not_done' ) );
 // Comment revision QA hold: held_qa, no new approval email.
 $reset_world( [ 'presshub_ai_research_round_max_loops' => 2 ] );
@@ -553,7 +556,7 @@ $st = $A::get_state( $post_id );
 $approval_mails = array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) $m['message'], 'presshub_approval=' ); } );
 rap_check( 'Comments revision held by QA stays Pending in Held by QA and sends no new approval email', ! is_wp_error( $ch ) && 'held_qa' === ( $st['approval_state'] ?? '' ) && 'held' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && empty( $approval_mails ) );
 $held_reports = array_values( array_filter( $H::history( $post_id ), static function ( $r ) { return 'comment_report' === ( $r['kind'] ?? '' ) && 'held' === ( $r['data']['outcome'] ?? '' ); } ) );
-$held_mail = array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) $m['message'], 'Σχόλια που θα κρατηθούν.' ); } );
+$held_mail = array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) $m['message'], 'Σχόλια που θα κρατηθούν.' ) && false !== strpos( (string) $m['message'], 'done' ); } );
 rap_check( 'QA-held comment revision emails the per-comment report to approvers without approval tokens', ! empty( $held_reports ) && ! empty( $held_mail ) && false !== strpos( (string) array_values( $held_mail )[0]['message'], 'Σχόλια που θα κρατηθούν.' ) && false !== strpos( (string) array_values( $held_mail )[0]['message'], 'done' ) && false === strpos( (string) array_values( $held_mail )[0]['message'], 'presshub_approval=' ) );
 
 // ---------------------------------------------------------------------
@@ -627,9 +630,10 @@ $tok_new = $raw_token_from_emails();
 $st = $A::get_state( $post_id );
 $old_try = $A::approve( $post_id, $tok_old, 9 );
 $new_try = $A::approve( $post_id, $tok_new, 10 );
-rap_check( 'reassigning Research approvers invalidates old tokens and sends a fresh link to the new editor', '' !== $tok_new && $tok_new !== $tok_old && 10 === (int) $st['approver_id'] && (int) $st['round'] === 2 && 1 === count( $GLOBALS['SENT_EMAILS'] ) && 'other@example.test' === ( $GLOBALS['SENT_EMAILS'][0]['to'] ?? '' ) && is_wp_error( $old_try ) && ! is_wp_error( $new_try ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
+$reassign_approval_mails = array_values( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['message'] ?? '' ), 'presshub_approval=' ); } ) );
+rap_check( 'reassigning Research approvers invalidates old tokens and sends a fresh link to the new editor', '' !== $tok_new && $tok_new !== $tok_old && 10 === (int) $st['approver_id'] && (int) $st['round'] === 2 && 1 === count( $reassign_approval_mails ) && 'other@example.test' === ( $reassign_approval_mails[0]['to'] ?? '' ) && is_wp_error( $old_try ) && ! is_wp_error( $new_try ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
 
-// Multi-approver: unanimous same-version approval & 2nd approver comments pooling.
+// Multi-approver: one reply is enough and forwards the response to all editors.
 $reset_world( [ 'presshub_ai_research_approvers' => [ 9, 10 ] ] );
 $post_id = $make_ready_post();
 $A::start_approval( $post_id );
@@ -639,12 +643,14 @@ foreach ( $GLOBALS['SENT_EMAILS'] as $mail ) {
         $m_toks[ $mail['to'] ] = rawurldecode( $mm[1] );
     }
 }
+$GLOBALS['SENT_EMAILS'] = [];
 $p_one = $A::approve( $post_id, $m_toks['approver@example.test'] ?? '', 9 );
-rap_check( 'multi-approver: first approval alone stays Pending awaiting_other_approvers', is_array( $p_one ) && 'awaiting_other_approvers' === ( $p_one['outcome'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
+$fwd_tos = array_column( $GLOBALS['SENT_EMAILS'], 'to' );
+$fwd_all_text = implode( "\n", array_column( $GLOBALS['SENT_EMAILS'], 'message' ) );
 $p_two = $A::approve( $post_id, $m_toks['other@example.test'] ?? '', 10 );
-rap_check( 'multi-approver: unanimous same-version approval publishes', ! is_wp_error( $p_two ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) );
+rap_check( 'single-editor approval publishes immediately, invalidates other tokens, and forwards to all editors', is_array( $p_one ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && is_wp_error( $p_two ) && in_array( 'approver@example.test', $fwd_tos, true ) && in_array( 'other@example.test', $fwd_tos, true ) && false !== strpos( $fwd_all_text, 'Approval Editor' ) && false === strpos( $fwd_all_text, 'presshub_approval=' ) );
 
-// Multi-approver: 2nd approver can submit comments during comments_open, pooled together.
+// Multi-approver: single editor comments immediately forward to all editors and trigger revision.
 $reset_world( [ 'presshub_ai_research_approvers' => [ 9, 10 ] ] );
 $post_id = $make_ready_post();
 $A::start_approval( $post_id );
@@ -654,12 +660,30 @@ foreach ( $GLOBALS['SENT_EMAILS'] as $mail ) {
         $m_toks2[ $mail['to'] ] = rawurldecode( $mm[1] );
     }
 }
-$c_a = $A::submit_comments( $post_id, $m_toks2['approver@example.test'] ?? '', 'Tighten intro.', 9 );
-rap_check( 'multi-approver: first comments collected while waiting for second approver', is_array( $c_a ) && 'comments_collected' === ( $c_a['outcome'] ?? '' ) && 'comments_open' === ( $A::get_state( $post_id )['approval_state'] ?? '' ) );
-$queue_openai( [ $orch_ready, $article_json( 'Pooled revision v2' ), $review_none, $good_qa ] );
+$queue_openai( [ $orch_ready, $article_json( 'Single editor revision v2' ), $review_none, $good_qa ] );
 $GLOBALS['SENT_EMAILS'] = [];
-$c_b = $A::submit_comments( $post_id, $m_toks2['other@example.test'] ?? '', 'Add conclusion.', 10 );
-rap_check( 'multi-approver: second approver comments pooled and trigger orchestrator revision', ! is_wp_error( $c_b ) && 'awaiting_approval' === ( $c_b['outcome'] ?? '' ) && 2 === count( $GLOBALS['SENT_EMAILS'] ) );
+$c_a = $A::submit_comments( $post_id, $m_toks2['approver@example.test'] ?? '', 'Tighten intro.', 9 );
+$c_fwd_mails = array_values( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['subject'] ?? '' ), 'Editor response' ); } ) );
+$c_fwd_tos = array_column( $c_fwd_mails, 'to' );
+$c_fwd_text = implode( "\n", array_column( $c_fwd_mails, 'message' ) );
+$c_pkg_mails = array_values( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['message'] ?? '' ), 'presshub_approval=' ); } ) );
+rap_check( 'single-editor comments immediately forward to all editors and trigger orchestrator revision', is_array( $c_a ) && ! is_wp_error( $c_a ) && 'awaiting_approval' === ( $c_a['outcome'] ?? '' ) && in_array( 'approver@example.test', $c_fwd_tos, true ) && in_array( 'other@example.test', $c_fwd_tos, true ) && false !== strpos( $c_fwd_text, 'Tighten intro.' ) && false === strpos( $c_fwd_text, 'presshub_approval=' ) && 2 === count( $c_pkg_mails ) );
+
+// Multi-approver: single editor corrected version passing QA publishes immediately and forwards to all editors.
+$reset_world( [ 'presshub_ai_research_approvers' => [ 9, 10 ] ] );
+$post_id = $make_ready_post();
+$A::start_approval( $post_id );
+$m_toks3 = [];
+foreach ( $GLOBALS['SENT_EMAILS'] as $mail ) {
+    if ( preg_match( '/presshub_approval=([A-Za-z0-9_\-%]+)/', (string) $mail['message'], $mm ) ) {
+        $m_toks3[ $mail['to'] ] = rawurldecode( $mm[1] );
+    }
+}
+$queue_openai( [ $review_none, $good_qa ] );
+$GLOBALS['SENT_EMAILS'] = [];
+$corr_one = $A::submit_corrected( $post_id, $m_toks3['approver@example.test'] ?? '', 'Διορθωμένο άρθρο', $valid_corrected_body(), 9 );
+$corr_fwd_tos = array_column( $GLOBALS['SENT_EMAILS'], 'to' );
+rap_check( 'single-editor corrected version passing QA publishes immediately and forwards to all editors', is_array( $corr_one ) && 'published' === ( $corr_one['outcome'] ?? '' ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && in_array( 'approver@example.test', $corr_fwd_tos, true ) && in_array( 'other@example.test', $corr_fwd_tos, true ) );
 
 // ---------------------------------------------------------------------
 // 10. D1: Retired team_enabled = 0 and research_articles_status = publish
@@ -851,19 +875,16 @@ foreach ( (array) $GLOBALS['SENT_EMAILS'] as $note_mail ) {
         $tokens_by_email[ (string) ( $note_mail['to'] ?? '' ) ] = rawurldecode( $nm[1] );
     }
 }
-$partial_on = $A::approve( $on_post, $tokens_by_email['approver@example.test'] ?? '', 9 );
-$on_partial_content = (string) ( $GLOBALS['POSTS_STORE'][ $on_post ]['post_content'] ?? '' );
-rap_check( '#533 note is not added before every approver approves', 'awaiting_other_approvers' === ( $partial_on['outcome'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $on_post ]['post_status'] ?? '' ) && false === strpos( $on_partial_content, 'presshub-ai-note' ) && empty( get_post_meta( $on_post, '_presshub_research_ai_note', true ) ) );
-$fin_on = $A::approve( $on_post, $tokens_by_email['other@example.test'] ?? '', 10 );
+$fin_on = $A::approve( $on_post, $tokens_by_email['approver@example.test'] ?? '', 9 );
 $on_content = (string) ( $GLOBALS['POSTS_STORE'][ $on_post ]['post_content'] ?? '' );
 $on_meta = get_post_meta( $on_post, '_presshub_research_ai_note', true );
 $on_names = is_array( $on_meta ) ? array_column( (array) ( $on_meta['editors'] ?? [] ), 'name' ) : [];
 $note_pos = strpos( $on_content, 'presshub-ai-note' );
 $piges_pos = strpos( $on_content, '<h2>Πηγές</h2>' );
-rap_check( '#533 publishing with the switch on adds the note before Πηγές with all approver names and approval date', is_array( $fin_on ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $on_post ]['post_status'] ?? '' ) && false !== $note_pos && false !== $piges_pos && $note_pos < $piges_pos && false !== strpos( $on_content, 'τεχνητής νοημοσύνης του PressHub' ) && false !== strpos( $on_content, 'Approval Editor, Other Editor' ) && is_array( $on_meta ) && false !== strpos( $on_content, (string) ( $on_meta['date'] ?? 'MISSING-DATE' ) ) );
-rap_check( '#533 note record stores names, date, version, page and escaped link', is_array( $on_meta ) && [ 'Approval Editor', 'Other Editor' ] === $on_names && 77 === (int) ( $on_meta['page_id'] ?? 0 ) && 'http://example.test/?p=77' === (string) ( $on_meta['page_url'] ?? '' ) && false !== strpos( (string) ( $on_meta['note_html'] ?? '' ), '<a href="http://example.test/?p=77">Πώς χρησιμοποιούμε την τεχνητή νοημοσύνη</a>' ) && 32 === strlen( (string) ( $on_meta['version_hash'] ?? '' ) ) );
+rap_check( '#533 publishing with the switch on after one editor approves adds the note before Πηγές with that editor name and approval date', is_array( $fin_on ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $on_post ]['post_status'] ?? '' ) && false !== $note_pos && false !== $piges_pos && $note_pos < $piges_pos && false !== strpos( $on_content, 'τεχνητής νοημοσύνης του PressHub' ) && false !== strpos( $on_content, 'Approval Editor' ) && is_array( $on_meta ) && false !== strpos( $on_content, (string) ( $on_meta['date'] ?? 'MISSING-DATE' ) ) );
+rap_check( '#533 note record stores names, date, version, page and escaped link', is_array( $on_meta ) && [ 'Approval Editor' ] === $on_names && 77 === (int) ( $on_meta['page_id'] ?? 0 ) && 'http://example.test/?p=77' === (string) ( $on_meta['page_url'] ?? '' ) && false !== strpos( (string) ( $on_meta['note_html'] ?? '' ), '<a href="http://example.test/?p=77">Πώς χρησιμοποιούμε την τεχνητή νοημοσύνη</a>' ) && 32 === strlen( (string) ( $on_meta['version_hash'] ?? '' ) ) );
 $on_box = $A::render_box( get_post( $on_post ) );
-rap_check( '#533 approval box shows the stored AI note record for editors', false !== strpos( $on_box, 'AI-assistance note on the published article' ) && false !== strpos( $on_box, 'Approval Editor, Other Editor' ) && false !== strpos( $on_box, substr( (string) ( $on_meta['version_hash'] ?? '' ), 0, 8 ) ) );
+rap_check( '#533 approval box shows the stored AI note record for editors', false !== strpos( $on_box, 'AI-assistance note on the published article' ) && false !== strpos( $on_box, 'Approval Editor' ) && false !== strpos( $on_box, substr( (string) ( $on_meta['version_hash'] ?? '' ), 0, 8 ) ) );
 
 // No AI-use page: the page line is left out cleanly.
 $reset_world( [ 'presshub_ai_research_ai_note_enabled' => 1, 'presshub_ai_research_ai_note_page_id' => 0 ] );

@@ -894,7 +894,13 @@ class PressHub_AI_Approval_Mailbox {
         $allowed = class_exists( 'PressHub_AI_Journalist_Questions' ) ? PressHub_AI_Journalist_Questions::allowed_reply_actions( $row ) : [];
         if ( ! in_array( $action, $allowed, true ) ) {
             $kind = class_exists( 'PressHub_AI_Journalist_Questions' ) ? PressHub_AI_Journalist_Questions::question_kind( $row ) : '';
-            $reason = ( 'cost_limit' === $kind && in_array( $action, [ 'continue', 'write_now' ], true ) ) ? 'question_marker_cost_limit' : 'question_marker_invalid';
+            if ( 'cost_limit' === $kind && in_array( $action, [ 'continue', 'write_now' ], true ) ) {
+                $reason = 'question_marker_cost_limit';
+            } elseif ( 'turn_limit' === $kind && 'continue' === $action ) {
+                $reason = 'question_turn_limit_maxed';
+            } else {
+                $reason = 'question_marker_invalid';
+            }
             return $this->reject_question( $reason, $parsed, $row );
         }
         $content = trim( (string) ( $marker['content'] ?? '' ) );
@@ -955,9 +961,10 @@ class PressHub_AI_Approval_Mailbox {
                 'question_reply_expired' => 'question_reply_expired',
                 'question_closed'        => 'question_closed',
                 'question_stale'         => 'question_stale',
-                'question_marker_invalid'=> 'question_marker_invalid',
-                'empty_answer'           => 'question_answer_empty',
-                'question_missing'       => 'question_closed',
+                'question_marker_invalid'   => 'question_marker_invalid',
+                'question_turn_limit_maxed' => 'question_turn_limit_maxed',
+                'empty_answer'              => 'question_answer_empty',
+                'question_missing'          => 'question_closed',
             ];
             return $this->reject_question( $map[ $code ] ?? 'question_closed', $parsed, $row );
         }
@@ -1060,7 +1067,8 @@ class PressHub_AI_Approval_Mailbox {
             'question_marker_multiple' => __( 'the reply has more than one reply marker', 'presshub-ai-editor' ),
             'question_marker_invalid'  => __( 'that marker is not valid for this question kind', 'presshub-ai-editor' ),
             'question_marker_cost_limit' => __( 'cost caps are not raised by email — raise the limit in Settings or reply STOP', 'presshub-ai-editor' ),
-            'question_answer_empty'    => __( 'the ANSWER:/COMMENTS: marker has no text', 'presshub-ai-editor' ),
+            'question_turn_limit_maxed'  => __( 'this article has already reached twice the maximum turn limit — reply WRITE NOW or STOP instead', 'presshub-ai-editor' ),
+            'question_answer_empty'      => __( 'the ANSWER:/COMMENTS: marker has no text', 'presshub-ai-editor' ),
             'auth_fail'                => __( 'the email authentication results (SPF/DKIM/DMARC) failed', 'presshub-ai-editor' ),
             'html_only'                => __( 'only a plain-text reply is accepted (not HTML-only)', 'presshub-ai-editor' ),
             'attachments'              => __( 'replies with attachments are not accepted', 'presshub-ai-editor' ),

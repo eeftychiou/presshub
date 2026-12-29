@@ -306,6 +306,30 @@ $run = $O::run(
 );
 ro_check( '#502 B without CONTINUE extra_turns the run stops at the article limit with no more turns', 'needs_editors' === ( $run['status'] ?? '' ) && 'max_turns_per_article' === ( $run['reason_code'] ?? '' ) && 0 === $no_extra_calls && 2 === (int) ( $run['usage']['article_turns'] ?? 0 ) );
 
+// 2× max-turns cap: grant_extra_turns clamps both article and same-round extensions at 2× base limits.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 4;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 3;
+$GLOBALS['POSTS_STORE'][78] = [ 'ID' => 78, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Cap test', 'post_content' => '' ];
+update_post_meta( 78, $O::USAGE_META, [ 'article_turns' => 3, 'round' => 1, 'round_turns' => 3, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.0 ] );
+$can_before = $O::can_authorize_extra_turns( 78, '2026-12-20', 'max_turns_per_round' );
+$granted_1  = $O::grant_extra_turns( 78, '2026-12-20', 3, 1 );
+$granted_2  = $O::grant_extra_turns( 78, '2026-12-20', 10, 1 );
+$eff_cap    = $O::effective_turn_limits( $granted_2 );
+ro_check( 'grant_extra_turns clamps article and same-round extensions at 2x base limits', true === $can_before && 3 === (int) $granted_1['extra_turns'] && 3 === (int) $granted_1['extra_round_turns'] && 4 === (int) $granted_2['extra_turns'] && 3 === (int) $granted_2['extra_round_turns'] && 8 === (int) $eff_cap['article_limit'] && 6 === (int) $eff_cap['round_limit'] );
+// Even if meta stores extra_turns above base, effective limits and loop stop strictly at 2×.
+update_post_meta( 78, $O::USAGE_META, [ 'article_turns' => 0, 'round' => 1, 'round_turns' => 3, 'round_searches' => 0, 'extra_turns' => 99, 'extra_round_turns' => 99, 'cost_article_usd' => 0.0 ] );
+$cap_calls = 0;
+$cap_run = $O::run(
+    [ 'post_id' => 78, 'date' => '2026-12-20', 'round' => 1, 'goal' => '2x round cap', 'topic_key' => 'roads' ],
+    [ 'decide' => static function () use ( &$cap_calls ) {
+        $cap_calls++;
+        return [ 'decision' => 'continue', 'reason' => 'push', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'push', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+$can_at_2x = $O::can_authorize_extra_turns( 78, '2026-12-20', 'max_turns_per_round' );
+ro_check( 'orchestrator strictly caps authorized round turns at 2x base limit', 'needs_editors' === ( $cap_run['status'] ?? '' ) && 'max_turns_per_round' === ( $cap_run['reason_code'] ?? '' ) && 3 === $cap_calls && 6 === (int) ( $cap_run['usage']['round_turns'] ?? 0 ) && false === $can_at_2x );
+
 // ---------------------------------------------------------------------
 // 4b. #503: refused tool calls don't exhaust the round; round 1 drafts.
 // ---------------------------------------------------------------------

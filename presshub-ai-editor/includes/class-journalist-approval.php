@@ -1015,7 +1015,7 @@ class PressHub_AI_Journalist_Approval {
         $package    = ! empty( $package ) ? $package : self::approval_package( $post_id, $state );
         $version_no = max( 1, (int) ( $package['version_no'] ?? 1 ) );
         $body  = '<!doctype html><html><body>';
-        $body .= '<p>' . esc_html__( 'The Research Orchestrator finished a research article and it passed the quality gate. Only the configured Research approvers can approve it, send comments or submit a corrected version. Approval requires every active approver to approve the same version.', 'presshub-ai-editor' ) . '</p>';
+        $body .= '<p>' . esc_html__( 'The Research Orchestrator finished a research article and it passed the quality gate. Only the configured Research approvers can approve it, send comments or submit a corrected version. One reply from any configured Research approver is enough to approve, request revisions, or submit a corrected version; every response is forwarded to all editors.', 'presshub-ai-editor' ) . '</p>';
         $body .= '<p><strong>' . esc_html__( 'Article:', 'presshub-ai-editor' ) . '</strong> ' . esc_html( $title ) . '<br />';
         $body .= '<strong>' . esc_html__( 'Version:', 'presshub-ai-editor' ) . '</strong> v' . (int) $version_no . ' · round ' . (int) $state['round'] . '<br />';
         $body .= '<strong>' . esc_html__( 'Deadline:', 'presshub-ai-editor' ) . '</strong> ' . esc_html( $deadline ) . '</p>';
@@ -1150,6 +1150,45 @@ class PressHub_AI_Journalist_Approval {
                 self::log( 'warning', 'Approval notification email failed.', [ 'post_id' => $post_id, 'to' => $to ] );
             }
         }
+    }
+
+    /** Forward an editor's approval/comments/corrected response to all editors (no approval token). */
+    private static function forward_editor_response( int $post_id, int $user_id, string $action, string $outcome_summary, string $response_text = '', string $via = 'screen' ): void {
+        $editor_name = '';
+        if ( $user_id > 0 && function_exists( 'get_userdata' ) ) {
+            $user = get_userdata( $user_id );
+            if ( $user ) {
+                $editor_name = trim( (string) ( $user->display_name ?? '' ) );
+                if ( '' === $editor_name && ! empty( $user->user_login ) ) {
+                    $editor_name = (string) $user->user_login;
+                }
+            }
+        }
+        if ( '' === $editor_name ) {
+            $editor_name = $user_id > 0 ? sprintf( /* translators: %d: user ID */ __( 'Editor #%d', 'presshub-ai-editor' ), $user_id ) : __( 'Editor', 'presshub-ai-editor' );
+        }
+        $post  = get_post( $post_id );
+        $title = $post && '' !== trim( (string) ( $post->post_title ?? '' ) ) ? (string) $post->post_title : '#' . $post_id;
+        $labels = [
+            'approve'   => __( 'Approved', 'presshub-ai-editor' ),
+            'comments'  => __( 'Comments submitted', 'presshub-ai-editor' ),
+            'corrected' => __( 'Corrected version submitted', 'presshub-ai-editor' ),
+        ];
+        $label = $labels[ $action ] ?? $action;
+        $lines = [
+            __( 'Article:', 'presshub-ai-editor' ) . ' ' . $title,
+            __( 'Editor:', 'presshub-ai-editor' ) . ' ' . $editor_name,
+            __( 'Action:', 'presshub-ai-editor' ) . ' ' . $label . ( '' !== $via ? ' (' . $via . ')' : '' ),
+            __( 'Outcome:', 'presshub-ai-editor' ) . ' ' . $outcome_summary,
+        ];
+        $response_text = trim( $response_text );
+        if ( '' !== $response_text ) {
+            $lines[] = '';
+            $lines[] = __( 'Response:', 'presshub-ai-editor' );
+            $lines[] = $response_text;
+        }
+        $subject = sprintf( /* translators: %s: article title */ __( 'Editor response on research article: %s', 'presshub-ai-editor' ), wp_html_excerpt( $title, 80, '…' ) );
+        self::notify_editors( $post_id, $subject, implode( "\n", $lines ) );
     }
 
     // ------------------------------------------------------------------
@@ -1882,49 +1921,19 @@ class PressHub_AI_Journalist_Approval {
             'via'          => $via,
         ];
         $state['approvals'] = $approvals;
-
-        $active_ids = self::active_approvers();
-        $missing    = [];
-        foreach ( $active_ids as $aid ) {
-            $entry = $approvals[ $aid ] ?? null;
-            if ( ! is_array( $entry ) || (string) ( $entry['version_hash'] ?? '' ) !== $version_hash ) {
-                $missing[] = $aid;
-            }
-        }
-        if ( ! empty( $missing ) ) {
-            $state['approval_state'] = 'awaiting_approval';
-            self::save_state( $post_id, $state );
-            self::audit( 'journalist_approval_partial', $post_id, [
-                'round'             => (int) $state['round'],
-                'user_id'           => $user_id,
-                'version_hash'      => $version_hash,
-                'pending_approvers' => $missing,
-                'via'               => $via,
-            ] );
-            if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
-                PressHub_AI_Journalist_History::record_approval( $post_id, 'approval_answer', [
-                    'round'           => (int) $state['round'],
-                    'approval_state'  => 'awaiting_approval',
-                    'approval_editor' => $user_id,
-                    'user_id'         => $user_id,
-                    'author_type'     => 'human',
-                    'role'            => 'approver',
-                    'title'           => __( 'Approver approved current version (waiting for others)', 'presshub-ai-editor' ),
-                    'content'         => sprintf( __( 'Approved v%s; waiting for remaining approvers.', 'presshub-ai-editor' ), substr( $version_hash, 0, 8 ) ),
-                    'data'            => array_merge( [ 'action' => 'approve_partial', 'version_hash' => $version_hash, 'pending_approvers' => $missing, 'via' => $via ], $context ),
-                ] );
-            }
-            return [
-                'outcome'           => 'awaiting_other_approvers',
-                'approved_by'       => array_keys( $approvals ),
-                'pending_approvers' => $missing,
-                'version_hash'      => $version_hash,
-                'state'             => $state,
-            ];
-        }
-
+        self::save_state( $post_id, $state );
         self::invalidate_tokens( $post_id, 'approved' );
-        return self::publish_approved( $post_id, 'approve', $user_id, $state, $via, $context );
+        $result = self::publish_approved( $post_id, 'approve', $user_id, $state, $via, $context );
+        if ( ! empty( $result['published_now'] ) ) {
+            $summary = __( 'Published immediately.', 'presshub-ai-editor' );
+        } elseif ( ! empty( $result['scheduled_slot'] ) ) {
+            $slot_str = function_exists( 'wp_date' ) ? wp_date( 'Y-m-d H:i', (int) $result['scheduled_slot'] ) : gmdate( 'Y-m-d H:i', (int) $result['scheduled_slot'] );
+            $summary  = sprintf( /* translators: %s: scheduled timestamp */ __( 'Scheduled to publish at %s.', 'presshub-ai-editor' ), $slot_str );
+        } else {
+            $summary = __( 'Approved.', 'presshub-ai-editor' );
+        }
+        self::forward_editor_response( $post_id, $user_id, 'approve', $summary, '', $via );
+        return $result;
     }
 
     public static function approve( int $post_id, string $raw_token, int $user_id = 0 ) {
@@ -2001,25 +2010,6 @@ class PressHub_AI_Journalist_Approval {
             self::notify_editors( $post_id, __( 'Research article approvers disagreed', 'presshub-ai-editor' ), $state['error'] );
             return [ 'outcome' => 'conflict', 'conflicts' => $combined['conflicts'], 'state' => $state ];
         }
-        $active_ids   = self::active_approvers();
-        $responded    = array_keys( (array) ( $state['approvals'] ?? [] ) );
-        foreach ( $round_comments as $rc ) {
-            $rid = (int) ( $rc['approver_id'] ?? 0 );
-            if ( $rid > 0 ) {
-                $responded[] = $rid;
-            }
-        }
-        $responded = array_values( array_unique( array_map( 'intval', $responded ) ) );
-        $pending   = array_values( array_diff( $active_ids, $responded ) );
-        if ( count( $active_ids ) > 1 && ! empty( $pending ) ) {
-            $state['approval_state'] = 'comments_open';
-            $state['conflicts']      = [];
-            $state['error']          = '';
-            self::save_state( $post_id, $state );
-            self::set_marker( $post_id, 'comments_open' );
-            self::audit( 'journalist_approval_comments', $post_id, [ 'round' => (int) $state['round'], 'user_id' => $user_id, 'comment_id' => $comment_id, 'pending_approvers' => $pending, 'via' => $via ] );
-            return [ 'outcome' => 'comments_collected', 'comment_id' => $comment_id, 'pending_approvers' => $pending, 'state' => $state ];
-        }
         $state['comment_round']  = $next_round;
         $state['approval_state'] = 'comments_open';
         $state['conflicts']      = [];
@@ -2027,6 +2017,7 @@ class PressHub_AI_Journalist_Approval {
         self::save_state( $post_id, $state );
         self::set_marker( $post_id, 'comments_open' );
         self::audit( 'journalist_approval_comments', $post_id, [ 'round' => (int) $state['round'], 'comment_round' => $next_round, 'user_id' => $user_id, 'comment_id' => $comment_id, 'via' => $via ] );
+        self::forward_editor_response( $post_id, $user_id, 'comments', __( 'Comments received; the Research Orchestrator is revising the article now.', 'presshub-ai-editor' ), $comments, $via );
         $result = self::run_comments_revision( $post_id, $comments, $user_id, $next_round, $combined['pooled'] );
         if ( is_wp_error( $result ) ) {
             $state = self::get_state( $post_id );
@@ -2295,7 +2286,6 @@ class PressHub_AI_Journalist_Approval {
         $state      = self::get_state( $post_id );
         $info       = self::current_version_info( $post_id );
         $new_hash   = (string) ( $info['version_hash'] ?? md5( $content ) );
-        $active_ids = self::active_approvers();
         $approvals  = [
             $user_id => [
                 'user_id'      => $user_id,
@@ -2304,17 +2294,19 @@ class PressHub_AI_Journalist_Approval {
                 'via'          => $via,
             ],
         ];
-        if ( count( $active_ids ) > 1 ) {
-            $started = self::start_approval( $post_id );
-            if ( is_wp_error( $started ) ) {
-                return $started;
-            }
-            $started['approvals'] = $approvals;
-            self::save_state( $post_id, $started );
-            $pending = array_values( array_diff( $active_ids, [ $user_id ] ) );
-            return [ 'outcome' => 'awaiting_other_approvers', 'status' => 'awaiting_approval', 'approved_by' => [ $user_id ], 'pending_approvers' => $pending, 'state' => $started ];
-        }
+        $state['approvals'] = $approvals;
+        self::save_state( $post_id, $state );
+        self::invalidate_tokens( $post_id, 'corrected' );
         $result = self::publish_approved( $post_id, 'corrected', $user_id, $state, $via, $context );
+        if ( ! empty( $result['published_now'] ) ) {
+            $summary = __( 'Corrected version passed QA and published immediately.', 'presshub-ai-editor' );
+        } elseif ( ! empty( $result['scheduled_slot'] ) ) {
+            $slot_str = function_exists( 'wp_date' ) ? wp_date( 'Y-m-d H:i', (int) $result['scheduled_slot'] ) : gmdate( 'Y-m-d H:i', (int) $result['scheduled_slot'] );
+            $summary  = sprintf( /* translators: %s: scheduled timestamp */ __( 'Corrected version passed QA and is scheduled to publish at %s.', 'presshub-ai-editor' ), $slot_str );
+        } else {
+            $summary = __( 'Corrected version passed QA.', 'presshub-ai-editor' );
+        }
+        self::forward_editor_response( $post_id, $user_id, 'corrected', $summary, $title, $via );
         return array_merge( [ 'outcome' => 'published', 'status' => 'done' ], $result );
     }
 

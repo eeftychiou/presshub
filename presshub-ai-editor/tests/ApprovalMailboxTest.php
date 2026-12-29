@@ -499,7 +499,9 @@ $mc = new $M( $client_c, $mailbox_cfg );
 $rc = $mc->poll();
 $stc = $A::get_state( $pc );
 $newmailc = $extract_code();
-am_check( 'COMMENTS reply runs the orchestrator revision and sends a fresh round; token consumed once', 1 === (int) ( $rc['accepted'] ?? 0 ) && 1 === (int) ( $stc['comment_round'] ?? 0 ) && 'awaiting_approval' === ( $stc['approval_state'] ?? '' ) && 4 === count( $GLOBALS['AM_REQUESTS'] ) && '' !== $newmailc['code'] && $newmailc['code'] !== $infc['code'] && 1 === count( $GLOBALS['SENT_EMAILS'] ) );
+$c_pkg_mails = array_values( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['message'] ?? '' ), 'presshub_approval=' ); } ) );
+$c_fwd_mails = array_values( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['subject'] ?? '' ), 'Editor response' ); } ) );
+am_check( 'COMMENTS reply runs the orchestrator revision, forwards response, and sends a fresh round; token consumed once', 1 === (int) ( $rc['accepted'] ?? 0 ) && 1 === (int) ( $stc['comment_round'] ?? 0 ) && 'awaiting_approval' === ( $stc['approval_state'] ?? '' ) && 4 === count( $GLOBALS['AM_REQUESTS'] ) && '' !== $newmailc['code'] && $newmailc['code'] !== $infc['code'] && 1 === count( $c_pkg_mails ) && ! empty( $c_fwd_mails ) );
 // #502 B: approval replies ignore question-style marker lines inside approval content.
 $enable_mailbox();
 $pmark = $make_post();
@@ -612,7 +614,8 @@ $r_ok = $m_ok->poll();
 $q_after = $Q::get_question( (int) $qrow['id'] );
 $q_run = $RA::get_run_state( $qdate );
 $q_audit = $audit_events();
-$conf = $GLOBALS['SENT_EMAILS'][0] ?? [];
+$conf_mails = array_values( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== stripos( (string) ( $m['subject'] ?? '' ), 'Question reply accepted' ); } ) );
+$conf = $conf_mails[0] ?? [];
 am_check( '#502 B valid question reply records the answer once, resumes the topic, confirms the recipient and moves the mail', 1 === (int) ( $r_ok['accepted'] ?? 0 ) && 'answered' === ( $q_after['status'] ?? '' ) && false !== strpos( (string) ( $q_after['answer'] ?? '' ), 'Δευτέρα' ) && 'email' === ( $q_after['answered_via'] ?? '' ) && 'answer' === ( $q_after['run_action'] ?? '' ) && 0 < (int) ( $q_after['reply_used_at'] ?? 0 ) && 'pending' === ( $q_run['topics'][0]['status'] ?? '' ) && 'answer' === ( $q_run['topics'][0]['resume_action'] ?? '' ) && 'approver@example.test' === ( $conf['to'] ?? '' ) && false !== stripos( (string) ( $conf['subject'] ?? '' ), 'Question reply accepted' ) && false !== strpos( (string) ( $conf['message'] ?? '' ), 'answer recorded' ) && false === strpos( (string) ( $conf['message'] ?? '' ), 'Δευτέρα' ) && ! empty( $c_ok->moved ) && false !== strpos( $q_audit, 'journalist_question_reply_accepted' ) && false === strpos( $q_audit, $qmail['code'] ) );
 // Gmail-style question reply with NO Reply-To header: accepted when From exactly matches.
 $enable_mailbox();
@@ -817,6 +820,75 @@ $ccw_r = ( new $M( $ccw_c, $mailbox_cfg ) )->poll();
 $ccw_after = $Q::get_question( (int) $ccq['id'] );
 $ccw_notice = $GLOBALS['SENT_EMAILS'][0] ?? [];
 am_check( '#502 B cost-limit WRITE NOW reply rejects with cost-cap reason, no claim', 1 === (int) ( $ccw_r['rejected'] ?? 0 ) && 'question_marker_cost_limit' === ( $ccw_r['messages'][0]['reason'] ?? '' ) && 'pending' === ( $ccw_after['status'] ?? '' ) && 0 === (int) ( $ccw_after['reply_used_at'] ?? 0 ) && false !== stripos( (string) ( $ccw_notice['message'] ?? '' ), 'cost caps are not raised by email' ) );
+
+// Single-editor email COMMENTS reply with 2 approvers triggers revision immediately & forwards comment to all editors.
+$enable_mailbox();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 10 ];
+$pmulti = $make_post();
+$start( $pmulti );
+$infmulti = '';
+$midmulti = '';
+$submulti = '';
+foreach ( $GLOBALS['SENT_EMAILS'] as $mm_mail ) {
+    if ( 'approver@example.test' === ( $mm_mail['to'] ?? '' ) && preg_match( '/\[reply-code:\s*([A-F0-9]{12})\]/i', (string) ( $mm_mail['subject'] ?? '' ), $mc_m ) ) {
+        $infmulti = strtoupper( $mc_m[1] );
+        $submulti = (string) ( $mm_mail['subject'] ?? '' );
+        foreach ( (array) ( $mm_mail['headers'] ?? [] ) as $hh ) {
+            if ( preg_match( '/^Message-ID:\s*(.+)$/i', (string) $hh, $mhh ) ) {
+                $midmulti = trim( $mhh[1] );
+            }
+        }
+    }
+}
+$GLOBALS['SENT_EMAILS'] = [];
+$queue_openai( [ $orch_ready, $article_json, $review_none, $good_qa ] );
+$cmulti = new AM_Fake_Imap_Client();
+$cmulti->add( $reply_raw( [ 'subject' => 'Re: ' . $submulti, 'text' => "COMMENTS:\r\nΠροσθέστε περισσότερα στοιχεία.", 'in_reply_to' => $midmulti ] ) );
+$rmulti = ( new $M( $cmulti, $mailbox_cfg ) )->poll();
+$multi_fwd = array_values( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['subject'] ?? '' ), 'Editor response' ); } ) );
+$multi_fwd_tos = array_column( $multi_fwd, 'to' );
+am_check( 'multi-approver email COMMENTS reply immediately revises and forwards to other editors', 1 === (int) ( $rmulti['accepted'] ?? 0 ) && in_array( 'other@example.test', $multi_fwd_tos, true ) && false !== strpos( implode( "\n", array_column( $multi_fwd, 'message' ) ), 'Προσθέστε περισσότερα στοιχεία.' ) );
+
+// Turn-limit email CONTINUE at 2× max turns is rejected with question_turn_limit_maxed (no claim).
+$enable_mailbox();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 8;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$Q::set_now( null );
+$max_date = '2026-12-26';
+$max_post = 865;
+$GLOBALS['POSTS_STORE'][ $max_post ] = [ 'ID' => $max_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα 2x ορίου', 'post_content' => '' ];
+update_post_meta( $max_post, '_presshub_research_orchestrator_usage', [ 'article_turns' => 16, 'round' => 2, 'round_turns' => 8, 'round_searches' => 0, 'extra_turns' => 8, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$max_notice = [ 'code' => 'max_turns_per_round', 'message' => 'Limit.', 'details' => [], 'post_id' => $max_post, 'date' => $max_date, 'round' => 2, 'article_turns' => 16, 'round_turns' => 8, 'cost_article_usd' => 0.1, 'cost_day_usd' => 0.1, 'limits' => [ 'max_turns_per_article' => 8, 'max_turns_per_round' => 8, 'round_max_searches' => 2 ], 'created_at' => gmdate( 'Y-m-d H:i:s' ) ];
+$max_q = $Q::ask( [ 'post_id' => $max_post, 'work_key' => $max_date . ':maxq', 'date' => $max_date, 'topic_key' => 'maxq', 'question' => 'Maxed?', 'reason' => 'max_turns_per_round', 'blocking' => false, 'state' => [ 'orchestrator_notice' => $max_notice ] ] );
+$seed_q_run( $max_date, $max_post, $max_q );
+$max_mail = $extract_qmail();
+$GLOBALS['SENT_EMAILS'] = [];
+$max_c = new AM_Fake_Imap_Client();
+$max_c->add( $reply_raw( [ 'subject' => 'Re: ' . $max_mail['subject'], 'text' => 'CONTINUE', 'in_reply_to' => $max_mail['message_id'] ] ) );
+$max_r = ( new $M( $max_c, $mailbox_cfg ) )->poll();
+$max_after = $Q::get_question( (int) $max_q['id'] );
+$max_rej = $GLOBALS['SENT_EMAILS'][0] ?? [];
+am_check( 'turn-limit CONTINUE reply at 2x max turns is rejected with question_turn_limit_maxed and no claim', 1 === (int) ( $max_r['rejected'] ?? 0 ) && 'question_turn_limit_maxed' === ( $max_r['messages'][0]['reason'] ?? '' ) && 'pending' === ( $max_after['status'] ?? '' ) && 0 === (int) ( $max_after['reply_used_at'] ?? 0 ) && false !== stripos( (string) ( $max_rej['message'] ?? '' ), 'twice the maximum turn limit' ) );
+
+// Multi-approver question email reply forwards the response to the other editor(s) while confirming to the sender.
+$enable_mailbox();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 10 ];
+$Q::set_now( null );
+$qf_date = '2026-12-27';
+$qf_post = 866;
+$GLOBALS['POSTS_STORE'][ $qf_post ] = [ 'ID' => $qf_post, 'post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Θέμα προώθησης', 'post_content' => '' ];
+$qf_notice = [ 'code' => 'max_turns_per_round', 'message' => 'Limit.', 'details' => [], 'post_id' => $qf_post, 'date' => $qf_date, 'round' => 1, 'article_turns' => 8, 'round_turns' => 8, 'cost_article_usd' => 0.1, 'cost_day_usd' => 0.1, 'limits' => [ 'max_turns_per_article' => 20, 'max_turns_per_round' => 8, 'round_max_searches' => 2 ], 'created_at' => gmdate( 'Y-m-d H:i:s' ) ];
+$qf = $Q::ask( [ 'post_id' => $qf_post, 'work_key' => $qf_date . ':qf', 'date' => $qf_date, 'topic_key' => 'qf', 'question' => 'Continue?', 'reason' => 'max_turns_per_round', 'blocking' => false, 'state' => [ 'orchestrator_notice' => $qf_notice ] ] );
+$seed_q_run( $qf_date, $qf_post, $qf );
+$qf_mail = $extract_qmail();
+$GLOBALS['SENT_EMAILS'] = [];
+$qf_c = new AM_Fake_Imap_Client();
+$qf_c->add( $reply_raw( [ 'subject' => 'Re: ' . $qf_mail['subject'], 'text' => 'CONTINUE', 'in_reply_to' => $qf_mail['message_id'] ] ) );
+$qf_r = ( new $M( $qf_c, $mailbox_cfg ) )->poll();
+$qf_fwd = array_values( array_filter( $GLOBALS['SENT_EMAILS'], static function ( $m ) { return false !== strpos( (string) ( $m['subject'] ?? '' ), 'Editor response on research question' ); } ) );
+$qf_fwd_tos = array_column( $qf_fwd, 'to' );
+am_check( 'multi-approver question email reply forwards to other editors', 1 === (int) ( $qf_r['accepted'] ?? 0 ) && in_array( 'other@example.test', $qf_fwd_tos, true ) && ! in_array( 'approver@example.test', $qf_fwd_tos, true ) && false !== strpos( implode( "\n", array_column( $qf_fwd, 'message' ) ), 'CONTINUE' ) );
 
 // ---------------------------------------------------------------------
 // 8. Mailbox read failure logs warning and never blocks links.

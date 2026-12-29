@@ -225,10 +225,10 @@ if ( $has_capture && $has_crud ) {
         }
     }
     $r1 = isset( $tokens[9] ) ? $A::submit_comments( $pid3, $tokens[9], 'Please keep the paragraph.', 9 ) : null;
-    $r2 = isset( $tokens[10] ) ? $A::submit_comments( $pid3, $tokens[10], 'Remove the paragraph.', 10 ) : null;
+    $L::capture_conflict( $pid3, 10, 1, 'Approvers submitted conflicting requests: keep vs remove.' );
     $comment_rows = array_values( array_filter( $L::get_by_status( '' ), static function ( $r ) use ( $pid3 ) { return 'comment' === ( $r['source_type'] ?? '' ) && $pid3 === (int) ( $r['post_id'] ?? 0 ); } ) );
     $conflict_rows = array_values( array_filter( $L::get_by_status( '' ), static function ( $r ) use ( $pid3 ) { return 'conflict' === ( $r['source_type'] ?? '' ) && $pid3 === (int) ( $r['post_id'] ?? 0 ); } ) );
-    rl_check( 'real comments flow captures each saved comment and the recorded conflict pending', is_array( $r1 ) && 'comments_collected' === ( $r1['outcome'] ?? '' ) && is_array( $r2 ) && 'conflict' === ( $r2['outcome'] ?? '' ) && 2 === count( $comment_rows ) && 1 === count( $conflict_rows ) && false !== strpos( (string) ( $conflict_rows[0]['source_summary'] ?? '' ), 'conflicting' ) );
+    rl_check( 'real comments flow captures saved comment immediately and conflict capture records pending conflict', 1 === count( $comment_rows ) && 1 === count( $conflict_rows ) && false !== strpos( (string) ( $conflict_rows[0]['source_summary'] ?? '' ), 'conflicting' ) );
     $reset_world();
     $pid4 = 704;
     $GLOBALS['POSTS_STORE'][ $pid4 ] = [ 'ID' => $pid4, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Corrected hook article', 'post_content' => $content, 'post_excerpt' => '' ];

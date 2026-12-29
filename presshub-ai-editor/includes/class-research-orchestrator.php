@@ -52,6 +52,9 @@ class PressHub_AI_Research_Orchestrator {
     /** Hard cap on consecutive blocked/refused tool calls per run, so refunded turns cannot loop forever (#503). */
     const MAX_BLOCKED_TOOL_CALLS = 20;
 
+    /** Maximum multiplier allowed when a human editor authorizes extra turns. */
+    const MAX_TURN_MULTIPLIER = 2;
+
     /** Discovery tools whose verified results merge into the writer evidence (#554 slice 1). */
     const DISCOVERY_TOOLS = [ 'web_search', 'academic_search', 'fetch_source', 'archive_search', 'social_monitor', 'document_portal' ];
 
@@ -276,32 +279,35 @@ class PressHub_AI_Research_Orchestrator {
     /** Read usage + persisted cost ledger for an article/round. */
     public static function usage( int $post_id, string $date, int $round = 1 ): array {
         $usage = [
-            'article_turns'    => 0,
-            'round'            => max( 1, $round ),
-            'round_turns'      => 0,
-            'round_searches'   => 0,
-            'round1_searches'  => 0,
-            'extra_turns'      => 0,
-            'cost_article_usd' => 0.0,
-            'cost_day_date'    => $date,
-            'cost_day_usd'     => 0.0,
+            'article_turns'     => 0,
+            'round'             => max( 1, $round ),
+            'round_turns'       => 0,
+            'round_searches'    => 0,
+            'round1_searches'   => 0,
+            'extra_turns'       => 0,
+            'extra_round_turns' => 0,
+            'cost_article_usd'  => 0.0,
+            'cost_day_date'     => $date,
+            'cost_day_usd'      => 0.0,
         ];
         if ( $post_id > 0 ) {
             $meta = get_post_meta( $post_id, self::USAGE_META, true );
             if ( is_array( $meta ) ) {
-                $usage['article_turns']    = max( 0, (int) ( $meta['article_turns'] ?? 0 ) );
-                $usage['round']            = max( 1, (int) ( $meta['round'] ?? $round ) );
-                $usage['round_turns']      = max( 0, (int) ( $meta['round_turns'] ?? 0 ) );
-                $usage['round_searches']   = max( 0, (int) ( $meta['round_searches'] ?? 0 ) );
-                $usage['round1_searches']  = max( 0, (int) ( $meta['round1_searches'] ?? 0 ) );
-                $usage['extra_turns']      = max( 0, (int) ( $meta['extra_turns'] ?? 0 ) );
-                $usage['cost_article_usd'] = max( 0.0, (float) ( $meta['cost_article_usd'] ?? 0.0 ) );
+                $usage['article_turns']     = max( 0, (int) ( $meta['article_turns'] ?? 0 ) );
+                $usage['round']             = max( 1, (int) ( $meta['round'] ?? $round ) );
+                $usage['round_turns']       = max( 0, (int) ( $meta['round_turns'] ?? 0 ) );
+                $usage['round_searches']    = max( 0, (int) ( $meta['round_searches'] ?? 0 ) );
+                $usage['round1_searches']   = max( 0, (int) ( $meta['round1_searches'] ?? 0 ) );
+                $usage['extra_turns']       = max( 0, (int) ( $meta['extra_turns'] ?? 0 ) );
+                $usage['extra_round_turns'] = max( 0, (int) ( $meta['extra_round_turns'] ?? 0 ) );
+                $usage['cost_article_usd']  = max( 0.0, (float) ( $meta['cost_article_usd'] ?? 0.0 ) );
             }
         }
         if ( $usage['round'] !== max( 1, $round ) ) {
-            $usage['round']          = max( 1, $round );
-            $usage['round_turns']    = 0;
-            $usage['round_searches'] = 0;
+            $usage['round']             = max( 1, $round );
+            $usage['round_turns']       = 0;
+            $usage['round_searches']    = 0;
+            $usage['extra_round_turns'] = 0;
         }
         $days = get_option( self::DAY_COST_OPTION, [] );
         if ( is_array( $days ) && isset( $days[ $date ] ) ) {
@@ -313,13 +319,14 @@ class PressHub_AI_Research_Orchestrator {
     private static function save_usage( int $post_id, string $date, array $usage ): void {
         if ( $post_id > 0 ) {
             update_post_meta( $post_id, self::USAGE_META, [
-                'article_turns'    => max( 0, (int) $usage['article_turns'] ),
-                'round'            => max( 1, (int) $usage['round'] ),
-                'round_turns'      => max( 0, (int) $usage['round_turns'] ),
-                'round_searches'   => max( 0, (int) ( $usage['round_searches'] ?? 0 ) ),
-                'round1_searches'  => max( 0, (int) ( $usage['round1_searches'] ?? 0 ) ),
-                'extra_turns'      => max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ),
-                'cost_article_usd' => round( max( 0.0, (float) $usage['cost_article_usd'] ), 6 ),
+                'article_turns'     => max( 0, (int) $usage['article_turns'] ),
+                'round'             => max( 1, (int) $usage['round'] ),
+                'round_turns'       => max( 0, (int) $usage['round_turns'] ),
+                'round_searches'    => max( 0, (int) ( $usage['round_searches'] ?? 0 ) ),
+                'round1_searches'   => max( 0, (int) ( $usage['round1_searches'] ?? 0 ) ),
+                'extra_turns'       => max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ),
+                'extra_round_turns' => max( 0, (int) ( $usage['extra_round_turns'] ?? 0 ) ),
+                'cost_article_usd'  => round( max( 0.0, (float) $usage['cost_article_usd'] ), 6 ),
             ] );
         }
         $days = get_option( self::DAY_COST_OPTION, [] );
@@ -352,14 +359,67 @@ class PressHub_AI_Research_Orchestrator {
         return $usage;
     }
 
-    /** Grant a bounded extra-turn allowance for a human CONTINUE reply. */
-    public static function grant_extra_turns( int $post_id, string $date, int $turns, int $round = 0 ): array {
-        if ( $round <= 0 ) {
-            $meta  = $post_id > 0 ? get_post_meta( $post_id, self::USAGE_META, true ) : [];
-            $round = is_array( $meta ) && ! empty( $meta['round'] ) ? max( 1, (int) $meta['round'] ) : 1;
+    /** Effective turn limits including authorized extras, hard-capped at MAX_TURN_MULTIPLIER × base. */
+    public static function effective_turn_limits( array $usage, ?array $limits = null ): array {
+        $limits        = is_array( $limits ) ? $limits : self::limits();
+        $base_article  = max( 0, (int) ( $limits['max_turns_per_article'] ?? 0 ) );
+        $base_round    = max( 0, (int) ( $limits['max_turns_per_round'] ?? 0 ) );
+        $max_article   = $base_article * self::MAX_TURN_MULTIPLIER;
+        $max_round     = $base_round * self::MAX_TURN_MULTIPLIER;
+        $extra_article = min( $base_article, max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ) );
+        $extra_round   = min( $base_round, max( 0, (int) ( $usage['extra_round_turns'] ?? 0 ) ) );
+        return [
+            'base_article'            => $base_article,
+            'base_round'              => $base_round,
+            'max_article'             => $max_article,
+            'max_round'               => $max_round,
+            'extra_article'           => $extra_article,
+            'extra_round'             => $extra_round,
+            'article_limit'           => min( $max_article, $base_article + $extra_article ),
+            'round_limit'             => min( $max_round, $base_round + $extra_round ),
+            'remaining_article_extra' => max( 0, $base_article - $extra_article ),
+            'remaining_round_extra'   => max( 0, $base_round - $extra_round ),
+        ];
+    }
+
+    /** Whether a human editor may still authorize extra turns (strictly bounded at 2× base limits). */
+    public static function can_authorize_extra_turns( int $post_id, string $date, string $code = '', ?array $limits = null ): bool {
+        $stored_meta = $post_id > 0 ? get_post_meta( $post_id, self::USAGE_META, true ) : [];
+        $round       = is_array( $stored_meta ) && ! empty( $stored_meta['round'] ) ? max( 1, (int) $stored_meta['round'] ) : 1;
+        $usage       = self::usage( $post_id, $date, $round );
+        $eff         = self::effective_turn_limits( $usage, $limits );
+        if ( (int) $usage['article_turns'] >= (int) $eff['max_article'] ) {
+            return false;
         }
-        $usage = self::usage( $post_id, $date, $round );
-        $usage['extra_turns'] = max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ) + max( 0, $turns );
+        if ( 'max_turns_per_article' === $code ) {
+            return (int) $eff['remaining_article_extra'] > 0;
+        }
+        if ( 'max_turns_per_round' === $code ) {
+            return (int) $usage['round_turns'] < (int) $eff['max_round']
+                && ( (int) $eff['remaining_article_extra'] > 0 || (int) $usage['article_turns'] < (int) $eff['article_limit'] );
+        }
+        return (int) $eff['remaining_article_extra'] > 0;
+    }
+
+    /** Grant a bounded extra-turn allowance for a human CONTINUE reply (hard-capped at 2× max turns). */
+    public static function grant_extra_turns( int $post_id, string $date, int $turns, int $round = 0 ): array {
+        $stored_meta = $post_id > 0 ? get_post_meta( $post_id, self::USAGE_META, true ) : [];
+        $prev_round  = is_array( $stored_meta ) && ! empty( $stored_meta['round'] ) ? max( 1, (int) $stored_meta['round'] ) : 1;
+        if ( $round <= 0 ) {
+            $round = $prev_round;
+        }
+        $same_round        = ( $round === $prev_round );
+        $usage             = self::usage( $post_id, $date, $round );
+        $limits            = self::limits();
+        $max_article_extra = max( 0, (int) ( $limits['max_turns_per_article'] ?? 0 ) );
+        $max_round_extra   = max( 0, (int) ( $limits['max_turns_per_round'] ?? 0 ) );
+        $grant             = max( 0, $turns );
+        $usage['extra_turns'] = min( $max_article_extra, max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ) + $grant );
+        if ( $same_round ) {
+            $usage['extra_round_turns'] = min( $max_round_extra, max( 0, (int) ( $usage['extra_round_turns'] ?? 0 ) ) + $grant );
+        } else {
+            $usage['extra_round_turns'] = 0;
+        }
         self::save_usage( $post_id, $date, $usage );
         return $usage;
     }
@@ -367,11 +427,12 @@ class PressHub_AI_Research_Orchestrator {
     /** Manual retry / new round: clear extra turns and round counters, keep article/cost totals. */
     public static function reset_round_budget( int $post_id, string $date ): array {
         $usage = self::usage( $post_id, $date, 1 );
-        $usage['round']          = 1;
-        $usage['round_turns']    = 0;
-        $usage['round_searches'] = 0;
-        $usage['round1_searches'] = 0;
-        $usage['extra_turns']    = 0;
+        $usage['round']             = 1;
+        $usage['round_turns']       = 0;
+        $usage['round_searches']    = 0;
+        $usage['round1_searches']   = 0;
+        $usage['extra_turns']       = 0;
+        $usage['extra_round_turns'] = 0;
         self::save_usage( $post_id, $date, $usage );
         return $usage;
     }
@@ -1268,7 +1329,8 @@ class PressHub_AI_Research_Orchestrator {
                 );
             }
             // #503: reserve the last turns of round 1 for the first draft.
-            if ( self::can_draft_round_one( $context, $round ) && ! $draft_dirty && (int) $usage['round_turns'] >= max( 1, (int) $limits['max_turns_per_round'] - self::DRAFT_RESERVE_TURNS ) ) {
+            $eff_round = self::effective_turn_limits( $usage, $limits );
+            if ( self::can_draft_round_one( $context, $round ) && ! $draft_dirty && (int) $usage['round_turns'] >= max( 1, (int) $eff_round['round_limit'] - self::DRAFT_RESERVE_TURNS ) ) {
                 return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
             }
 
@@ -2026,19 +2088,33 @@ class PressHub_AI_Research_Orchestrator {
 
     /** Check turn and cost limits; return stop info or null. */
     private static function limit_stop( array $usage, array $limits ): ?array {
-        $article_limit = max( 0, (int) $limits['max_turns_per_article'] ) + max( 0, (int) ( $usage['extra_turns'] ?? 0 ) );
+        $eff           = self::effective_turn_limits( $usage, $limits );
+        $article_limit = (int) $eff['article_limit'];
         if ( $usage['article_turns'] >= $article_limit ) {
             return [
                 'code'    => 'max_turns_per_article',
                 'message' => sprintf( /* translators: 1: used turns, 2: limit */ __( 'The Research Orchestrator reached its per-article turn limit (%1$d/%2$d) and stopped for the human editors.', 'presshub-ai-editor' ), $usage['article_turns'], $article_limit ),
-                'details' => [ 'turn_limit' => 'article', 'used' => $usage['article_turns'], 'limit' => $article_limit, 'extra_turns' => max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ) ],
+                'details' => [
+                    'turn_limit'           => 'article',
+                    'used'                 => $usage['article_turns'],
+                    'limit'                => $article_limit,
+                    'extra_turns'          => (int) $eff['extra_article'],
+                    'max_authorized_limit' => (int) $eff['max_article'],
+                ],
             ];
         }
-        if ( $usage['round_turns'] >= $limits['max_turns_per_round'] ) {
+        $round_limit = (int) $eff['round_limit'];
+        if ( $usage['round_turns'] >= $round_limit ) {
             return [
                 'code'    => 'max_turns_per_round',
-                'message' => sprintf( /* translators: 1: used turns, 2: limit */ __( 'The Research Orchestrator reached its per-round turn limit (%1$d/%2$d) and stopped for the human editors.', 'presshub-ai-editor' ), $usage['round_turns'], $limits['max_turns_per_round'] ),
-                'details' => [ 'turn_limit' => 'round', 'used' => $usage['round_turns'], 'limit' => $limits['max_turns_per_round'] ],
+                'message' => sprintf( /* translators: 1: used turns, 2: limit */ __( 'The Research Orchestrator reached its per-round turn limit (%1$d/%2$d) and stopped for the human editors.', 'presshub-ai-editor' ), $usage['round_turns'], $round_limit ),
+                'details' => [
+                    'turn_limit'           => 'round',
+                    'used'                 => $usage['round_turns'],
+                    'limit'                => $round_limit,
+                    'extra_round_turns'    => (int) $eff['extra_round'],
+                    'max_authorized_limit' => (int) $eff['max_round'],
+                ],
             ];
         }
         if ( $limits['max_cost_per_article'] > 0 && $usage['cost_article_usd'] >= $limits['max_cost_per_article'] ) {
@@ -2093,10 +2169,11 @@ class PressHub_AI_Research_Orchestrator {
             'guidance'        => self::guidance(),
             'limits'          => [
                 'turns_article_used'   => $usage['article_turns'],
-                'turns_article_limit'  => max( 0, (int) $limits['max_turns_per_article'] ) + max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ),
-                'extra_turns'          => max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ),
+                'turns_article_limit'  => (int) self::effective_turn_limits( $usage, $limits )['article_limit'],
+                'extra_turns'          => (int) self::effective_turn_limits( $usage, $limits )['extra_article'],
                 'turns_round_used'     => $usage['round_turns'],
-                'turns_round_limit'    => $limits['max_turns_per_round'],
+                'turns_round_limit'    => (int) self::effective_turn_limits( $usage, $limits )['round_limit'],
+                'extra_round_turns'    => (int) self::effective_turn_limits( $usage, $limits )['extra_round'],
                 'round_searches_used'  => (int) ( $usage['round_searches'] ?? 0 ),
                 'round1_searches_used' => (int) ( $usage['round1_searches'] ?? 0 ),
                 'cost_article_usd'     => round( (float) $usage['cost_article_usd'], 4 ),
