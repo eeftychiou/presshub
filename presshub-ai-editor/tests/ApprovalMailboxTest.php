@@ -1066,6 +1066,101 @@ $r_rej10 = ( new $M( $c_rej10, $mailbox_cfg ) )->poll();
 $rej10_tos = array_column( $GLOBALS['SENT_EMAILS'], 'to' );
 am_check( 'sender_mismatch rejection notice routes to token approver 10 and includes mismatch_detail', 1 === (int) ( $r_rej10['rejected'] ?? 0 ) && 'sender_mismatch' === ( $r_rej10['messages'][0]['reason'] ?? '' ) && 'from_not_approver' === ( $r_rej10['messages'][0]['mismatch_detail'] ?? '' ) && 10 === (int) ( $r_rej10['messages'][0]['token_user_id'] ?? 0 ) && [ 'other@example.test' ] === $rej10_tos );
 
+// ---------------------------------------------------------------------
+// v2.143.51: Case-insensitive and natural English/Greek reply marker variations.
+// ---------------------------------------------------------------------
+$flex_approve_variants = [ 'Approved', 'approved.', '**Approved!**', 'I approve', 'OK, approved', 'Εγκρίνεται' ];
+foreach ( $flex_approve_variants as $v_text ) {
+    $enable_mailbox();
+    $vp = $make_post();
+    $start( $vp );
+    $vinfo = $extract_code();
+    $vc = new AM_Fake_Imap_Client();
+    $vc->add( $reply_raw( [ 'subject' => 'Re: ' . $vinfo['subject'], 'text' => $v_text, 'in_reply_to' => $vinfo['message_id'] ] ) );
+    $vr = ( new $M( $vc, $mailbox_cfg ) )->poll();
+    am_check(
+        "v2.143.51 approve variation accepted: {$v_text}",
+        1 === (int) ( $vr['accepted'] ?? 0 ) && 'approve' === ( $vr['messages'][0]['action'] ?? '' ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $vp ]['post_status'] ?? '' )
+    );
+}
+
+$flex_comment_variants = [
+    "Comment: Tighten the intro.",
+    "Comments\r\nTighten the intro.",
+    "Feedback: Clarify the legal point.",
+    "Σχόλια: Πρόσθεσε διευκρίνιση στον τίτλο.",
+    "COMMENTS:\r\nApproved by parliament yesterday — please clarify the date.",
+];
+foreach ( $flex_comment_variants as $idx => $c_text ) {
+    $enable_mailbox();
+    $cp = $make_post();
+    $start( $cp );
+    $cinfo = $extract_code();
+    $queue_openai( [ $orch_ready, $article_json, $review_none, $good_qa ] );
+    $cc = new AM_Fake_Imap_Client();
+    $cc->add( $reply_raw( [ 'subject' => 'Re: ' . $cinfo['subject'], 'text' => $c_text, 'in_reply_to' => $cinfo['message_id'] ] ) );
+    $cr = ( new $M( $cc, $mailbox_cfg ) )->poll();
+    am_check(
+        "v2.143.51 comments variation #{$idx} accepted without false marker_multiple",
+        1 === (int) ( $cr['accepted'] ?? 0 ) && 'comments' === ( $cr['messages'][0]['action'] ?? '' )
+    );
+}
+
+$flex_corrected_variants = [
+    "Corrected:\r\n" . $cor_body,
+    "Corrected version\r\n" . $cor_body,
+    "Διορθωμένη έκδοση:\r\n" . $cor_body,
+];
+foreach ( $flex_corrected_variants as $idx => $cor_text ) {
+    $enable_mailbox();
+    $xp = $make_post();
+    $start( $xp );
+    $xinfo = $extract_code();
+    $queue_openai( [ $review_none, $good_qa ] );
+    $xc = new AM_Fake_Imap_Client();
+    $xc->add( $reply_raw( [ 'subject' => 'Re: ' . $xinfo['subject'], 'text' => $cor_text, 'in_reply_to' => $xinfo['message_id'] ] ) );
+    $xr = ( new $M( $xc, $mailbox_cfg ) )->poll();
+    am_check(
+        "v2.143.51 corrected variation #{$idx} accepted",
+        1 === (int) ( $xr['accepted'] ?? 0 ) && 'corrected' === ( $xr['messages'][0]['action'] ?? '' )
+    );
+}
+
+$flex_new_article_subjects = [
+    'New article - Energy prices in Cyprus',
+    'Research article: EU sanctions review',
+    'Νέο άρθρο: Εξελίξεις στην Ανατολική Μεσόγειο',
+];
+foreach ( $flex_new_article_subjects as $na_sub ) {
+    $enable_mailbox();
+    $nac = new AM_Fake_Imap_Client();
+    $nac->add( $reply_raw( [ 'subject' => $na_sub, 'text' => 'Please prepare a balanced research brief.' ] ) );
+    $nar = ( new $M( $nac, $mailbox_cfg ) )->poll();
+    am_check(
+        "v2.143.51 new article subject variation accepted: {$na_sub}",
+        1 === (int) ( $nar['accepted'] ?? 0 ) && 'new_article' === ( $nar['messages'][0]['action'] ?? '' )
+    );
+}
+
+// Conflicting markers still reject with marker_multiple; plain non-marker notes still reject with marker_missing.
+$enable_mailbox();
+$mp = $make_post();
+$start( $mp );
+$minfo = $extract_code();
+$mc = new AM_Fake_Imap_Client();
+$mc->add( $reply_raw( [ 'subject' => 'Re: ' . $minfo['subject'], 'text' => "Approved\r\nComments: fix title", 'in_reply_to' => $minfo['message_id'] ] ) );
+$mr = ( new $M( $mc, $mailbox_cfg ) )->poll();
+am_check( 'v2.143.51 conflicting Approved + Comments markers still reject with marker_multiple', 1 === (int) ( $mr['rejected'] ?? 0 ) && 'marker_multiple' === ( $mr['messages'][0]['reason'] ?? '' ) );
+
+$enable_mailbox();
+$np = $make_post();
+$start( $np );
+$ninfo = $extract_code();
+$nc = new AM_Fake_Imap_Client();
+$nc->add( $reply_raw( [ 'subject' => 'Re: ' . $ninfo['subject'], 'text' => 'just a note', 'in_reply_to' => $ninfo['message_id'] ] ) );
+$nr = ( new $M( $nc, $mailbox_cfg ) )->poll();
+am_check( 'v2.143.51 plain non-marker note still rejects with marker_missing', 1 === (int) ( $nr['rejected'] ?? 0 ) && 'marker_missing' === ( $nr['messages'][0]['reason'] ?? '' ) );
+
 if ( $failures > 0 ) {
     echo "ApprovalMailboxTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

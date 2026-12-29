@@ -727,24 +727,44 @@ class PressHub_AI_Approval_Mailbox {
         $lines   = explode( "\n", $clean );
         $markers = [];
         foreach ( $lines as $i => $line ) {
-            $trimmed = trim( $line );
-            $m       = null;
-            if ( preg_match( '/^APPROVE\b/i', $trimmed ) ) {
-                $m = [ 'action' => 'approve', 'rest' => trim( substr( $trimmed, 7 ) ) ];
-            } elseif ( preg_match( '/^COMMENTS\s*:(.*)$/i', $trimmed, $mm ) ) {
-                $m = [ 'action' => 'comments', 'rest' => trim( $mm[1] ) ];
-            } elseif ( preg_match( '/^CORRECTED\s+VERSION\s*:(.*)$/i', $trimmed, $mm ) ) {
-                $m = [ 'action' => 'corrected', 'rest' => trim( $mm[1] ) ];
-            } elseif ( preg_match( '/^ANSWER\s*:(.*)$/i', $trimmed, $mm ) ) {
-                $m = [ 'action' => 'answer', 'rest' => trim( $mm[1] ) ];
-            } elseif ( preg_match( '/^CONTINUE\b(.*)$/i', $trimmed, $mm ) ) {
-                $m = [ 'action' => 'continue', 'rest' => trim( $mm[1] ) ];
-            } elseif ( preg_match( '/^WRITE\s+NOW\b(.*)$/i', $trimmed, $mm ) ) {
-                $m = [ 'action' => 'write_now', 'rest' => trim( $mm[1] ) ];
-            } elseif ( preg_match( '/^STOP\b(.*)$/i', $trimmed, $mm ) ) {
-                $m = [ 'action' => 'stop', 'rest' => trim( $mm[1] ) ];
-            } elseif ( preg_match( '/^(?:NEW\s+ARTICLE|RESEARCH)\s*:(.*)$/i', $trimmed, $mm ) ) {
-                $m = [ 'action' => 'new_article', 'rest' => trim( $mm[1] ) ];
+            $trimmed = preg_replace( '/^[\s\x{00A0}\x{200B}-\x{200D}\x{FEFF}]+|[\s\x{00A0}\x{200B}-\x{200D}\x{FEFF}]+$/u', '', $line );
+            $trimmed = is_string( $trimmed ) ? $trimmed : trim( $line );
+            $trimmed = preg_replace( '/^•\s*/u', '', $trimmed );
+            $trimmed = is_string( $trimmed ) ? $trimmed : trim( $line );
+            $trimmed = preg_replace( '/^[*_`]+|[*_`]+$/u', '', $trimmed );
+            $trimmed = is_string( $trimmed ) ? trim( $trimmed ) : trim( $line );
+            if ( '' === $trimmed ) {
+                continue;
+            }
+            $m = null;
+            if ( preg_match( '/^APPROVE\b(.*)$/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'approve', 'rest' => trim( (string) $mm[1] ) ];
+            } elseif ( preg_match( '/^APPROVED(?:\s*[:.!,-]+(.*)|\s*$)/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'approve', 'rest' => trim( (string) ( $mm[1] ?? '' ) ) ];
+            } elseif ( preg_match( '/^(?:I\s+|OK[\s,!.:-]+|YES[\s,!.:-]+|LGTM[\s,!.:-]+)APPROVE(?:D)?\b(.*)$/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'approve', 'rest' => trim( (string) $mm[1] ) ];
+            } elseif ( preg_match( '/^(?:APPROVAL|OK\s+TO\s+PUBLISH|GOOD\s+TO\s+GO|LGTM)(?:\s*[:.!,-]*\s*$)/iu', $trimmed ) ) {
+                $m = [ 'action' => 'approve', 'rest' => '' ];
+            } elseif ( preg_match( '/^(?:ΕΓΚΡ[ΙΊ]ΝΕΤΑΙ|ΕΓΚΡ[ΙΊ]ΝΩ|[ΕΈ]ΓΚΡΙΣΗ)(?:\s*[:.!,-]+(.*)|\s*$)/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'approve', 'rest' => trim( (string) ( $mm[1] ?? '' ) ) ];
+            } elseif ( preg_match( '/^(?:COMMENTS?|FEEDBACK|REVISIONS?|CHANGES|ΣΧ[ΟΌ]ΛΙ[ΑΟ]|ΠΑΡΑΤΗΡ[ΗΉ]ΣΕΙΣ)(?:\s*[:\-–—]\s*(.*)|\s*$)/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'comments', 'rest' => trim( (string) ( $mm[1] ?? '' ) ) ];
+            } elseif ( preg_match( '/^(?:CORRECTED(?:\s+(?:VERSION|TEXT|ARTICLE|DRAFT))?|CORRECTION|ΔΙΟΡΘΩΜ[ΕΈ]Ν[ΗΉ]\s+[ΕΈ]ΚΔΟΣΗ|ΔΙΟΡΘΩΜ[ΕΈ]ΝΟ\s+ΚΕ[ΙΊ]ΜΕΝΟ)(?:\s*[:\-–—]\s*(.*)|\s*$)/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'corrected', 'rest' => trim( (string) ( $mm[1] ?? '' ) ) ];
+            } elseif ( preg_match( '/^(?:ANSWER|REPLY|ΑΠ[ΑΆ]ΝΤΗΣΗ)(?:\s*[:\-–—]\s*(.*)|\s*$)/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'answer', 'rest' => trim( (string) ( $mm[1] ?? '' ) ) ];
+            } elseif ( preg_match( '/^CONTINUE\b(.*)$/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'continue', 'rest' => trim( (string) $mm[1] ) ];
+            } elseif ( preg_match( '/^(?:PROCEED|EXTEND|ΣΥΝ[ΕΈ]ΧΙΣΕ)(?:\s*[:.!,-]+(.*)|\s*$)/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'continue', 'rest' => trim( (string) ( $mm[1] ?? '' ) ) ];
+            } elseif ( preg_match( '/^(?:WRITE\s+NOW|DRAFT\s+NOW|ΓΡ[ΑΆ]ΨΕ\s+Τ[ΩΏ]ΡΑ)\b(.*)$/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'write_now', 'rest' => trim( (string) $mm[1] ) ];
+            } elseif ( preg_match( '/^STOP\b(.*)$/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'stop', 'rest' => trim( (string) $mm[1] ) ];
+            } elseif ( preg_match( '/^(?:CANCEL|ΑΚ[ΥΎ]ΡΩΣΕ|ΣΤΑΜ[ΑΆ]ΤΑ)(?:\s*[:.!,-]*\s*$)/iu', $trimmed ) ) {
+                $m = [ 'action' => 'stop', 'rest' => '' ];
+            } elseif ( preg_match( '/^(?:NEW\s+ARTICLE|RESEARCH(?:\s+ARTICLE)?|Ν[ΕΈ]Ο\s+[ΑΆ]ΡΘΡΟ)\s*[:\-–—]\s*(.*)$/iu', $trimmed, $mm ) ) {
+                $m = [ 'action' => 'new_article', 'rest' => trim( (string) $mm[1] ) ];
             }
             if ( null !== $m ) {
                 $after = array_slice( $lines, $i + 1 );
@@ -818,7 +838,7 @@ class PressHub_AI_Approval_Mailbox {
     }
 
     private static function parse_new_article_subject( string $subject ): ?string {
-        if ( 1 === preg_match( '/^\s*(?:NEW\s+ARTICLE|RESEARCH)\s*:\s*(.*)$/iu', trim( $subject ), $m ) ) {
+        if ( 1 === preg_match( '/^\s*(?:NEW\s+ARTICLE|RESEARCH(?:\s+ARTICLE)?|Ν[ΕΈ]Ο\s+[ΑΆ]ΡΘΡΟ)\s*[:\-–—]\s*(.*)$/iu', trim( $subject ), $m ) ) {
             return trim( (string) $m[1] );
         }
         return null;
