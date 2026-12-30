@@ -1187,6 +1187,45 @@ $nc->add( $reply_raw( [ 'subject' => 'Re: ' . $ninfo['subject'], 'text' => 'just
 $nr = ( new $M( $nc, $mailbox_cfg ) )->poll();
 am_check( 'v2.143.51 plain non-marker note still rejects with marker_missing', 1 === (int) ( $nr['rejected'] ?? 0 ) && 'marker_missing' === ( $nr['messages'][0]['reason'] ?? '' ) );
 
+// #581 (second review): the poll lock's atomic SQL path.
+$pl_db = new class() {
+    public $options = 'wp_options';
+    public $rows    = [];
+    public $sql     = [];
+    public function prepare( $query, ...$args ) {
+        $i = 0;
+        return preg_replace_callback( '/%s/', function () use ( $args, &$i ) { return "'" . (string) ( $args[ $i++ ] ?? '' ) . "'"; }, $query );
+    }
+    private static function vals( string $sql ): array { preg_match_all( "/'([^']*)'/", $sql, $m ); return $m[1]; }
+    public function query( $sql ) {
+        $this->sql[] = $sql;
+        $v = self::vals( $sql );
+        if ( 0 === stripos( $sql, 'INSERT IGNORE' ) ) { if ( isset( $this->rows[ $v[0] ] ) ) { return 0; } $this->rows[ $v[0] ] = $v[1]; return 1; }
+        if ( 0 === stripos( $sql, 'UPDATE' ) ) { if ( ( $this->rows[ $v[1] ] ?? null ) === $v[2] ) { $this->rows[ $v[1] ] = $v[0]; return 1; } return 0; }
+        if ( 0 === stripos( $sql, 'DELETE' ) ) { if ( ( $this->rows[ $v[0] ] ?? null ) === $v[1] ) { unset( $this->rows[ $v[0] ] ); return 1; } return 0; }
+        return 0;
+    }
+    public function get_var( $sql ) { $v = self::vals( $sql ); return $this->rows[ $v[0] ] ?? null; }
+};
+$pl_saved = $GLOBALS['wpdb'] ?? null;
+$GLOBALS['wpdb'] = $pl_db;
+$pl_claim   = new ReflectionMethod( $M, 'claim_poll_lock' );
+$pl_release = new ReflectionMethod( $M, 'release_poll_lock' );
+$pl_claim->setAccessible( true );
+$pl_release->setAccessible( true );
+$pl_opt = 'presshub_ai_approval_mailbox_poll_lock';
+$pl_a = (string) $pl_claim->invoke( null );
+$pl_b = (string) $pl_claim->invoke( null );
+am_check( '#581 DB path: the poll lock is claimed by INSERT IGNORE and a second poll is refused', '' !== $pl_a && '' === $pl_b && $pl_a === ( $pl_db->rows[ $pl_opt ] ?? '' ) );
+$pl_release->invoke( null, 'not-mine' );
+$pl_kept = isset( $pl_db->rows[ $pl_opt ] );
+$pl_release->invoke( null, $pl_a );
+am_check( '#581 DB path: only the owner\'s claim releases the poll lock', $pl_kept && ! isset( $pl_db->rows[ $pl_opt ] ) );
+$pl_db->rows[ $pl_opt ] = ( time() - 5 ) . '|crashed-poll';
+$pl_c = (string) $pl_claim->invoke( null );
+am_check( '#581 DB path: an expired poll lock is taken over by compare-and-swap', '' !== $pl_c && $pl_c === $pl_db->rows[ $pl_opt ] && false !== stripos( implode( "\n", $pl_db->sql ), 'UPDATE `wp_options`' ) );
+$GLOBALS['wpdb'] = $pl_saved;
+
 if ( $failures > 0 ) {
     echo "ApprovalMailboxTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

@@ -468,23 +468,58 @@ class PressHub_AI_Research_Orchestrator {
     }
 
     /**
-     * #580: add to the day's spend from the freshly read option (not from a
-     * possibly stale in-memory copy), so two articles running at once do not
-     * overwrite each other's day total. Returns the new day total.
+     * #580: add to the day's spend. With the real options table this is a
+     * compare-and-swap on the stored row (retried a few times), so two
+     * requests adding at the same moment cannot lose each other's cost.
+     * Without it (unit-test stubs) it adds to a freshly read copy.
+     * Returns the new day total.
      */
     private static function add_day_cost( string $date, float $usd ): float {
+        $usd = max( 0.0, $usd );
+        global $wpdb;
+        $atomic = isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'query' ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_var' );
+        if ( $atomic ) {
+            for ( $try = 0; $try < 8; $try++ ) {
+                $raw  = $wpdb->get_var( $wpdb->prepare( "SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s", self::DAY_COST_OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                $days = null === $raw ? [] : ( function_exists( 'maybe_unserialize' ) ? maybe_unserialize( (string) $raw ) : @unserialize( (string) $raw, [ 'allowed_classes' => false ] ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+                $days = self::add_to_days( is_array( $days ) ? $days : [], $date, $usd );
+                $next = function_exists( 'maybe_serialize' ) ? maybe_serialize( $days ) : serialize( $days ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+                if ( null === $raw ) {
+                    $done = 1 === (int) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')", self::DAY_COST_OPTION, $next ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                } else {
+                    $done = 1 === (int) $wpdb->query( $wpdb->prepare( "UPDATE `{$wpdb->options}` SET `option_value` = %s WHERE `option_name` = %s AND `option_value` = %s", $next, self::DAY_COST_OPTION, (string) $raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                    // An unchanged value (rounding to zero) matches no row but is fine.
+                    $done = $done || $next === (string) $raw;
+                }
+                if ( $done ) {
+                    if ( function_exists( 'wp_cache_delete' ) ) {
+                        wp_cache_delete( self::DAY_COST_OPTION, 'options' );
+                        wp_cache_delete( 'notoptions', 'options' );
+                    }
+                    return (float) $days[ $date ];
+                }
+            }
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Research day cost could not be updated atomically after several tries; writing it directly.', [ 'date' => $date ] );
+            }
+        }
         if ( function_exists( 'wp_cache_delete' ) ) {
             wp_cache_delete( self::DAY_COST_OPTION, 'options' );
         }
         $days = get_option( self::DAY_COST_OPTION, [] );
-        $days = is_array( $days ) ? $days : [];
-        $days[ $date ] = round( max( 0.0, (float) ( $days[ $date ] ?? 0.0 ) + max( 0.0, $usd ) ), 6 );
+        $days = self::add_to_days( is_array( $days ) ? $days : [], $date, $usd );
+        update_option( self::DAY_COST_OPTION, $days, false );
+        return (float) $days[ $date ];
+    }
+
+    /** Add $usd to $days[$date] and keep the last 30 days. */
+    private static function add_to_days( array $days, string $date, float $usd ): array {
+        $days[ $date ] = round( max( 0.0, (float) ( $days[ $date ] ?? 0.0 ) + $usd ), 6 );
         if ( count( $days ) > 30 ) {
             ksort( $days );
             $days = array_slice( $days, -30, null, true );
         }
-        update_option( self::DAY_COST_OPTION, $days, false );
-        return (float) $days[ $date ];
+        return $days;
     }
 
     /* ------------------------------------------------------------------
@@ -1646,7 +1681,18 @@ class PressHub_AI_Research_Orchestrator {
             }
             $summaries[] = $summary_row;
 
-            $cost_delta = self::charge( $post_id, $date, $usage, $before_id );
+            if ( 'prepare_post' === $tool ) {
+                // #580: prepare_post() charges its own image/SEO/QA calls to the
+                // article and the day, so the loop only picks up those totals.
+                $cost_delta = self::cost_from_token_logs_since( $before_id );
+                $fresh      = self::usage( $post_id, $date, max( 1, (int) ( $usage['round'] ?? 1 ) ) );
+                if ( (int) ( $args['post_id'] ?? 0 ) === $post_id ) {
+                    $usage['cost_article_usd'] = max( (float) ( $usage['cost_article_usd'] ?? 0.0 ), (float) $fresh['cost_article_usd'] );
+                }
+                $usage['cost_day_usd'] = max( (float) ( $usage['cost_day_usd'] ?? 0.0 ), (float) $fresh['cost_day_usd'] );
+            } else {
+                $cost_delta = self::charge( $post_id, $date, $usage, $before_id );
+            }
 
             self::log_and_audit( 'info', 'Research Orchestrator tool call: ' . $tool, [
                 'action'    => self::ACTION,
@@ -1833,11 +1879,16 @@ class PressHub_AI_Research_Orchestrator {
             }
             $reasons      = implode( '; ', $reason_parts );
             $revise_instr = trim( $w_instr . "\nFix these failed code checks before returning the draft: " . $reasons );
+            $rev_mark     = self::latest_token_log_id();
             $rev_res      = PressHub_AI_Journalist_Pipeline::run_single_role( 'writer', $request, [
                 'round'        => max( 1, (int) ( $context['round'] ?? 1 ) ),
                 'draft'        => $w_draft,
                 'instructions' => $revise_instr,
             ] );
+            // #580: the Writer revision is charged like the first draft.
+            if ( is_array( $usage ) ) {
+                self::charge( max( 0, (int) ( $context['post_id'] ?? 0 ) ), (string) ( $context['date'] ?? '' ), $usage, $rev_mark );
+            }
             if ( ! is_wp_error( $rev_res ) ) {
                 if ( ! empty( $rev_res['generation_record_id'] ) ) {
                     $records[] = (int) $rev_res['generation_record_id'];

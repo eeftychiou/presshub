@@ -1048,6 +1048,110 @@ $pr_step = $RA::step( $pr_date );
 $pr_alerts = array_merge( $ri_audit_events( 'research_topic_failed_emailed' ), $ri_audit_events( 'research_approver_alert_no_recipient' ) );
 ri_check( '#583 a failed topic in a partial run sends a per-topic approver alert', is_array( $pr_step ) && 'partial' === ( $pr_step['status'] ?? '' ) && ! empty( array_filter( $pr_alerts, static function ( $d ) { return 'roads' === ( $d['slug'] ?? '' ); } ) ) );
 
+// ---------------------------------------------------------------------
+// 15. Second review of #586: lock clash keeps a Hub Retry override, prune
+// reads the new lock format, the atomic SQL lock path and the atomic day cost.
+// ---------------------------------------------------------------------
+$reset_world();
+$lc_date = '2026-12-29';
+$seed_state( $lc_date, [ 'attempts' => $RA::MAX_ATTEMPTS, 'manual_override' => true ] );
+update_option( $RA::post_lock_option( $lc_date, 'roads' ), ( time() + 600 ) . '|someone-else', false );
+$lc_res   = $RA::step( $lc_date, 'roads' );
+$lc_topic = $RA::get_run_state( $lc_date )['topics'][0] ?? [];
+ri_check( '#579 a post-lock clash keeps the Hub Retry override and the attempt count', is_wp_error( $lc_res ) && 'research_post_locked' === $lc_res->get_error_code() && ! empty( $lc_topic['manual_override'] ) && $RA::MAX_ATTEMPTS === (int) ( $lc_topic['attempts'] ?? 0 ) && 'pending' === ( $lc_topic['status'] ?? '' ) );
+
+$reset_world();
+update_option( 'presshub_ai_research_articles_lock', ( time() - 5 ) . '|old-run', false );
+$RA::prune( $RA::today() );
+$pr_gone = false === get_option( 'presshub_ai_research_articles_lock', false );
+update_option( 'presshub_ai_research_articles_lock', ( time() + 600 ) . '|live-run', false );
+$RA::prune( $RA::today() );
+ri_check( '#578 prune() removes an expired "expires|token" run lock and keeps a live one', $pr_gone && false !== get_option( 'presshub_ai_research_articles_lock', false ) );
+
+// A small options table that understands the lock and day-cost SQL.
+$make_options_wpdb = static function () {
+    return new class() {
+        public $options = 'wp_options';
+        public $prefix  = 'wp_';
+        public $rows    = [];
+        public $sql     = [];
+        /** @var callable|null runs once before the next UPDATE (a concurrent writer) */
+        public $before_update = null;
+        public function prepare( $query, ...$args ) {
+            $i = 0;
+            return preg_replace_callback( '/%[sd]/', function ( $m ) use ( $args, &$i ) {
+                $v = $args[ $i++ ] ?? '';
+                return '%d' === $m[0] ? (string) (int) $v : "'" . str_replace( "'", "\\'", (string) $v ) . "'";
+            }, $query );
+        }
+        private static function vals( string $sql ): array {
+            preg_match_all( "/'((?:[^'\\\\]|\\\\.)*)'/", $sql, $m );
+            return array_map( static function ( $v ) { return str_replace( "\\'", "'", $v ); }, $m[1] );
+        }
+        public function query( $sql ) {
+            $this->sql[] = $sql;
+            $v = self::vals( $sql );
+            if ( 0 === stripos( $sql, 'INSERT IGNORE' ) ) {
+                if ( isset( $this->rows[ $v[0] ] ) ) { return 0; }
+                $this->rows[ $v[0] ] = $v[1];
+                return 1;
+            }
+            if ( 0 === stripos( $sql, 'UPDATE' ) ) {
+                if ( is_callable( $this->before_update ) ) { $cb = $this->before_update; $this->before_update = null; $cb( $this ); }
+                if ( isset( $this->rows[ $v[1] ] ) && $this->rows[ $v[1] ] === $v[2] ) { $this->rows[ $v[1] ] = $v[0]; return 1; }
+                return 0;
+            }
+            if ( 0 === stripos( $sql, 'DELETE' ) ) {
+                if ( isset( $this->rows[ $v[0] ] ) && $this->rows[ $v[0] ] === $v[1] ) { unset( $this->rows[ $v[0] ] ); return 1; }
+                return 0;
+            }
+            return 0;
+        }
+        public function get_var( $sql ) {
+            $this->sql[] = $sql;
+            $v = self::vals( $sql );
+            return $this->rows[ $v[0] ] ?? null;
+        }
+    };
+};
+$saved_wpdb = $GLOBALS['wpdb'];
+$fw = $make_options_wpdb();
+$GLOBALS['wpdb'] = $fw;
+$lk_opt  = $RA::post_lock_option( $lc_date, 'db-lock' );
+$lk_a    = $RA::acquire_post_lock( $lc_date, 'db-lock' );
+$lk_b    = $RA::acquire_post_lock( $lc_date, 'db-lock' );
+$lk_sql  = implode( "\n", $fw->sql );
+ri_check( '#578 DB path: the first claim is an INSERT IGNORE and a second claim of a live lock is refused', true === $lk_a && is_wp_error( $lk_b ) && 'research_post_locked' === $lk_b->get_error_code() && false !== stripos( $lk_sql, 'INSERT IGNORE INTO `wp_options`' ) && isset( $fw->rows[ $lk_opt ] ) );
+$lk_before = $fw->rows[ $lk_opt ];
+list( , $lk_tok ) = explode( '|', $lk_before, 2 );
+$RA::refresh_held_locks();
+list( $lk_exp_after ) = explode( '|', $fw->rows[ $lk_opt ], 2 );
+ri_check( '#578 DB path: refresh_held_locks() extends a lock this request still owns', $lk_exp_after >= time() + $RA::POST_LOCK_TTL - 2 && false !== strpos( $fw->rows[ $lk_opt ], '|' . $lk_tok ) );
+$fw->rows[ $lk_opt ] = ( time() + 900 ) . '|thief';
+$RA::refresh_held_locks();
+$RA::release_post_lock( $lc_date, 'db-lock' );
+ri_check( '#578 DB path: a lock taken over by another worker is not refreshed or released by the first', ( time() + 900 ) . '|thief' === $fw->rows[ $lk_opt ] );
+$fw->rows[ $lk_opt ] = ( time() - 10 ) . '|expired-owner';
+$fw->sql = [];
+$lk_take = $RA::acquire_post_lock( $lc_date, 'db-lock' );
+$lk_take_sql = implode( "\n", $fw->sql );
+$lk_mine = $fw->rows[ $lk_opt ];
+$RA::release_post_lock( $lc_date, 'db-lock' );
+ri_check( '#578 DB path: an expired lock is taken over by compare-and-swap UPDATE and released by an owner-checked DELETE', true === $lk_take && false !== stripos( $lk_take_sql, 'UPDATE `wp_options`' ) && false === strpos( $lk_mine, 'expired-owner' ) && ! isset( $fw->rows[ $lk_opt ] ) );
+
+$fw->sql = [];
+PressHub_AI_Research_Orchestrator::record_cost( 0, $lc_date, 1.5 );
+$fw->before_update = static function ( $db ) use ( $lc_date ) {
+    // Another request adds 2.0 between this request's read and its write.
+    $d = unserialize( $db->rows['presshub_ai_research_orchestrator_day_costs'] );
+    $d[ $lc_date ] = (float) $d[ $lc_date ] + 2.0;
+    $db->rows['presshub_ai_research_orchestrator_day_costs'] = serialize( $d );
+};
+$dc_usage = PressHub_AI_Research_Orchestrator::record_cost( 0, $lc_date, 0.5 );
+$dc_days  = unserialize( (string) ( $fw->rows['presshub_ai_research_orchestrator_day_costs'] ?? '' ) );
+ri_check( '#580 DB path: the day cost is a compare-and-swap that keeps a concurrent request\'s spend', is_array( $dc_days ) && abs( 4.0 - (float) ( $dc_days[ $lc_date ] ?? 0 ) ) < 0.0001 && abs( 4.0 - (float) ( $dc_usage['cost_day_usd'] ?? 0 ) ) < 0.0001 );
+$GLOBALS['wpdb'] = $saved_wpdb;
+
 if ( $failures > 0 ) {
     echo "ResearchIntegrationTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

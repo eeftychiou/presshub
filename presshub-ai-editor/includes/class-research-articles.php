@@ -1000,6 +1000,7 @@ class PressHub_AI_Research_Articles {
                 }
                 return $state;
             }
+            $had_override             = ! empty( $topic['manual_override'] );
             $topic['attempts']        = $attempts_before + 1;
             $topic['manual_override'] = false;
             // #579: save the attempt before running, so a hard stop cannot lose it.
@@ -1007,8 +1008,10 @@ class PressHub_AI_Research_Articles {
             $result = self::run_topic( $date, $topic );
             if ( is_wp_error( $result ) ) {
                 if ( 'research_post_locked' === $result->get_error_code() ) {
-                    // Another worker holds this topic: this was not an attempt.
-                    $topic['attempts'] = $attempts_before;
+                    // Another worker holds this topic: this was not an attempt,
+                    // and a queued Hub Retry keeps its override for the next run.
+                    $topic['attempts']        = $attempts_before;
+                    $topic['manual_override'] = $had_override;
                 } else {
                     // #579: back off before the watchdog runs it again.
                     $topic['next_at'] = time() + min( 3600, self::RETRY_BACKOFF * max( 1, (int) $topic['attempts'] ) );
@@ -1199,12 +1202,14 @@ class PressHub_AI_Research_Articles {
         // social searches, PDF reading) is charged once, here, so the build
         // itself leaves record_cost off.
         $mark = class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'cost_mark' ) ? PressHub_AI_Research_Orchestrator::cost_mark() : -1;
+        self::refresh_held_locks();
         $pack = PressHub_AI_Research_Evidence::build( $topic, [
             'date'            => $date,
             'exclude_post_id' => $post_id,
             'post_id'         => $post_id,
             'record_cost'     => $mark < 0,
         ] );
+        self::refresh_held_locks();
         self::charge_since( $post_id, $date, $mark );
         return $pack;
     }
@@ -1791,6 +1796,7 @@ class PressHub_AI_Research_Articles {
             }
         }
 
+        self::refresh_held_locks(); // #578: keep the locks through long phases.
         // 1. Featured image (same automatic image flow; D17: an image failure
         //    keeps a would-be-published article Pending with a recorded warning).
         $image = self::maybe_set_image( $post_id, $title, $content );
@@ -1807,6 +1813,7 @@ class PressHub_AI_Research_Articles {
             delete_post_meta( $post_id, self::META_WARNING );
         }
 
+        self::refresh_held_locks(); // #578: keep the locks through long phases.
         // 2. Automatic SEO: the live journalist_writer row (mapped in PressHub_AI_SEO).
         if ( class_exists( 'PressHub_AI_SEO' ) ) {
             try {
@@ -1818,6 +1825,7 @@ class PressHub_AI_Research_Articles {
             }
         }
 
+        self::refresh_held_locks(); // #578: keep the locks through long phases.
         // 3. Internal links (existing step), before Πηγές.
         if ( class_exists( 'PressHub_AI_Briefing_SEO' ) ) {
             try {
@@ -1855,6 +1863,7 @@ class PressHub_AI_Research_Articles {
         }
         update_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, $target );
 
+        self::refresh_held_locks(); // #578: keep the locks through long phases.
         // 4. Existing QA gate (post context as in #427); hold/error notification is the existing one.
         $gate = PressHub_AI_Publish_Gate::release( $post_id, 'post', 'research_article' );
         $result = is_array( $gate ) ? $gate : [ 'verdict' => 'pass', 'context' => 'post', 'checks' => [] ];
@@ -1864,6 +1873,7 @@ class PressHub_AI_Research_Articles {
             PressHub_AI_Journalist_History::sync_post_version( $post_id );
             PressHub_AI_Journalist_History::record_qa_result( $post_id, $result );
         }
+        self::refresh_held_locks();
         self::charge_since( $post_id, $date, $cost_mark );
         return $result;
     }
@@ -2869,9 +2879,13 @@ class PressHub_AI_Research_Articles {
                 $removed++;
             }
         }
+        // #578: locks are "expires|token" strings now; parse_lock() reads both formats.
         $lock = get_option( self::LOCK_OPTION, null );
-        if ( is_array( $lock ) && (int) ( $lock['expires_at'] ?? 0 ) <= time() ) {
-            delete_option( self::LOCK_OPTION );
+        if ( null !== $lock && false !== $lock && '' !== $lock ) {
+            list( $lock_exp ) = self::parse_lock( $lock );
+            if ( $lock_exp <= time() ) {
+                delete_option( self::LOCK_OPTION );
+            }
         }
         $fired = get_option( self::PIPELINE_FIRED_OPTION, [] );
         if ( is_array( $fired ) ) {
