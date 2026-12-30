@@ -81,6 +81,18 @@ class PressHub_Setup_Check {
             }
         }
 
+        // #583: with the QA gate off, research articles are finalised without an approval round.
+        if ( class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_enabled() && ! PressHub_AI_Settings_Storage::get_qa_enabled() ) {
+            $text = __( 'Daily research articles are switched on, but the QA gate is off, so finished research articles never get an approval round or an approval email; they wait in Pending until an editor finds them.', 'presshub-ai-editor' );
+            $section = class_exists( 'PressHub_Settings_Sections' ) ? PressHub_Settings_Sections::section_of( 'presshub_ai_qa_enabled' ) : '';
+            $problems[ $text ] = [
+                'text'  => $text,
+                'url'   => PressHub_Settings_Sections::url( '' !== $section ? $section : 'quality', 'presshub_ai_qa_enabled' ),
+                'link'  => __( 'Switch the QA gate on', 'presshub-ai-editor' ),
+                'level' => 'warning',
+            ];
+        }
+
         // #447: daily research articles are switched on but web search has no usable provider/key.
         if ( class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_enabled() && class_exists( 'PressHub_AI_Web_Search' ) ) {
             try {

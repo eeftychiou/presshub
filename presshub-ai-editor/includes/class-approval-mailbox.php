@@ -329,6 +329,63 @@ class PressHub_AI_Approval_Mailbox {
             $out['error'] = $msg;
             return $out;
         }
+        // #581: one poll at a time, so a long reply (a comment revision) is not
+        // fetched and rejected again by an overlapping poll.
+        $claim = self::claim_poll_lock();
+        if ( '' === $claim ) {
+            self::log( 'info', 'Approval mailbox check skipped: another check is still running.' );
+            $out['error'] = __( 'Another approval mailbox check is still running.', 'presshub-ai-editor' );
+            return $out;
+        }
+        try {
+            return $this->poll_locked( $out );
+        } finally {
+            self::release_poll_lock( $claim );
+        }
+    }
+
+    /** #581: lock option and lifetime for one mailbox check. */
+    const POLL_LOCK_OPTION = 'presshub_ai_approval_mailbox_poll_lock';
+    const POLL_LOCK_TTL    = 1800;
+
+    private static function claim_poll_lock(): string {
+        $now   = time();
+        $claim = ( $now + self::POLL_LOCK_TTL ) . '|' . ( function_exists( 'random_bytes' ) ? bin2hex( random_bytes( 8 ) ) : (string) wp_rand() );
+        global $wpdb;
+        if ( isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'query' ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_var' ) ) {
+            if ( 1 === (int) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')", self::POLL_LOCK_OPTION, $claim ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                return $claim;
+            }
+            $held = (string) $wpdb->get_var( $wpdb->prepare( "SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s", self::POLL_LOCK_OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            if ( (int) $held > $now ) {
+                return '';
+            }
+            return 1 === (int) $wpdb->query( $wpdb->prepare( "UPDATE `{$wpdb->options}` SET `option_value` = %s WHERE `option_name` = %s AND `option_value` = %s", $claim, self::POLL_LOCK_OPTION, $held ) ) ? $claim : ''; // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        }
+        if ( (int) get_option( self::POLL_LOCK_OPTION, 0 ) > $now ) {
+            return '';
+        }
+        update_option( self::POLL_LOCK_OPTION, $claim, false );
+        return $claim;
+    }
+
+    private static function release_poll_lock( string $claim ): void {
+        global $wpdb;
+        if ( isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'query' ) && method_exists( $wpdb, 'prepare' ) ) {
+            $wpdb->query( $wpdb->prepare( "DELETE FROM `{$wpdb->options}` WHERE `option_name` = %s AND `option_value` = %s", self::POLL_LOCK_OPTION, $claim ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            if ( function_exists( 'wp_cache_delete' ) ) {
+                wp_cache_delete( self::POLL_LOCK_OPTION, 'options' );
+                wp_cache_delete( 'notoptions', 'options' );
+            }
+            return;
+        }
+        if ( (string) get_option( self::POLL_LOCK_OPTION, '' ) === $claim ) {
+            delete_option( self::POLL_LOCK_OPTION );
+        }
+    }
+
+    /** The body of poll(), run while this request holds the poll lock. */
+    private function poll_locked( array $out ): array {
         $sel = $this->open();
         if ( is_wp_error( $sel ) ) {
             $msg = __( 'Approval mailbox read failed: ', 'presshub-ai-editor' ) . $sel->get_error_message();
@@ -622,6 +679,8 @@ class PressHub_AI_Approval_Mailbox {
         $out['in_reply_to'] = implode( ' ', (array) ( $headers_all['in-reply-to'] ?? [] ) );
         $out['references']  = implode( ' ', (array) ( $headers_all['references'] ?? [] ) );
         $out['attachments'] = count( (array) ( $msg['attachments'] ?? [] ) );
+        // #584: the topmost Authentication-Results is the receiving provider's own verdict.
+        $out['auth_top']    = (string) ( array_values( (array) ( $headers_all['authentication-results'] ?? [] ) )[0] ?? '' );
         $out['auth']        = implode( ' ', array_merge( (array) ( $headers_all['authentication-results'] ?? [] ), (array) ( $headers_all['arc-authentication-results'] ?? [] ), (array) ( $headers_all['received-spf'] ?? [] ) ) );
 
         $body_text = trim( (string) ( $msg['text'] ?? '' ) );
@@ -859,6 +918,45 @@ class PressHub_AI_Approval_Mailbox {
         return false;
     }
 
+    /**
+     * #584: whether the provider's own (topmost) Authentication-Results proves
+     * the From domain: dmarc=pass, or dkim=pass with header.d (or header.i)
+     * equal to the From domain or a parent domain of it (relaxed alignment).
+     * Missing results, "none", "neutral" and unaligned passes do not count.
+     */
+    public static function new_article_auth_verified( array $parsed ): bool {
+        $from = strtolower( (string) ( $parsed['from'] ?? '' ) );
+        $at   = strrpos( $from, '@' );
+        if ( false === $at ) {
+            return false;
+        }
+        $from_domain = rtrim( substr( $from, $at + 1 ), '.' );
+        $auth        = strtolower( (string) ( $parsed['auth_top'] ?? '' ) );
+        if ( '' === $from_domain || '' === trim( $auth ) ) {
+            return false;
+        }
+        $aligned = static function ( string $d ) use ( $from_domain ): bool {
+            $d = rtrim( strtolower( trim( $d, " \t\"'<>;" ) ), '.' );
+            if ( false !== strpos( $d, '@' ) ) {
+                $d = substr( $d, strrpos( $d, '@' ) + 1 );
+            }
+            return '' !== $d && ( $d === $from_domain || ( strlen( $from_domain ) > strlen( $d ) && substr( $from_domain, -strlen( '.' . $d ) ) === '.' . $d && false !== strpos( $d, '.' ) ) );
+        };
+        foreach ( preg_split( '/;/', $auth ) as $clause ) {
+            $clause = trim( (string) $clause );
+            if ( preg_match( '/^dmarc\s*=\s*pass\b/', $clause ) ) {
+                // DMARC pass is about the From domain by definition; check header.from when given.
+                if ( ! preg_match( '/header\.from\s*=\s*([^\s;]+)/', $clause, $hm ) || $aligned( $hm[1] ) ) {
+                    return true;
+                }
+            }
+            if ( preg_match( '/^dkim\s*=\s*pass\b/', $clause ) && preg_match( '/header\.(?:d|i)\s*=\s*([^\s;]+)/', $clause, $dm ) && $aligned( $dm[1] ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Authenticate and queue an editor-commissioned new research article email. */
     private function process_new_article_email( array $parsed, array $meta ): array {
         $new_markers = array_values( array_filter( (array) ( $parsed['markers'] ?? [] ), static function ( $m ) {
@@ -880,6 +978,11 @@ class PressHub_AI_Approval_Mailbox {
         }
         if ( $matched_aid <= 0 ) {
             return $this->reject_new_article( 'sender_mismatch', $parsed );
+        }
+        // #584: a NEW ARTICLE email has no reply code, so it must carry positive,
+        // From-aligned authentication from the mailbox provider.
+        if ( ! self::new_article_auth_verified( $parsed ) ) {
+            return $this->reject_new_article( 'auth_unverified', $parsed );
         }
         $subject_title = self::parse_new_article_subject( (string) ( $parsed['subject'] ?? '' ) );
         if ( ! empty( $new_markers ) ) {
@@ -962,6 +1065,7 @@ class PressHub_AI_Approval_Mailbox {
             $reasons = [
                 'sender_mismatch'          => __( 'the sender address does not exactly match an active Research approver email (and Reply-To, when present, must match it too)', 'presshub-ai-editor' ),
                 'auth_fail'                => __( 'the email authentication results (SPF/DKIM/DMARC) failed', 'presshub-ai-editor' ),
+                'auth_unverified'          => __( 'the mail provider did not confirm that the email really came from the approver\'s address (a NEW ARTICLE email needs DMARC pass, or DKIM pass for the sender\'s own domain)', 'presshub-ai-editor' ),
                 'html_only'                => __( 'only a plain-text email is accepted (not HTML-only)', 'presshub-ai-editor' ),
                 'attachments'              => __( 'emails with attachments are not accepted', 'presshub-ai-editor' ),
                 'forwarded'                => __( 'forwarded messages are not accepted', 'presshub-ai-editor' ),

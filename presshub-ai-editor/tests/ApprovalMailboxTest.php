@@ -240,6 +240,8 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A ):
         'presshub_ai_journalist_team_max_human_questions' => 1,
         'presshub_ai_journalist_team_human_answer_wait_min' => 30,
         'presshub_ai_research_approvers' => [ 9 ],
+        // #582: mailbox comment revisions run only while research articles are on.
+        'presshub_ai_research_articles_enabled' => 1,
         'presshub_ai_journalist_team_approval_wait_hours' => 24,
         'presshub_ai_research_round_max_loops' => 2,
         'presshub_ai_research_round_max_searches' => 2,
@@ -999,6 +1001,29 @@ $na_c4->add( $make_new_mail( [ 'auth' => 'Authentication-Results: mx.test; spf=f
 $na_r4 = ( new $M( $na_c4, $mailbox_cfg ) )->poll();
 am_check( 'NEW ARTICLE email failing SPF/DKIM/DMARC is rejected with auth_fail', 1 === (int) ( $na_r4['rejected'] ?? 0 ) && 'auth_fail' === ( $na_r4['messages'][0]['reason'] ?? '' ) && $na_topics_pre === count( (array) ( $RA::get_run_state( $today_na )['topics'] ?? [] ) ) );
 
+// #584: NEW ARTICLE needs positive, From-aligned authentication from the provider.
+$na584 = [
+    'missing results'                 => [ "X-Note: none", false ],
+    'dmarc=none with unaligned dkim'  => [ 'Authentication-Results: mx.test; spf=pass smtp.mailfrom=evil.test; dkim=pass header.d=evil.test; dmarc=none header.from=example.test', false ],
+    'aligned dkim pass, no dmarc'     => [ 'Authentication-Results: mx.test; spf=neutral; dkim=pass header.d=example.test; dmarc=none', true ],
+];
+$na584_i = 0;
+foreach ( $na584 as $label => $case ) {
+    $na584_i++;
+    $pre = count( (array) ( $RA::get_run_state( $today_na )['topics'] ?? [] ) );
+    $c   = new AM_Fake_Imap_Client();
+    $c->add( $make_new_mail( [ 'auth' => $case[0], 'subject' => 'Grid storage tender ' . $na584_i, 'message_id' => '<na-584-' . $na584_i . '@example.test>' ] ) );
+    $r   = ( new $M( $c, $mailbox_cfg ) )->poll();
+    $post = count( (array) ( $RA::get_run_state( $today_na )['topics'] ?? [] ) );
+    am_check(
+        "#584 NEW ARTICLE with {$label} is " . ( $case[1] ? 'accepted' : 'rejected as auth_unverified' ),
+        $case[1]
+            ? ( 1 === (int) ( $r['accepted'] ?? 0 ) && $post === $pre + 1 )
+            : ( 1 === (int) ( $r['rejected'] ?? 0 ) && 'auth_unverified' === ( $r['messages'][0]['reason'] ?? '' ) && $post === $pre )
+    );
+}
+am_check( '#584 the topmost Authentication-Results decides (a forged lower dmarc=pass does not count)', false === $M::new_article_auth_verified( [ 'from' => 'approver@example.test', 'auth_top' => 'mx.test; spf=pass; dkim=pass header.d=evil.test; dmarc=none', 'auth' => 'mx.test; dmarc=none evil.test; dmarc=pass' ] ) );
+
 // 6. Stray email without marker and without reply code is still rejected with reply_code_missing.
 $na_c5 = new AM_Fake_Imap_Client();
 $na_c5->add( $make_new_mail( [ 'subject' => 'Random note', 'text' => 'Just checking in.', 'message_id' => '<na-stray@example.test>' ] ) );
@@ -1134,7 +1159,8 @@ $flex_new_article_subjects = [
 foreach ( $flex_new_article_subjects as $na_sub ) {
     $enable_mailbox();
     $nac = new AM_Fake_Imap_Client();
-    $nac->add( $reply_raw( [ 'subject' => $na_sub, 'text' => 'Please prepare a balanced research brief.' ] ) );
+    // #584: a NEW ARTICLE email needs the provider's DMARC pass.
+    $nac->add( $reply_raw( [ 'subject' => $na_sub, 'text' => 'Please prepare a balanced research brief.', 'auth' => 'mx.test; spf=pass; dkim=pass; dmarc=pass' ] ) );
     $nar = ( new $M( $nac, $mailbox_cfg ) )->poll();
     am_check(
         "v2.143.51 new article subject variation accepted: {$na_sub}",
@@ -1160,6 +1186,45 @@ $nc = new AM_Fake_Imap_Client();
 $nc->add( $reply_raw( [ 'subject' => 'Re: ' . $ninfo['subject'], 'text' => 'just a note', 'in_reply_to' => $ninfo['message_id'] ] ) );
 $nr = ( new $M( $nc, $mailbox_cfg ) )->poll();
 am_check( 'v2.143.51 plain non-marker note still rejects with marker_missing', 1 === (int) ( $nr['rejected'] ?? 0 ) && 'marker_missing' === ( $nr['messages'][0]['reason'] ?? '' ) );
+
+// #581 (second review): the poll lock's atomic SQL path.
+$pl_db = new class() {
+    public $options = 'wp_options';
+    public $rows    = [];
+    public $sql     = [];
+    public function prepare( $query, ...$args ) {
+        $i = 0;
+        return preg_replace_callback( '/%s/', function () use ( $args, &$i ) { return "'" . (string) ( $args[ $i++ ] ?? '' ) . "'"; }, $query );
+    }
+    private static function vals( string $sql ): array { preg_match_all( "/'([^']*)'/", $sql, $m ); return $m[1]; }
+    public function query( $sql ) {
+        $this->sql[] = $sql;
+        $v = self::vals( $sql );
+        if ( 0 === stripos( $sql, 'INSERT IGNORE' ) ) { if ( isset( $this->rows[ $v[0] ] ) ) { return 0; } $this->rows[ $v[0] ] = $v[1]; return 1; }
+        if ( 0 === stripos( $sql, 'UPDATE' ) ) { if ( ( $this->rows[ $v[1] ] ?? null ) === $v[2] ) { $this->rows[ $v[1] ] = $v[0]; return 1; } return 0; }
+        if ( 0 === stripos( $sql, 'DELETE' ) ) { if ( ( $this->rows[ $v[0] ] ?? null ) === $v[1] ) { unset( $this->rows[ $v[0] ] ); return 1; } return 0; }
+        return 0;
+    }
+    public function get_var( $sql ) { $v = self::vals( $sql ); return $this->rows[ $v[0] ] ?? null; }
+};
+$pl_saved = $GLOBALS['wpdb'] ?? null;
+$GLOBALS['wpdb'] = $pl_db;
+$pl_claim   = new ReflectionMethod( $M, 'claim_poll_lock' );
+$pl_release = new ReflectionMethod( $M, 'release_poll_lock' );
+$pl_claim->setAccessible( true );
+$pl_release->setAccessible( true );
+$pl_opt = 'presshub_ai_approval_mailbox_poll_lock';
+$pl_a = (string) $pl_claim->invoke( null );
+$pl_b = (string) $pl_claim->invoke( null );
+am_check( '#581 DB path: the poll lock is claimed by INSERT IGNORE and a second poll is refused', '' !== $pl_a && '' === $pl_b && $pl_a === ( $pl_db->rows[ $pl_opt ] ?? '' ) );
+$pl_release->invoke( null, 'not-mine' );
+$pl_kept = isset( $pl_db->rows[ $pl_opt ] );
+$pl_release->invoke( null, $pl_a );
+am_check( '#581 DB path: only the owner\'s claim releases the poll lock', $pl_kept && ! isset( $pl_db->rows[ $pl_opt ] ) );
+$pl_db->rows[ $pl_opt ] = ( time() - 5 ) . '|crashed-poll';
+$pl_c = (string) $pl_claim->invoke( null );
+am_check( '#581 DB path: an expired poll lock is taken over by compare-and-swap', '' !== $pl_c && $pl_c === $pl_db->rows[ $pl_opt ] && false !== stripos( implode( "\n", $pl_db->sql ), 'UPDATE `wp_options`' ) );
+$GLOBALS['wpdb'] = $pl_saved;
 
 if ( $failures > 0 ) {
     echo "ApprovalMailboxTest: FAIL ({$failures} of {$checks} checks failed)\n";

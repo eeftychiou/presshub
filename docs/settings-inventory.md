@@ -586,6 +586,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_research_articles_evidence_pack` | code only |
 | `presshub_ai_research_orchestrator_tools` | code only |
 | `presshub_ai_research_system_prompt` | code only |
+| `presshub_ai_research_watchdog_days` | code only |
 | `presshub_ai_scorecard_system_prompt` | code only |
 | `presshub_ai_scorecard_user_prompt` | code only |
 | `presshub_ai_settings_cap` | code only |

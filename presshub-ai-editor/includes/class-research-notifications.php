@@ -156,6 +156,68 @@ class PressHub_AI_Research_Notifications {
     }
 
     /**
+     * #583: one alert to all Research approvers when a single topic ends
+     * failed, even when other topics of the day finished (a partial run).
+     * Deduped per date, topic and attempt.
+     */
+    public static function notify_topic_failed( array $args ): bool {
+        $date    = (string) ( $args['date'] ?? '' );
+        $slug    = sanitize_key( (string) ( $args['slug'] ?? '' ) );
+        $post_id = max( 0, (int) ( $args['post_id'] ?? 0 ) );
+        $attempt = max( 0, (int) ( $args['attempt'] ?? 0 ) );
+        $reason  = self::clean_text( (string) ( $args['reason'] ?? '' ) );
+        $title   = self::clean_text( (string) ( $args['title'] ?? '' ) );
+        if ( '' === $slug ) {
+            return false;
+        }
+        if ( '' === $title ) {
+            $title = $slug;
+        }
+        if ( '' === $reason ) {
+            $reason = __( 'The research topic stopped without a ready article.', 'presshub-ai-editor' );
+        }
+        $blocked   = 'approval_blocked' === (string) ( $args['kind'] ?? '' );
+        $title_bit = function_exists( 'wp_html_excerpt' ) ? wp_html_excerpt( $title, 80, '…' ) : substr( $title, 0, 80 );
+        $subject   = $blocked
+            ? sprintf(
+                /* translators: 1: site name, 2: topic title */
+                __( '[%1$s] Research article ready but approval could not start: %2$s', 'presshub-ai-editor' ),
+                self::site_name(),
+                $title_bit
+            )
+            : sprintf(
+                /* translators: 1: site name, 2: topic title */
+                __( '[%1$s] Research topic failed: %2$s', 'presshub-ai-editor' ),
+                self::site_name(),
+                $title_bit
+            );
+        $lines = [
+            $blocked
+                ? __( 'A research article was drafted, but its approval round could not start, so no approval email was sent. The article stays Pending until an editor acts.', 'presshub-ai-editor' )
+                : __( 'One topic of the daily research run failed. Other topics of the day carry on.', 'presshub-ai-editor' ),
+            '',
+            __( 'Topic:', 'presshub-ai-editor' ) . ' ' . $title,
+            __( 'Date:', 'presshub-ai-editor' ) . ' ' . self::clean_text( $date ),
+            __( 'Attempt:', 'presshub-ai-editor' ) . ' ' . $attempt,
+            __( 'Reason:', 'presshub-ai-editor' ) . ' ' . $reason,
+        ];
+        if ( $post_id > 0 ) {
+            $lines[] = '';
+            $lines[] = __( 'Draft in admin:', 'presshub-ai-editor' ) . ' ' . self::draft_admin_url( $post_id );
+        }
+        $lines[] = __( 'Daily Briefing Hub (Retry failed topic):', 'presshub-ai-editor' ) . ' ' . self::hub_admin_url();
+        return self::send_to_approvers(
+            ( $blocked ? 'blocked:' : 'topic:' ) . $date . ':' . $slug . ':a' . $attempt,
+            $date,
+            $subject,
+            implode( "\n", $lines ),
+            'research_topic_failed_emailed',
+            $post_id,
+            [ 'date' => $date, 'slug' => $slug, 'attempt' => $attempt ]
+        );
+    }
+
+    /**
      * Send one alert email to all Research approvers when a day's research run
      * ends with status `failed` (#520).
      */

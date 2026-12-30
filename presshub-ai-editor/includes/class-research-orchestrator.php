@@ -329,17 +329,7 @@ class PressHub_AI_Research_Orchestrator {
                 'cost_article_usd'  => round( max( 0.0, (float) $usage['cost_article_usd'] ), 6 ),
             ] );
         }
-        $days = get_option( self::DAY_COST_OPTION, [] );
-        if ( ! is_array( $days ) ) {
-            $days = [];
-        }
-        $days[ $date ] = round( max( 0.0, (float) $usage['cost_day_usd'] ), 6 );
-        // Keep only recent days (30) so the option cannot grow forever.
-        if ( count( $days ) > 30 ) {
-            ksort( $days );
-            $days = array_slice( $days, -30, null, true );
-        }
-        update_option( self::DAY_COST_OPTION, $days, false );
+        // #580: the day total is only ever increased through add_day_cost().
     }
 
     /**
@@ -354,7 +344,7 @@ class PressHub_AI_Research_Orchestrator {
         }
         $usage = self::usage( $post_id, $date, $round );
         $usage['cost_article_usd'] += $usd;
-        $usage['cost_day_usd']     += $usd;
+        $usage['cost_day_usd']      = self::add_day_cost( $date, $usd );
         self::save_usage( $post_id, $date, $usage );
         return $usage;
     }
@@ -437,27 +427,99 @@ class PressHub_AI_Research_Orchestrator {
         return $usage;
     }
 
-    private static function cost_from_token_logs_since( int $after_id ): float {
-        if ( ! class_exists( 'PressHub_AI_Token_Logger' ) ) {
+    /**
+     * #580: estimated cost of the calls this PHP request logged since a mark
+     * from latest_token_log_id(). Only this request's own calls count, so
+     * AI work elsewhere on the site is never charged to the article, and
+     * there is no row cap.
+     */
+    private static function cost_from_token_logs_since( int $mark ): float {
+        if ( ! class_exists( 'PressHub_AI_Token_Logger' ) || ! method_exists( 'PressHub_AI_Token_Logger', 'request_cost_since' ) ) {
             return 0.0;
         }
-        $logs = PressHub_AI_Token_Logger::get_logs( [ 'per_page' => 200, 'page' => 1 ] );
-        $sum  = 0.0;
-        foreach ( (array) ( $logs['items'] ?? [] ) as $item ) {
-            if ( (int) ( $item['id'] ?? 0 ) > $after_id ) {
-                $sum += (float) ( $item['cost_usd'] ?? 0.0 );
-            }
-        }
-        return round( $sum, 6 );
+        return PressHub_AI_Token_Logger::request_cost_since( $mark );
     }
 
+    /** #580: a mark in this request's own cost ledger (see cost_from_token_logs_since()). */
     private static function latest_token_log_id(): int {
-        if ( ! class_exists( 'PressHub_AI_Token_Logger' ) ) {
+        if ( ! class_exists( 'PressHub_AI_Token_Logger' ) || ! method_exists( 'PressHub_AI_Token_Logger', 'request_cost_mark' ) ) {
             return 0;
         }
-        $logs = PressHub_AI_Token_Logger::get_logs( [ 'per_page' => 1, 'page' => 1 ] );
-        $first = $logs['items'][0] ?? null;
-        return is_array( $first ) ? (int) ( $first['id'] ?? 0 ) : 0;
+        return PressHub_AI_Token_Logger::request_cost_mark();
+    }
+
+    /** #580: public mark/measure pair for callers outside the loop (evidence build, post preparation). */
+    public static function cost_mark(): int {
+        return self::latest_token_log_id();
+    }
+
+    /**
+     * #580: charge the calls logged since $mark to the article and the day.
+     * Updates $usage in place and saves it. Returns the charged USD.
+     */
+    private static function charge( int $post_id, string $date, array &$usage, int $mark ): float {
+        $delta = self::cost_from_token_logs_since( $mark );
+        if ( $delta > 0 ) {
+            $usage['cost_article_usd'] = (float) ( $usage['cost_article_usd'] ?? 0.0 ) + $delta;
+            $usage['cost_day_usd']     = self::add_day_cost( $date, $delta );
+            self::save_usage( $post_id, $date, $usage );
+        }
+        return $delta;
+    }
+
+    /**
+     * #580: add to the day's spend. With the real options table this is a
+     * compare-and-swap on the stored row (retried a few times), so two
+     * requests adding at the same moment cannot lose each other's cost.
+     * Without it (unit-test stubs) it adds to a freshly read copy.
+     * Returns the new day total.
+     */
+    private static function add_day_cost( string $date, float $usd ): float {
+        $usd = max( 0.0, $usd );
+        global $wpdb;
+        $atomic = isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'query' ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_var' );
+        if ( $atomic ) {
+            for ( $try = 0; $try < 8; $try++ ) {
+                $raw  = $wpdb->get_var( $wpdb->prepare( "SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s", self::DAY_COST_OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                $days = null === $raw ? [] : ( function_exists( 'maybe_unserialize' ) ? maybe_unserialize( (string) $raw ) : @unserialize( (string) $raw, [ 'allowed_classes' => false ] ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize
+                $days = self::add_to_days( is_array( $days ) ? $days : [], $date, $usd );
+                $next = function_exists( 'maybe_serialize' ) ? maybe_serialize( $days ) : serialize( $days ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+                if ( null === $raw ) {
+                    $done = 1 === (int) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')", self::DAY_COST_OPTION, $next ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                } else {
+                    $done = 1 === (int) $wpdb->query( $wpdb->prepare( "UPDATE `{$wpdb->options}` SET `option_value` = %s WHERE `option_name` = %s AND `option_value` = %s", $next, self::DAY_COST_OPTION, (string) $raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                    // An unchanged value (rounding to zero) matches no row but is fine.
+                    $done = $done || $next === (string) $raw;
+                }
+                if ( $done ) {
+                    if ( function_exists( 'wp_cache_delete' ) ) {
+                        wp_cache_delete( self::DAY_COST_OPTION, 'options' );
+                        wp_cache_delete( 'notoptions', 'options' );
+                    }
+                    return (float) $days[ $date ];
+                }
+            }
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Research day cost could not be updated atomically after several tries; writing it directly.', [ 'date' => $date ] );
+            }
+        }
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( self::DAY_COST_OPTION, 'options' );
+        }
+        $days = get_option( self::DAY_COST_OPTION, [] );
+        $days = self::add_to_days( is_array( $days ) ? $days : [], $date, $usd );
+        update_option( self::DAY_COST_OPTION, $days, false );
+        return (float) $days[ $date ];
+    }
+
+    /** Add $usd to $days[$date] and keep the last 30 days. */
+    private static function add_to_days( array $days, string $date, float $usd ): array {
+        $days[ $date ] = round( max( 0.0, (float) ( $days[ $date ] ?? 0.0 ) + $usd ), 6 );
+        if ( count( $days ) > 30 ) {
+            ksort( $days );
+            $days = array_slice( $days, -30, null, true );
+        }
+        return $days;
     }
 
     /* ------------------------------------------------------------------
@@ -1226,7 +1288,7 @@ class PressHub_AI_Research_Orchestrator {
                 'assignment' => null,
                 'forced'     => true,
             ];
-            $written = self::writer_round_draft( $context, is_array( $context['draft'] ?? null ) ? $context['draft'] : null, $records, $prompt_refs );
+            $written = self::writer_round_draft( $context, is_array( $context['draft'] ?? null ) ? $context['draft'] : null, $records, $prompt_refs, '', $usage );
             if ( empty( $written['ok'] ) ) {
                 return self::escalate(
                     $context,
@@ -1339,8 +1401,15 @@ class PressHub_AI_Research_Orchestrator {
             self::save_usage( $post_id, $date, $usage );
             $turn = (int) $usage['article_turns'];
 
+            // #578: keep this worker's locks alive through a long topic.
+            if ( class_exists( 'PressHub_AI_Research_Articles' ) && method_exists( 'PressHub_AI_Research_Articles', 'refresh_held_locks' ) ) {
+                PressHub_AI_Research_Articles::refresh_held_locks();
+            }
             $view = self::build_view( $context, $usage, $limits, $summaries, $opened );
+            // #580: the orchestrator's own (frontier-model) decision is charged too.
+            $decide_mark = self::latest_token_log_id();
             $plan = self::decide( $view, $context, $options );
+            self::charge( $post_id, $date, $usage, $decide_mark );
             if ( is_wp_error( $plan ) ) {
                 self::log_and_audit( 'error', 'Research Orchestrator decision failed: ' . $plan->get_error_message(), [
                     'action'  => self::ACTION,
@@ -1371,7 +1440,9 @@ class PressHub_AI_Research_Orchestrator {
                 $repair_view = self::build_view( $context, $usage, $limits, $summaries, $opened );
                 $repair_view['validation_error'] = $validation['error'];
                 $repair_view['invalid_plan']     = $plan;
+                $decide_mark = self::latest_token_log_id();
                 $plan        = self::decide( $repair_view, $context, $options );
+                self::charge( $post_id, $date, $usage, $decide_mark );
                 if ( is_wp_error( $plan ) ) {
                     return $plan;
                 }
@@ -1397,7 +1468,7 @@ class PressHub_AI_Research_Orchestrator {
 
             if ( 'ready' === $decision || 'report' === $decision ) {
                 if ( 'ready' === $decision && ! $draft_dirty && ! empty( $context['request'] ) && is_array( $context['request'] ) && class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
-                    $written = self::writer_round_draft( $context, $latest_draft, $records, $prompt_refs, (string) ( $plan['reason'] ?? '' ) );
+                    $written = self::writer_round_draft( $context, $latest_draft, $records, $prompt_refs, (string) ( $plan['reason'] ?? '' ), $usage );
                     if ( empty( $written['ok'] ) ) {
                         return self::escalate(
                             $context,
@@ -1610,11 +1681,17 @@ class PressHub_AI_Research_Orchestrator {
             }
             $summaries[] = $summary_row;
 
-            $cost_delta = self::cost_from_token_logs_since( $before_id );
-            if ( $cost_delta > 0 ) {
-                $usage['cost_article_usd'] += $cost_delta;
-                $usage['cost_day_usd']     += $cost_delta;
-                self::save_usage( $post_id, $date, $usage );
+            if ( 'prepare_post' === $tool ) {
+                // #580: prepare_post() charges its own image/SEO/QA calls to the
+                // article and the day, so the loop only picks up those totals.
+                $cost_delta = self::cost_from_token_logs_since( $before_id );
+                $fresh      = self::usage( $post_id, $date, max( 1, (int) ( $usage['round'] ?? 1 ) ) );
+                if ( (int) ( $args['post_id'] ?? 0 ) === $post_id ) {
+                    $usage['cost_article_usd'] = max( (float) ( $usage['cost_article_usd'] ?? 0.0 ), (float) $fresh['cost_article_usd'] );
+                }
+                $usage['cost_day_usd'] = max( (float) ( $usage['cost_day_usd'] ?? 0.0 ), (float) $fresh['cost_day_usd'] );
+            } else {
+                $cost_delta = self::charge( $post_id, $date, $usage, $before_id );
             }
 
             self::log_and_audit( 'info', 'Research Orchestrator tool call: ' . $tool, [
@@ -1706,7 +1783,7 @@ class PressHub_AI_Research_Orchestrator {
      *
      * @return array{ok:bool,draft?:array,code?:string,reason?:string,details?:array}
      */
-    private static function writer_round_draft( array $context, ?array $latest_draft, array &$records, array &$prompt_refs, string $ready_reason = '' ): array {
+    private static function writer_round_draft( array $context, ?array $latest_draft, array &$records, array &$prompt_refs, string $ready_reason = '', ?array &$usage = null ): array {
         if ( ! class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
             return [ 'ok' => false, 'code' => 'writer_unavailable', 'reason' => __( 'The writer role is unavailable.', 'presshub-ai-editor' ), 'details' => [] ];
         }
@@ -1734,11 +1811,16 @@ class PressHub_AI_Research_Orchestrator {
         if ( $lines ) {
             $w_instr = implode( "\n", $lines );
         }
+        $w_mark = self::latest_token_log_id();
         $w_res = PressHub_AI_Journalist_Pipeline::run_single_role( 'writer', $request, [
             'round'        => max( 1, (int) ( $context['round'] ?? 1 ) ),
             'draft'        => $latest_draft,
             'instructions' => $w_instr,
         ] );
+        // #580: the writer draft is charged to the article and the day.
+        if ( is_array( $usage ) ) {
+            self::charge( max( 0, (int) ( $context['post_id'] ?? 0 ) ), (string) ( $context['date'] ?? '' ), $usage, $w_mark );
+        }
         if ( is_wp_error( $w_res ) ) {
             return [ 'ok' => false, 'code' => $w_res->get_error_code(), 'reason' => $w_res->get_error_message(), 'details' => [] ];
         }
@@ -1797,11 +1879,16 @@ class PressHub_AI_Research_Orchestrator {
             }
             $reasons      = implode( '; ', $reason_parts );
             $revise_instr = trim( $w_instr . "\nFix these failed code checks before returning the draft: " . $reasons );
+            $rev_mark     = self::latest_token_log_id();
             $rev_res      = PressHub_AI_Journalist_Pipeline::run_single_role( 'writer', $request, [
                 'round'        => max( 1, (int) ( $context['round'] ?? 1 ) ),
                 'draft'        => $w_draft,
                 'instructions' => $revise_instr,
             ] );
+            // #580: the Writer revision is charged like the first draft.
+            if ( is_array( $usage ) ) {
+                self::charge( max( 0, (int) ( $context['post_id'] ?? 0 ) ), (string) ( $context['date'] ?? '' ), $usage, $rev_mark );
+            }
             if ( ! is_wp_error( $rev_res ) ) {
                 if ( ! empty( $rev_res['generation_record_id'] ) ) {
                     $records[] = (int) $rev_res['generation_record_id'];
@@ -1961,12 +2048,7 @@ class PressHub_AI_Research_Orchestrator {
                     'round' => $round,
                     'draft' => $draft,
                 ] );
-                $cost_delta = self::cost_from_token_logs_since( $before_id );
-                if ( $cost_delta > 0 ) {
-                    $usage['cost_article_usd'] += $cost_delta;
-                    $usage['cost_day_usd']     += $cost_delta;
-                    self::save_usage( $post_id, $date, $usage );
-                }
+                self::charge( $post_id, $date, $usage, $before_id );
                 if ( is_wp_error( $res ) ) {
                     return [ 'ok' => false, 'code' => $res->get_error_code(), 'reason' => $res->get_error_message(), 'details' => [] ];
                 }
@@ -2096,7 +2178,7 @@ class PressHub_AI_Research_Orchestrator {
         $written_checks   = [];
         $written_warnings = [];
         if ( ! $draft_dirty || ! is_array( $draft ) ) {
-            $written = self::writer_round_draft( $context, $latest_draft, $records, $prompt_refs );
+            $written = self::writer_round_draft( $context, $latest_draft, $records, $prompt_refs, '', $usage );
             if ( empty( $written['ok'] ) ) {
                 return self::escalate(
                     $context,

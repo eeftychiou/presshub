@@ -404,7 +404,8 @@ $good_qa = wp_json_encode( [ 'score' => 92, 'feedback' => 'Έτοιμο.', 'libe
 $queue_openai( [ $orch_ready, $article_json( 'Άρθρο για QA pass' ), $review_none, $good_qa ] );
 $step = $RA::step( $date );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-ri_check( 'QA pass finishes the same post Pending with target cleared', 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && '' === (string) get_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, true ) );
+// #583: with no valid approver the approval round cannot start, so the topic is held (not "done") and flagged.
+ri_check( 'QA pass finishes the same post Pending with target cleared', 'held' === ( $step['topics'][0]['status'] ?? '' ) && ! empty( $step['topics'][0]['approval_blocked'] ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && '' === (string) get_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, true ) );
 ri_check( 'QA pass sends no Held by QA email', empty( $GLOBALS['SENT_EMAILS'] ) );
 
 // Other topics carry on after one topic fails (single-writer path).
@@ -454,7 +455,13 @@ $GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
     return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'choices' => [ [ 'message' => [ 'content' => (string) $next ] ] ] ] ) ];
 };
 $GLOBALS['RT_QUEUE'] = [ $orch_ready, $article_json( 'Watchdog resumed' ) ];
+// #582: the watchdog only steps runs while the feature is on; #579: and only recent dates.
+update_option( 'presshub_ai_research_articles_enabled', 1 );
+$ri_wd_days = static function () { return 3650; };
+add_filter( 'presshub_ai_research_watchdog_days', $ri_wd_days );
 $RA::handle_tick();
+remove_filter( 'presshub_ai_research_watchdog_days', $ri_wd_days );
+update_option( 'presshub_ai_research_articles_enabled', 0 );
 $state = $RA::get_run_state( $date );
 ri_check( 'watchdog tick resumes and completes the unfinished run', 'done' === ( $state['topics'][0]['status'] ?? '' ) && 1 === count( $GLOBALS['POSTS_STORE'] ) );
 
@@ -527,6 +534,10 @@ $audit_before = 0;
 foreach ( (array) ( $wpdb->tables ?? [] ) as $name => $rows ) { if ( false !== strpos( (string) $name, 'audit' ) ) { $audit_before += count( (array) $rows ); } }
 $redirect = '';
 try { $RA::handle_retry_topic(); } catch ( Throwable $t ) { $redirect = $t->getMessage(); }
+// #581: the Hub button only queues the topic; WP-Cron runs the queued step.
+$ri_queued_retry = $RA::get_run_state( $date );
+ri_check( '#581 Hub Retry queues the topic instead of drafting in the request', 'pending' === ( $ri_queued_retry['topics'][0]['status'] ?? '' ) && ! empty( array_filter( (array) ( $GLOBALS['SCHEDULED_EVENTS'] ?? [] ), static function ( $e ) use ( $RA, $date ) { return $RA::STEP_HOOK === ( $e['hook'] ?? '' ) && [ $date, 'roads' ] === ( $e['args'] ?? [] ); } ) ) );
+$RA::step( $date, 'roads' );
 $audit_after = 0;
 foreach ( (array) ( $wpdb->tables ?? [] ) as $name => $rows ) { if ( false !== strpos( (string) $name, 'audit' ) ) { $audit_after += count( (array) $rows ); } }
 $_POST = [];
@@ -615,6 +626,7 @@ $queue_openai( [ $orch_ready, $article_json( 'Άρθρο μετά από manual 
 $ov_redirect = '';
 try { $RA::handle_retry_topic(); } catch ( Throwable $t ) { $ov_redirect = $t->getMessage(); }
 $_POST = [];
+$RA::step( $ov_date, 'roads' ); // #581: the queued step runs the override.
 $ov_state = $RA::get_run_state( $ov_date );
 $ov_rows  = $wpdb->tables[ PressHub_AI_Audit_Logger::get_table_name() ] ?? [];
 $ov_audit = null;
@@ -1228,8 +1240,8 @@ ri_check(
 );
 
 // 14h. Save-failure circuit-breaker transient stops hourly handle_tick() loops on draft posts without starving other topics.
-$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 0 ] );
-$cb_date = '2026-12-25';
+$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 0, 'presshub_ai_research_articles_enabled' => 1 ] );
+$cb_date = $RA::today();
 $seed_state( $cb_date );
 $queue_openai( [ 'not json one', 'not json two' ] );
 $GLOBALS['UPDATE_OPTION_FAIL_KEYS'] = [ $RA::RUN_PREFIX . $cb_date ];
@@ -1288,15 +1300,224 @@ $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'pu
 $GLOBALS['NONCE_VALID']       = true;
 $_POST                        = [ '_wpnonce' => 'valid', 'date' => $cb_date, 'slug' => 'roads' ];
 $cb_redirect                  = '';
+$GLOBALS['SCHEDULED_EVENTS']  = [];
 try { $RA::handle_retry_topic(); } catch ( Throwable $t ) { $cb_redirect = $t->getMessage(); }
 $_POST = [];
+$cb_queued = $RA::get_run_state( $cb_date );
+$cb_queued_hooks = array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) use ( $RA, $cb_date ) { return $RA::STEP_HOOK === ( $e['hook'] ?? '' ) && [ $cb_date, 'roads' ] === ( $e['args'] ?? [] ); } );
+$RA::handle_step( $cb_date, 'roads' );
 $cb_retried = $RA::get_run_state( $cb_date );
 ri_check(
-    'v2.143.52 Hub handle_retry_topic clears the save-failure breaker and completes the halted topic',
-    0 === strpos( $cb_redirect, 'wp_safe_redirect:' ) && 'done' === ( $cb_retried['topics'][0]['status'] ?? '' )
+    'v2.143.52 Hub handle_retry_topic clears the save-failure breaker, queues the halted topic, and the queued step completes it',
+    0 === strpos( $cb_redirect, 'wp_safe_redirect:' )
+        && 'pending' === ( $cb_queued['topics'][0]['status'] ?? '' )
+        && ! empty( $cb_queued_hooks )
+        && 'done' === ( $cb_retried['topics'][0]['status'] ?? '' )
 );
 
 @unlink( $ri_log_file );
+// ---------------------------------------------------------------------
+// 15. Research review fixes (#578–#583).
+// ---------------------------------------------------------------------
+$ri_audit_events = static function ( string $event ) use ( &$wpdb ): array {
+    $out = [];
+    foreach ( (array) ( $wpdb->tables[ PressHub_AI_Audit_Logger::get_table_name() ] ?? [] ) as $row ) {
+        if ( $event === ( $row['event_type'] ?? '' ) ) {
+            $out[] = json_decode( (string) ( $row['details'] ?? '' ), true ) ?: [];
+        }
+    }
+    return $out;
+};
+
+// #578: changes saved while a topic runs (an answer, a new editor topic) survive the end of step().
+$reset_world();
+$lu_date = '2026-12-29';
+$lu_b    = array_merge( $topic, [ 'slug' => 'water', 'topic_key' => 'water', 'story_key' => 'water', 'title' => 'Νερό', 'status' => 'waiting_question', 'post_id' => 0, 'attempts' => 1, 'next_at' => 0, 'question_id' => 77 ] );
+$seed_state( $lu_date );
+$lu_state = $RA::get_run_state( $lu_date );
+$lu_state['topics'][] = $lu_b;
+$RA::save_run_state( $lu_date, $lu_state );
+$lu_mutate = static function ( $override, $d, $t ) use ( $RA, $lu_date ) {
+    if ( $lu_date === $d && 'roads' === ( $t['slug'] ?? '' ) ) {
+        $st = $RA::get_run_state( $lu_date );
+        $st['topics'][1]['status']             = 'pending';
+        $st['topics'][1]['resume_question_id'] = 77;
+        $st['topics'][1]['next_at']            = time() + 3600; // keep it from running in this test
+        $st['topics'][] = [ 'slug' => 'editor-new', 'topic_key' => 'editor-new', 'title' => 'Νέο από email', 'status' => 'pending', 'post_id' => 0, 'attempts' => 0, 'next_at' => time() + 3600, 'source' => 'editor_email', 'message_id' => '<m1@x>' ];
+        $RA::save_run_state( $lu_date, $st );
+    }
+    return $override;
+};
+add_filter( 'presshub_ai_research_articles_evidence_pack', $lu_mutate, 1, 3 );
+$queue_openai( [ $orch_ready, $article_json( 'Δρόμοι' ) ] );
+$lu_step = $RA::step( $lu_date, 'roads' );
+remove_filter( 'presshub_ai_research_articles_evidence_pack', $lu_mutate, 1 );
+$lu_after = $RA::get_run_state( $lu_date );
+$lu_slugs = array_column( (array) ( $lu_after['topics'] ?? [] ), 'status', 'slug' );
+ri_check( '#578 an answer and a new editor topic saved during run_topic() survive the save at the end of step()', ! is_wp_error( $lu_step ) && 'done' === ( $lu_slugs['roads'] ?? '' ) && 'pending' === ( $lu_slugs['water'] ?? '' ) && 'pending' === ( $lu_slugs['editor-new'] ?? '' ) && 77 === (int) ( $lu_after['topics'][1]['resume_question_id'] ?? 0 ) );
+ri_check( '#578 the post lock is released by its owner after the step', '' === (string) get_option( $RA::post_lock_option( $lu_date, 'roads' ), '' ) );
+// A lock taken over by another worker is not released by the first one.
+$RA::acquire_post_lock( $lu_date, 'water', 1 );
+$GLOBALS['OPTIONS_STORE'][ $RA::post_lock_option( $lu_date, 'water' ) ] = ( time() + 600 ) . '|someone-else';
+$RA::release_post_lock( $lu_date, 'water' );
+ri_check( '#578 release_post_lock() leaves another worker\'s lock in place', ( time() + 600 ) . '|someone-else' === (string) get_option( $RA::post_lock_option( $lu_date, 'water' ), '' ) );
+
+// #579: automatic runs stop at MAX_ATTEMPTS; a lock clash is not counted as an attempt.
+$reset_world();
+$ma_date = '2026-12-29';
+$seed_state( $ma_date, [ 'attempts' => $RA::MAX_ATTEMPTS ] );
+$ma_step = $RA::step( $ma_date );
+ri_check( '#579 a pending topic at MAX_ATTEMPTS is failed without any AI call', is_array( $ma_step ) && 'failed' === ( $ma_step['topics'][0]['status'] ?? '' ) && 0 === count( $GLOBALS['RT_REQUESTS'] ) );
+$reset_world();
+$seed_state( $ma_date, [ 'attempts' => $RA::MAX_ATTEMPTS, 'resume_action' => 'answer' ] );
+$ma_human = $RA::step( $ma_date );
+ri_check( '#579 a resume after an editor answer is not blocked by the automatic attempt limit', is_array( $ma_human ) && ( $RA::MAX_ATTEMPTS + 1 ) === (int) ( $ma_human['topics'][0]['attempts'] ?? 0 ) && false === strpos( (string) ( $ma_human['topics'][0]['error'] ?? '' ), 'automatic attempts' ) );
+$reset_world();
+$seed_state( $ma_date, [ 'attempts' => 1 ] );
+update_option( $RA::post_lock_option( $ma_date, 'roads' ), time() + 600, false );
+$RA::step( $ma_date );
+ri_check( '#579 a lock clash keeps the attempt count and the topic pending', 1 === (int) ( $RA::get_run_state( $ma_date )['topics'][0]['attempts'] ?? 0 ) && 'pending' === ( $RA::get_run_state( $ma_date )['topics'][0]['status'] ?? '' ) );
+// A deferred topic (next_at in the future) is not run.
+$reset_world();
+$seed_state( $ma_date, [ 'next_at' => time() + 600 ] );
+$RA::step( $ma_date );
+ri_check( '#579 a topic in its retry backoff is not run', 0 === count( $GLOBALS['RT_REQUESTS'] ) && 'pending' === ( $RA::get_run_state( $ma_date )['topics'][0]['status'] ?? '' ) );
+// The watchdog skips old dates and does nothing while the feature is off.
+$reset_world( [ 'presshub_ai_research_articles_enabled' => 1 ] );
+$seed_state( '2026-01-02' );
+$RA::handle_tick();
+ri_check( '#579 the watchdog does not step a run older than its window', 0 === count( $GLOBALS['RT_REQUESTS'] ) && 'pending' === ( $RA::get_run_state( '2026-01-02' )['topics'][0]['status'] ?? '' ) );
+$reset_world( [ 'presshub_ai_research_articles_enabled' => 0 ] );
+$seed_state( $RA::today() );
+$RA::handle_tick();
+$RA::handle_step( $RA::today() );
+ri_check( '#582 with research articles off the watchdog and the queued step run nothing', 0 === count( $GLOBALS['RT_REQUESTS'] ) && 'pending' === ( $RA::get_run_state( $RA::today() )['topics'][0]['status'] ?? '' ) );
+
+// #580: the per-request cost ledger and an additive day total.
+$cl_mark = PressHub_AI_Token_Logger::request_cost_mark();
+PressHub_AI_Token_Logger::log_llm_request( 'research_orchestrator', 'openai', 'gpt-4o', 100000, 20000, 10 );
+ri_check( '#580 calls logged by this request are priced in its own ledger', PressHub_AI_Token_Logger::request_cost_since( $cl_mark ) > 0 && 0.0 === PressHub_AI_Token_Logger::request_cost_since( PressHub_AI_Token_Logger::request_cost_mark() ) );
+$reset_world();
+PressHub_AI_Research_Orchestrator::record_cost( 501, '2026-12-29', 1.0 );
+PressHub_AI_Research_Orchestrator::record_cost( 502, '2026-12-29', 2.0 );
+PressHub_AI_Research_Orchestrator::grant_extra_turns( 501, '2026-12-29', 1 ); // saves 501's usage again
+ri_check( '#580 two articles add to the same day total and a later save does not overwrite it', 3.0 === (float) ( PressHub_AI_Research_Orchestrator::usage( 501, '2026-12-29', 1 )['cost_day_usd'] ?? 0 ) && 1.0 === (float) ( PressHub_AI_Research_Orchestrator::usage( 501, '2026-12-29', 1 )['cost_article_usd'] ?? 0 ) );
+
+// #583: a failed topic in a partial run alerts the approvers (or records why it could not).
+$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 0 ] );
+$pr_date = '2026-12-29';
+$seed_state( $pr_date );
+$pr_state = $RA::get_run_state( $pr_date );
+$pr_state['topics'][] = array_merge( $topic, [ 'slug' => 'water', 'topic_key' => 'water', 'story_key' => 'water', 'title' => 'Νερό', 'status' => 'done', 'post_id' => 0, 'attempts' => 1 ] );
+$RA::save_run_state( $pr_date, $pr_state );
+$queue_openai( [ 'bad one', 'bad two' ] );
+$pr_step = $RA::step( $pr_date );
+$pr_alerts = array_merge( $ri_audit_events( 'research_topic_failed_emailed' ), $ri_audit_events( 'research_approver_alert_no_recipient' ) );
+ri_check( '#583 a failed topic in a partial run sends a per-topic approver alert', is_array( $pr_step ) && 'partial' === ( $pr_step['status'] ?? '' ) && ! empty( array_filter( $pr_alerts, static function ( $d ) { return 'roads' === ( $d['slug'] ?? '' ); } ) ) );
+
+// ---------------------------------------------------------------------
+// 16. Second review of #586: lock clash keeps a Hub Retry override, prune
+// reads the new lock format, the atomic SQL lock path and the atomic day cost.
+// ---------------------------------------------------------------------
+$reset_world();
+$lc_date = '2026-12-29';
+$seed_state( $lc_date, [ 'attempts' => $RA::MAX_ATTEMPTS, 'manual_override' => true ] );
+update_option( $RA::post_lock_option( $lc_date, 'roads' ), ( time() + 600 ) . '|someone-else', false );
+$lc_res   = $RA::step( $lc_date, 'roads' );
+$lc_topic = $RA::get_run_state( $lc_date )['topics'][0] ?? [];
+ri_check( '#579 a post-lock clash keeps the Hub Retry override and the attempt count', is_wp_error( $lc_res ) && 'research_post_locked' === $lc_res->get_error_code() && ! empty( $lc_topic['manual_override'] ) && $RA::MAX_ATTEMPTS === (int) ( $lc_topic['attempts'] ?? 0 ) && 'pending' === ( $lc_topic['status'] ?? '' ) );
+
+$reset_world();
+update_option( 'presshub_ai_research_articles_lock', ( time() - 5 ) . '|old-run', false );
+$RA::prune( $RA::today() );
+$pr_gone = false === get_option( 'presshub_ai_research_articles_lock', false );
+update_option( 'presshub_ai_research_articles_lock', ( time() + 600 ) . '|live-run', false );
+$RA::prune( $RA::today() );
+ri_check( '#578 prune() removes an expired "expires|token" run lock and keeps a live one', $pr_gone && false !== get_option( 'presshub_ai_research_articles_lock', false ) );
+
+// A small options table that understands the lock and day-cost SQL.
+$make_options_wpdb = static function () {
+    return new class() {
+        public $options = 'wp_options';
+        public $prefix  = 'wp_';
+        public $rows    = [];
+        public $sql     = [];
+        /** @var callable|null runs once before the next UPDATE (a concurrent writer) */
+        public $before_update = null;
+        public function prepare( $query, ...$args ) {
+            $i = 0;
+            return preg_replace_callback( '/%[sd]/', function ( $m ) use ( $args, &$i ) {
+                $v = $args[ $i++ ] ?? '';
+                return '%d' === $m[0] ? (string) (int) $v : "'" . str_replace( "'", "\\'", (string) $v ) . "'";
+            }, $query );
+        }
+        private static function vals( string $sql ): array {
+            preg_match_all( "/'((?:[^'\\\\]|\\\\.)*)'/", $sql, $m );
+            return array_map( static function ( $v ) { return str_replace( "\\'", "'", $v ); }, $m[1] );
+        }
+        public function query( $sql ) {
+            $this->sql[] = $sql;
+            $v = self::vals( $sql );
+            if ( 0 === stripos( $sql, 'INSERT IGNORE' ) ) {
+                if ( isset( $this->rows[ $v[0] ] ) ) { return 0; }
+                $this->rows[ $v[0] ] = $v[1];
+                return 1;
+            }
+            if ( 0 === stripos( $sql, 'UPDATE' ) ) {
+                if ( is_callable( $this->before_update ) ) { $cb = $this->before_update; $this->before_update = null; $cb( $this ); }
+                if ( isset( $this->rows[ $v[1] ] ) && $this->rows[ $v[1] ] === $v[2] ) { $this->rows[ $v[1] ] = $v[0]; return 1; }
+                return 0;
+            }
+            if ( 0 === stripos( $sql, 'DELETE' ) ) {
+                if ( isset( $this->rows[ $v[0] ] ) && $this->rows[ $v[0] ] === $v[1] ) { unset( $this->rows[ $v[0] ] ); return 1; }
+                return 0;
+            }
+            return 0;
+        }
+        public function get_var( $sql ) {
+            $this->sql[] = $sql;
+            $v = self::vals( $sql );
+            return $this->rows[ $v[0] ] ?? null;
+        }
+    };
+};
+$saved_wpdb = $GLOBALS['wpdb'];
+$fw = $make_options_wpdb();
+$GLOBALS['wpdb'] = $fw;
+$lk_opt  = $RA::post_lock_option( $lc_date, 'db-lock' );
+$lk_a    = $RA::acquire_post_lock( $lc_date, 'db-lock' );
+$lk_b    = $RA::acquire_post_lock( $lc_date, 'db-lock' );
+$lk_sql  = implode( "\n", $fw->sql );
+ri_check( '#578 DB path: the first claim is an INSERT IGNORE and a second claim of a live lock is refused', true === $lk_a && is_wp_error( $lk_b ) && 'research_post_locked' === $lk_b->get_error_code() && false !== stripos( $lk_sql, 'INSERT IGNORE INTO `wp_options`' ) && isset( $fw->rows[ $lk_opt ] ) );
+$lk_before = $fw->rows[ $lk_opt ];
+list( , $lk_tok ) = explode( '|', $lk_before, 2 );
+$RA::refresh_held_locks();
+list( $lk_exp_after ) = explode( '|', $fw->rows[ $lk_opt ], 2 );
+ri_check( '#578 DB path: refresh_held_locks() extends a lock this request still owns', $lk_exp_after >= time() + $RA::POST_LOCK_TTL - 2 && false !== strpos( $fw->rows[ $lk_opt ], '|' . $lk_tok ) );
+$fw->rows[ $lk_opt ] = ( time() + 900 ) . '|thief';
+$RA::refresh_held_locks();
+$RA::release_post_lock( $lc_date, 'db-lock' );
+ri_check( '#578 DB path: a lock taken over by another worker is not refreshed or released by the first', ( time() + 900 ) . '|thief' === $fw->rows[ $lk_opt ] );
+$fw->rows[ $lk_opt ] = ( time() - 10 ) . '|expired-owner';
+$fw->sql = [];
+$lk_take = $RA::acquire_post_lock( $lc_date, 'db-lock' );
+$lk_take_sql = implode( "\n", $fw->sql );
+$lk_mine = $fw->rows[ $lk_opt ];
+$RA::release_post_lock( $lc_date, 'db-lock' );
+ri_check( '#578 DB path: an expired lock is taken over by compare-and-swap UPDATE and released by an owner-checked DELETE', true === $lk_take && false !== stripos( $lk_take_sql, 'UPDATE `wp_options`' ) && false === strpos( $lk_mine, 'expired-owner' ) && ! isset( $fw->rows[ $lk_opt ] ) );
+
+$fw->sql = [];
+PressHub_AI_Research_Orchestrator::record_cost( 0, $lc_date, 1.5 );
+$fw->before_update = static function ( $db ) use ( $lc_date ) {
+    // Another request adds 2.0 between this request's read and its write.
+    $d = unserialize( $db->rows['presshub_ai_research_orchestrator_day_costs'] );
+    $d[ $lc_date ] = (float) $d[ $lc_date ] + 2.0;
+    $db->rows['presshub_ai_research_orchestrator_day_costs'] = serialize( $d );
+};
+$dc_usage = PressHub_AI_Research_Orchestrator::record_cost( 0, $lc_date, 0.5 );
+$dc_days  = unserialize( (string) ( $fw->rows['presshub_ai_research_orchestrator_day_costs'] ?? '' ) );
+ri_check( '#580 DB path: the day cost is a compare-and-swap that keeps a concurrent request\'s spend', is_array( $dc_days ) && abs( 4.0 - (float) ( $dc_days[ $lc_date ] ?? 0 ) ) < 0.0001 && abs( 4.0 - (float) ( $dc_usage['cost_day_usd'] ?? 0 ) ) < 0.0001 );
+$GLOBALS['wpdb'] = $saved_wpdb;
 
 if ( $failures > 0 ) {
     echo "ResearchIntegrationTest: FAIL ({$failures} of {$checks} checks failed)\n";
