@@ -198,7 +198,8 @@ class PressHub_AI_SEO {
             $tag = trim( (string) preg_replace( '/\s+/u', ' ', $tag ) );
             $tag = function_exists( 'mb_strtolower' ) ? mb_strtolower( $tag, 'UTF-8' ) : strtolower( $tag );
             $tag = trim( $tag, " \t\n\r\0\x0B.,;:!?()[]{}\"'" );
-            if ( '' === $tag || strlen( $tag ) < 2 ) {
+            $tag_len = function_exists( 'mb_strlen' ) ? mb_strlen( $tag, 'UTF-8' ) : strlen( $tag );
+            if ( '' === $tag || $tag_len < 2 ) {
                 continue;
             }
             if ( function_exists( 'mb_strlen' ) && mb_strlen( $tag, 'UTF-8' ) > 40 ) {
@@ -241,15 +242,16 @@ class PressHub_AI_SEO {
             'portrait' => 1, 'square' => 1, 'photoreal' => 1, 'cinematic' => 1, 'documentary' => 1, '35mm' => 1,
             'high' => 1, 'low' => 1, 'studio' => 1, 'background' => 1, 'foreground' => 1, 'bright' => 1, 'soft' => 1,
             'warm' => 1, 'dark' => 1, 'light' => 1, 'detailed' => 1, 'realistic' => 1, 'minimal' => 1, 'clean' => 1,
-            'modern' => 1, 'rendered' => 1, 'no' => 1, 'text' => 1, 'logos' => 1, 'logo' => 1, 'words' => 1, 'letters' => 1,
-            'depicting' => 1, 'showing' => 1, 'image' => 1,
+            'modern' => 1, 'rendered' => 1, 'text' => 1, 'logos' => 1, 'logo' => 1, 'words' => 1, 'letters' => 1,
+            'depicting' => 1, 'showing' => 1,
         ];
         $out = [];
         foreach ( $words as $word ) {
-            if ( isset( $stop[ $word ] ) || strlen( $word ) < 2 || ctype_digit( $word ) ) {
+            $word_len = function_exists( 'mb_strlen' ) ? mb_strlen( $word, 'UTF-8' ) : strlen( $word );
+            if ( isset( $stop[ $word ] ) || $word_len < 2 || ctype_digit( $word ) ) {
                 continue;
             }
-            if ( function_exists( 'mb_strlen' ) && mb_strlen( $word, 'UTF-8' ) > 40 ) {
+            if ( $word_len > 40 ) {
                 continue;
             }
             if ( ! isset( $out[ $word ] ) ) {

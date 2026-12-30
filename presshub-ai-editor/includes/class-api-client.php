@@ -1225,7 +1225,7 @@ class PressHub_AI_API_Client {
     /** Template id stored on a generated image: context, post studio template, source default. */
     private static function resolve_image_template_id( array $context, string $source_kind, int $post_id ): string {
         $template_id = isset( $context['template_id'] ) && is_scalar( $context['template_id'] ) ? trim( (string) $context['template_id'] ) : '';
-        if ( '' === $template_id && $post_id > 0 && function_exists( 'get_post_meta' ) ) {
+        if ( '' === $template_id && 'featured' === $source_kind && $post_id > 0 && function_exists( 'get_post_meta' ) ) {
             $template_id = trim( (string) get_post_meta( $post_id, '_presshub_ai_image_template', true ) );
         }
         $template_id = function_exists( 'sanitize_key' ) ? sanitize_key( $template_id ) : strtolower( preg_replace( '/[^a-z0-9_\-]/i', '', $template_id ) );
@@ -1334,6 +1334,17 @@ class PressHub_AI_API_Client {
         $client = new self( 'image_generation' );
         $trace['client'] = $client;
 
+        // Resolve source/template/action before any early return so failed attempts
+        // (for example a missing API key) still carry the split action in the record.
+        $source_kind = self::resolve_image_source_kind( $context );
+        $template_id = self::resolve_image_template_id( $context, $source_kind, $post_id );
+        $action      = self::resolve_image_log_action( $context, $source_kind );
+        $style_hash  = self::resolve_image_style_hash( $context, $source_kind, $template_id );
+        $trace['source_kind'] = $source_kind;
+        $trace['template_id'] = $template_id;
+        $trace['style_hash']  = $style_hash;
+        $trace['action']      = $action;
+
         if ( empty( $client->api_key ) ) {
             $client->log_missing_api_key( 'generate_image' );
             return new WP_Error( 'no_api_key', __( 'No API key configured for AI image generation provider.', 'presshub-ai-editor' ) );
@@ -1351,15 +1362,6 @@ class PressHub_AI_API_Client {
         $trace['type']         = (string) $type;
         $trace['model']        = (string) $model;
         $trace['aspect_ratio'] = (string) $aspect_ratio;
-
-        $source_kind = self::resolve_image_source_kind( $context );
-        $template_id = self::resolve_image_template_id( $context, $source_kind, $post_id );
-        $action      = self::resolve_image_log_action( $context, $source_kind );
-        $style_hash  = self::resolve_image_style_hash( $context, $source_kind, $template_id );
-        $trace['source_kind'] = $source_kind;
-        $trace['template_id'] = $template_id;
-        $trace['style_hash']  = $style_hash;
-        $trace['action']      = $action;
 
         $start_time = microtime( true );
         $image_data = null;

@@ -202,13 +202,14 @@ ms1_reset( 778 );
 ms1_tables();
 ms1_providers( 778 );
 PressHub_Social_Image_Library::set_generator( null );
+update_post_meta( 760, '_presshub_ai_image_template', 'editorial_cartoon' );
 $short_img = PressHub_Social_Image_Library::get_or_create( 760, 'Limassol harbour at dawn with cargo ships', 'Editorial Illustration {description}', '9:16', [
     'title'   => 'Θέμα 1',
     'content' => 'Κείμενο',
 ], 'tiktok_short' );
 ms1_check( 'social short image generation succeeds', ! is_wp_error( $short_img ) && 778 === (int) ( $short_img['id'] ?? 0 ) );
 ms1_check( 'short image stores 9:16 aspect meta', '9:16' === get_post_meta( 778, '_presshub_ai_image_aspect', true ) );
-ms1_check( 'short image stores short template meta', 'short' === get_post_meta( 778, '_presshub_ai_image_template', true ) );
+ms1_check( 'short image stores short template meta, not the post studio template', 'short' === get_post_meta( 778, '_presshub_ai_image_template', true ) );
 ms1_check( 'short image stores tiktok_short source kind meta', 'tiktok_short' === get_post_meta( 778, '_presshub_ai_image_source_kind', true ) );
 ms1_check( 'short exact style hash is normalized style sha256', hash( 'sha256', 'editorial illustration {description}' ) === get_post_meta( 778, '_presshub_ai_image_style_hash', true ) );
 $short_summary = (string) get_post_meta( 778, '_presshub_ai_image_summary', true );
@@ -228,13 +229,14 @@ ms1_reset( 779 );
 ms1_tables();
 ms1_providers( 779 );
 PressHub_Social_Image_Library::set_generator( null );
+update_post_meta( 761, '_presshub_ai_image_template', 'editorial_cartoon' );
 $post_img = PressHub_Social_Image_Library::get_or_create( 761, 'EU flag over Nicosia old town at dawn', '  EDITORIAL Illustration   {description} ', '16:9', [
     'title'   => 'Πρωινή Ενημέρωση',
     'content' => 'Κείμενο',
 ], 'post_images' );
 ms1_check( 'social post image generation succeeds', ! is_wp_error( $post_img ) && 779 === (int) ( $post_img['id'] ?? 0 ) );
 ms1_check( 'post image stores post_images source meta', 'post_images' === get_post_meta( 779, '_presshub_ai_image_source_kind', true ) );
-ms1_check( 'post image stores post_image template meta', 'post_image' === get_post_meta( 779, '_presshub_ai_image_template', true ) );
+ms1_check( 'post image stores post_image template meta, not the post studio template', 'post_image' === get_post_meta( 779, '_presshub_ai_image_template', true ) );
 ms1_check( 'post image stores 16:9 aspect meta', '16:9' === get_post_meta( 779, '_presshub_ai_image_aspect', true ) );
 ms1_check( 'post image style hash normalizes case and whitespace', hash( 'sha256', 'editorial illustration {description}' ) === get_post_meta( 779, '_presshub_ai_image_style_hash', true ) );
 ms1_check( 'post image stores summary and tags', '' !== trim( (string) get_post_meta( 779, '_presshub_ai_image_summary', true ) ) && is_array( get_post_meta( 779, '_presshub_ai_image_subject_tags', true ) ) && in_array( 'nicosia', get_post_meta( 779, '_presshub_ai_image_subject_tags', true ), true ) );
@@ -271,6 +273,14 @@ ms1_providers( 783 );
 $explicit_res = ( new PressHub_AI_API_Client() )->generate_featured_image( 'A social card image.', '16:9', 761, [ 'source_kind' => 'featured', 'action' => 'generate_social_image', 'style' => 'editorial photo' ] );
 ms1_check( 'explicit context action selects the logged action', ! is_wp_error( $explicit_res ) && 1 === count( ms1_token_rows( 'generate_social_image' ) ) );
 
+// Missing API key keeps the resolved split action on the failed generation record.
+ms1_reset( 784 );
+ms1_tables();
+$no_key = ( new PressHub_AI_API_Client() )->generate_featured_image( 'A short frame without a provider key.', '9:16', 761, [ 'source_kind' => 'tiktok_short', 'style' => 'editorial photo' ] );
+$no_key_recs = ms1_record_rows( 'image_generation' );
+$no_key_rec = end( $no_key_recs );
+ms1_check( 'missing API key returns no_api_key and records generate_short_image', is_wp_error( $no_key ) && 'no_api_key' === $no_key->get_error_code() && is_array( $no_key_rec ) && false !== strpos( (string) ( $no_key_rec['config_json'] ?? '' ), '"action":"generate_short_image"' ) );
+
 // The library tells the image generator which source, action and style it used.
 ms1_reset( 781 );
 ms1_providers( 781 );
@@ -281,6 +291,17 @@ PressHub_Social_Image_Library::set_generator( function ( $prompt, $aspect, $post
 PressHub_Social_Image_Library::get_or_create( 762, 'A lighthouse at dawn', 'Editorial photo {description}', '9:16', [ 'title' => 'Θέμα' ], 'tiktok_short' );
 PressHub_Social_Image_Library::set_generator( null );
 ms1_check( 'library passes source kind, action and exact style in context', is_array( $seen_ctx ) && 'tiktok_short' === ( $seen_ctx['source_kind'] ?? '' ) && 'generate_short_image' === ( $seen_ctx['action'] ?? '' ) && 'Editorial photo {description}' === ( $seen_ctx['style'] ?? '' ) );
+
+ms1_reset( 785 );
+ms1_providers( 785 );
+$seen_default_ctx = null;
+PressHub_Social_Image_Library::set_generator( function ( $prompt, $aspect, $post_id, $context ) use ( &$seen_default_ctx ) {
+    $seen_default_ctx = $context;
+    return [ 'url' => 'https://example.test/img-785.png', 'id' => 785 ];
+} );
+PressHub_Social_Image_Library::get_or_create( 763, 'A harbour from the air', 'Editorial photo {description}', '16:9' );
+PressHub_Social_Image_Library::set_generator( null );
+ms1_check( 'empty library source defaults to social post image source and action', is_array( $seen_default_ctx ) && 'post_images' === ( $seen_default_ctx['source_kind'] ?? '' ) && 'generate_social_image' === ( $seen_default_ctx['action'] ?? '' ) );
 
 // ---------------------------------------------------------------------
 // 5. SEO structured metadata: AI response normalization, fallback and disabled.
@@ -317,6 +338,10 @@ ms1_check( 'fallback subject tags remove style boilerplate', is_array( $fb2['sub
 // Tag normalization caps count, strips # and dedupes case-insensitively.
 $norm_tags = method_exists( 'PressHub_AI_SEO', 'normalize_subject_tags' ) ? PressHub_AI_SEO::normalize_subject_tags( [ '#One', 'one', 'Two Words', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', '' ], 8 ) : [];
 ms1_check( 'subject tag normalization strips, dedupes and caps at 8', 8 === count( $norm_tags ) && 'one' === $norm_tags[0] && 'two words' === $norm_tags[1] && ! in_array( 'nine', $norm_tags, true ) );
+$greek_tags = PressHub_AI_SEO::normalize_subject_tags( [ 'Α', 'ΑΒ', 'x', 'xy', '#One', 'one' ] );
+ms1_check( 'single-character Greek and Latin tags are rejected', [ 'αβ', 'xy', 'one' ] === $greek_tags );
+$greek_fb = PressHub_AI_SEO::fallback_image_metadata( 'Α λιμάνι με πλοία', 'Θέμα' );
+ms1_check( 'fallback tags reject one-character Greek words', is_array( $greek_fb['subject_tags'] ?? null ) && ! in_array( 'α', $greek_fb['subject_tags'], true ) && in_array( 'λιμάνι', $greek_fb['subject_tags'], true ) );
 
 echo "MediaReuseSlice1Test: {$checks} checks, {$failures} failed.\n";
 if ( $failures > 0 ) {
