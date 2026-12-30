@@ -1,7 +1,7 @@
 # Stakeholder Contacts & Multi-Channel Outreach — Architecture and Phased Design Specification
 
-**Status:** draft design specification for owner review (docs-only; no code, database tables, or settings shipped yet).
-**Issue:** #587 | **Target branch:** `main` (audited against `origin/main` at `c1509b4` / `v2.143.54`).
+**Status:** draft design specification for owner review (docs-only; no code, database tables, or settings shipped yet). **Merging this draft does not approve D2–D7;** owner decisions remain tracked on Issue `#587`.
+**Issue:** #587 | **Target branch:** `main` (re-checked against `origin/main` at `8700283` / `v2.143.55`).
 **Date:** 30 December 2026
 **Scope:** a dedicated Stakeholder Contact List (`PressHub → Contacts`) backed by custom WordPress database tables, bidirectionally linked to existing People fiches (`PressHub → People` / `PressHub_AI_Stakeholders`), storing all popular social media profiles with 1-click addition to Social Harvesting (`PressHub_AI_Social_Monitor`), newsroom-appropriate multi-channel Connections (Email, SMS, WhatsApp, Viber, and Social), and a phased path to human-gated Research Orchestrator outreach.
 
@@ -183,7 +183,7 @@ CREATE TABLE {prefix}presshub_contacts (
     consent_notes text NOT NULL,
     do_not_contact_reason varchar(255) NOT NULL DEFAULT '',
     notes text NOT NULL,
-    last_contacted_at varchar(19) NOT NULL DEFAULT '',
+    last_contacted_at datetime NULL DEFAULT NULL,
     created_by bigint(20) unsigned NOT NULL DEFAULT 0,
     updated_by bigint(20) unsigned NOT NULL DEFAULT 0,
     created_at datetime NOT NULL,
@@ -251,15 +251,17 @@ CREATE TABLE {prefix}presshub_contact_socials (
 Two additional tables are planned for Slice 4 (not created in Slice 1 so no unused tables ship early):
 
 - **`{prefix}presshub_outreach_requests`** — tracks each inquiry lifecycle:
-  - `id`, `contact_id`, `post_id` (working research article ID, optional), `round` (approval round, optional), `requested_by` (`orchestrator` | `editor`), `editor_user_id`, `channel`, `transport`, `target_social_id` (for public `@mention`), `language`, `subject`, `body`, `questions_json`, `reason`, `status` (`draft` | `awaiting_editor` | `approved` | `sent` | `assisted_pending` | `replied` | `no_reply` | `cancelled` | `failed`), `reply_code` (for email threading), `deadline_at`, `approved_by`, `approved_at`, `sent_at`, `replied_at`, `error_message`, `created_at`, `updated_at`.
+  - `id`, `contact_id`, `post_id` (working research article ID, optional), `round` (approval round, optional), `requested_by` (`orchestrator` | `editor`), `editor_user_id`, `channel`, `transport`, `target_social_id` (for public `@mention`), `language`, `subject`, `body`, `questions_json`, `reason`, `status` (`draft` | `awaiting_editor` | `sending` | `sent` | `assisted_pending` | `replied` | `no_reply` | `cancelled` | `failed`), `reply_code` (for email threading), `deadline_at`, `approved_by`, `approved_at`, `sent_at`, `replied_at`, `error_message`, `created_at`, `updated_at`.
+  - **Note:** `sending` is the transient lock state entered atomically via conditional SQL `UPDATE` (§10.2) to prevent duplicate sends across concurrent requests or double-clicks.
 - **`{prefix}presshub_outreach_messages`** — append-only log of outbound messages and inbound replies:
-  - `id`, `request_id`, `contact_id`, `direction` (`outbound` | `inbound`), `channel`, `transport`, `external_message_id`, `in_reply_to`, `sender_ref`, `recipient_ref`, `subject`, `body`, `raw_headers_json`, `record_status` (`unreviewed` | `on_the_record` | `background` | `off_the_record` | `rejected`), `verified_by`, `verified_at`, `evidence_ref`, `created_at`.
+  - `id`, `request_id`, `contact_id`, `direction` (`outbound` | `inbound`), `channel`, `transport`, `external_message_id`, `in_reply_to`, `sender_ref`, `recipient_ref`, `subject`, `body` (raw inbound/outbound text — **never** sent to LLMs or standard exports), `approved_excerpt` (`text NOT NULL`; editor-verified, signature- and quote-stripped excerpt eligible for model/evidence use per §10.3), `raw_headers_json`, `record_status` (`unreviewed` | `on_the_record` | `background` | `off_the_record` | `rejected`), `verified_by`, `verified_at`, `evidence_ref`, `created_at`.
+  - **Idempotency / deduplication:** Enforce uniqueness of non-empty `(channel, external_message_id)` in PHP inside the ingestion helper (indexed by `KEY channel_ext_msg (channel, external_message_id)`, not a SQL `UNIQUE KEY`, matching the MySQL/SQLite compatibility rule above) so webhook retries and IMAP re-polls never store duplicate messages.
 
 ### 5.5 Normalization and validation rules
 
 - **Phone numbers (`phone_mobile`, `phone_office`, `whatsapp_number`, `viber_number`):** Stored in strict E.164 format (`+<country><digits>`, 8–15 digits total after stripping spaces, hyphens, parentheses, and dots). Reject malformed inputs with a clear field-level validation error. Optionally allow editors to enter a local 8-digit Cyprus number only when they explicitly choose a Cyprus prefix helper in the form—never silently guess a country code for ambiguous numbers.
 - **Email addresses:** Validated with `sanitize_email()` + `is_email()`. Reject malformed values loudly.
-- **Websites & social URLs:** Validated with `esc_url_raw()`, requiring `https://` (or `http://` upgraded/flagged on save) and rejecting `javascript:` / non-HTTP schemes. Platform-specific host checks prevent storing an X handle in a TikTok row.
+- **Websites & social URLs:** Validated with `esc_url_raw()`. **Social profile URLs strictly require `https://`** — reject `http://`, `javascript:`, and all non-HTTPS schemes with a clear validation error (no silent URL rewriting or automatic upgrade). **`website_url`** accepts `https://` or `http://` as entered and rejects all non-HTTP(S) schemes. Platform-specific host checks prevent storing an X handle in a TikTok row.
 - **Handles:** Reuse `PressHub_AI_Social_Monitor::parse_handle()` for `x`, `tiktok`, and `facebook` (zero duplicated parsing logic). Add dedicated, tested parsers for `instagram`, `linkedin`, `youtube`, `threads`, `bluesky`, `telegram`, and `mastodon` (§7.1).
 
 ---
@@ -279,8 +281,9 @@ Two additional tables are planned for Slice 4 (not created in Slice 1 so no unus
 ### 6.2 Strict PII boundary
 
 1. Contact columns (`email_primary`, `email_secondary`, `phone_mobile`, `phone_office`, `whatsapp_number`, `viber_number`, `consent_notes`, `do_not_contact_reason`, `notes`) are **never** copied into `presshub_ai_stakeholders`.
-2. `PressHub_AI_Stakeholders::apply()`, `PressHub_AI_Memory_Bridge`, `PressHub_AI_Generation_Recorder`, and `PressHub_AI_Token_Logger` never read `{prefix}presshub_contacts` PII columns.
-3. The Diagnostics Export (`PressHub_AI_Diagnostics_Export`) excludes contact PII tables by default unless an explicit future allowlisted, blocklist-filtered option is added.
+2. Raw outreach message bodies (`{prefix}presshub_outreach_messages.body`, which frequently include email signatures, phone numbers, postal addresses, and quoted headers) and `raw_headers_json` are **never** sent to any LLM prompt, Orchestrator view, evidence pack, generation record, or standard diagnostics export. Only an editor-reviewed `approved_excerpt` (with signatures, quoted history, and contact details removed) may enter model context or evidence (§10.3).
+3. `PressHub_AI_Stakeholders::apply()`, `PressHub_AI_Memory_Bridge`, `PressHub_AI_Generation_Recorder`, and `PressHub_AI_Token_Logger` never read `{prefix}presshub_contacts` PII columns.
+4. The Diagnostics Export (`PressHub_AI_Diagnostics_Export`) excludes contact PII tables and raw outreach message bodies by default unless an explicit future allowlisted, blocklist-filtered option is added.
 
 ### 6.3 Protecting linked People fiches from auto-pruning
 
@@ -293,6 +296,10 @@ $protected = function_exists( 'apply_filters' )
 ```
 
 `PressHub_AI_Contacts::register_hooks()` hooks `presshub_ai_stakeholders_protected_slugs` and returns all non-empty `stakeholder_slug` values referenced in `{prefix}presshub_contacts`. Any fiche linked to a Contact becomes ineligible for automatic eviction—even if it was never manually edited or locked.
+
+**Boundary when protected + edited + locked fiches exceed `MAX_FICHES` (250):**
+- `PressHub_AI_Stakeholders::store()` **never** drops protected, edited, or locked fiches to force the count back under 250.
+- Instead, it allows `presshub_ai_stakeholders` to grow past `MAX_FICHES` temporarily rather than silently losing editorial links, logs a structured `WARNING` via `PressHub_AI_Logger::warning()` (context: `total`, `limit`, `protected_count`, `unedited_remaining`), and renders a non-blocking editorial notice on `PressHub → People` advising editors to merge or archive stale fiches.
 
 ### 6.4 Handling People fiche merges safely
 
@@ -349,20 +356,19 @@ The button is designed to integrate directly with PressHub's existing News Sourc
 1. **Dynamic platform eligibility.** Check `array_search( $profile['platform'], PressHub_AI_Social_Monitor::SOURCE_TYPES, true )`. Today that enables the button for **X** (`social_x`), **TikTok** (`social_tiktok`), and **Facebook** (`social_facebook`). Any future platform added to `PressHub_AI_Social_Monitor::SOURCE_TYPES` automatically gains the button without changing Contacts UI code.
 2. **Live reconciliation (no stale cache drift).** On render and before mutating, match each eligible social row against `PressHub_AI_Settings_Storage::get_briefing_sources()` by `(source_type, parsed_handle)`—not only by `harvest_source_id`. If an editor manually edits, disables, or removes that account in **Settings → Daily Briefing → Sources & harvesting**, the Contact screen reflects the real state immediately.
 3. **Three explicit button states:**
-   - **Not in sources:** primary compact button **Add to Social Harvesting**. Clicking creates a structured source entry:
+   - **Not in sources:** primary compact button **Add to Social Harvesting**. Clicking delegates to the single existing writer, **`PressHub_AI_Briefing_Admin::save_news_source()`** (never a bare `sanitize_briefing_sources()` + `update_option()` write), passing:
      - `url`: canonical URL from `PressHub_AI_Social_Monitor::profile_url( $platform, $handle )`
      - `type`: matching `social_x` / `social_tiktok` / `social_facebook`
      - `name`: `<Contact display_name>` (plus `label` in parentheses when present)
      - `category`: `Social` (proposed default, D6)
      - `enabled`: `true`
      - `notes`: `Added from PressHub Contacts (#<contact_id>)` (no PII copied)
-     - Saved through `PressHub_AI_Settings_Storage::sanitize_briefing_sources()` and `update_option( 'presshub_ai_briefing_sources', $sources )`.
-     - Stores the resulting `id` in `harvest_source_id` on the social row.
+     - Inherits `save_news_source()`'s validation, sanitization, and `news_source_added` audit event, then stores the returned `id` in `harvest_source_id` on the social row.
    - **Present and enabled:** green pill **In Social Harvesting ✓** with a link to **Daily Briefing → Sources & harvesting**.
-   - **Present but disabled:** warning pill **In Sources (paused)** with a 1-click **Enable in Harvesting** button that flips `enabled => true` on the existing entry without duplicating it.
+   - **Present but disabled:** warning pill **In Sources (paused)** with a 1-click **Enable in Harvesting** button that calls **`PressHub_AI_Briefing_Admin::toggle_news_source( $source_id, true )`** on the existing entry (inheriting its `news_source_toggled` audit event) without duplicating it.
 4. **Permissions & nonce (Rule 3.3).** Because `presshub_ai_briefing_sources` is a registered setting, the action strictly requires `PressHub_Capabilities::manage()` (in addition to a per-row nonce). Editors who can view Contacts under `PressHub_Capabilities::briefing()` but lack `manage()` see the current status badge without the mutating button.
 5. **Global monitor switch notice.** If `PressHub_AI_Settings_Storage::get_social_monitor_enabled()` is currently `false`, adding an account still succeeds and displays a clear inline notice linking to **Settings → Social listening → Account monitoring**. PressHub **never** silently flips the global Social Monitor switch on.
-6. **Audit & logging.** Audits `contact_social_added_to_harvesting` (or `contact_social_harvesting_enabled`) with `contact_id`, `social_id`, `platform`, `handle`, `source_id`, and `user_id`—and writes an `INFO` log line.
+6. **Audit & logging.** Alongside the `news_source_added` / `news_source_toggled` event written by `PressHub_AI_Briefing_Admin`, Contacts audits `contact_social_added_to_harvesting` (or `contact_social_harvesting_enabled`) with `contact_id`, `social_id`, `platform`, `handle`, `source_id`, and `user_id`—and writes an `INFO` log line. (Rule 1.3 acceptance for this action button on Contacts is tracked as **D7** on `#587`.)
 
 ### 7.3 Social media outreach: public `@mention` posts vs. DMs
 
@@ -414,9 +420,9 @@ To reflect the realities of a news organization in Cyprus/Europe—and avoid sou
   - Outbound SMS comes from the newsroom's real mobile number (`+357...`), never an anonymous marketing header.
   - Recipients can reply directly; inbound replies arrive back via webhook or worker pull.
   - **Networking:** Prefer reaching the phone over a private mesh VPN (e.g., Tailscale) or having `presshub-social-worker` relay between WordPress and the local LAN phone so neither WordPress nor the phone exposes unauthenticated ports to the public internet.
-  - **Rate guardrails:** Enforce a strict per-hour / per-day send cap in settings (carrier anti-spam protection) — never batch blasts.
+  - **Rate guardrails:** Enforce site-wide per-hour and per-day SMS send caps (`presshub_ai_outreach_sms_max_per_hour` and `presshub_ai_outreach_sms_max_per_day`, registered under **Site & system → Rate limits**, §8.5) covering both standalone Contacts sends and Research outreach — never batch blasts.
   - **Test connection:** Performs a read-only device health/ping check (never sends a billable SMS); records under `outreach_sms`.
-- **Optional cloud option (`http_sms_gateway`):** Generic configurable HTTPS REST adapter (base URL, auth token, sender/from number, optional inbound webhook secret) supporting EU/Cyprus two-way gateways (e.g., Vonage, Infobip, local carriers). UI explicitly flags that alphanumeric Sender IDs break two-way replies.
+- **Optional cloud option (`http_sms_gateway`):** Generic configurable HTTPS REST adapter (base URL, auth token, sender/from number; inbound webhook secret registered only with the REST receiver in §8.4) supporting EU/Cyprus two-way gateways (e.g., Vonage, Infobip, local carriers). UI explicitly flags that alphanumeric Sender IDs break two-way replies.
 - **Baseline (`assisted_link`):** Generates `sms:+<digits>?&body=<encoded>` (with platform-safe copy button for desktop editors).
 
 #### WhatsApp — No Promotional Templates for Journalism
@@ -444,25 +450,61 @@ Add two groups inside the existing `connections` section (`PressHub_Settings_Sec
    - **Test connection** button → updates `PressHub_Connection_Status` id `outreach_mailbox`.
    - Read-only link to Daily Briefing / Research outreach controls (once S4 ships).
 2. **`outreach-messaging` — SMS, WhatsApp & Viber**
-   - **SMS:** mode selector (`disabled` | `assisted_link` | `android_sms_gateway` | `http_sms_gateway`), conditional fields (gateway base URL, API token/secret via `PressHub_Secret_Field`, sender/device ID, webhook secret), **Test connection** button (`outreach_sms`).
+   - **SMS:** mode selector (`disabled` | `assisted_link` | `android_sms_gateway` | `http_sms_gateway`), conditional fields (gateway base URL, API token/secret via `PressHub_Secret_Field`, sender/device ID), **Test connection** button (`outreach_sms`).
    - **WhatsApp:** mode selector (`disabled` | `assisted_link` | `whatsapp_coexistence_api` [optional S2/S5] | `whatsapp_web_worker` [S5]), conditional fields, **Test connection** button (`outreach_whatsapp`).
    - **Viber:** mode selector (`disabled` | `assisted_link` | `viber_cpaas` [optional]), conditional fields, **Test connection** button (`outreach_viber`).
-   - Note that `PressHub_Connection_Status::WATCHED` watches every new option so editing a credential resets its status pill to *"Not checked yet"*.
+   - **Webhook secrets (Rule 2.2):** Per-channel inbound webhook secret fields are registered **only** in the slice that ships their REST webhook receiver and HMAC verifier (§8.4) — never as orphaned Slice 2 inputs.
+   - **Status invalidation:** Every new Outreach Connections option must be explicitly added to `PressHub_Connection_Status::WATCHED` in Slice 2 (it is not watched automatically) so editing a credential resets its status pill to *"Not checked yet"*.
    - **Rule 1.6 compliance:** Loading Connections performs zero outbound HTTP/IMAP/SMTP requests; pills read only the `presshub_connection_status` transient cache.
    - **Rule 2.2 compliance:** None of these options are registered in Slice 1. They land in Slice 2 alongside their adapter classes, connection tests, and `PressHub_Setup_Check` rules.
+
+### 8.4 Inbound webhook contract & security (Slice 4 / Slice 5)
+
+Any transport that delivers inbound replies or delivery updates over HTTP (Android SMS Gateway webhooks, EU HTTP SMS gateways, Meta WhatsApp Coexistence webhooks, or Viber CPaaS webhooks) must use this dedicated REST contract — completely separate from `/presshub-social/v1/worker/claim` (Rule 7.1):
+
+- **Route:** `POST /wp-json/presshub-ai/v1/outreach/webhook/(?P<channel>sms|whatsapp|viber)` (fail-closed: returns `403`/`404` when the channel is `disabled`, not configured for a webhook-capable transport, or its webhook secret option is empty).
+- **HTTPS required:** Requires `is_ssl()` (local development environments exempted, matching `PressHub_AI_Export_Pull_Controller`).
+- **Authentication & signature check:** Constant-time HMAC-SHA256 verification (`hash_equals()`) of the raw request body (and timestamp header where provided by the transport) against the per-channel webhook secret stored via `PressHub_Secret_Field`. Missing or invalid signatures return `401`/`403` and audit `outreach_webhook_rejected` with `channel` and `reason_code` only (never payload bytes or secret values).
+- **Replay window & idempotency:** Reject signed timestamps skewed by more than **±300 seconds (5 minutes)** (`401`). Deduplicate accepted deliveries by `(channel, external_message_id)` (§5.4); retries/replays return `200 OK` without inserting duplicate rows or triggering duplicate notifications.
+- **Size & rate limits:** Reject bodies over **64 KB (`65536` bytes)** with HTTP `413` before parsing. Require a valid JSON object matching the channel adapter's strict field allowlist. Enforce per-channel request rate limiting (`429` with `Retry-After`) to prevent flood exhaustion.
+- **Untrusted data:** All inbound webhook text is sanitized, stored in `body`, flagged `record_status = 'unreviewed'`, and never passed to an LLM until an editor approves an excerpt (§10.3).
+- **Rule 2.2:** Each channel's webhook secret option is registered only when that channel's REST handler and verifier ship (S4 for SMS webhooks if enabled; S5 for WhatsApp Coexistence / Viber CPaaS webhooks).
+
+### 8.5 Complete operational limits & Settings-First inventory
+
+Single authoritative map of every cap, limit, and protocol constant across Slices 1–4 (avoiding scattered or conflicting defaults):
+
+| Name (proposed) | Kind | Slice | Section → Group | Type / Unit | Bounds | Default |
+|---|---|---|---|---|---|---|
+| `PressHub_AI_Contacts::LOOKUP_MAX_RESULTS` | Protocol constant | S3 | N/A (not a user knob) | integer / results | `1–10` | `5` |
+| `presshub_ai_outreach_mailbox_port` | Setting | S2 | `connections` → `outreach-mailbox` | integer / TCP port | `1–65535` | `993` |
+| `presshub_ai_outreach_mailbox_smtp_port` | Setting | S2 | `connections` → `outreach-mailbox` | integer / TCP port | `1–65535` | `587` |
+| `presshub_ai_outreach_mailbox_timeout` | Setting | S2 | `connections` → `outreach-mailbox` | integer / seconds | `5–120` | `30` |
+| `presshub_ai_outreach_sms_max_per_hour` | Setting | S2 | `site-system` → `rate-limits` | integer / SMS per hour | `1–30` | `5` |
+| `presshub_ai_outreach_sms_max_per_day` | Setting | S2 | `site-system` → `rate-limits` | integer / SMS per day | `1–200` | `20` |
+| `presshub_ai_outreach_enabled` | Setting | S4 | `daily-briefing` → `briefing-research` | checkbox | `0`/`1` | `0` |
+| `presshub_ai_outreach_cooldown_hours` | Setting | S4 | `daily-briefing` → `briefing-research` | integer / hours | `1–720` | `72` |
+| `presshub_ai_outreach_max_per_article` | Setting | S4 | `daily-briefing` → `briefing-research` | integer / requests | `1–10` | `3` |
+| `presshub_ai_outreach_max_per_day` | Setting | S4 | `daily-briefing` → `briefing-research` | integer / requests | `1–50` | `10` |
+| `presshub_ai_outreach_default_deadline_hours` | Setting | S4 | `daily-briefing` → `briefing-research` | integer / hours | `2–168` | `24` |
+| `presshub_ai_outreach_retention_days` | Setting | S4 | `site-system` → `logging-retention` | integer / days | `7–365` | `90` |
+
+> **Why SMS rate caps live in `site-system` → `rate-limits` (Slice 2):** They protect the shared newsroom SIM/gateway against carrier spam blocking whether an SMS is sent from `PressHub → Contacts` or approved for a research article — matching Rule 1.2 (*"the section of the feature it changes"*). Webhook body/skew constants (`64 KB`, `±300 s`) are fixed security protocol limits, not operator knobs.
 
 ---
 
 ## 9. Privacy, GDPR, and editorial governance
 
-1. **Strict PII boundary:** Contact phone numbers, emails, WhatsApp/Viber numbers, consent notes, and private editor notes stay inside `{prefix}presshub_contacts` (and `{prefix}presshub_outreach_messages` in S4). They are never logged in plaintext, never sent to Hindsight, and never returned to the Research Orchestrator prompt context.
+1. **Strict PII boundary:** Contact phone numbers, emails, WhatsApp/Viber numbers, consent notes, private editor notes, and raw inbound reply bodies (`body`, including email signatures and quoted headers) stay inside `{prefix}presshub_contacts` / `{prefix}presshub_outreach_messages`. They are never logged in plaintext, never sent to Hindsight, never returned to the Research Orchestrator prompt context, and never exported by standard diagnostics exports. Only an editor-approved, signature-stripped `approved_excerpt` (§10.3) may reach a model or evidence pack.
 2. **Consent basis & `do_not_contact` hard stop:** Every contact carries a `consent_basis` (`public_figure`, `press_contact`, `explicit_opt_in`, `unknown`). Setting `outreach_status = 'do_not_contact'` triggers a hard code-level refusal in both `draft_stakeholder_outreach` and the outbound send handler—never relying on prompt instructions alone.
-3. **Cooldown & rate limits:** Code enforces per-contact cooldown (default e.g. 72 hours, setting added in S4), per-article outreach caps, and per-day SMS/messaging caps before allowing dispatch.
+3. **Cooldown & rate limits:** Code enforces per-contact cooldown (`presshub_ai_outreach_cooldown_hours`, default `72` h, §8.5), per-article/per-day outreach caps (`presshub_ai_outreach_max_per_article` / `presshub_ai_outreach_max_per_day`, S4), and site-wide SMS rate caps (`presshub_ai_outreach_sms_max_per_hour` / `presshub_ai_outreach_sms_max_per_day`, S2) before allowing dispatch.
 4. **Role & capability boundaries:**
    - Viewing and editing `PressHub → Contacts` (editorial directory store): `PressHub_Capabilities::briefing()` (same editorial tier as `People`, `Policies`, `Editorial agenda`, and the Briefing Hub).
    - Editing Outreach Connections settings (`Connections`) and clicking **Add to Social Harvesting** (`presshub_ai_briefing_sources`): `PressHub_Capabilities::manage()`.
-   - Approving/enqueueing public social `@mention` outreach posts: `PressHub_Capabilities::social()`.
-5. **GDPR erasure & retention:** Deleting a Contact deletes its `{prefix}presshub_contacts` row and all child `{prefix}presshub_contact_socials` rows immediately (audited without storing erased PII). Once S4 stores outreach message logs, an erasure action anonymizes contact PII in retained historical records, and a retention setting in **Site & system → Logging & retention** prunes old outreach message payloads on the daily cleanup cron.
+   - Approving & sending non-social outreach requests (**Approve & Send**): `PressHub_Capabilities::briefing()` + active `presshub_ai_research_approvers` membership for research-article requests, or `PressHub_Capabilities::manage()` for standalone editor outreach initiated from Contacts (§10.2).
+   - Approving/enqueueing public social `@mention` outreach posts: additionally requires `PressHub_Capabilities::social()`.
+5. **GDPR erasure, backups & retention:** Deleting a Contact deletes its `{prefix}presshub_contacts` row and all child `{prefix}presshub_contact_socials` rows immediately (audited without storing erased PII). Once S4 stores outreach message logs, an erasure action anonymizes contact PII in retained historical records, and `presshub_ai_outreach_retention_days` (default `90` d, **Site & system → Logging & retention**) prunes old outreach message payloads on the daily cleanup cron.
+   - **Backup interaction (`PressHub_AI_Update_Backup`):** Because pre-update and manual backups retain 1–20 full snapshots of `{prefix}presshub_*` tables (default 5 in `wp-content/presshub-backups/`), **erased Contacts remain inside older backup archives and a restore would bring them back**. Slice 1 documents this explicitly in `docs/backups.md` and displays a concise notice after deleting a Contact; as a follow-up option (S1/S4), PressHub can record non-PII erasure tombstones (`contact_id` + `erased_at`) outside restored tables or advise operators to prune/rotate pre-erasure backup folders after fulfilling a GDPR erasure request.
 
 ---
 
@@ -473,7 +515,7 @@ Add two groups inside the existing `connections` section (`PressHub_Settings_Sec
 Added to the tool allowlist in `PressHub_AI_Research_Orchestrator`:
 
 - **Purpose:** Let the Orchestrator discover *whether* a stakeholder, spokesperson, or press office exists in PressHub and *which* channels are reachable—without exposing private contact details to the model.
-- **Inputs:** `{ query?, stakeholder_slug?, organization?, beat?, language?, limit? }` (sanitized scalars, bounded `limit`).
+- **Inputs:** `{ query?, stakeholder_slug?, organization?, beat?, language?, limit? }` (sanitized scalars; `limit` clamped to `1–10`, default `5`, via protocol constant `PressHub_AI_Contacts::LOOKUP_MAX_RESULTS`, §8.5).
 - **Output (short summary + stored non-PII payload under `result_id`):**
   - `contact_id` (integer)
   - `display_name`, `name_en`, `contact_type`, `role_title`, `organization`
@@ -496,39 +538,63 @@ Added to the tool allowlist in `PressHub_AI_Research_Orchestrator`:
   - Cooldown elapsed (unless editor explicitly overrides manually).
   - Per-article and per-day outreach caps not exceeded.
 - **Result:** Creates `{prefix}presshub_outreach_requests` row with `status = 'awaiting_editor'`, records a Hub/Contacts Queue notice, and notifies editors (reusing existing notification patterns). The Orchestrator **cannot** approve or send it.
-- **Editor Approval Gate actions:**
+- **Editor Approval Gate actions & security guarantees:**
   - **Edit draft** (text, questions, language, deadline)
   - **Switch channel** (e.g., switch from Email to Viber Assisted Link for a faster response)
-  - **Approve & Send** (automated transport: SMTP, Android SMS bridge, public social queue)
+  - **Approve & Send** (automated transport: SMTP, Android SMS bridge, EU HTTP SMS gateway, public social queue)
   - **Open Assisted Link** (for `assisted_link` channels: opens `wa.me`, `viber://chat`, `sms:`, or `t.me` + copies draft, then **Mark as sent**)
   - **Cancel** (with reason returned to the Orchestrator round summary)
+  - **Capability requirement:** Non-social **Approve & Send** requires a signed-in user with `PressHub_Capabilities::briefing()` who is an active member of `presshub_ai_research_approvers` for research-article outreach (or `PressHub_Capabilities::manage()` for standalone outreach initiated from `PressHub → Contacts`). Public social `@mention` requests additionally require `PressHub_Capabilities::social()`.
+  - **WP-Admin-only (never email markers):** Outreach approval executes strictly inside signed-in WP Admin with a valid per-request nonce and capability check. **`PressHub_AI_Approval_Mailbox` never parses or acts on outreach approval markers** (preventing loose natural-language email replies such as *"OK, approved"* from dispatching external messages to stakeholders).
+  - **Atomic single-send lock:** Before calling any channel transport, the handler executes a conditional SQL update:
+    ```sql
+    UPDATE {prefix}presshub_outreach_requests
+       SET status = 'sending', approved_by = %d, approved_at = %s
+     WHERE id = %d AND status = 'awaiting_editor'
+    ```
+    If `$wpdb->rows_affected !== 1`, dispatch aborts immediately (`outreach_already_processed`) so double-clicks or concurrent editors can never send an email/SMS/social post twice. Only after the transport returns does it transition `sending` → `sent` (or `sending` → `failed` with logged error).
 
 ### 10.3 Reply-to-Evidence flow (Slice 4)
 
-1. Inbound email replies (matched by Outreach Mailbox IMAP poll) or editor-logged SMS/WhatsApp/Viber replies are stored in `{prefix}presshub_outreach_messages` with `direction = 'inbound'` and `record_status = 'unreviewed'`.
-2. **Untrusted-data rule:** External reply bodies are fenced as untrusted data and can never inject instructions into the Orchestrator or writer prompts.
-3. **Editor Record Classification (mandatory):** An editor reviews the reply, confirms sender identity, and marks it:
-   - `on_the_record` — eligible to enter `PressHub_AI_Research_Evidence` as a new `stakeholder_response` citable source type (explicitly added to `CITABLE_SOURCE_TYPES` / `is_citable_source_type()` with sender name, role, organization, channel, date, and verified request ID — never exposing the sender's private phone/email in the published Πηγές citation).
-   - `background` — readable as internal non-citable context only (never quoted directly or put in Πηγές).
+1. Inbound email replies (matched by Outreach Mailbox IMAP poll), webhook deliveries (§8.4), or editor-logged SMS/WhatsApp/Viber replies are stored in `{prefix}presshub_outreach_messages` with `direction = 'inbound'` and `record_status = 'unreviewed'`. Raw `body` is kept solely for editor inspection in WP Admin.
+2. **Untrusted-data & signature-stripping rule:** External reply bodies are fenced as untrusted data and can never inject instructions into the Orchestrator or writer prompts. **Raw `body` never reaches any LLM, evidence pack, generation record, or diagnostics export.** During Record Classification, the editor saves a cleaned **`approved_excerpt`** (signatures, phone numbers, addresses, and quoted mail headers removed).
+3. **Editor Record Classification (mandatory):** An editor reviews the reply, confirms sender identity, saves `approved_excerpt`, and marks it:
+   - `on_the_record` — eligible to enter `PressHub_AI_Research_Evidence` as a new `stakeholder_response` citable source type (requires non-empty `approved_excerpt`, `verified_by > 0`, and DB provenance ref `outreach:<request_id>:<message_id>`).
+   - `background` — `approved_excerpt` only (never raw `body`) is readable as internal non-citable context; never quoted directly or put in Πηγές.
    - `off_the_record` — stays hidden from the Orchestrator, writer, and evidence pack.
-4. Direct quotes from `on_the_record` replies still pass the existing verbatim quote verification in `PressHub_AI_Journalist_Research_Profile`.
+4. **URL-less `stakeholder_response` sources in Evidence & `Πηγές`:** Currently `PressHub_AI_Research_Evidence` drops citable sources lacking a public URL (`no_public_link`, `class-research-evidence.php` ~L748) and `PressHub_AI_Journalist_Research_Profile::build_piges()` renders verified URLs. Slice 4 updates those two points cleanly:
+   - Add `PressHub_AI_Research_Evidence::URL_OPTIONAL_SOURCE_TYPES = [ 'stakeholder_response' ]` alongside adding `stakeholder_response` to `CITABLE_SOURCE_TYPES`. Only rows verified directly from `{prefix}presshub_outreach_messages` (`record_status = 'on_the_record'`, `verified_by > 0`, non-empty `approved_excerpt`) bypass `no_public_link`; all web, academic, social, document, and archive sources keep strict public-URL enforcement.
+   - Keep `verified_url_map()` strictly URL-only (no fake/internal URLs fabricated for statements).
+   - Verify direct quotes verbatim against `approved_excerpt` in `PressHub_AI_Journalist_Research_Profile::check_quotes()`.
+   - Render `stakeholder_response` entries in `build_piges()` as plain-text, unlinked attribution lines containing **zero PII** — e.g.: `Δήλωση στο PressHub: <display_name> (<role_title>, <organization>), <YYYY-MM-DD>`.
+
+### 10.4 Link to Publish Gate `#532` right-of-reply hold (Slice 4)
+
+`PressHub_AI_Publish_Gate` (`class-publish-gate.php` L812–L821) holds research articles containing an allegation when `right_of_reply_status === 'missing'` and releases them when `right_of_reply_status` is `'included'` or `'sought_no_reply'`. To ground that check in auditable records instead of prose assertions alone:
+
+- Slice 4 adds a read-only, non-PII helper `PressHub_AI_Contacts::right_of_reply_summary( int $post_id ): array` returning counts and metadata per linked outreach request (`request_id`, `contact_id`, `display_name`, `organization`, `channel`, `status`, `sent_at`, `deadline_at`, `replied_at`, `has_on_the_record_reply`).
+- Pass this summary to the QA reviewer / Publish Gate context (zero phone numbers, emails, or raw message bodies).
+- **Clear eligibility rules:**
+  - `sought_no_reply` is backed by outreach evidence **only** when a request for that `$post_id` was actually dispatched (`sent_at` recorded or `assisted_pending` confirmed sent by an editor), its `deadline_at` has elapsed, and `status === 'no_reply'`.
+  - Unapproved drafts (`awaiting_editor`), cancelled requests (`cancelled`), failed sends (`failed`), and requests still awaiting reply before `deadline_at` **never** satisfy `sought_no_reply`.
+  - `PressHub_AI_Publish_Gate`'s existing hold behavior stays unchanged when no qualifying outreach record exists.
 
 ---
 
 ## 11. Settings design principles compliance (`docs/settings-design-principles.md`)
 
-**Exceptions required:** **None.** Every slice adheres strictly to the binding rules in [`docs/settings-design-principles.md`](settings-design-principles.md):
+**Exceptions required:** None planned, pending owner confirmation of **D7** on `#587` (whether an action button on `PressHub → Contacts` that delegates to `PressHub_AI_Briefing_Admin::save_news_source()` / `toggle_news_source()` without rendering a Sources editor satisfies Rule 1.3; if the owner does not accept it, an Exceptions entry will be recorded in [`docs/settings-design-principles.md`](settings-design-principles.md) before Slice 1 is coded). Every slice otherwise adheres strictly to the binding rules in [`docs/settings-design-principles.md`](settings-design-principles.md):
 
 | Rule(s) | How this design complies |
 |---|---|
 | **1.1 One menu, one Settings page** | `PressHub → Contacts` (`presshub-ai-contacts`) is registered as a submenu of `PressHub_Admin_Menu::PARENT` in `PressHub_Admin_Menu::ORDER` (right after `People`). No new top-level menu or second settings page is added. |
-| **1.2–1.3 Eight fixed sections, one home** | New credentials/transports live in existing `connections` groups (`outreach-mailbox`, `outreach-messaging`). Outreach limits/retention added in S4 live in `daily-briefing` (Research articles) and `site-system` (Logging & retention). Each option has one home; other screens link to it. |
+| **1.2–1.3 Eight fixed sections, one home** | New credentials/transports live in existing `connections` groups (`outreach-mailbox`, `outreach-messaging`). Site-wide SMS rate caps (S2) live in `site-system` → `rate-limits`; Orchestrator outreach limits (S4) live in `daily-briefing` → `briefing-research`; retention (S4) lives in `site-system` → `logging-retention` (§8.5). Each option has one home; other screens link to it. The **Add to Social Harvesting** button delegates to `PressHub_AI_Briefing_Admin::save_news_source()` / `toggle_news_source()` (pending D7). |
 | **1.4 Secrets only in Connections** | Every password, API key, bearer token, and webhook secret uses `PressHub_Secret_Field::render()` in Connections, masked everywhere and never printed in forms or exports. |
 | **1.5 AI models only in AI models** | No model choices are added inside Contacts or Connections. (Any future draft-helper task would be one row in `PressHub_Model_Tasks::rows()`.) |
 | **1.6 No remote calls on Connections load** | Status pills read `PressHub_Connection_Status` cache only; remote checks run only on Test / Recheck click. `PressHub_Setup_Check::problems()` surfaces broken enabled outreach connections. |
-| **2.1–2.6 Registry, reader, getter, sanitizer, default, rendered** | Zero settings added in Slice 1. Every Slice 2 / Slice 4 setting ships with its registry entry, getter, clamping sanitizer, single default, help text with units, and rendered field in the same change. |
+| **2.1–2.6 Registry, reader, getter, sanitizer, default, rendered** | Zero settings added in Slice 1. Every Slice 2 / Slice 4 setting (§8.5) — including webhook secrets (§8.4) — ships only in the slice that reads it, with its registry entry, getter, clamping sanitizer, single default, help text with units, and rendered field. |
 | **2.7 Structured store** | Contacts (`{prefix}presshub_contacts`, `{prefix}presshub_contact_socials`) are an editorial structured store with their own admin page and nonce-checked, audited save handlers outside the settings registry. |
-| **3.1–3.4 Section Save, refusals, capabilities, audit** | Section saves isolate strictly to Connections; invalid URLs/ports/modes return `field_errors` before writing; Contacts uses `PressHub_Capabilities::briefing()`, Connections/Harvesting uses `PressHub_Capabilities::manage()`, public social uses `PressHub_Capabilities::social()`. Never checks raw `manage_options`. Every write is audited without secret values or raw PII. |
+| **3.1–3.4 Section Save, refusals, capabilities, audit** | Section saves isolate strictly to Connections; invalid URLs/ports/modes return `field_errors` before writing; Contacts uses `PressHub_Capabilities::briefing()`, Connections/Harvesting uses `PressHub_Capabilities::manage()`, non-social **Approve & Send** uses `briefing()` + active approver (or `manage()` for standalone Contacts outreach), public social uses `PressHub_Capabilities::social()`. Never checks raw `manage_options`. Every write is audited without secret values or raw PII. |
 | **4.1–4.4 Stability & clean slate** | No existing options are renamed or duplicated. Reuses `presshub_ai_briefing_sources` and `PressHub_AI_Stakeholders` directly. |
 | **5.1–5.4 Plain words, accessible, no inline styles, search** | All labels/help are plain English, translatable (`presshub-ai-editor`), accessible (labels, focus, status text), styled via CSS classes (no `style=`), and indexed in Settings search (secrets by label/help only). |
 | **7.1 Worker contract** | `/presshub-social/v1/worker/claim` payload stays byte-identical. |
@@ -550,10 +616,11 @@ Proposed event types (all masked, never logging secret values or raw phone numbe
 
 - **Slice 1:** `contact_created`, `contact_updated`, `contact_deleted`, `contact_merged`, `contact_stakeholder_linked`, `contact_stakeholder_unlinked`, `contact_stakeholder_relinked`, `contact_stakeholder_merge_conflict`, `contact_social_added_to_harvesting`, `contact_social_harvesting_enabled`
 - **Slice 2:** `outreach_connection_tested`
-- **Slice 4:** `outreach_draft_created`, `outreach_approved`, `outreach_sent`, `outreach_assisted_opened`, `outreach_reply_recorded`, `outreach_reply_classified`, `outreach_cancelled`, `outreach_failed`
+- **Slice 4:** `outreach_draft_created`, `outreach_approved`, `outreach_sent`, `outreach_assisted_opened`, `outreach_reply_recorded`, `outreach_reply_classified`, `outreach_webhook_rejected`, `outreach_cancelled`, `outreach_failed`
 
 ### 12.3 Backups
 - `{prefix}presshub_contacts`, `{prefix}presshub_contact_socials`, and (in S4) `{prefix}presshub_outreach_requests` / `{prefix}presshub_outreach_messages` share the `presshub_` table prefix, so `PressHub_AI_Update_Backup` includes them automatically in every pre-update and manual backup.
+- **GDPR erasure caveat:** Erased Contacts remain inside existing backup archives until rotated out (up to 1–20 backups, default 5); restoring an older archive brings them back unless rotated/pruned or replayed via non-PII erasure tombstones (§9.5, `docs/backups.md`).
 
 ### 12.4 Uninstall (`presshub-ai-editor/uninstall.php`)
 - Drop `{prefix}presshub_contact_socials`, `{prefix}presshub_contacts` (and in S4 `{prefix}presshub_outreach_messages`, `{prefix}presshub_outreach_requests`).
@@ -568,44 +635,53 @@ Proposed event types (all masked, never logging secret values or raw phone numbe
 | Invalid E.164 phone or malformed email on Contact save | Reject save with field-specific error message; persist nothing invalid. |
 | Duplicate `stakeholder_slug` attempted in Contacts | Reject with `contact_stakeholder_already_linked` pointing to the existing Contact ID. |
 | Duplicate Contacts during People `merge_fiches()` | Never overwrite or drop either Contact; log `WARNING`, audit `contact_stakeholder_merge_conflict`, and show persistent admin notice to merge manually. |
+| Protected + edited + locked People fiches exceed `MAX_FICHES` (250) | Never drop protected/edited/locked fiches; allow temporary growth above 250, log `WARNING` with counts, and show a non-blocking notice on `PressHub → People`. |
+| Social profile URL uses `http://` or non-HTTPS scheme | Reject save with a clear validation error; never silently rewrite/upgrade the URL. |
 | 1-click **Add to Social Harvesting** with unsupported platform or unparseable URL | Button hidden/disabled for unsupported platforms; server handler returns `WP_Error` (`invalid_social_handle` / `unsupported_harvest_platform`) without mutating `presshub_ai_briefing_sources`. |
 | 1-click **Add to Social Harvesting** by user lacking `PressHub_Capabilities::manage()` | Server rejects with HTTP 403; no change to sources. |
 | Outreach Mailbox SMTP/IMAP missing or failing | Return `WP_Error`, log `ERROR`, record failed connection status or failed outreach row; **never** fall back to PHP `mail()`. |
 | Android SMS gateway / EU HTTP gateway unreachable | Return `WP_Error`, log `ERROR`, mark outreach request `failed` with error text for editor retry or manual channel switch; **never** switch channels silently. |
+| Concurrent double-click / two editors clicking **Approve & Send** | Conditional SQL `UPDATE ... WHERE status = 'awaiting_editor'` allows exactly one caller to enter `sending`; the second aborts loudly with `outreach_already_processed`. |
+| Outreach approval attempt via `PressHub_AI_Approval_Mailbox` email reply | Ignored/rejected; outreach approvals execute only in signed-in WP Admin with nonce + capability. |
+| Inbound webhook with bad/missing HMAC signature, stale timestamp (>300 s), or body >64 KB | Reject fail-closed (`401`/`403`/`413`) before parsing/storing; audit `outreach_webhook_rejected` with reason code only; replay of an already-seen `(channel, external_message_id)` returns `200` without duplicating. |
 | Orchestrator proposes outreach to `do_not_contact` / `editor_only` / cooldown contact | Hard-refused by executor before creating any request; short refusal returned to Orchestrator. |
-| External reply arrives before editor classifies it | Held in `unreviewed` state; never injected into `PressHub_AI_Research_Evidence` or writer prompt until classified `on_the_record`. |
+| External reply arrives before editor classifies it | Held in `unreviewed` state; raw `body` never injected into `PressHub_AI_Research_Evidence` or any prompt until editor saves `approved_excerpt` and classifies `on_the_record` (or `background` for non-citable context). |
 
 ---
 
 ## 14. Open decisions for owner sign-off before coding
 
+> **Note:** Merging the design-draft PR does **not** approve `D2`–`D7`. Record owner sign-off on Issue `#587` before coding the corresponding slice.
+
 | ID | Status | Decision |
 |---|---|---|
 | **D1** | **Agreed** | Dedicated `PressHub → Contacts` page backed by `{prefix}presshub_contacts` and `{prefix}presshub_contact_socials`, bidirectionally linked to `PressHub → People` with prune protection, merge conflict safety, and strict PII isolation. |
 | **D2** | **Confirm before S2** | Which automated transports to ship in Slice 2 alongside **Outreach Mailbox (IMAP/SMTP)** and **Assisted deep links** (`sms:`, `wa.me`, `viber://chat`): (a) self-hosted Android SMS Gateway (`sms-gate.app` / HTTP), (b) a specific EU/Cyprus two-way HTTP SMS or Viber CPaaS provider, and (c) whether Meta WhatsApp Coexistence (for opted-in press desks) is in S2 or deferred. |
-| **D3** | **Proposed default** | Mandatory human **Editor Approval Gate** before any external outreach message created by the Orchestrator is sent. |
-| **D4** | **Proposed default** | Strict **PII boundary**: `contacts_lookup` returns only `contact_id`, role/org, `outreach_status`, available channel IDs, `press_office_contact_id`, and public social handles—never raw phone numbers or personal email addresses. |
-| **D5** | **Proposed default** | Mandatory **Record Classification** (`on_the_record` / `background` / `off_the_record`) by an editor before any stakeholder reply becomes a `stakeholder_response` source in `PressHub_AI_Research_Evidence`. |
+| **D3** | **Proposed default** | Mandatory human **Editor Approval Gate** (WP-Admin-only, never `PressHub_AI_Approval_Mailbox`, atomic `sending` lock) before any external outreach message created by the Orchestrator is sent. |
+| **D4** | **Proposed default** | Strict **PII boundary**: `contacts_lookup` returns only `contact_id`, role/org, `outreach_status`, available channel IDs, `press_office_contact_id`, and public social handles—never raw phone numbers or personal email addresses. Raw reply bodies never reach models; only editor-approved `approved_excerpt` text may (§10.3). |
+| **D5** | **Proposed default** | Mandatory **Record Classification** (`on_the_record` / `background` / `off_the_record`) by an editor before any stakeholder reply becomes a URL-less `stakeholder_response` source in `PressHub_AI_Research_Evidence`. |
 | **D6** | **Proposed default** | 1-click **Add to Social Harvesting** creates entries with `category = 'Social'` and `enabled = true`, and surfaces a link if the global Social Monitor switch is off rather than silently turning it on. |
+| **D7** | **Confirm before S1** | **Rule 1.3 (`docs/settings-design-principles.md`):** Confirm whether the 1-click **Add to Social Harvesting** / **Enable in Harvesting** action button on `PressHub → Contacts` calling `PressHub_AI_Briefing_Admin::save_news_source()` / `toggle_news_source()` (without rendering a Sources editor) satisfies Rule 1.3. If not accepted, add an `Exceptions` row in `docs/settings-design-principles.md` before coding Slice 1. |
 
 ---
 
 ## 15. Phased implementation slices (S1–S5) & acceptance test plan
 
 ### Slice 1 — Contacts Database, People Linking, Social Profiles & 1-Click Social Harvesting
+- **Prerequisite:** Owner confirmation of D7 (Rule 1.3).
 - **Settings added:** **None.** (Zero changes to `settings-registry-data.php` or `Connections`.)
 - **New files (proposed):**
-  - `presshub-ai-editor/includes/class-contacts.php` (`PressHub_AI_Contacts`: schema, `dbDelta`, CRUD, E.164/URL/handle normalization, 1:1 `stakeholder_slug` enforcement, prune-protection filter callback, merge hook handler, contact merge, live Social Harvesting reconciliation & 1-click add/enable, nonce-checked `admin_post_` handlers, audit events).
-  - `presshub-ai-editor/includes/class-contacts-admin.php` (`PressHub_AI_Contacts_Admin`: submenu `presshub-ai-contacts`, list/search/filter table, edit form, social profiles repeater, Linked People fiche panel, People fuzzy matcher, Social Harvesting buttons, manual merge UI).
+  - `presshub-ai-editor/includes/class-contacts.php` (`PressHub_AI_Contacts`: schema, `dbDelta`, CRUD, E.164/strict `https://` social URL/handle normalization, 1:1 `stakeholder_slug` enforcement, prune-protection filter callback, merge hook handler, contact merge, live Social Harvesting reconciliation & 1-click add/enable via `PressHub_AI_Briefing_Admin::save_news_source()` / `toggle_news_source()`, nonce-checked `admin_post_` handlers, audit events).
+  - `presshub-ai-editor/includes/class-contacts-admin.php` (`PressHub_AI_Contacts_Admin`: submenu `presshub-ai-contacts`, list/search/filter table, edit form, social profiles repeater, Linked People fiche panel, People fuzzy matcher, Social Harvesting buttons, manual merge UI, GDPR backup-retention notice on delete).
   - `presshub-ai-editor/assets/css/contacts.css` (no inline `style=`).
   - `presshub-ai-editor/tests/ContactsTest.php`.
 - **Modified existing files:**
   - `presshub-ai-editor/presshub-ai-editor.php` (require & register hooks).
   - `presshub-ai-editor/includes/class-admin-menu.php` (add `'presshub-ai-contacts'` to `ORDER` right after `'presshub-ai-people'`).
-  - `presshub-ai-editor/includes/class-stakeholders.php` (add `presshub_ai_stakeholders_protected_slugs` filter in `store()`, `do_action( 'presshub_ai_stakeholder_merged', ... )` in `merge_fiches()`, and **Contact** column / **Open Contact** / **Add to Contacts** links in `build_tab()` / `edit_form()`).
+  - `presshub-ai-editor/includes/class-stakeholders.php` (add `presshub_ai_stakeholders_protected_slugs` filter in `store()` with over-`MAX_FICHES` `WARNING` log + People notice, `do_action( 'presshub_ai_stakeholder_merged', ... )` in `merge_fiches()`, and **Contact** column / **Open Contact** / **Add to Contacts** links in `build_tab()` / `edit_form()`).
   - `presshub-ai-editor/uninstall.php` (drop `{prefix}presshub_contact_socials`, `{prefix}presshub_contacts`, delete `presshub_ai_contacts_db_version`).
-  - Docs: `architecture.md`, `README.md`, `AGENTS.md`, `PressHub_AI_Help_Admin`.
-- **Tests:** `ContactsTest.php` (CRUD, E.164/URL/platform handle parsing, 1:1 `stakeholder_slug`, prune protection at `MAX_FICHES`, People merge relink + conflict warning, live Social Harvesting reconciliation + 1-click add/enable + `manage()` vs `briefing()` auth + global-switch-off notice, PII absent from `presshub_ai_stakeholders`, audit events, uninstall cleanup) + full `run-all-tests.php` and `run-social-tests.php`.
+  - Docs: `architecture.md`, `README.md`, `AGENTS.md`, `docs/backups.md` (note erased Contacts remain in older backups until rotated), `PressHub_AI_Help_Admin`.
+- **Tests:** `ContactsTest.php` (CRUD, E.164/strict `https://` social URL rejection/platform handle parsing, 1:1 `stakeholder_slug`, prune protection at `MAX_FICHES` **and** `> 250` protected+edited+locked boundary with `WARNING` log, People merge relink + conflict warning, live Social Harvesting reconciliation + delegation to `save_news_source()`/`toggle_news_source()` + `news_source_added`/`news_source_toggled` audits + `manage()` vs `briefing()` auth + global-switch-off notice, PII absent from `presshub_ai_stakeholders`, audit events, uninstall cleanup) + full `run-all-tests.php` and `run-social-tests.php`.
 
 ### Slice 2 — Newsroom Connections & Channel Adapter Layer (Email, SMS, WhatsApp, Viber)
 - **Prerequisite:** Owner confirmation of D2.
@@ -615,22 +691,25 @@ Proposed event types (all masked, never logging secret values or raw phone numbe
   - Transport adapters selected in D2 (Android SMS Gateway client, optional generic two-way EU HTTP SMS client, optional Viber CPaaS / Meta Coexistence adapters).
   - `presshub-ai-editor/tests/OutreachConnectionsTest.php`.
 - **Modified existing files:**
-  - `class-settings-sections.php`, `settings-registry-data.php`, `class-settings-storage.php`, `class-settings-render.php`, `class-connection-status.php`, `class-setup-check.php`, `class-ajax-handlers.php`, `uninstall.php`.
+  - `class-settings-sections.php`, `settings-registry-data.php`, `class-settings-storage.php`, `class-settings-render.php`, `class-connection-status.php` (explicitly add every new Outreach Connections option to `WATCHED`), `class-setup-check.php`, `class-ajax-handlers.php`, `uninstall.php`.
+  - Register `presshub_ai_outreach_sms_max_per_hour` and `presshub_ai_outreach_sms_max_per_day` under **Site & system → Rate limits** (§8.5). Do **not** register webhook secret fields until the slice that ships their REST webhook receiver (§8.4).
   - Regenerate `includes/settings-registry-strings.php` and `docs/settings-inventory.md`.
   - Update `architecture.md`, `README.md`, `AGENTS.md`, `PressHub_AI_Help_Admin`.
-- **Tests:** `OutreachConnectionsTest.php` (no remote requests on load, `PressHub_Secret_Field` masking/keep/remove, `WATCHED` status invalidation, assisted-link generation, read-only SMTP/IMAP/gateway tests, zero PHP `mail()` fallback) + all settings guard tests in §11.
+- **Tests:** `OutreachConnectionsTest.php` (no remote requests on load, `PressHub_Secret_Field` masking/keep/remove, explicit `WATCHED` status invalidation, SMS rate-cap sanitization/bounds, assisted-link generation, read-only SMTP/IMAP/gateway tests, zero PHP `mail()` fallback) + all settings guard tests in §11.
 
 ### Slice 3 — Read-Only Orchestrator Tool (`contacts_lookup`)
-- **Changes:** Add `contacts_lookup` to `PressHub_AI_Research_Orchestrator` allowlist, deterministic summary builder, and stored payload serializer (strictly non-PII). Update `assets/prompts/research/orchestrator.txt` to explain when to check Contacts.
-- **Tests:** `ResearchOrchestratorContactsTest.php` (lookup by slug/name/org/beat, strict PII stripping verified in both summary and stored payload, `do_not_contact` and `editor_only` status reporting, cooldown flag, turn accounting).
+- **Changes:** Add `contacts_lookup` to `PressHub_AI_Research_Orchestrator` allowlist, deterministic summary builder, and stored payload serializer (strictly non-PII, `limit` clamped via `PressHub_AI_Contacts::LOOKUP_MAX_RESULTS`). Update `assets/prompts/research/orchestrator.txt` and `docs/research-orchestrator.md` to explain when to check Contacts.
+- **Tests:** `ResearchOrchestratorContactsTest.php` (lookup by slug/name/org/beat, strict PII stripping verified in both summary and stored payload, `do_not_contact` and `editor_only` status reporting, `LOOKUP_MAX_RESULTS` clamping, cooldown flag, turn accounting).
 
 ### Slice 4 — Human-Gated Outreach Workflow, Inbound Reply Tracking & Evidence Integration
 - **Changes:**
-  - Create `{prefix}presshub_outreach_requests` and `{prefix}presshub_outreach_messages`.
-  - Add Outreach limits (`cooldown_hours`, `max_outreach_per_article`, `max_sms_per_day`) under **Daily Briefing → Research articles** and retention setting under **Site & system → Logging & retention**.
-  - Add `draft_stakeholder_outreach` Orchestrator tool, Editor Approval Gate queue UI, Outreach Mailbox IMAP reply poller, manual reply logger for Assisted WhatsApp/Viber/SMS, optional public `@mention` enqueueing via `PressHub_Social_Queue`, and mandatory Record Classification (`on_the_record` → `stakeholder_response` citable source in `PressHub_AI_Research_Evidence`).
+  - Create `{prefix}presshub_outreach_requests` (with `sending` lock state) and `{prefix}presshub_outreach_messages` (with `approved_excerpt` + `(channel, external_message_id)` dedupe).
+  - Add Outreach settings from §8.5 (`presshub_ai_outreach_enabled`, `cooldown_hours`, `max_per_article`, `max_per_day`, `default_deadline_hours`) under **Daily Briefing → Research articles**, and `presshub_ai_outreach_retention_days` under **Site & system → Logging & retention**.
+  - Ship the inbound webhook REST route (`POST /wp-json/presshub-ai/v1/outreach/webhook/(sms|whatsapp|viber)`) with HMAC-SHA256 verification, ±300 s replay check, 64 KB body limit, rate limiting, and dedupe (§8.4), registering webhook secret option(s) only for channels with live webhook handlers.
+  - Add `draft_stakeholder_outreach` Orchestrator tool, WP-Admin-only Editor Approval Gate queue UI (explicit capability checks, atomic conditional `UPDATE ... WHERE status = 'awaiting_editor'`, never `PressHub_AI_Approval_Mailbox`), Outreach Mailbox IMAP reply poller, manual reply logger for Assisted WhatsApp/Viber/SMS, optional public `@mention` enqueueing via `PressHub_Social_Queue`, and mandatory Record Classification saving `approved_excerpt`.
+  - Add `URL_OPTIONAL_SOURCE_TYPES = [ 'stakeholder_response' ]` + DB-verified `stakeholder_response` handling in `PressHub_AI_Research_Evidence`, plain-text non-PII `Πηγές` formatting in `PressHub_AI_Journalist_Research_Profile::build_piges()`, verbatim quote checking against `approved_excerpt`, and non-PII `right_of_reply_summary( $post_id )` integration with `PressHub_AI_Publish_Gate` (`#532`, §10.4).
   - Add prompt templates under `assets/prompts/outreach/`.
-- **Tests:** `OutreachWorkflowTest.php` (draft validation, `do_not_contact`/cooldown/cap refusals, approval gate required before send, assisted-link workflow, IMAP reply thread matching, untrusted-data fencing, `on_the_record` vs `background` vs `off_the_record`, verbatim quote check, public `@mention` gate + `social()` capability, GDPR erasure/anonymization, retention pruning).
+- **Tests:** `OutreachWorkflowTest.php` (draft validation, `do_not_contact`/cooldown/cap/SMS-rate refusals, approval gate capabilities for research vs standalone Contacts vs public `@mention`, `PressHub_AI_Approval_Mailbox` refuses outreach approval markers, atomic conditional `UPDATE` prevents concurrent double-send, assisted-link workflow, webhook HTTPS/HMAC/skew/64 KB/dedupe/rejection-audit tests, IMAP reply thread matching & re-poll dedupe, untrusted-data fencing & raw `body` absent from prompts/evidence/exports, `on_the_record` URL-less `stakeholder_response` + plain-text `Πηγές` + verbatim quote check against `approved_excerpt`, `background` vs `off_the_record`, `right_of_reply_summary()` gating of `sought_no_reply` vs draft/cancelled/pre-deadline requests, GDPR erasure/anonymization, retention pruning).
 
 ### Slice 5 — Optional Automated Messengers & Social DMs (Only If Approved Later)
 - Separate owner-approved issues before any implementation:
