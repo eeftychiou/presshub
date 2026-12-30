@@ -1232,7 +1232,7 @@ class PressHub_AI_Research_Articles_Admin {
 
         $html = '';
         if ( $post_id > 0 && class_exists( 'PressHub_AI_Research_Articles' ) ) {
-            $rounds_html = PressHub_AI_Research_Articles::render_orchestrator_rounds( $post_id, $date, $base( 'timeline' ) );
+            $rounds_html = PressHub_AI_Research_Articles::render_orchestrator_rounds( $post_id, $date, $base( 'timeline' ), false );
             if ( '' !== trim( $rounds_html ) ) {
                 $html .= '<section class="presshub-ra-card"><h2>' . esc_html__( 'Orchestrator usage & tool results', 'presshub-ai-editor' ) . '</h2>' . $rounds_html;
                 if ( '' !== $view_rid && wp_verify_nonce( $view_nonce, 'presshub_orchestrator_result_' . $view_rid ) ) {

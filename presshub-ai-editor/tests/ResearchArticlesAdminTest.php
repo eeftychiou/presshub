@@ -652,6 +652,31 @@ $redir_missing = '';
 try { $AP::handle_action(); } catch ( Throwable $t ) { $redir_missing = $t->getMessage(); }
 raa_check( 'screen_direct refuses a form without expected_version_hash', 0 === strpos( $redir_missing, 'wp_safe_redirect:' ) && false !== strpos( $redir_missing, 'ph_ra_error' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_unknown ]['post_status'] ?? '' ) );
 
+// The same fail-closed rule applies outside screen_direct: an unknown/empty action with a valid token must not approve.
+$pid_unknown_tok  = 611;
+$hash_unknown_tok = raa_seed_approval_post( $pid_unknown_tok, 'unknown-token-story', '<p>Token unknown action body.</p>' );
+$raw_unknown_tok  = 'tok_' . $pid_unknown_tok . '_9';
+foreach ( [ '', 'bogus' ] as $bad_action ) {
+    $GLOBALS['CURRENT_USER_ID'] = 9;
+    $_POST = [
+        '_wpnonce'        => 'valid',
+        'post_id'         => $pid_unknown_tok,
+        'approval_action' => $bad_action,
+        'token'           => $raw_unknown_tok,
+        'redirect_to'     => admin_url( 'admin.php?page=' . $A::PAGE_SLUG . '&post_id=' . $pid_unknown_tok ),
+    ];
+    $redir_bad = '';
+    try { $AP::handle_action(); } catch ( Throwable $t ) { $redir_bad = $t->getMessage(); }
+    $tokens_bad = $AP::get_tokens( $pid_unknown_tok );
+    raa_check(
+        'unknown/empty approval_action is refused even with a valid token (no accidental approve)',
+        0 === strpos( $redir_bad, 'wp_safe_redirect:' )
+            && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_unknown_tok ]['post_status'] ?? '' )
+            && 'awaiting_approval' === ( $AP::get_state( $pid_unknown_tok )['approval_state'] ?? '' )
+            && 0 === (int) ( $tokens_bad[0]['used_at'] ?? 1 )
+    );
+}
+
 // Comments from the screen: acting approver's token is consumed, sibling token survives, via=screen_direct recorded.
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 11 ];
 $pid_comments  = 607;
@@ -730,6 +755,24 @@ raa_check(
         && $via_corr
         && raa_audit_has( 'journalist_approval_corrected_submitted', 'screen_direct' )
 );
+
+// A refused corrected version must not burn other approvers' email links.
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 11 ];
+$pid_corr_bad  = 612;
+$hash_corr_bad = raa_seed_approval_post( $pid_corr_bad, 'corrected-refused-story', '<p>Original body with <a href="https://news.example/source-1">Source One</a>.</p>', [], [ 9, 11 ] );
+$GLOBALS['CURRENT_USER_ID'] = 9;
+$bad_corr = $AP::submit_corrected_from_screen( $pid_corr_bad, 'Bad Corrected Story', '<p>Body links to <a href="https://evil.example/unverified">bad</a>.</p>', 9, $hash_corr_bad );
+$tok11_bad = null;
+foreach ( $AP::get_tokens( $pid_corr_bad ) as $tr ) {
+    if ( 11 === (int) $tr['user_id'] ) { $tok11_bad = $tr; }
+}
+raa_check(
+    'refused screen corrected version does not consume sibling approver tokens',
+    is_array( $bad_corr ) && 'published' !== (string) ( $bad_corr['outcome'] ?? '' )
+        && $tok11_bad && 0 === (int) $tok11_bad['used_at']
+        && 'publish' !== ( $GLOBALS['POSTS_STORE'][ $pid_corr_bad ]['post_status'] ?? '' )
+);
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
 
 // Token paths remain strict and unchanged (valid single-use token works; empty token stays missing).
 $pid_tok  = 609;
@@ -826,9 +869,13 @@ $tl_page1 = (string) ob_get_clean();
 $tl_queries = array_values( array_filter( $wpdb->queries, static function ( $q ) {
     return is_string( $q ) && false !== strpos( $q, 'journalist_team_history' ) && false !== strpos( $q, 'LIMIT 50' );
 } ) );
+$tl_full_queries = array_values( array_filter( $wpdb->queries, static function ( $q ) {
+    return is_string( $q ) && false !== strpos( $q, 'journalist_team_history' ) && 1 === preg_match( '/SELECT\s+\*\s+FROM\s+\S*presshub_journalist_team_history/i', $q );
+} ) );
 raa_check(
-    'timeline loads a bounded page of light history with paging over the full count',
-    false !== strpos( $tl_page1, 'Page 1 of 2' ) && false !== strpos( $tl_page1, 'tl_page=2' ) && ! empty( $tl_queries )
+    'timeline loads history once per page: one bounded light page, no unbounded SELECT * history query',
+    false !== strpos( $tl_page1, 'Page 1 of 2' ) && false !== strpos( $tl_page1, 'tl_page=2' ) && 1 === count( $tl_queries )
+        && empty( $tl_full_queries )
         && false === strpos( $tl_page1, 'Decision 1<' )
 );
 
@@ -841,7 +888,11 @@ ob_end_clean();
 $wr_queries = array_values( array_filter( $wpdb->queries, static function ( $q ) {
     return is_string( $q ) && false !== strpos( $q, 'journalist_team_history' ) && false !== strpos( $q, "kind = 'work_request'" );
 } ) );
+$wr_history_queries = array_values( array_filter( $wpdb->queries, static function ( $q ) {
+    return is_string( $q ) && false !== strpos( $q, 'journalist_team_history' );
+} ) );
 raa_check( 'workbench review tab does not query the full work_request evidence row', empty( $wr_queries ) );
+raa_check( 'workbench review tab loads no history rows (uses post meta + light package only)', empty( $wr_history_queries ) );
 
 $wpdb->queries = [];
 $_GET = [ 'page' => $A::PAGE_SLUG, 'post_id' => $pid, 'tab' => 'mail' ];

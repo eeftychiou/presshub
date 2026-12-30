@@ -2632,7 +2632,7 @@ class PressHub_AI_Research_Articles {
      *
      * @param string $base_url Workbench page URL (with post/tab) that receives the payload-viewer query args.
      */
-    public static function render_orchestrator_rounds( int $post_id, string $date, string $base_url = '' ): string {
+    public static function render_orchestrator_rounds( int $post_id, string $date, string $base_url = '', bool $load_report_history = true ): string {
         if ( $post_id <= 0 || ! class_exists( 'PressHub_AI_Research_Orchestrator' ) ) {
             return '';
         }
@@ -2727,7 +2727,7 @@ class PressHub_AI_Research_Articles {
             $html .= '</div>';
         }
 
-        if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
+        if ( $load_report_history && class_exists( 'PressHub_AI_Journalist_History' ) ) {
             $hist_rows = method_exists( 'PressHub_AI_Journalist_History', 'rows_by_kinds' )
                 ? PressHub_AI_Journalist_History::rows_by_kinds( $post_id, [ 'comment_report' ] )
                 : PressHub_AI_Journalist_History::history( $post_id );

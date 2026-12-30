@@ -637,7 +637,7 @@ class PressHub_AI_Journalist_Approval {
     public static function approval_package( int $post_id, ?array $state = null, bool $include_evidence = true ): array {
         $post  = get_post( $post_id );
         $state = is_array( $state ) ? $state : self::get_state( $post_id );
-        $info  = self::current_version_info( $post_id );
+        $info  = $include_evidence ? self::current_version_info( $post_id ) : [];
         $req   = $include_evidence ? self::request_for_post( $post_id ) : [];
         $sources = [];
         if ( $include_evidence ) {
@@ -2381,7 +2381,7 @@ class PressHub_AI_Journalist_Approval {
             return $info;
         }
         if ( null !== $token ) {
-            self::consume_token( $token, 'corrected' );
+            self::consume_token( $token, 'corrected', false );
         }
         $request = self::request_for_post( $post_id );
         $post    = get_post( $post_id );
@@ -2797,12 +2797,15 @@ class PressHub_AI_Journalist_Approval {
                 $result = new WP_Error( 'approval_unknown_action', __( 'Unknown approval action.', 'presshub-ai-editor' ) );
                 self::record_refused( $post_id, '' !== $action ? $action : 'unknown', $user_id, $result );
             }
+        } elseif ( 'approve' === $action ) {
+            $result = self::approve( $post_id, $token, $user_id );
         } elseif ( 'comments' === $action ) {
             $result = self::submit_comments( $post_id, $token, $comments, $user_id );
         } elseif ( 'corrected' === $action ) {
             $result = self::submit_corrected( $post_id, $token, $c_title, $c_body, $user_id );
         } else {
-            $result = self::approve( $post_id, $token, $user_id );
+            $result = new WP_Error( 'approval_unknown_action', __( 'Unknown approval action.', 'presshub-ai-editor' ) );
+            self::record_refused( $post_id, '' !== $action ? $action : 'unknown', $user_id, $result );
         }
         if ( is_wp_error( $result ) ) {
             self::log( 'warning', 'Approval action failed: ' . $result->get_error_message(), [ 'post_id' => $post_id, 'action' => $action ] );
