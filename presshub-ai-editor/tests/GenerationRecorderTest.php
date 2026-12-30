@@ -252,6 +252,66 @@ function test_generation_recorder() {
     gen_rec_check( [ 'a' => 1 ] === PressHub_AI_Generation_Recorder::build_client_config( null, [ 'a' => 1 ] ), 'null client yields only extras' );
     echo '  [12] build_client_config: OK' . PHP_EOL;
 
+    // 13. v2.143.52: UTF-8 / 4-byte emoji retry fallback on wpdb::strip_invalid_text() error
+    $emoji_prompt = "Ενδεικτική σύνοψη \xF0\x9F\x92\xA1 με emoji";
+    $id_raw_emoji = PressHub_AI_Generation_Recorder::record( [
+        'kind'          => 'briefing_text',
+        'trace_id'      => 'trace-emoji-raw',
+        'system_prompt' => 'sys',
+        'user_prompt'   => $emoji_prompt,
+        'response_text' => 'resp',
+    ] );
+    $rec_raw_emoji = PressHub_AI_Generation_Recorder::get( (int) $id_raw_emoji );
+    gen_rec_check( is_int( $id_raw_emoji ) && $id_raw_emoji > 0 && $emoji_prompt === ( $rec_raw_emoji['user_prompt'] ?? '' ), 'normal insert without DB error keeps raw emoji verbatim' );
+
+    $orig_wpdb = $wpdb;
+    $strict_wpdb = new class( $orig_wpdb ) extends PressHub_Test_WPDB {
+        public $reject_attempts = 0;
+        public $last_error      = '';
+        public function __construct( $source ) {
+            $this->prefix          = $source->prefix;
+            $this->tables          = $source->tables;
+            $this->queries         = $source->queries;
+            $this->auto_increments = $source->auto_increments;
+        }
+        public function insert( $table, $data, $format = null ) {
+            foreach ( [ 'system_prompt', 'user_prompt', 'response_text', 'error_message' ] as $col ) {
+                if ( isset( $data[ $col ] ) && is_string( $data[ $col ] ) && 1 === preg_match( '/[\xF0-\xF7][\x80-\xBF]{3}/', $data[ $col ] ) ) {
+                    $this->reject_attempts++;
+                    $this->insert_id  = 0;
+                    $this->last_error = 'WordPress database error: Processing the value for the following field failed: ' . $col . '. The supplied value may be too long or contains invalid data.';
+                    return false;
+                }
+            }
+            $this->last_error = '';
+            return parent::insert( $table, $data, $format );
+        }
+    };
+    $wpdb = $strict_wpdb;
+    $id_retry_emoji = PressHub_AI_Generation_Recorder::record( [
+        'kind'          => 'journalist_writer',
+        'trace_id'      => 'trace-emoji-retry',
+        'system_prompt' => 'sys',
+        'user_prompt'   => $emoji_prompt,
+        'response_text' => 'resp',
+    ] );
+    $rec_retry_emoji = PressHub_AI_Generation_Recorder::get( (int) $id_retry_emoji );
+    $wpdb = $orig_wpdb;
+    $wpdb->tables          = $strict_wpdb->tables;
+    $wpdb->auto_increments = $strict_wpdb->auto_increments;
+    $log_after_retry = file_exists( $log_file ) ? (string) file_get_contents( $log_file ) : '';
+    gen_rec_check(
+        is_int( $id_retry_emoji )
+            && $id_retry_emoji > 0
+            && 1 === $strict_wpdb->reject_attempts
+            && false !== stripos( (string) ( $rec_retry_emoji['user_prompt'] ?? '' ), '&#x1f4a1;' )
+            && 0 === preg_match( '/[\xF0-\xF7][\x80-\xBF]{3}/', (string) ( $rec_retry_emoji['user_prompt'] ?? '' ) )
+            && false !== strpos( $log_after_retry, 'trace-emoji-retry' )
+            && false !== strpos( $log_after_retry, 'WARNING' ),
+        'strip_invalid_text insert error triggers lossless 4-byte emoji encoding retry and returns inserted ID'
+    );
+    echo '  [13] UTF-8/emoji retry fallback: OK' . PHP_EOL;
+
     @unlink( $log_file );
 
     if ( $GLOBALS['GEN_REC_FAILURES'] > 0 ) {

@@ -937,6 +937,211 @@ foreach ( [ 'max_turns_per_round', 'max_cost_per_article' ] as $lim_code ) {
     );
 }
 
+// ---------------------------------------------------------------------
+// 14. v2.143.52: Run-state save safety, idempotent run_topic(), drifted limit timeouts.
+// ---------------------------------------------------------------------
+$ri_log_file = sys_get_temp_dir() . '/presshub-ri-log-' . uniqid() . '.log';
+PressHub_AI_Logger::set_log_file_path( $ri_log_file );
+
+// 14a. save_run_state() strips evidence_pack while preserving source_stats.
+$reset_world();
+$sv_date = '2026-12-15';
+$sv_ok = $RA::save_run_state( $sv_date, [
+    'date'       => $sv_date,
+    'status'     => 'running',
+    'step'       => 'draft',
+    'topics'     => [ array_merge( $topic, [ 'status' => 'pending', 'evidence_pack' => $pack ] ) ],
+    'attempts'   => 0,
+    'started_at' => time(),
+    'next_at'    => 0,
+    'error'      => '',
+] );
+$sv_loaded = $RA::get_run_state( $sv_date );
+ri_check(
+    'v2.143.52 save_run_state strips evidence_pack while preserving source_stats',
+    true === $sv_ok
+        && is_array( $sv_loaded )
+        && ! isset( $sv_loaded['topics'][0]['evidence_pack'] )
+        && ! empty( $sv_loaded['topics'][0]['source_stats'] )
+);
+
+// 14b. save_run_state() retries once with lossless 4-byte emoji encoding when first DB write fails.
+$em_child = sys_get_temp_dir() . '/presshub-ri-emoji-' . uniqid() . '.php';
+$em_log   = sys_get_temp_dir() . '/presshub-ri-emoji-' . uniqid() . '.log';
+$em_code  = '<?php
+$GLOBALS["OPTIONS_STORE"] = [];
+$GLOBALS["EMOJI_ATTEMPTS"] = 0;
+function update_option( $key, $value, $autoload = null ) {
+    if ( 0 === strpos( (string) $key, "presshub_ai_research_articles_run_" ) ) {
+        $GLOBALS["EMOJI_ATTEMPTS"]++;
+        if ( 1 === preg_match( "/[\\xF0-\\xF7][\\x80-\\xBF]{3}/", serialize( $value ) ) ) {
+            $GLOBALS["wpdb"]->last_error = "WordPress database error: Processing the value for the following field failed: option_value.";
+            return false;
+        }
+    }
+    $GLOBALS["OPTIONS_STORE"][ $key ] = $value;
+    return true;
+}
+require ' . var_export( __DIR__ . '/wordpress-stubs.php', true ) . ';
+require ' . var_export( dirname( __DIR__ ) . '/includes/class-logger.php', true ) . ';
+require ' . var_export( dirname( __DIR__ ) . '/includes/class-research-articles.php', true ) . ';
+PressHub_AI_Logger::set_log_file_path( ' . var_export( $em_log, true ) . ' );
+$ok = PressHub_AI_Research_Articles::save_run_state( "2026-12-16", [
+    "date" => "2026-12-16",
+    "status" => "running",
+    "topics" => [ [ "slug" => "emoji-topic", "title" => "News \xF0\x9F\x92\xA1 update", "status" => "pending" ] ],
+] );
+$saved = PressHub_AI_Research_Articles::get_run_state( "2026-12-16" );
+$title = (string) ( $saved["topics"][0]["title"] ?? "" );
+$log   = file_exists( ' . var_export( $em_log, true ) . ' ) ? (string) file_get_contents( ' . var_export( $em_log, true ) . ' ) : "";
+echo ( $ok ? "OK" : "FAIL" ) . "|" . $GLOBALS["EMOJI_ATTEMPTS"] . "|" . ( false !== stripos( $title, "&#x1f4a1;" ) ? "ENC" : "NOENC" ) . "|" . ( 0 === preg_match( "/[\\xF0-\\xF7][\\x80-\\xBF]{3}/", $title ) ? "CLEAN" : "RAW" ) . "|" . ( false !== strpos( $log, "WARNING" ) ? "WARN" : "NOWARN" );
+';
+file_put_contents( $em_child, $em_code );
+$em_out = [];
+$em_rc  = 0;
+exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $em_child ) . ' 2>&1', $em_out, $em_rc );
+@unlink( $em_child );
+@unlink( $em_log );
+ri_check(
+    'v2.143.52 save_run_state retries with lossless 4-byte emoji encoding on first write failure',
+    0 === $em_rc && false !== strpos( implode( "\n", $em_out ), 'OK|2|ENC|CLEAN|WARN' )
+);
+
+// 14c. Persistent save_run_state() failure returns false, logs ERROR, and step() does not reschedule STEP_HOOK.
+$reset_world();
+$fl_date = '2026-12-17';
+$topic2  = array_merge( $topic, [ 'slug' => 'energy', 'topic_key' => 'energy', 'story_key' => 'energy', 'title' => 'Ενέργεια' ] );
+$RA::save_run_state( $fl_date, [
+    'date'       => $fl_date,
+    'status'     => 'running',
+    'step'       => 'draft',
+    'topics'     => [ array_merge( $topic, [ 'status' => 'pending' ] ), array_merge( $topic2, [ 'status' => 'pending' ] ) ],
+    'attempts'   => 0,
+    'started_at' => time(),
+    'next_at'    => 0,
+    'error'      => '',
+] );
+$queue_openai( [ $orch_ready, $article_json( 'Save fail test' ) ] );
+$GLOBALS['UPDATE_OPTION_FAIL_KEYS'] = [ $RA::RUN_PREFIX . $fl_date ];
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$fl_step = $RA::step( $fl_date );
+$GLOBALS['UPDATE_OPTION_FAIL_KEYS'] = [];
+$fl_step_hooks = array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) use ( $RA ) { return $RA::STEP_HOOK === ( $e['hook'] ?? '' ); } );
+$fl_log = file_exists( $ri_log_file ) ? (string) file_get_contents( $ri_log_file ) : '';
+ri_check(
+    'v2.143.52 step halts without rescheduling STEP_HOOK when save_run_state fails',
+    is_wp_error( $fl_step )
+        && 'research_save_state_failed' === $fl_step->get_error_code()
+        && 0 === count( $fl_step_hooks )
+        && false !== strpos( $fl_log, 'Failed to save research articles run state.' )
+        && false !== strpos( $fl_log, 'not rescheduling STEP_HOOK' )
+);
+
+// 14d. run_topic() reconciles already-awaiting_approval post without re-running or resending emails, and cancels stale pending question.
+$reset_world();
+$rc_date = '2026-12-18';
+$rc_post = (int) $RA::ensure_working_post( $rc_date, $topic );
+$sync_posts();
+update_post_meta( $rc_post, $RA::META_STATE, 'awaiting_approval' );
+update_post_meta( $rc_post, PressHub_AI_Journalist_Approval::META_APPROVAL, [ 'approval_state' => 'awaiting_approval', 'round' => 2 ] );
+$rc_q = $Q::ask( [ 'post_id' => $rc_post, 'work_key' => $rc_date . ':roads', 'date' => $rc_date, 'topic_key' => 'roads', 'question' => 'Stale?', 'reason' => 'max_turns_per_round', 'blocking' => false ] );
+$rc_qid = (int) ( $rc_q['id'] ?? 0 );
+$GLOBALS['RT_PACK_CALLS'] = 0;
+$GLOBALS['RT_REQUESTS']   = [];
+$GLOBALS['SENT_EMAILS']   = [];
+$rc_res = $RA::run_topic( $rc_date, array_merge( $topic, [ 'status' => 'pending', 'post_id' => $rc_post, 'evidence_pack' => $pack ] ) );
+$rc_q_after = $Q::get_question( $rc_qid );
+ri_check(
+    'v2.143.52 run_topic reconciles awaiting_approval post without rebuilding evidence, calling models, or emailing, and cancels stale question',
+    is_array( $rc_res )
+        && 'done' === ( $rc_res['status'] ?? '' )
+        && 'awaiting_approval' === ( $rc_res['approval_state'] ?? '' )
+        && 2 === (int) ( $rc_res['approval_round'] ?? 0 )
+        && ! isset( $rc_res['evidence_pack'] )
+        && 0 === $GLOBALS['RT_PACK_CALLS']
+        && 0 === count( $GLOBALS['RT_REQUESTS'] )
+        && 0 === count( $GLOBALS['SENT_EMAILS'] )
+        && 'cancelled' === (string) ( $rc_q_after['status'] ?? '' )
+);
+
+// 14e. run_topic() reconciles already-held post without re-running.
+$reset_world();
+$rh_date = '2026-12-19';
+$rh_post = (int) $RA::ensure_working_post( $rh_date, $topic );
+$sync_posts();
+update_post_meta( $rh_post, $RA::META_STATE, $RA::STATE_HELD );
+$GLOBALS['RT_PACK_CALLS'] = 0;
+$GLOBALS['RT_REQUESTS']   = [];
+$rh_res = $RA::run_topic( $rh_date, array_merge( $topic, [ 'status' => 'pending', 'post_id' => $rh_post, 'evidence_pack' => $pack ] ) );
+ri_check(
+    'v2.143.52 run_topic reconciles held post without rebuilding evidence or calling models',
+    is_array( $rh_res )
+        && 'held' === ( $rh_res['status'] ?? '' )
+        && ! isset( $rh_res['evidence_pack'] )
+        && 0 === $GLOBALS['RT_PACK_CALLS']
+        && 0 === count( $GLOBALS['RT_REQUESTS'] )
+);
+
+// 14f. on_question_timeout() stops a drifted pending topic on max_turns_per_round (and reconciles to done if already awaiting_approval).
+$reset_world();
+$dp_date = '2026-12-20';
+$dp_post = (int) $RA::ensure_working_post( $dp_date, $topic );
+$sync_posts();
+$dp_q = $Q::ask( [ 'post_id' => $dp_post, 'work_key' => $dp_date . ':roads', 'date' => $dp_date, 'topic_key' => 'roads', 'question' => 'Drifted limit?', 'reason' => 'max_turns_per_round', 'blocking' => false ] );
+$RA::save_run_state( $dp_date, [
+    'date'       => $dp_date,
+    'status'     => 'running',
+    'step'       => 'draft',
+    'topics'     => [ array_merge( $topic, [ 'status' => 'pending', 'post_id' => $dp_post, 'question_id' => 0 ] ) ],
+    'attempts'   => 0,
+    'started_at' => time(),
+    'next_at'    => 0,
+    'error'      => '',
+] );
+$GLOBALS['RT_REQUESTS'] = [];
+$GLOBALS['SENT_EMAILS'] = [];
+$dp_handled = $Q::handle_timeout( (int) ( $dp_q['id'] ?? 0 ) );
+$dp_after   = $RA::get_run_state( $dp_date );
+ri_check(
+    'v2.143.52 on_question_timeout stops drifted pending topic on max_turns_per_round timeout',
+    true === $dp_handled
+        && 'failed' === ( $dp_after['topics'][0]['status'] ?? '' )
+        && 'failed' === ( $dp_after['status'] ?? '' )
+        && 0 === count( $GLOBALS['RT_REQUESTS'] )
+        && 0 === count( $GLOBALS['SENT_EMAILS'] )
+);
+
+$reset_world();
+$da_date = '2026-12-21';
+$da_post = (int) $RA::ensure_working_post( $da_date, $topic );
+$sync_posts();
+update_post_meta( $da_post, $RA::META_STATE, 'awaiting_approval' );
+$da_q = $Q::ask( [ 'post_id' => $da_post, 'work_key' => $da_date . ':roads', 'date' => $da_date, 'topic_key' => 'roads', 'question' => 'Drifted awaiting?', 'reason' => 'max_turns_per_round', 'blocking' => false ] );
+$RA::save_run_state( $da_date, [
+    'date'       => $da_date,
+    'status'     => 'running',
+    'step'       => 'draft',
+    'topics'     => [ array_merge( $topic, [ 'status' => 'pending', 'post_id' => $da_post, 'question_id' => 0 ] ) ],
+    'attempts'   => 0,
+    'started_at' => time(),
+    'next_at'    => 0,
+    'error'      => '',
+] );
+$GLOBALS['RT_REQUESTS'] = [];
+$GLOBALS['SENT_EMAILS'] = [];
+$da_handled = $Q::handle_timeout( (int) ( $da_q['id'] ?? 0 ) );
+$da_after   = $RA::get_run_state( $da_date );
+ri_check(
+    'v2.143.52 on_question_timeout reconciles drifted pending topic to done when working post is already awaiting_approval',
+    true === $da_handled
+        && 'done' === ( $da_after['topics'][0]['status'] ?? '' )
+        && 'done' === ( $da_after['status'] ?? '' )
+        && 0 === count( $GLOBALS['RT_REQUESTS'] )
+        && 0 === count( $GLOBALS['SENT_EMAILS'] )
+);
+
+@unlink( $ri_log_file );
+
 if ( $failures > 0 ) {
     echo "ResearchIntegrationTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );
