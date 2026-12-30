@@ -457,6 +457,127 @@ $H::save_run_state( $del_wk, $term_state );
 do_action( 'before_delete_post', $post_term );
 jh_check( 'deleting the post removes its history rows, run state, lock and markers', [] === array_values( array_filter( $H::history( $post_term ), static function ( $r ) use ( $post_term ) { return (int) $r['post_id'] === $post_term; } ) ) && ! is_array( get_option( $term_opt, null ) ) && ! isset( $GLOBALS['OPTIONS_STORE'][ $lock_del ] ) && '' === (string) get_post_meta( $post_term, '_presshub_journalist_team_state', true ) && '' === (string) get_post_meta( $post_term, '_presshub_drafting_version_hash', true ) );
 
+// Memory-safe SQL-filtered history queries (prevent OOM on posts with many work_request rows).
+$post_oom = 55;
+$GLOBALS['POSTS_STORE'][ $post_oom ] = [
+    'ID'           => $post_oom,
+    'post_type'    => 'post',
+    'post_status'  => 'pending',
+    'post_title'   => 'OOM Guard Article',
+    'post_content' => '<p>Second version content.</p>',
+    'post_excerpt' => 'Summary',
+];
+$GLOBALS['POST_META_STORE'][ $post_oom ] = [
+    '_presshub_research_article_date'      => '2026-12-30',
+    '_presshub_research_article_topic_key' => 'oom-guard',
+    '_presshub_research_article_story_key' => 'oom-guard',
+    '_presshub_journalist_team_state'      => 'awaiting_approval',
+];
+$H::record_work_request( $post_oom, [ 'date' => '2026-12-30', 'topic_key' => 'oom-guard', 'story_key' => 'oom-guard', 'brief' => [ 'title' => 'OOM Guard Article' ] ], [ 'notes' => str_repeat( 'A', 50000 ), 'sources' => [ [ 'ref' => 'web:1', 'source_type' => 'web_search', 'url' => 'https://news.example/oom-1', 'title' => 'First' ] ], 'verified_sources' => [ [ 'ref' => 'web:1', 'source_type' => 'web_search', 'url' => 'https://news.example/oom-1', 'title' => 'First' ] ] ] );
+$H::record_version( [ 'post_id' => $post_oom, 'kind' => 'version', 'author_type' => 'ai_role', 'role' => 'writer', 'title' => 'OOM v1', 'content' => '<p>First version content.</p>', 'data' => [ 'summary' => 'v1' ] ] );
+$H::record_work_request( $post_oom, [ 'date' => '2026-12-30', 'topic_key' => 'oom-guard', 'story_key' => 'oom-guard', 'brief' => [ 'title' => 'OOM Guard Article' ] ], [ 'notes' => str_repeat( 'B', 50000 ), 'sources' => [ [ 'ref' => 'web:1', 'source_type' => 'web_search', 'url' => 'https://news.example/oom-2', 'title' => 'Second' ] ], 'verified_sources' => [ [ 'ref' => 'web:1', 'source_type' => 'web_search', 'url' => 'https://news.example/oom-2', 'title' => 'Second' ] ] ] );
+$oom_v2 = $H::record_version( [ 'post_id' => $post_oom, 'kind' => 'version', 'author_type' => 'ai_role', 'role' => 'writer', 'title' => 'OOM v2', 'content' => '<p>Second version content.</p>', 'data' => [ 'summary' => 'v2' ] ] );
+$H::record_qa_result( $post_oom, [ 'passed' => true, 'verdict' => 'pass', 'feedback' => 'Looks good.' ] );
+$H::record( [ 'post_id' => $post_oom, 'kind' => 'comment_report', 'round' => 1, 'author_type' => 'system', 'role' => 'orchestrator', 'title' => 'Round 1 report', 'content' => 'Done', 'data' => [ 'outcome' => 'revised', 'comment_report' => [ [ 'comment_id' => 'c1', 'text' => 'Verify date', 'status' => 'done' ] ] ] ] );
+$H::record_work_request( $post_oom, [ 'date' => '2026-12-30', 'topic_key' => 'oom-guard', 'story_key' => 'oom-guard', 'brief' => [ 'title' => 'OOM Guard Article' ] ], [ 'notes' => str_repeat( 'C', 50000 ), 'sources' => [ [ 'ref' => 'web:1', 'source_type' => 'web_search', 'url' => 'https://news.example/oom-latest', 'title' => 'Latest' ] ], 'verified_sources' => [ [ 'ref' => 'web:1', 'source_type' => 'web_search', 'url' => 'https://news.example/oom-latest', 'title' => 'Latest' ] ] ] );
+
+$has_full_history_scan = static function ( array $queries, int $pid ): bool {
+    foreach ( $queries as $q ) {
+        if ( is_string( $q ) && 1 === preg_match( '/SELECT\s+\*\s+FROM\s+\S*presshub_journalist_team_history\s+WHERE\s+post_id\s*=\s*' . $pid . '\s+ORDER\s+BY\s+id\s+ASC/i', $q ) ) {
+            return true;
+        }
+    }
+    return false;
+};
+
+$wpdb->queries = [];
+$oom_latest_wr = method_exists( $H, 'latest_by_kind' ) ? $H::latest_by_kind( $post_oom, 'work_request' ) : null;
+$oom_q_latest  = implode( "\n", $wpdb->queries );
+jh_check(
+    'latest_by_kind returns newest work_request with SQL kind filter and LIMIT 1',
+    is_array( $oom_latest_wr )
+        && false !== strpos( (string) ( $oom_latest_wr['data']['evidence_pack']['sources'][0]['url'] ?? '' ), 'https://news.example/oom-latest' )
+        && false !== strpos( $oom_q_latest, "kind = 'work_request'" )
+        && false !== stripos( $oom_q_latest, 'LIMIT 1' )
+        && ! $has_full_history_scan( $wpdb->queries, $post_oom )
+);
+
+$wpdb->queries = [];
+$oom_pack = $H::latest_evidence_pack( $post_oom );
+jh_check(
+    'latest_evidence_pack reads only latest work_request via LIMIT 1 without full scan',
+    'https://news.example/oom-latest' === (string) ( $oom_pack['sources'][0]['url'] ?? '' )
+        && ! $has_full_history_scan( $wpdb->queries, $post_oom )
+);
+
+$wpdb->queries = [];
+$oom_reports = method_exists( $H, 'rows_by_kinds' ) ? $H::rows_by_kinds( $post_oom, [ 'comment_report' ] ) : [];
+$oom_q_rep   = implode( "\n", $wpdb->queries );
+jh_check(
+    'rows_by_kinds returns only requested comment_report rows via SQL kind IN filter',
+    1 === count( $oom_reports )
+        && 'comment_report' === (string) ( $oom_reports[0]['kind'] ?? '' )
+        && false !== stripos( $oom_q_rep, "kind IN ('comment_report')" )
+        && ! $has_full_history_scan( $wpdb->queries, $post_oom )
+);
+
+$wpdb->queries = [];
+$oom_versions = $H::versions( $post_oom );
+jh_check(
+    'versions queries only version kinds without full history scan',
+    2 === count( $oom_versions )
+        && 1 === (int) ( $oom_versions[0]['version_no'] ?? 0 )
+        && 2 === (int) ( $oom_versions[1]['version_no'] ?? 0 )
+        && ! $has_full_history_scan( $wpdb->queries, $post_oom )
+);
+
+$wpdb->queries = [];
+$oom_light = method_exists( $H, 'history_light' ) ? $H::history_light( $post_oom ) : [];
+$oom_light_wr = array_values( array_filter( $oom_light, static function ( $r ) { return 'work_request' === ( $r['kind'] ?? '' ); } ) );
+$oom_light_qa = array_values( array_filter( $oom_light, static function ( $r ) { return 'qa_result' === ( $r['kind'] ?? '' ); } ) );
+$oom_light_cr = array_values( array_filter( $oom_light, static function ( $r ) { return 'comment_report' === ( $r['kind'] ?? '' ); } ) );
+jh_check(
+    'history_light omits work_request data blobs while preserving qa_result and comment_report data in id order',
+    7 === count( $oom_light )
+        && 3 === count( $oom_light_wr )
+        && [] === ( $oom_light_wr[0]['data'] ?? null )
+        && '' === (string) ( $oom_light_wr[0]['data_json'] ?? 'nonempty' )
+        && ! empty( $oom_light_qa[0]['data']['passed'] )
+        && 'Verify date' === (string) ( $oom_light_cr[0]['data']['comment_report'][0]['text'] ?? '' )
+        && ! $has_full_history_scan( $wpdb->queries, $post_oom )
+);
+
+update_post_meta( $post_oom, '_presshub_journalist_team_approval', [ 'approval_state' => 'awaiting_approval', 'round' => 1, 'comment_round' => 0, 'approver_id' => 9, 'approver_ids' => [ 9 ], 'deadline' => time() + 3600 ] );
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'manage_options' ];
+$wpdb->queries = [];
+$oom_hist_html = $H::render_history_box( get_post( $post_oom ) );
+$oom_pkg       = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::approval_package( $post_oom ) : [];
+$oom_box_html  = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::render_box( get_post( $post_oom ) ) : '';
+jh_check(
+    'rendering Team history box and Approval box runs zero unfiltered full history scans',
+    ! $has_full_history_scan( $wpdb->queries, $post_oom )
+        && false !== strpos( $oom_hist_html, 'OOM v2' )
+        && false !== strpos( $oom_hist_html, 'QA passed' )
+        && false !== strpos( $oom_hist_html, 'Verify date' )
+        && 'https://news.example/oom-latest' === (string) ( $oom_pkg['sources'][0]['url'] ?? '' )
+        && false !== strpos( $oom_box_html, 'Editor approval' )
+);
+
+// work_key_for_post() without post meta and on_delete_post() avoid full history scans.
+unset( $GLOBALS['POST_META_STORE'][ $post_oom ]['_presshub_research_article_date'], $GLOBALS['POST_META_STORE'][ $post_oom ]['_presshub_research_article_topic_key'] );
+$wpdb->queries = [];
+$oom_wk = $H::work_key_for_post( $post_oom );
+jh_check(
+    'work_key_for_post avoids full history scan when meta is missing',
+    '2026-12-30:oom-guard' === $oom_wk && ! $has_full_history_scan( $wpdb->queries, $post_oom )
+);
+$wpdb->queries = [];
+$H::on_delete_post( $post_oom );
+jh_check(
+    'on_delete_post avoids full history scan',
+    ! $has_full_history_scan( $wpdb->queries, $post_oom )
+);
+
 // Uninstall cleanup: drop history table, remove history options and team markers.
 $GLOBALS['OPTIONS_STORE']['presshub_ai_journalist_team_history_db_version'] = '1.0.0';
 $GLOBALS['POSTS_STORE'][ $post_id ]['ID'] = $post_id;

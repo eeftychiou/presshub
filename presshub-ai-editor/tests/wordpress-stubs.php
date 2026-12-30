@@ -1690,6 +1690,13 @@ if ( ! class_exists( 'PressHub_Test_WPDB' ) ) {
                 if ( preg_match( "/(?<![A-Za-z0-9_])kind = '([^']+)'/", $where, $m ) ) {
                     if ( ( $row['kind'] ?? '' ) !== $m[1] ) return false;
                 }
+                if ( preg_match( "/(?<![A-Za-z0-9_])kind\s*(?:!=|<>)\s*'([^']+)'/", $where, $m ) ) {
+                    if ( (string) ( $row['kind'] ?? '' ) === $m[1] ) return false;
+                }
+                if ( preg_match( "/(?<![A-Za-z0-9_])kind IN \(([^)]*)\)/i", $where, $m ) ) {
+                    $allowed = array_map( static function ( $v ) { return stripslashes( trim( $v, " \t\n\r\0\x0B'\"" ) ); }, explode( ',', $m[1] ) );
+                    if ( ! in_array( (string) ( $row['kind'] ?? '' ), $allowed, true ) ) return false;
+                }
                 if ( preg_match( "/briefing_date >= '([^']+)'/", $where, $m ) ) {
                     if ( ( $row['briefing_date'] ?? '' ) < $m[1] ) return false;
                 }

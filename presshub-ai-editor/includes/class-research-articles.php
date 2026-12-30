@@ -2772,7 +2772,9 @@ class PressHub_AI_Research_Articles {
         }
 
         if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
-            $hist_rows = PressHub_AI_Journalist_History::history( $post_id );
+            $hist_rows = method_exists( 'PressHub_AI_Journalist_History', 'rows_by_kinds' )
+                ? PressHub_AI_Journalist_History::rows_by_kinds( $post_id, [ 'comment_report' ] )
+                : PressHub_AI_Journalist_History::history( $post_id );
             $hist_html = '';
             foreach ( (array) $hist_rows as $hrow ) {
                 if ( 'comment_report' !== (string) ( $hrow['kind'] ?? '' ) ) {

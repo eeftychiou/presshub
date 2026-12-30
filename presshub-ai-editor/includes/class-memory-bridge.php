@@ -306,11 +306,19 @@ class PressHub_AI_Memory_Bridge {
         }
         // Evidence cuts recorded with the work request travel with the retained article.
         if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
-            foreach ( array_reverse( PressHub_AI_Journalist_History::history( $post_id ) ) as $row ) {
-                if ( 'work_request' !== (string) ( $row['kind'] ?? '' ) ) {
-                    continue;
+            $wr_row = method_exists( 'PressHub_AI_Journalist_History', 'latest_by_kind' )
+                ? PressHub_AI_Journalist_History::latest_by_kind( $post_id, 'work_request' )
+                : null;
+            if ( ! is_array( $wr_row ) && ! method_exists( 'PressHub_AI_Journalist_History', 'latest_by_kind' ) ) {
+                foreach ( array_reverse( PressHub_AI_Journalist_History::history( $post_id ) ) as $row ) {
+                    if ( 'work_request' === (string) ( $row['kind'] ?? '' ) ) {
+                        $wr_row = $row;
+                        break;
+                    }
                 }
-                $pack_cuts = (array) ( $row['data']['evidence_pack']['cuts'] ?? [] );
+            }
+            if ( is_array( $wr_row ) ) {
+                $pack_cuts = (array) ( $wr_row['data']['evidence_pack']['cuts'] ?? [] );
                 foreach ( $pack_cuts as $cut ) {
                     if ( is_array( $cut ) ) {
                         $cuts[] = $cut;
@@ -318,7 +326,6 @@ class PressHub_AI_Memory_Bridge {
                         $cuts[] = [ 'what' => (string) $cut, 'reason' => 'clipped' ];
                     }
                 }
-                break;
             }
         }
         $raw_sources = get_post_meta( $post_id, '_presshub_research_article_sources', true );
