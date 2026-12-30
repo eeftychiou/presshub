@@ -982,6 +982,10 @@ function update_option( $key, $value, $autoload = null ) {
     $GLOBALS["OPTIONS_STORE"][ $key ] = $value;
     return true;
 }
+// WordPress\'s wp_encode_emoji() only knows listed emoji; this stub mimics that so the retry must not rely on it.
+function wp_encode_emoji( $content ) {
+    return str_replace( "\xF0\x9F\x92\xA1", "&#x1f4a1;", (string) $content );
+}
 require ' . var_export( __DIR__ . '/wordpress-stubs.php', true ) . ';
 require ' . var_export( dirname( __DIR__ ) . '/includes/class-logger.php', true ) . ';
 require ' . var_export( dirname( __DIR__ ) . '/includes/class-research-articles.php', true ) . ';
@@ -989,12 +993,12 @@ PressHub_AI_Logger::set_log_file_path( ' . var_export( $em_log, true ) . ' );
 $ok = PressHub_AI_Research_Articles::save_run_state( "2026-12-16", [
     "date" => "2026-12-16",
     "status" => "running",
-    "topics" => [ [ "slug" => "emoji-topic", "title" => "News \xF0\x9F\x92\xA1 update", "status" => "pending" ] ],
+    "topics" => [ [ "slug" => "emoji-topic", "title" => "News \xF0\x9F\x92\xA1 \xF0\x9D\x97\x95old update", "status" => "pending" ] ],
 ] );
 $saved = PressHub_AI_Research_Articles::get_run_state( "2026-12-16" );
 $title = (string) ( $saved["topics"][0]["title"] ?? "" );
 $log   = file_exists( ' . var_export( $em_log, true ) . ' ) ? (string) file_get_contents( ' . var_export( $em_log, true ) . ' ) : "";
-echo ( $ok ? "OK" : "FAIL" ) . "|" . $GLOBALS["EMOJI_ATTEMPTS"] . "|" . ( false !== stripos( $title, "&#x1f4a1;" ) ? "ENC" : "NOENC" ) . "|" . ( 0 === preg_match( "/[\\xF0-\\xF7][\\x80-\\xBF]{3}/", $title ) ? "CLEAN" : "RAW" ) . "|" . ( false !== strpos( $log, "WARNING" ) ? "WARN" : "NOWARN" );
+echo ( $ok ? "OK" : "FAIL" ) . "|" . $GLOBALS["EMOJI_ATTEMPTS"] . "|" . ( false !== stripos( $title, "&#x1f4a1;" ) && false !== stripos( $title, "&#x1d5d5;" ) ? "ENC" : "NOENC" ) . "|" . ( 0 === preg_match( "/[\\xF0-\\xF7][\\x80-\\xBF]{3}/", $title ) ? "CLEAN" : "RAW" ) . "|" . ( false !== strpos( $log, "WARNING" ) ? "WARN" : "NOWARN" );
 ';
 file_put_contents( $em_child, $em_code );
 $em_out = [];
@@ -1003,7 +1007,7 @@ exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $em_child ) . ' 2>&1'
 @unlink( $em_child );
 @unlink( $em_log );
 ri_check(
-    'v2.143.52 save_run_state retries with lossless 4-byte emoji encoding on first write failure',
+    'v2.143.52 save_run_state retries with lossless 4-byte encoding (emoji and non-emoji) on first write failure',
     0 === $em_rc && false !== strpos( implode( "\n", $em_out ), 'OK|2|ENC|CLEAN|WARN' )
 );
 
@@ -1138,6 +1142,22 @@ ri_check(
         && 'done' === ( $da_after['status'] ?? '' )
         && 0 === count( $GLOBALS['RT_REQUESTS'] )
         && 0 === count( $GLOBALS['SENT_EMAILS'] )
+);
+
+// 14g. run_topic() reuses the evidence pack stored with the post's work request instead of rebuilding it.
+$reset_world();
+$rp_date = '2026-12-22';
+$rp_post = (int) $RA::ensure_working_post( $rp_date, $topic );
+$sync_posts();
+PressHub_AI_Journalist_History::record_work_request( $rp_post, [ 'date' => $rp_date, 'topic_key' => 'roads' ], $pack );
+$queue_openai( [ $orch_ready, $article_json( 'Reuse stored pack' ) ] );
+$GLOBALS['RT_PACK_CALLS'] = 0;
+$RA::run_topic( $rp_date, array_merge( $topic, [ 'status' => 'pending', 'post_id' => $rp_post, 'resume_question_id' => 7 ] ) );
+$rp_log = file_exists( $ri_log_file ) ? (string) file_get_contents( $ri_log_file ) : '';
+ri_check(
+    'v2.143.52 run_topic reuses the stored evidence pack on resume instead of rebuilding evidence',
+    0 === $GLOBALS['RT_PACK_CALLS']
+        && false !== strpos( $rp_log, 'reused the evidence pack stored with the working post' )
 );
 
 @unlink( $ri_log_file );

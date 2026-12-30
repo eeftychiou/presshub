@@ -314,9 +314,9 @@ class PressHub_AI_Generation_Recorder {
         } elseif ( function_exists( 'mb_convert_encoding' ) ) {
             $value = (string) mb_convert_encoding( $value, 'UTF-8', 'UTF-8' );
         }
-        if ( function_exists( 'wp_encode_emoji' ) ) {
-            return wp_encode_emoji( $value );
-        }
+        // Encode every 4-byte sequence, not only wp_encode_emoji()'s emoji list:
+        // characters such as Mathematical Alphanumeric bold letters (U+1D400+)
+        // are common in social posts and are just as rejected by utf8 columns.
         $encoded = preg_replace_callback(
             '/[\xF0-\xF7][\x80-\xBF]{3}/',
             static function ( array $m ): string {

@@ -241,9 +241,9 @@ class PressHub_AI_Research_Articles {
         } elseif ( function_exists( 'mb_convert_encoding' ) ) {
             $value = (string) mb_convert_encoding( $value, 'UTF-8', 'UTF-8' );
         }
-        if ( function_exists( 'wp_encode_emoji' ) ) {
-            return wp_encode_emoji( $value );
-        }
+        // Encode every 4-byte sequence, not only wp_encode_emoji()'s emoji list:
+        // characters such as Mathematical Alphanumeric bold letters (U+1D400+)
+        // are common in social posts and are just as rejected by utf8 columns.
         $encoded = preg_replace_callback(
             '/[\xF0-\xF7][\x80-\xBF]{3}/',
             static function ( array $m ): string {
@@ -1127,6 +1127,27 @@ class PressHub_AI_Research_Articles {
             }
 
             $pack = ( isset( $topic['evidence_pack'] ) && is_array( $topic['evidence_pack'] ) && ! empty( $topic['evidence_pack'] ) ) ? $topic['evidence_pack'] : null;
+            if ( ! is_array( $pack ) && $post_id > 0
+                && class_exists( 'PressHub_AI_Journalist_History' )
+                && method_exists( 'PressHub_AI_Journalist_History', 'latest_evidence_pack' )
+            ) {
+                // The run state no longer carries the evidence pack, so a resume or
+                // retry reuses the pack stored with the post's last work request.
+                // That keeps the current draft's source ids valid and avoids a
+                // second round of evidence searches.
+                $stored_pack = PressHub_AI_Journalist_History::latest_evidence_pack( $post_id );
+                if ( ! empty( $stored_pack['verified_sources'] ) && is_array( $stored_pack['verified_sources'] ) ) {
+                    $pack = $stored_pack;
+                    if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                        PressHub_AI_Logger::info( 'Research topic reused the evidence pack stored with the working post instead of rebuilding it.', [
+                            'date'    => $date,
+                            'post_id' => $post_id,
+                            'slug'    => $slug,
+                            'sources' => count( $stored_pack['verified_sources'] ),
+                        ] );
+                    }
+                }
+            }
             if ( ! is_array( $pack ) ) {
                 $pack = self::build_evidence( $date, $topic, $post_id );
                 if ( is_wp_error( $pack ) ) {

@@ -253,7 +253,13 @@ function test_generation_recorder() {
     echo '  [12] build_client_config: OK' . PHP_EOL;
 
     // 13. v2.143.52: UTF-8 / 4-byte emoji retry fallback on wpdb::strip_invalid_text() error
-    $emoji_prompt = "Ενδεικτική σύνοψη \xF0\x9F\x92\xA1 με emoji";
+    if ( ! function_exists( 'wp_encode_emoji' ) ) {
+        // Like WordPress's version, this only knows listed emoji, so non-emoji 4-byte characters pass through.
+        function wp_encode_emoji( $content ) {
+            return str_replace( "\xF0\x9F\x92\xA1", '&#x1f4a1;', (string) $content );
+        }
+    }
+    $emoji_prompt = "Ενδεικτική σύνοψη \xF0\x9F\x92\xA1 με emoji \xF0\x9D\x97\x95old";
     $id_raw_emoji = PressHub_AI_Generation_Recorder::record( [
         'kind'          => 'briefing_text',
         'trace_id'      => 'trace-emoji-raw',
@@ -305,6 +311,7 @@ function test_generation_recorder() {
             && $id_retry_emoji > 0
             && 1 === $strict_wpdb->reject_attempts
             && false !== stripos( (string) ( $rec_retry_emoji['user_prompt'] ?? '' ), '&#x1f4a1;' )
+            && false !== stripos( (string) ( $rec_retry_emoji['user_prompt'] ?? '' ), '&#x1d5d5;' )
             && 0 === preg_match( '/[\xF0-\xF7][\x80-\xBF]{3}/', (string) ( $rec_retry_emoji['user_prompt'] ?? '' ) )
             && false !== strpos( $log_after_retry, 'trace-emoji-retry' )
             && false !== strpos( $log_after_retry, 'WARNING' ),
