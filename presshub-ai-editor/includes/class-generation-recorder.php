@@ -267,6 +267,22 @@ class PressHub_AI_Generation_Recorder {
             ];
 
             $result = $wpdb->insert( self::get_table_name(), $row, $format );
+            if ( ( false === $result || empty( $wpdb->insert_id ) )
+                && isset( $wpdb->last_error )
+                && false !== stripos( (string) $wpdb->last_error, 'Processing the value for the following field failed' )
+            ) {
+                $row['system_prompt'] = self::sanitize_text_for_db( $row['system_prompt'] );
+                $row['user_prompt']   = self::sanitize_text_for_db( $row['user_prompt'] );
+                $row['response_text'] = self::sanitize_text_for_db( $row['response_text'] );
+                $row['error_message'] = self::sanitize_text_for_db( $row['error_message'] );
+                $result = $wpdb->insert( self::get_table_name(), $row, $format );
+                if ( false !== $result && ! empty( $wpdb->insert_id ) && class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Generation record saved after encoding 4-byte/invalid UTF-8 characters for database column charset.', [
+                        'trace_id' => $trace_id,
+                        'kind'     => $kind,
+                    ] );
+                }
+            }
             if ( false === $result || empty( $wpdb->insert_id ) ) {
                 $db_error = ( isset( $wpdb->last_error ) && '' !== (string) $wpdb->last_error ) ? ' (' . $wpdb->last_error . ')' : '';
                 self::log_failure( 'Generation record insert failed' . $db_error, $trace_id, $kind );
@@ -283,6 +299,35 @@ class PressHub_AI_Generation_Recorder {
             self::log_failure( 'Generation record threw: ' . $t->getMessage(), $trace_id, $kind );
             return null;
         }
+    }
+
+    /**
+     * Scrub invalid UTF-8 bytes and losslessly encode all 4-byte UTF-8 sequences
+     * (emojis, mathematical alphanumeric symbols, and other supplementary-plane
+     * characters) as hex HTML entities for non-utf8mb4 fallback retries.
+     */
+    private static function sanitize_text_for_db( ?string $value ): ?string {
+        if ( null === $value || '' === $value ) {
+            return $value;
+        }
+        if ( function_exists( 'wp_check_invalid_utf8' ) ) {
+            $value = wp_check_invalid_utf8( $value, true );
+        } elseif ( function_exists( 'mb_convert_encoding' ) ) {
+            $value = (string) mb_convert_encoding( $value, 'UTF-8', 'UTF-8' );
+        }
+        $encoded = preg_replace_callback(
+            '/[\xF0-\xF7][\x80-\xBF]{3}/',
+            static function ( array $m ): string {
+                $b  = $m[0];
+                $cp = ( ( ord( $b[0] ) & 0x07 ) << 18 )
+                    | ( ( ord( $b[1] ) & 0x3F ) << 12 )
+                    | ( ( ord( $b[2] ) & 0x3F ) << 6 )
+                    | ( ord( $b[3] ) & 0x3F );
+                return '&#x' . dechex( $cp ) . ';';
+            },
+            $value
+        );
+        return is_string( $encoded ) ? $encoded : $value;
     }
 
     /**
