@@ -81,6 +81,9 @@ rh_check( 'research Help explains missing source languages and few sources are g
 rh_check( 'research Help explains the AI-assistance note, named sign-off and AI-use page', false !== stripos( $plain, 'AI-assistance note' ) && false !== stripos( $plain, 'named sign-off' ) && false !== stripos( $plain, 'AI-use page' ) && false !== stripos( $plain, 'display names' ) );
 rh_check( 'research Help does not use inline styles', false === strpos( $html, 'style=' ) );
 
+rh_check( 'research Help names the PressHub → Research articles submenu and workbench', false !== strpos( $plain, 'PressHub → Research articles' ) && false !== stripos( $plain, 'workbench' ) && false !== stripos( $plain, 'directly while signed in' ) );
+rh_check( 'research Help task table links to the Research articles submenu', false !== strpos( $html, 'page=presshub-ai-research-articles' ) );
+
 // Real budgets live: changing research settings changes the Help page.
 $page444 = PressHub_AI_Help_Admin::build_page();
 rh_check( 'Help reads the live research length, count and repeat-window settings', false !== strpos( $page444, '333' ) && false !== strpos( $page444, '777' ) && false !== strpos( $page444, '3 ' ) && false !== strpos( $page444, '9 ' ) );

@@ -334,8 +334,13 @@ if ( $has_capture && $has_crud ) {
     rl_check( 'admin-post handler writes a manual lesson and redirects', false !== strpos( $redirected, 'wp_safe_redirect:' ) && 1 === count( $hrows ) );
     $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'manage_options' ];
     $GLOBALS['GLOBALS']['DOING_AJAX'] = false;
-    $card = PressHub_AI_Research_Articles::render_hub_card( '2026-12-20' );
-    rl_check( 'Daily Briefing Hub research card links to Research lessons', false !== strpos( $card, 'presshub-ai-research-lessons' ) );
+    $old_get = $_GET;
+    $_GET = [ 'page' => 'presshub-ai-research-articles' ];
+    ob_start();
+    PressHub_AI_Research_Articles_Admin::render_page();
+    $card = (string) ob_get_clean();
+    $_GET = $old_get;
+    rl_check( 'Research articles page links to Research lessons', false !== strpos( $card, 'presshub-ai-research-lessons' ) );
     $help_html = PressHub_AI_Help_Admin::build_page();
     rl_check( 'Help mentions the Research lessons screen and its limits', false !== stripos( $help_html, 'Research lessons' ) && false !== stripos( $help_html, 'Accepted lessons sent to the Orchestrator' ) );
 

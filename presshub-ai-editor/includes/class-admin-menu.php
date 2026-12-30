@@ -4,6 +4,7 @@
  *
  *   PressHub                     top-level, opens the Daily Briefing Hub
  *   ├─ Daily Briefing Hub        admin.php?page=presshub-ai-briefing-hub
+ *   ├─ Research articles         admin.php?page=presshub-ai-research-articles
  *   ├─ Generation records        admin.php?page=presshub-ai-generation-records
  *   ├─ QA reviews                admin.php?page=presshub-ai-qa-reviews
  *   ├─ Held by QA                admin.php?page=presshub-ai-qa-held
@@ -57,6 +58,7 @@ class PressHub_Admin_Menu {
     /** Submenu order. Slugs not listed keep their place after these. */
     const ORDER = [
         'presshub-ai-briefing-hub',
+        'presshub-ai-research-articles',
         'presshub-ai-generation-records',
         'presshub-ai-qa-reviews',
         'presshub-ai-qa-held',
