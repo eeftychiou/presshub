@@ -368,8 +368,6 @@ $GLOBALS['POST_META_STORE'][ $post_id ]['_presshub_research_article_date'] = '20
 $GLOBALS['POST_META_STORE'][ $post_id ]['_presshub_research_article_topic_key'] = 'roads';
 $GLOBALS['POST_META_STORE'][ $post_id ]['_presshub_journalist_team_state'] = 'draft';
 $RA::save_run_state( '2026-12-20', [ 'date' => '2026-12-20', 'status' => 'done', 'topics' => [ [ 'slug' => 'roads', 'title' => 'Θέμα δρόμων', 'status' => 'done', 'post_id' => $post_id ] ], 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
-$hub = $RA::render_hub_card( '2026-12-20' );
-jh_check( 'Daily Briefing Hub research card links to Team history', false !== strpos( $hub, 'post.php?post=' . $post_id . '&amp;action=edit#presshub-team-history' ) );
 $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts' ];
 add_filter( 'presshub_ai_briefing_cap', static function () { return 'manage_options'; } );
 $box_denied = $H::render_history_box( get_post( $post_id ) );

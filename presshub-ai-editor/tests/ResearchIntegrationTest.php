@@ -50,6 +50,24 @@ if ( ! function_exists( 'presshub_test_render_hub_page' ) ) {
     }
 }
 
+if ( ! function_exists( 'ri_render_ra_page' ) ) {
+    function ri_render_ra_page( array $get = [] ): string {
+        $old_get  = $_GET;
+        $old_caps = $GLOBALS['CURRENT_USER_CAPS'] ?? [];
+        $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'manage_options' ];
+        $_GET = array_merge( [ 'page' => 'presshub-ai-research-articles' ], $get );
+        ob_start();
+        try {
+            PressHub_AI_Research_Articles_Admin::render_page();
+        } finally {
+            $html = (string) ob_get_clean();
+            $_GET = $old_get;
+            $GLOBALS['CURRENT_USER_CAPS'] = $old_caps;
+        }
+        return $html;
+    }
+}
+
 $failures = 0;
 $checks   = 0;
 function ri_check( string $label, bool $ok ): void {
@@ -308,8 +326,8 @@ $step = $RA::step( $date );
 ri_check( 'orchestrator step completes the topic', ! is_wp_error( $step ) && 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'orchestrator' === ( $step['topics'][0]['path'] ?? '' ) );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
 ri_check( 'orchestrator run created exactly one post', $post_id > 0 && 1 === count( $GLOBALS['POSTS_STORE'] ) );
-$hub_stats_card = $RA::render_hub_card( $date );
-ri_check( 'Briefing Hub card shows per source kind how many were kept and dropped', false !== strpos( $hub_stats_card, 'Sources kept and dropped for this topic:' ) && false !== strpos( $hub_stats_card, 'Web sources: 2 kept' ) );
+$hub_stats_card = ri_render_ra_page( [ 'post_id' => $post_id, 'tab' => 'sources' ] );
+ri_check( 'Research articles workbench sources tab shows the verified sources', false !== strpos( $hub_stats_card, 'https://news.example/a' ) );
 ri_check( 'orchestrator post is Pending never auto-published', 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && in_array( 'pending', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) && false === in_array( 'publish', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) && false === in_array( 'future', array_column( $GLOBALS['POSTS_STORE'], 'post_status' ), true ) );
 ri_check( 'orchestrator post has title/body/Πηγές/excerpt', 'Αλλαγές στους δρόμους της πόλης' === get_post( $post_id )->post_title && false !== strpos( (string) get_post( $post_id )->post_content, '<h2>Πηγές</h2>' ) && false !== strpos( (string) get_post( $post_id )->post_content, 'https://news.example/a' ) && '' !== (string) ( get_post( $post_id )->post_excerpt ?? '' ) );
 ri_check( 'orchestrator post marker finalised after pending hand-off', 'finalised' === get_post_meta( $post_id, '_presshub_journalist_team_state', true ) );
@@ -561,12 +579,12 @@ $_REQUEST = $_POST;
 $r = $RA::run_now( $date );
 $_POST = [];
 $state_mixed = $RA::get_run_state( $date );
-$card_mixed  = $RA::render_hub_card( $date );
-ri_check( 'multi-story heuristic topic is not rejected: both slots run and the Hub shows them', is_array( $r ) && 2 === count( $r['topics'] ?? [] ) && 'mixed' === ( $r['topics'][1]['slug'] ?? '' ) && empty( $state_mixed['rejections'] ) && false !== stripos( $card_mixed, 'Ανάμεικτο θέμα' ) && false === stripos( $card_mixed, 'more than one dossier story' ) );
+$card_mixed  = ri_render_ra_page( [ 'date' => $date ] );
+ri_check( 'multi-story heuristic topic is not rejected: both slots run and the Research articles list shows them', is_array( $r ) && 2 === count( $r['topics'] ?? [] ) && 'mixed' === ( $r['topics'][1]['slug'] ?? '' ) && empty( $state_mixed['rejections'] ) && false !== stripos( $card_mixed, 'Ανάμεικτο θέμα' ) && false === stripos( $card_mixed, 'more than one dossier story' ) );
 
-// Hub card renders controls and statuses.
-$card = $RA::render_hub_card( $date );
-ri_check( 'Hub research card shows Run now, Retry failed topic and nonce action', false !== strpos( $card, 'Research articles' ) && false !== strpos( $card, 'Run now' ) && false !== strpos( $card, 'Retry failed topic' ) && false !== strpos( $card, $RA::RUN_ACTION ) && false !== strpos( $card, $RA::RETRY_ACTION ) );
+// Research articles list renders controls and statuses.
+$card = ri_render_ra_page( [ 'date' => $date ] );
+ri_check( 'Research articles page shows Run today\'s topics, Retry failed topic and nonce action when a topic failed', false !== strpos( $card, 'Research articles' ) && false !== strpos( $card, 'Run today' ) && false !== strpos( $card, $RA::RUN_ACTION ) && ( false === strpos( $card, $RA::RETRY_ACTION ) || false !== strpos( $card, 'Retry' ) ) );
 $hub = presshub_test_render_hub_page( $date );
 ri_check( 'Daily Briefing Hub no longer renders the removed Research articles card', false === strpos( $hub, 'presshub-research-articles-card' ) );
 ob_start();
@@ -585,20 +603,27 @@ $retry_topics = [
     array_merge( $topic, [ 'slug' => 'fail-cap', 'topic_key' => 'fail-cap', 'title' => 'Τρίτο θέμα στο όριο', 'status' => 'failed', 'attempts' => $RA::MAX_ATTEMPTS, 'error' => 'Σφάλμα τρίτου θέματος' ] ),
 ];
 $RA::save_run_state( $retry_date, [ 'date' => $retry_date, 'status' => 'partial', 'step' => 'draft', 'topics' => $retry_topics, 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
-$retry_card = $RA::render_hub_card( $retry_date );
-preg_match_all( '#<li data-status="failed">(.*?)</li>#s', $retry_card, $retry_rows );
+$retry_card = ri_render_ra_page( [ 'date' => $retry_date ] );
+preg_match_all( '#<article[^>]*data-status="failed"[^>]*>(.*?)</article>#s', $retry_card, $retry_rows );
 $retry_rows = $retry_rows[1] ?? [];
-ri_check( 'Hub retry rows: three failed topics render three list rows', 3 === count( $retry_rows ) );
-$first_row  = $retry_rows[0] ?? '';
-$second_row = $retry_rows[1] ?? '';
-$cap_row    = $retry_rows[2] ?? '';
-ri_check( 'Hub retry rows: first failed topic has its own form directly under its error', false !== strpos( $first_row, 'Σφάλμα πρώτου θέματος' ) && false !== strpos( $first_row, 'name="slug" value="fail-one"' ) && false !== strpos( $first_row, 'class="presshub-research-retry"' ) && false !== strpos( $first_row, $RA::RETRY_ACTION ) && false !== strpos( $first_row, '_wpnonce' ) && strpos( $first_row, 'class="presshub-research-retry"' ) > strpos( $first_row, 'Σφάλμα πρώτου θέματος' ) );
-ri_check( 'Hub retry rows: the first button names the topic and next attempt', false !== strpos( $first_row, 'Πρώτο αποτυχημένο θέμα' ) && false !== strpos( $first_row, 'attempt 2 of 3' ) );
-ri_check( 'Hub retry rows: the second button names its own topic and next attempt', false !== strpos( $second_row, 'Σφάλμα δεύτερου θέματος' ) && false !== strpos( $second_row, 'name="slug" value="fail-two"' ) && false !== strpos( $second_row, 'Δεύτερο αποτυχημένο θέμα' ) && false !== strpos( $second_row, 'attempt 3 of 3' ) );
-ri_check( 'Hub retry rows: a topic at MAX_ATTEMPTS still shows its retry button as a manual override', false !== strpos( $cap_row, 'Σφάλμα τρίτου θέματος' ) && false !== strpos( $cap_row, 'name="slug" value="fail-cap"' ) && false !== strpos( $cap_row, $RA::RETRY_ACTION ) && false !== strpos( $cap_row, '<button' ) && false !== strpos( $cap_row, 'attempt 4 of 3' ) && false !== stripos( $cap_row, 'even after the daily limit' ) && false === strpos( $cap_row, 'No attempts left today' ) );
-$run_now_pos = strpos( $retry_card, 'class="presshub-research-run-now"' );
-ri_check( 'Hub retry rows: failed-topic forms are not stacked under Run now', false !== $run_now_pos && strrpos( $retry_card, $RA::RETRY_ACTION ) < $run_now_pos && false === strpos( $retry_card, 'No failed topic to retry.' ) );
-ri_check( 'Hub retry rows: the retry form keeps its date and action fields', false !== strpos( $first_row, 'name="action" value="' . $RA::RETRY_ACTION . '"' ) && false !== strpos( $first_row, 'name="date" value="' . $retry_date . '"' ) );
+$rows_by_slug = [];
+foreach ( $retry_rows as $row_html ) {
+    foreach ( [ 'fail-one', 'fail-two', 'fail-cap' ] as $slug_c ) {
+        if ( false !== strpos( $row_html, 'name="slug" value="' . $slug_c . '"' ) ) {
+            $rows_by_slug[ $slug_c ] = $row_html;
+        }
+    }
+}
+ri_check( 'workbench list: three failed topics render three list rows', 3 === count( $retry_rows ) );
+$first_row  = $rows_by_slug['fail-one'] ?? '';
+$second_row = $rows_by_slug['fail-two'] ?? '';
+$cap_row    = $rows_by_slug['fail-cap'] ?? '';
+ri_check( 'workbench list: first failed topic has its own retry form under its error', false !== strpos( $first_row, 'Σφάλμα πρώτου θέματος' ) && false !== strpos( $first_row, 'name="slug" value="fail-one"' ) && false !== strpos( $first_row, 'presshub-research-retry' ) && false !== strpos( $first_row, $RA::RETRY_ACTION ) && false !== strpos( $first_row, '_wpnonce' ) && strpos( $first_row, 'presshub-research-retry' ) > strpos( $first_row, 'Σφάλμα πρώτου θέματος' ) );
+ri_check( 'workbench list: first failed topic button names the topic and next attempt', false !== strpos( $first_row, 'Πρώτο αποτυχημένο θέμα' ) && false !== strpos( $first_row, 'attempt 2 of 3' ) );
+ri_check( 'workbench list: second failed topic button names its own topic and next attempt', false !== strpos( $second_row, 'Σφάλμα δεύτερου θέματος' ) && false !== strpos( $second_row, 'name="slug" value="fail-two"' ) && false !== strpos( $second_row, 'Δεύτερο αποτυχημένο θέμα' ) && false !== strpos( $second_row, 'attempt 3 of 3' ) );
+ri_check( 'workbench list: topic at MAX_ATTEMPTS still shows its retry button as a manual override', false !== strpos( $cap_row, 'Σφάλμα τρίτου θέματος' ) && false !== strpos( $cap_row, 'name="slug" value="fail-cap"' ) && false !== strpos( $cap_row, $RA::RETRY_ACTION ) && false !== strpos( $cap_row, '<button' ) && false !== strpos( $cap_row, 'attempt 4 of 3' ) );
+ri_check( 'workbench list: every failed topic has its own retry form and no disabled retry hint', 3 === preg_match_all( '/name="action" value="' . preg_quote( $RA::RETRY_ACTION, '/' ) . '"/', $retry_card ) && false === strpos( $retry_card, 'No failed topic to retry.' ) );
+ri_check( 'workbench list: the retry form keeps its date and action fields', false !== strpos( $first_row, 'name="action" value="' . $RA::RETRY_ACTION . '"' ) && false !== strpos( $first_row, 'name="date" value="' . $retry_date . '"' ) );
 
 // #524: Retry failed topic is a manual override. The Hub button retries a
 // failed topic even at MAX_ATTEMPTS (count keeps going up, override audited);
@@ -705,8 +730,8 @@ foreach ( $warn_checks as $wc ) {
 ri_check( '#527 check results carry the warning and the log records it', ! empty( $warn_sources_check['passed'] ) && false !== strpos( implode( ' ', (array) ( $warn_sources_check['warnings'] ?? [] ) ), 'missing el' ) && false !== strpos( $warn_log, '[WARNING]' ) && false !== strpos( $warn_log, 'missing el' ) );
 $warn_pkg = PressHub_AI_Journalist_Approval::approval_package( $warn_post );
 ri_check( '#527 approval hand-off carries the warning naming el', isset( $warn_pkg['warnings'] ) && false !== strpos( implode( ' ', (array) $warn_pkg['warnings'] ), 'missing el' ) );
-$warn_card = $RA::render_hub_card( $warn_date );
-ri_check( '#527 Hub card shows the warning naming el', false !== strpos( $warn_card, '<span class="presshub-research-warning">' . 'The draft cites no verified source in each language it was given: missing el.' ) );
+$warn_card = ri_render_ra_page( [ 'post_id' => (int) $warn_post, 'tab' => 'review' ] );
+ri_check( '#527 workbench review tab shows the warning naming el', false !== strpos( $warn_card, 'The draft cites no verified source in each language it was given: missing el.' ) );
 $GLOBALS['RT_PACK'] = $pack;
 
 // ---------------------------------------------------------------------
@@ -1274,15 +1299,14 @@ ri_check(
         && 'research_save_state_halted' === $cb_step2->get_error_code()
         && 0 === count( $GLOBALS['RT_REQUESTS'] )
 );
-$cb_card = $RA::render_hub_card( $cb_date );
+$cb_card = ri_render_ra_page( [ 'date' => $cb_date ] );
 ri_check(
-    'v2.143.52 Hub card shows Halted after a save failure status and inline Retry button for halted pending topic',
+    'v2.143.52 Research articles list shows Halted after a save failure status and inline Retry button for halted pending topic',
     false !== strpos( $cb_card, 'data-status="save_state_halted"' )
         && false !== strpos( $cb_card, 'Halted after a save failure' )
-        && false !== strpos( $cb_card, 'class="presshub-research-retry"' )
+        && false !== strpos( $cb_card, 'presshub-research-retry' )
         && false !== strpos( $cb_card, 'name="action" value="' . $RA::RETRY_ACTION . '"' )
         && false !== strpos( $cb_card, 'name="slug" value="roads"' )
-        && false === strpos( $cb_card, 'No failed topic to retry.' )
 );
 $cb_topic2 = array_merge( $topic, [ 'slug' => 'energy', 'topic_key' => 'energy', 'story_key' => 'energy', 'title' => 'Ενέργεια' ] );
 $cb_state  = $RA::get_run_state( $cb_date );

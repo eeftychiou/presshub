@@ -26,11 +26,19 @@ class PressHub_AI_Research_Articles_Admin {
     const STYLE_HANDLE      = 'presshub-research-articles-admin';
     const COMMISSION_ACTION = 'presshub_ai_research_articles_commission';
 
-    const BUCKETS = [ 'all', 'needs_action', 'in_progress', 'attention', 'published', 'dropped' ];
-    const TABS    = [ 'review', 'timeline', 'revisions', 'sources', 'mail' ];
-    const ACTORS  = [ 'all', 'orchestrator', 'editors', 'qa' ];
+    const BUCKETS          = [ 'all', 'needs_action', 'in_progress', 'attention', 'published', 'dropped' ];
+    const TABS             = [ 'review', 'timeline', 'revisions', 'sources', 'mail' ];
+    const ACTORS           = [ 'all', 'orchestrator', 'editors', 'qa' ];
+    const LIST_PER_PAGE    = 25;
+    const TIMELINE_PER_PAGE = 50;
 
     private static bool $hooks_registered = false;
+
+    /** @var array<int,array> Pending questions keyed by post_id (one query per request). */
+    private static array $pending_by_post = [];
+
+    /** @var array<string,array> Pending questions for pre-post topics keyed by date:sanitized-slug. */
+    private static array $pending_by_topic = [];
 
     public static function register_hooks(): void {
         if ( self::$hooks_registered || ! function_exists( 'add_action' ) ) {
@@ -102,6 +110,13 @@ class PressHub_AI_Research_Articles_Admin {
         return function_exists( 'current_user_can' ) && current_user_can( PressHub_Capabilities::briefing() );
     }
 
+    private static function is_active_approver( int $user_id ): bool {
+        if ( $user_id <= 0 || ! class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+            return false;
+        }
+        return in_array( $user_id, PressHub_AI_Journalist_Approval::active_approvers(), true );
+    }
+
     private static function settings_url(): string {
         if ( class_exists( 'PressHub_Settings_Sections' ) ) {
             return PressHub_Settings_Sections::url( 'daily-briefing' ) . '#presshub-research-articles';
@@ -130,9 +145,31 @@ class PressHub_AI_Research_Articles_Admin {
         $instructions = isset( $_POST['instructions'] ) ? sanitize_textarea_field( wp_unslash( (string) $_POST['instructions'] ) ) : '';
         // phpcs:enable WordPress.Security.NonceVerification.Missing
         $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        if ( ! self::is_active_approver( $user_id ) ) {
+            wp_die( esc_html__( 'Only a configured Research approver can commission a research article.', 'presshub-ai-editor' ), 403 );
+        }
         if ( ! class_exists( 'PressHub_AI_Research_Articles' ) ) {
             wp_safe_redirect( self::url( [ 'ph_ra_error' => rawurlencode( __( 'Research articles module is unavailable.', 'presshub-ai-editor' ) ) ] ) );
             exit;
+        }
+        if ( '' === trim( $title ) && '' === trim( $instructions ) ) {
+            wp_safe_redirect( self::url( [ 'ph_ra_error' => rawurlencode( __( 'A new article request needs a topic title or instructions.', 'presshub-ai-editor' ) ) ] ) );
+            exit;
+        }
+        $today_state = PressHub_AI_Research_Articles::get_run_state( PressHub_AI_Research_Articles::today() );
+        $norm_title  = function_exists( 'mb_strtolower' ) ? mb_strtolower( trim( $title ), 'UTF-8' ) : strtolower( trim( $title ) );
+        if ( '' !== $norm_title && is_array( $today_state ) ) {
+            foreach ( (array) ( $today_state['topics'] ?? [] ) as $existing_topic ) {
+                if ( ! is_array( $existing_topic ) ) {
+                    continue;
+                }
+                $existing_title = trim( (string) ( $existing_topic['title'] ?? '' ) );
+                $norm_existing  = function_exists( 'mb_strtolower' ) ? mb_strtolower( $existing_title, 'UTF-8' ) : strtolower( $existing_title );
+                if ( '' !== $norm_existing && $norm_existing === $norm_title ) {
+                    wp_safe_redirect( self::url( [ 'ph_ra_error' => rawurlencode( __( 'A research article with this title is already queued for today.', 'presshub-ai-editor' ) ) ] ) );
+                    exit;
+                }
+            }
         }
         $result = PressHub_AI_Research_Articles::enqueue_editor_topic( [
             'title'        => $title,
@@ -166,6 +203,40 @@ class PressHub_AI_Research_Articles_Admin {
     // Data aggregation across daily run states and older research posts.
     // ------------------------------------------------------------------
 
+    /** Load all pending questions once and index them by post_id and by pre-post topic (date:slug). */
+    private static function prime_pending_questions(): void {
+        self::$pending_by_post  = [];
+        self::$pending_by_topic = [];
+        if ( ! class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
+            return;
+        }
+        $rows = PressHub_AI_Journalist_Questions::get_pending( 0 );
+        foreach ( (array) $rows as $row ) {
+            if ( ! is_array( $row ) ) {
+                continue;
+            }
+            $pid = (int) ( $row['post_id'] ?? 0 );
+            if ( $pid > 0 ) {
+                self::$pending_by_post[ $pid ][] = $row;
+                continue;
+            }
+            $date = (string) ( $row['date'] ?? '' );
+            $slug = sanitize_title( (string) ( $row['topic_key'] ?? '' ) );
+            if ( '' !== $date && '' !== $slug ) {
+                self::$pending_by_topic[ $date . ':' . $slug ][] = $row;
+            }
+        }
+    }
+
+    private static function pending_questions_for( int $post_id, string $date, string $slug ): array {
+        $out = $post_id > 0 ? ( self::$pending_by_post[ $post_id ] ?? [] ) : [];
+        $key = $date . ':' . sanitize_title( $slug );
+        if ( '' !== $slug && isset( self::$pending_by_topic[ $key ] ) ) {
+            $out = array_merge( $out, self::$pending_by_topic[ $key ] );
+        }
+        return $out;
+    }
+
     /**
      * Collect all attempted research articles across daily run-state options
      * and existing WordPress posts carrying `_presshub_research_article_date`.
@@ -178,17 +249,30 @@ class PressHub_AI_Research_Articles_Admin {
         $by_post  = [];
         $by_topic = [];
         $today    = class_exists( 'PressHub_AI_Research_Articles' ) ? PressHub_AI_Research_Articles::today() : gmdate( 'Y-m-d' );
+        $date_f   = trim( (string) ( $filters['date'] ?? '' ) );
+        if ( '' !== $date_f && 1 !== preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date_f ) ) {
+            $date_f = '';
+        }
         $dates    = get_option( class_exists( 'PressHub_AI_Research_Articles' ) ? PressHub_AI_Research_Articles::RUN_INDEX : 'presshub_ai_research_articles_runs', [] );
         $dates    = is_array( $dates ) ? array_map( 'strval', $dates ) : [];
         if ( ! in_array( $today, $dates, true ) ) {
             $dates[] = $today;
         }
+        if ( '' !== $date_f && ! in_array( $date_f, $dates, true ) ) {
+            $dates[] = $date_f;
+        }
         $dates = array_values( array_unique( array_filter( $dates, static function ( $d ) {
             return 1 === preg_match( '/^\d{4}-\d{2}-\d{2}$/', $d );
         } ) ) );
 
+        self::prime_pending_questions();
+
+        $source_ids = [];
         if ( class_exists( 'PressHub_AI_Research_Articles' ) ) {
             foreach ( $dates as $date ) {
+                if ( '' !== $date_f && $date !== $date_f ) {
+                    continue;
+                }
                 $state = PressHub_AI_Research_Articles::get_run_state( $date );
                 if ( ! is_array( $state ) || empty( $state['topics'] ) ) {
                     continue;
@@ -199,6 +283,9 @@ class PressHub_AI_Research_Articles_Admin {
                     }
                     $slug    = (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) );
                     $post_id = (int) ( $topic['post_id'] ?? 0 );
+                    if ( $post_id > 0 ) {
+                        $source_ids[] = $post_id;
+                    }
                     $item    = self::build_item( $date, $slug, $post_id, $topic );
                     $idx     = count( $items );
                     $items[] = $item;
@@ -212,44 +299,59 @@ class PressHub_AI_Research_Articles_Admin {
             }
         }
 
+        $post_ids = [];
         if ( function_exists( 'get_posts' ) ) {
-            $posts = get_posts( [
-                'post_type'        => 'post',
-                'post_status'      => [ 'publish', 'future', 'pending', 'draft', 'private' ],
-                'posts_per_page'   => 200,
-                'fields'           => 'ids',
-                'no_found_rows'    => true,
-                'suppress_filters' => false,
-                'meta_key'         => '_presshub_research_article_date', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- bounded list of research posts.
-                'orderby'          => 'ID',
-                'order'            => 'DESC',
-            ] );
+            $args = [
+                'post_type'              => 'post',
+                'post_status'            => [ 'publish', 'future', 'pending', 'draft', 'private' ],
+                'posts_per_page'         => -1,
+                'no_found_rows'          => true,
+                'suppress_filters'       => false,
+                'update_post_meta_cache' => true,
+                'meta_key'               => '_presshub_research_article_date', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- research posts only; every post meta cached in one batch below.
+                'orderby'                => 'meta_value',
+                'order'                  => 'DESC',
+            ];
+            if ( '' !== $date_f ) {
+                $args['meta_query'] = [ [ 'key' => '_presshub_research_article_date', 'value' => $date_f ] ]; // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- exact day filter.
+            }
+            $posts = get_posts( $args );
             foreach ( (array) $posts as $p ) {
                 $pid = is_object( $p ) ? (int) ( $p->ID ?? 0 ) : (int) $p;
                 if ( $pid <= 0 || isset( $by_post[ $pid ] ) ) {
                     continue;
                 }
-                $post = get_post( $pid );
-                if ( ! $post || 'trash' === (string) ( $post->post_status ?? '' ) ) {
-                    continue;
-                }
-                $pdate = (string) get_post_meta( $pid, '_presshub_research_article_date', true );
-                if ( '' === $pdate ) {
-                    continue;
-                }
-                $pslug = (string) get_post_meta( $pid, '_presshub_research_article_topic_key', true );
-                $tkey  = '' !== $pslug ? $pdate . ':' . sanitize_title( $pslug ) : '';
-                if ( '' !== $tkey && isset( $by_topic[ $tkey ] ) ) {
-                    $idx = $by_topic[ $tkey ];
-                    $items[ $idx ] = self::build_item( $pdate, $pslug, $pid, $items[ $idx ]['topic'] );
-                    $by_post[ $pid ] = $idx;
-                    continue;
-                }
-                $item    = self::build_item( $pdate, $pslug, $pid, [] );
-                $idx     = count( $items );
-                $items[] = $item;
-                $by_post[ $pid ] = $idx;
+                $post_ids[] = $pid;
             }
+        }
+        $all_ids = array_values( array_unique( array_merge( $source_ids, $post_ids ) ) );
+        if ( $all_ids && function_exists( 'update_meta_cache' ) ) {
+            update_meta_cache( 'post', $all_ids );
+        }
+        foreach ( $post_ids as $pid ) {
+            $post = get_post( $pid );
+            if ( ! $post || 'trash' === (string) ( $post->post_status ?? '' ) ) {
+                continue;
+            }
+            $pdate = (string) get_post_meta( $pid, '_presshub_research_article_date', true );
+            if ( '' === $pdate ) {
+                continue;
+            }
+            if ( '' !== $date_f && $pdate !== $date_f ) {
+                continue;
+            }
+            $pslug = (string) get_post_meta( $pid, '_presshub_research_article_topic_key', true );
+            $tkey  = '' !== $pslug ? $pdate . ':' . sanitize_title( $pslug ) : '';
+            if ( '' !== $tkey && isset( $by_topic[ $tkey ] ) ) {
+                $idx = $by_topic[ $tkey ];
+                $items[ $idx ] = self::build_item( $pdate, $pslug, $pid, $items[ $idx ]['topic'] );
+                $by_post[ $pid ] = $idx;
+                continue;
+            }
+            $item    = self::build_item( $pdate, $pslug, $pid, [] );
+            $idx     = count( $items );
+            $items[] = $item;
+            $by_post[ $pid ] = $idx;
         }
 
         usort( $items, static function ( array $a, array $b ): int {
@@ -265,7 +367,6 @@ class PressHub_AI_Research_Articles_Admin {
         } );
 
         $bucket = sanitize_key( (string) ( $filters['bucket'] ?? 'all' ) );
-        $date_f = trim( (string) ( $filters['date'] ?? '' ) );
         $search = trim( (string) ( $filters['s'] ?? '' ) );
         if ( '' === $bucket ) {
             $bucket = 'all';
@@ -303,9 +404,7 @@ class PressHub_AI_Research_Articles_Admin {
         $ap_round       = (int) ( $approval_state['round'] ?? 0 );
         $tstatus        = (string) ( $topic['status'] ?? '' );
         $halted         = ( 'pending' === $tstatus && '' !== $slug && class_exists( 'PressHub_AI_Research_Articles' ) && PressHub_AI_Research_Articles::is_topic_save_halted( $date, $slug ) );
-        $pending_qs     = ( $post_id > 0 && class_exists( 'PressHub_AI_Journalist_Questions' ) )
-            ? PressHub_AI_Journalist_Questions::get_pending( $post_id )
-            : [];
+        $pending_qs     = self::pending_questions_for( $post_id, $date, $slug );
         $q_count        = count( $pending_qs );
         $usage          = $post_id > 0 ? get_post_meta( $post_id, '_presshub_research_orchestrator_usage', true ) : [];
         $usage          = is_array( $usage ) ? $usage : [];
@@ -570,16 +669,26 @@ class PressHub_AI_Research_Articles_Admin {
             $date_f = '';
         }
 
-        $all_items = self::collect_articles();
-        $counts    = [ 'all' => count( $all_items ), 'needs_action' => 0, 'in_progress' => 0, 'attention' => 0, 'published' => 0, 'dropped' => 0 ];
-        foreach ( $all_items as $it ) {
+        $paged = isset( $_GET['paged'] ) ? max( 1, (int) $_GET['paged'] ) : 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only pagination.
+        // One collect per request: date/search are applied over the full set, then buckets/paging slice it.
+        $base_items = self::collect_articles( [ 'date' => $date_f, 's' => $search ] );
+        $counts     = [ 'all' => count( $base_items ), 'needs_action' => 0, 'in_progress' => 0, 'attention' => 0, 'published' => 0, 'dropped' => 0 ];
+        foreach ( $base_items as $it ) {
             $b = (string) ( $it['bucket'] ?? 'in_progress' );
             if ( isset( $counts[ $b ] ) ) {
                 $counts[ $b ]++;
             }
         }
-        $items = self::collect_articles( [ 'bucket' => $bucket, 'date' => $date_f, 's' => $search ] );
-        $today = class_exists( 'PressHub_AI_Research_Articles' ) ? PressHub_AI_Research_Articles::today() : gmdate( 'Y-m-d' );
+        $filtered = 'all' === $bucket ? $base_items : array_values( array_filter( $base_items, static function ( array $it ) use ( $bucket ): bool {
+            return (string) ( $it['bucket'] ?? '' ) === $bucket;
+        } ) );
+        $total   = count( $filtered );
+        $pages   = max( 1, (int) ceil( $total / self::LIST_PER_PAGE ) );
+        $paged   = min( $paged, $pages );
+        $items   = array_slice( $filtered, ( $paged - 1 ) * self::LIST_PER_PAGE, self::LIST_PER_PAGE );
+        $today   = class_exists( 'PressHub_AI_Research_Articles' ) ? PressHub_AI_Research_Articles::today() : gmdate( 'Y-m-d' );
+        $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        $is_approver = self::is_active_approver( $user_id );
 
         $html  = '<header class="presshub-ra-header">';
         $html .= '<div class="presshub-ra-header-text">';
@@ -604,18 +713,22 @@ class PressHub_AI_Research_Articles_Admin {
             $html .= '<div class="notice notice-warning presshub-ra-notice"><p><strong>' . esc_html__( 'Approval blocked:', 'presshub-ai-editor' ) . '</strong> ' . esc_html__( 'No valid Research approver is configured. Choose approvers in Settings → Daily Briefing → Research articles.', 'presshub-ai-editor' ) . ' <a href="' . esc_url( self::settings_url() ) . '">' . esc_html__( 'Open settings', 'presshub-ai-editor' ) . '</a></p></div>';
         }
 
-        // Commission new article disclosure.
-        $html .= '<details class="presshub-ra-card presshub-ra-commission">';
-        $html .= '<summary class="presshub-ra-commission-summary">' . esc_html__( 'Commission a new research article', 'presshub-ai-editor' ) . '</summary>';
-        $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-ra-commission-form">';
-        $html .= '<input type="hidden" name="action" value="' . esc_attr( self::COMMISSION_ACTION ) . '" />';
-        $html .= wp_nonce_field( self::COMMISSION_ACTION, '_wpnonce', false, false );
-        $html .= '<p><label for="presshub-ra-comm-title"><strong>' . esc_html__( 'Topic title', 'presshub-ai-editor' ) . '</strong></label>';
-        $html .= '<input type="text" id="presshub-ra-comm-title" name="title" class="large-text" required="required" placeholder="' . esc_attr__( 'e.g. Grid storage upgrades in Cyprus', 'presshub-ai-editor' ) . '" /></p>';
-        $html .= '<p><label for="presshub-ra-comm-inst"><strong>' . esc_html__( 'Editorial instructions (guidance, not citable sources)', 'presshub-ai-editor' ) . '</strong></label>';
-        $html .= '<textarea id="presshub-ra-comm-inst" name="instructions" rows="3" class="large-text" placeholder="' . esc_attr__( 'Angle, questions to answer, or URLs to verify…', 'presshub-ai-editor' ) . '"></textarea></p>';
-        $html .= '<p><button type="submit" class="button button-primary">' . esc_html__( 'Queue research article', 'presshub-ai-editor' ) . '</button></p>';
-        $html .= '</form></details>';
+        // Commission new article disclosure (same active-approver rule as the mailbox NEW ARTICLE path).
+        if ( $is_approver ) {
+            $html .= '<details class="presshub-ra-card presshub-ra-commission">';
+            $html .= '<summary class="presshub-ra-commission-summary">' . esc_html__( 'Commission a new research article', 'presshub-ai-editor' ) . '</summary>';
+            $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-ra-commission-form">';
+            $html .= '<input type="hidden" name="action" value="' . esc_attr( self::COMMISSION_ACTION ) . '" />';
+            $html .= wp_nonce_field( self::COMMISSION_ACTION, '_wpnonce', false, false );
+            $html .= '<p><label for="presshub-ra-comm-title"><strong>' . esc_html__( 'Topic title', 'presshub-ai-editor' ) . '</strong></label>';
+            $html .= '<input type="text" id="presshub-ra-comm-title" name="title" class="large-text" required="required" placeholder="' . esc_attr__( 'e.g. Grid storage upgrades in Cyprus', 'presshub-ai-editor' ) . '" /></p>';
+            $html .= '<p><label for="presshub-ra-comm-inst"><strong>' . esc_html__( 'Editorial instructions (guidance, not citable sources)', 'presshub-ai-editor' ) . '</strong></label>';
+            $html .= '<textarea id="presshub-ra-comm-inst" name="instructions" rows="3" class="large-text" placeholder="' . esc_attr__( 'Angle, questions to answer, or URLs to verify…', 'presshub-ai-editor' ) . '"></textarea></p>';
+            $html .= '<p><button type="submit" class="button button-primary">' . esc_html__( 'Queue research article', 'presshub-ai-editor' ) . '</button></p>';
+            $html .= '</form></details>';
+        } else {
+            $html .= '<p class="description">' . esc_html__( 'Only a configured Research approver can commission a new research article.', 'presshub-ai-editor' ) . '</p>';
+        }
 
         // Clickable KPI filter cards.
         $kpis = [
@@ -658,6 +771,43 @@ class PressHub_AI_Research_Articles_Admin {
             $html .= ' <a href="' . esc_url( self::url() ) . '" class="button button-link">' . esc_html__( 'Reset filters', 'presshub-ai-editor' ) . '</a>';
         }
         $html .= '</form>';
+
+        // Total and pagination over the full filtered set (no silent cap).
+        if ( $total > 0 ) {
+            $first = ( $paged - 1 ) * self::LIST_PER_PAGE + 1;
+            $last  = min( $total, $paged * self::LIST_PER_PAGE );
+            $html .= '<p class="description presshub-ra-count">' . esc_html( sprintf(
+                /* translators: 1: first item number, 2: last item number, 3: total matching articles */
+                __( 'Showing %1$d–%2$d of %3$d research articles.', 'presshub-ai-editor' ),
+                $first,
+                $last,
+                $total
+            ) ) . '</p>';
+        }
+        if ( $pages > 1 ) {
+            $html .= '<nav class="presshub-ra-pagination" aria-label="' . esc_attr__( 'Research articles pages', 'presshub-ai-editor' ) . '">';
+            if ( $paged > 1 ) {
+                $args = [ 'paged' => $paged - 1 ];
+                if ( 'all' !== $bucket ) { $args['bucket'] = $bucket; }
+                if ( '' !== $date_f ) { $args['date'] = $date_f; }
+                if ( '' !== $search ) { $args['s'] = $search; }
+                $html .= '<a class="button" href="' . esc_url( self::url( $args ) ) . '">' . esc_html__( '← Newer', 'presshub-ai-editor' ) . '</a> ';
+            }
+            $html .= '<span class="description">' . esc_html( sprintf(
+                /* translators: 1: current page, 2: total pages */
+                __( 'Page %1$d of %2$d', 'presshub-ai-editor' ),
+                $paged,
+                $pages
+            ) ) . '</span>';
+            if ( $paged < $pages ) {
+                $args = [ 'paged' => $paged + 1 ];
+                if ( 'all' !== $bucket ) { $args['bucket'] = $bucket; }
+                if ( '' !== $date_f ) { $args['date'] = $date_f; }
+                if ( '' !== $search ) { $args['s'] = $search; }
+                $html .= ' <a class="button" href="' . esc_url( self::url( $args ) ) . '">' . esc_html__( 'Older →', 'presshub-ai-editor' ) . '</a>';
+            }
+            $html .= '</nav>';
+        }
 
         // Article cards.
         if ( empty( $items ) ) {
@@ -778,29 +928,40 @@ class PressHub_AI_Research_Articles_Admin {
             return self::topic_url( $date, $slug, $t, $extra );
         };
 
-        // Load lightweight history once for tabs that need counts/content (NEVER full history()).
-        $light_rows = ( $post_id > 0 && class_exists( 'PressHub_AI_Journalist_History' ) )
-            ? PressHub_AI_Journalist_History::history_light( $post_id )
-            : [];
-        $versions   = [];
-        foreach ( $light_rows as $r ) {
-            if ( class_exists( 'PressHub_AI_Journalist_History' )
-                && in_array( (string) ( $r['kind'] ?? '' ), PressHub_AI_Journalist_History::VERSION_KINDS, true )
-                && 'preview' !== (string) ( $r['kind'] ?? '' )
-                && (int) ( $r['version_no'] ?? 0 ) > 0
-            ) {
-                $versions[] = $r;
+        // Load only what the active tab needs (no full history scan, no evidence blob on every tab).
+        $H           = 'PressHub_AI_Journalist_History';
+        $light_rows  = [];
+        $versions    = [];
+        $package     = [];
+        $timeline_count = 0;
+        $tl_page     = 1;
+        if ( 'timeline' === $tab && $post_id > 0 && class_exists( $H ) ) {
+            $tl_page = isset( $_GET['tl_page'] ) ? max( 1, (int) $_GET['tl_page'] ) : 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only paging.
+            $offset  = ( $tl_page - 1 ) * self::TIMELINE_PER_PAGE;
+            $timeline_count = method_exists( $H, 'count_history_light' ) ? $H::count_history_light( $post_id ) : 0;
+            $light_rows = method_exists( $H, 'history_light_page' )
+                ? $H::history_light_page( $post_id, self::TIMELINE_PER_PAGE, $offset )
+                : $H::history_light( $post_id );
+            // Rows on this bounded page only: reload data for the two kinds whose details are rendered.
+            foreach ( $light_rows as $i => $row ) {
+                $kind = (string) ( $row['kind'] ?? '' );
+                if ( in_array( $kind, [ 'comment_report', 'qa_result' ], true ) && empty( $row['data'] ) && method_exists( $H, 'get' ) ) {
+                    $full = $H::get( (int) ( $row['id'] ?? 0 ) );
+                    if ( is_array( $full ) ) {
+                        $light_rows[ $i ]['data'] = $full['data'] ?? [];
+                    }
+                }
             }
+        } elseif ( 'revisions' === $tab && $post_id > 0 && class_exists( $H ) ) {
+            $versions = method_exists( $H, 'version_meta_light' ) ? $H::version_meta_light( $post_id ) : [];
+            usort( $versions, static function ( $a, $b ) {
+                return (int) $a['version_no'] <=> (int) $b['version_no'];
+            } );
+        } elseif ( 'review' === $tab && $post_id > 0 && class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+            $package = PressHub_AI_Journalist_Approval::approval_package( $post_id, null, false );
+        } elseif ( 'sources' === $tab && $post_id > 0 && class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+            $package = PressHub_AI_Journalist_Approval::approval_package( $post_id );
         }
-        usort( $versions, static function ( $a, $b ) {
-            return (int) $a['version_no'] <=> (int) $b['version_no'];
-        } );
-        $package    = ( $post_id > 0 && class_exists( 'PressHub_AI_Journalist_Approval' ) )
-            ? PressHub_AI_Journalist_Approval::approval_package( $post_id )
-            : [];
-        $mail_rows  = ( $post_id > 0 && class_exists( 'PressHub_AI_Approval_Mail_Store' ) )
-            ? PressHub_AI_Approval_Mail_Store::for_post( $post_id )
-            : [];
 
         $html  = '<nav class="presshub-ra-breadcrumb"><a href="' . esc_url( self::url() ) . '">&larr; ' . esc_html__( 'All research articles', 'presshub-ai-editor' ) . '</a></nav>';
         $html .= '<header class="presshub-ra-card presshub-ra-wb-header">';
@@ -838,10 +999,10 @@ class PressHub_AI_Research_Articles_Admin {
         // Workbench tabs.
         $tab_labels = [
             'review'    => __( 'Review & Feedback', 'presshub-ai-editor' ),
-            'timeline'  => sprintf( /* translators: %d: row count */ __( 'Stage Timeline (%d)', 'presshub-ai-editor' ), count( $light_rows ) ),
-            'revisions' => sprintf( /* translators: %d: version count */ __( 'Revisions & Diff (%d)', 'presshub-ai-editor' ), count( $versions ) ),
-            'sources'   => sprintf( /* translators: %d: source count */ __( 'Sources (%d)', 'presshub-ai-editor' ), count( (array) ( $package['sources'] ?? [] ) ) ),
-            'mail'      => sprintf( /* translators: %d: email count */ __( 'Approval Emails (%d)', 'presshub-ai-editor' ), count( $mail_rows ) ),
+            'timeline'  => __( 'Stage Timeline', 'presshub-ai-editor' ),
+            'revisions' => __( 'Revisions & Diff', 'presshub-ai-editor' ),
+            'sources'   => __( 'Sources & Evidence', 'presshub-ai-editor' ),
+            'mail'      => __( 'Approval Emails', 'presshub-ai-editor' ),
         ];
         $html .= '<nav class="presshub-ra-tabs" aria-label="' . esc_attr__( 'Workbench sections', 'presshub-ai-editor' ) . '">';
         foreach ( $tab_labels as $tkey => $tlabel ) {
@@ -851,7 +1012,7 @@ class PressHub_AI_Research_Articles_Admin {
         $html .= '</nav>';
 
         if ( 'timeline' === $tab ) {
-            $html .= self::render_timeline_tab( $post_id, $date, $light_rows, $base );
+            $html .= self::render_timeline_tab( $post_id, $date, $light_rows, $base, $timeline_count, $tl_page );
         } elseif ( 'revisions' === $tab ) {
             $html .= self::render_revisions_tab( $post_id, $versions, $base );
         } elseif ( 'sources' === $tab ) {
@@ -859,12 +1020,12 @@ class PressHub_AI_Research_Articles_Admin {
         } elseif ( 'mail' === $tab ) {
             $html .= self::render_mail_tab( $post_id );
         } else {
-            $html .= self::render_review_tab( $item, $post, $package, $base );
+            $html .= self::render_review_tab( $item, $post, $package, $base, $date, $slug );
         }
         return $html;
     }
 
-    private static function render_review_tab( array $item, $post, array $package, callable $base ): string {
+    private static function render_review_tab( array $item, $post, array $package, callable $base, string $date = '', string $slug = '' ): string {
         $post_id = (int) $item['post_id'];
         $html    = '<div class="presshub-ra-grid">';
 
@@ -940,8 +1101,10 @@ class PressHub_AI_Research_Articles_Admin {
             $html .= '</section>';
         }
 
-        if ( $post && class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
-            $qbox = PressHub_AI_Journalist_Questions::render_post_box( $post );
+        if ( class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
+            $qbox = method_exists( 'PressHub_AI_Journalist_Questions', 'render_topic_box' )
+                ? PressHub_AI_Journalist_Questions::render_topic_box( $post_id, $date, $slug )
+                : ( $post ? PressHub_AI_Journalist_Questions::render_post_box( $post ) : '' );
             if ( '' !== trim( $qbox ) ) {
                 $html .= '<section class="presshub-ra-card presshub-ra-card-warn">' . $qbox . '</section>';
             }
@@ -983,8 +1146,9 @@ class PressHub_AI_Research_Articles_Admin {
             $html .= '<p class="presshub-ra-error-line">' . esc_html( (string) $state['error'] ) . '</p>';
         }
 
-        if ( 'awaiting_approval' === $ap_state ) {
+        if ( in_array( $ap_state, [ 'awaiting_approval', 'comments_open' ], true ) ) {
             if ( $is_approver ) {
+                $expected_hash = (string) ( $state['version_hash'] ?? '' );
                 $approve_label = ( class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_stagger_min() > 0 )
                     ? __( 'Approve and schedule', 'presshub-ai-editor' )
                     : __( 'Approve and publish', 'presshub-ai-editor' );
@@ -993,6 +1157,7 @@ class PressHub_AI_Research_Articles_Admin {
                 $html .= '<input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
                 $html .= '<input type="hidden" name="approval_action" value="approve" />';
                 $html .= '<input type="hidden" name="approval_via" value="screen_direct" />';
+                $html .= '<input type="hidden" name="expected_version_hash" value="' . esc_attr( $expected_hash ) . '" />';
                 $html .= '<input type="hidden" name="redirect_to" value="' . esc_url( $redirect_url ) . '" />';
                 $html .= wp_nonce_field( $AP::ACTION, '_wpnonce', false, false );
                 $html .= '<button type="submit" class="button button-primary presshub-ra-btn-full">' . esc_html( $approve_label ) . '</button>';
@@ -1003,6 +1168,7 @@ class PressHub_AI_Research_Articles_Admin {
                 $html .= '<input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
                 $html .= '<input type="hidden" name="approval_action" value="comments" />';
                 $html .= '<input type="hidden" name="approval_via" value="screen_direct" />';
+                $html .= '<input type="hidden" name="expected_version_hash" value="' . esc_attr( $expected_hash ) . '" />';
                 $html .= '<input type="hidden" name="redirect_to" value="' . esc_url( $redirect_url ) . '" />';
                 $html .= wp_nonce_field( $AP::ACTION, '_wpnonce', false, false );
                 $html .= '<label for="presshub-ra-comments"><strong>' . esc_html__( 'Send revision comments', 'presshub-ai-editor' ) . '</strong></label>';
@@ -1016,6 +1182,7 @@ class PressHub_AI_Research_Articles_Admin {
                 $html .= '<input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
                 $html .= '<input type="hidden" name="approval_action" value="corrected" />';
                 $html .= '<input type="hidden" name="approval_via" value="screen_direct" />';
+                $html .= '<input type="hidden" name="expected_version_hash" value="' . esc_attr( $expected_hash ) . '" />';
                 $html .= '<input type="hidden" name="redirect_to" value="' . esc_url( $redirect_url ) . '" />';
                 $html .= wp_nonce_field( $AP::ACTION, '_wpnonce', false, false );
                 $html .= '<label for="presshub-ra-corr-title"><strong>' . esc_html__( 'Title', 'presshub-ai-editor' ) . '</strong></label>';
@@ -1053,7 +1220,7 @@ class PressHub_AI_Research_Articles_Admin {
         return $html;
     }
 
-    private static function render_timeline_tab( int $post_id, string $date, array $light_rows, callable $base ): string {
+    private static function render_timeline_tab( int $post_id, string $date, array $light_rows, callable $base, int $total = 0, int $page = 1 ): string {
         // phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only filter & nonce-checked payload viewer.
         $actor      = isset( $_GET['actor'] ) ? sanitize_key( wp_unslash( (string) $_GET['actor'] ) ) : 'all';
         $view_rid   = isset( $_GET['presshub_orchestrator_result'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['presshub_orchestrator_result'] ) ) : '';
@@ -1065,11 +1232,11 @@ class PressHub_AI_Research_Articles_Admin {
 
         $html = '';
         if ( $post_id > 0 && class_exists( 'PressHub_AI_Research_Articles' ) ) {
-            $rounds_html = PressHub_AI_Research_Articles::render_orchestrator_rounds( $post_id, $date );
+            $rounds_html = PressHub_AI_Research_Articles::render_orchestrator_rounds( $post_id, $date, $base( 'timeline' ) );
             if ( '' !== trim( $rounds_html ) ) {
                 $html .= '<section class="presshub-ra-card"><h2>' . esc_html__( 'Orchestrator usage & tool results', 'presshub-ai-editor' ) . '</h2>' . $rounds_html;
                 if ( '' !== $view_rid && wp_verify_nonce( $view_nonce, 'presshub_orchestrator_result_' . $view_rid ) ) {
-                    $html .= PressHub_AI_Research_Articles::render_orchestrator_payload( $post_id, $view_rid );
+                    $html .= PressHub_AI_Research_Articles::render_orchestrator_payload( $post_id, $view_rid, 'research_articles_workbench' );
                 }
                 $html .= '</section>';
             }
@@ -1089,6 +1256,21 @@ class PressHub_AI_Research_Articles_Admin {
             $html .= '<a class="presshub-ra-pill' . $cls . '" href="' . esc_url( $base( 'timeline', [ 'actor' => $akey ] ) ) . '">' . esc_html( $alabel ) . '</a>';
         }
         $html .= '</nav></div>';
+
+        // Bounded paging over the full timeline (newest page from the SQL LIMIT query).
+        if ( $total > self::TIMELINE_PER_PAGE ) {
+            $pages = (int) ceil( $total / self::TIMELINE_PER_PAGE );
+            $page  = max( 1, min( $page, $pages ) );
+            $html .= '<nav class="presshub-ra-pagination" aria-label="' . esc_attr__( 'Timeline pages', 'presshub-ai-editor' ) . '">';
+            if ( $page > 1 ) {
+                $html .= '<a class="button" href="' . esc_url( $base( 'timeline', [ 'actor' => $actor, 'tl_page' => $page - 1 ] ) ) . '">' . esc_html__( '← Newer', 'presshub-ai-editor' ) . '</a> ';
+            }
+            $html .= '<span class="description">' . esc_html( sprintf( /* translators: 1: page, 2: total pages, 3: total rows */ __( 'Page %1$d of %2$d (%3$d events)', 'presshub-ai-editor' ), $page, $pages, $total ) ) . '</span>';
+            if ( $page < $pages ) {
+                $html .= ' <a class="button" href="' . esc_url( $base( 'timeline', [ 'actor' => $actor, 'tl_page' => $page + 1 ] ) ) . '">' . esc_html__( 'Older →', 'presshub-ai-editor' ) . '</a>';
+            }
+            $html .= '</nav>';
+        }
 
         $filtered = array_filter( array_reverse( $light_rows ), static function ( array $row ) use ( $actor ): bool {
             if ( 'all' === $actor ) {
@@ -1160,13 +1342,14 @@ class PressHub_AI_Research_Articles_Admin {
         if ( empty( $versions ) ) {
             return $html . '<p class="description">' . esc_html__( 'No saved draft versions yet.', 'presshub-ai-editor' ) . '</p></section>';
         }
-        $H           = 'PressHub_AI_Journalist_History';
-        $current     = class_exists( $H ) ? $H::current_version( $post_id ) : null;
-        $can_restore = class_exists( $H ) && $H::can_restore( $post_id );
+        $H            = 'PressHub_AI_Journalist_History';
+        $current_id   = class_exists( $H ) && method_exists( $H, 'current_version_id' ) ? $H::current_version_id( $post_id ) : 0;
+        $can_restore  = class_exists( $H ) && $H::can_restore( $post_id );
 
         // phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only diff selection.
         $cmp_from = isset( $_GET['compare_from'] ) ? (int) $_GET['compare_from'] : 0;
         $cmp_to   = isset( $_GET['compare_to'] ) ? (int) $_GET['compare_to'] : 0;
+        $view_version = isset( $_GET['view_version'] ) ? (int) $_GET['view_version'] : 0;
         // phpcs:enable WordPress.Security.NonceVerification.Recommended
 
         if ( count( $versions ) >= 2 ) {
@@ -1201,24 +1384,38 @@ class PressHub_AI_Research_Articles_Admin {
             }
         }
 
+        if ( $view_version > 0 && class_exists( $H ) && method_exists( $H, 'get' ) ) {
+            $full = $H::get( $view_version );
+            if ( is_array( $full )
+                && (int) ( $full['post_id'] ?? 0 ) === $post_id
+                && in_array( (string) ( $full['kind'] ?? '' ), $H::VERSION_KINDS, true )
+                && 'preview' !== (string) ( $full['kind'] ?? '' )
+                && (int) ( $full['version_no'] ?? 0 ) > 0
+            ) {
+                $html .= '<section class="presshub-ra-card presshub-ra-selected-version"><h3>' . esc_html( sprintf( /* translators: 1: version number, 2: title */ __( 'Version v%1$d — %2$s', 'presshub-ai-editor' ), (int) $full['version_no'], (string) ( $full['title'] ?? '' ) ) ) . '</h3>';
+                $html .= '<div class="presshub-ra-draft-body">' . wp_kses_post( (string) ( $full['content'] ?? '' ) ) . '</div></section>';
+            }
+        }
+
         $html .= '<ul class="presshub-ra-versions">';
         foreach ( array_reverse( $versions ) as $v ) {
             $vid        = (int) $v['id'];
             $vno        = (int) $v['version_no'];
-            $is_current = $current && (int) $current['id'] === $vid;
+            $is_current = $current_id > 0 && $current_id === $vid;
             $html      .= '<li class="presshub-ra-version-row">';
-            $html      .= '<div class="presshub-ra-tl-meta"><strong>v' . $vno . '</strong> — ' . esc_html( (string) $v['title'] );
+            $html      .= '<div class="presshub-ra-tl-meta"><strong>v' . $vno . '</strong> — ' . esc_html( (string) ( $v['title'] ?? '' ) );
             if ( $is_current ) {
                 $html .= ' <span class="presshub-ra-badge presshub-ra-badge-published">' . esc_html__( 'Current', 'presshub-ai-editor' ) . '</span>';
             }
-            $html .= ' <span class="presshub-ra-chip">' . esc_html( (string) ( $v['role'] ?: $v['kind'] ) ) . '</span>';
+            $html .= ' <span class="presshub-ra-chip">' . esc_html( (string) ( ( $v['role'] ?? '' ) ?: ( $v['kind'] ?? '' ) ) ) . '</span>';
             $html .= ' <time>' . esc_html( (string) ( $v['created_at'] ?? '' ) ) . '</time></div>';
-            $html .= '<details><summary>' . esc_html__( 'Preview version text', 'presshub-ai-editor' ) . '</summary><div class="presshub-ra-draft-body">' . wp_kses_post( (string) $v['content'] ) . '</div></details>';
+            $html .= '<p><a class="button button-link" href="' . esc_url( $base( 'revisions', [ 'view_version' => $vid ] ) ) . '">' . esc_html__( 'Preview version text', 'presshub-ai-editor' ) . '</a></p>';
             if ( $can_restore && ! $is_current ) {
                 $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-ra-inline-form">';
                 $html .= '<input type="hidden" name="action" value="' . esc_attr( $H::RESTORE_ACTION ) . '" />';
                 $html .= '<input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
                 $html .= '<input type="hidden" name="version_id" value="' . esc_attr( (string) $vid ) . '" />';
+                $html .= '<input type="hidden" name="redirect_to" value="' . esc_url( $base( 'revisions' ) ) . '" />';
                 $html .= wp_nonce_field( $H::RESTORE_ACTION, '_wpnonce', false, false );
                 $html .= '<button type="submit" class="button">' . esc_html( sprintf( /* translators: %d: version number */ __( 'Restore v%d', 'presshub-ai-editor' ), $vno ) ) . '</button></form>';
             }

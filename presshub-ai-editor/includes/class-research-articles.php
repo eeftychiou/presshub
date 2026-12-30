@@ -2626,62 +2626,13 @@ class PressHub_AI_Research_Articles {
     }
 
     /** Hub list: per source kind how many were kept and dropped, and why. */
-    private static function render_hub_source_stats( array $stats ): string {
-        if ( empty( $stats ) ) {
-            return '';
-        }
-        $html = '<div class="presshub-research-source-stats"><p><strong>' . esc_html__( 'Sources kept and dropped for this topic:', 'presshub-ai-editor' ) . '</strong></p><ul>';
-        foreach ( $stats as $kind => $row ) {
-            if ( ! is_array( $row ) ) {
-                continue;
-            }
-            $label = trim( (string) ( $row['label'] ?? '' ) );
-            if ( '' === $label && class_exists( 'PressHub_AI_Research_Evidence' ) ) {
-                $label = PressHub_AI_Research_Evidence::source_kind_label( (string) $kind );
-            }
-            $kept    = (int) ( $row['kept'] ?? 0 );
-            $dropped = (int) ( $row['dropped'] ?? 0 );
-            $line    = sprintf(
-                /* translators: 1: source kind, 2: kept count, 3: dropped count */
-                __( '%1$s: %2$d kept, %3$d dropped', 'presshub-ai-editor' ),
-                '' !== $label ? $label : (string) $kind,
-                $kept,
-                $dropped
-            );
-            $reasons = [];
-            foreach ( (array) ( $row['reasons'] ?? [] ) as $reason => $count ) {
-                if ( (int) $count <= 0 ) {
-                    continue;
-                }
-                $rlabel = class_exists( 'PressHub_AI_Research_Evidence' ) ? PressHub_AI_Research_Evidence::source_reason_label( (string) $reason ) : (string) $reason;
-                $reasons[] = sprintf( '%s (%s) ×%d', $rlabel, (string) $reason, (int) $count );
-            }
-            $notes = [];
-            foreach ( (array) ( $row['notes'] ?? [] ) as $note => $count ) {
-                if ( (int) $count <= 0 ) {
-                    continue;
-                }
-                $nlabel = class_exists( 'PressHub_AI_Research_Evidence' ) ? PressHub_AI_Research_Evidence::source_reason_label( (string) $note ) : (string) $note;
-                $notes[] = sprintf( '%s (%s) ×%d', $nlabel, (string) $note, (int) $count );
-            }
-            $html .= '<li data-kind="' . esc_attr( (string) $kind ) . '"><strong>' . esc_html( $line ) . '</strong>';
-            if ( $reasons ) {
-                $html .= ' — ' . esc_html( implode( '; ', $reasons ) );
-            }
-            if ( $notes ) {
-                $html .= ' · ' . esc_html( implode( '; ', $notes ) );
-            }
-            $html .= '</li>';
-        }
-        $html .= '</ul></div>';
-        return $html;
-    }
-
     /**
-     * #476 S3: read-only Hub view of the orchestrator rounds, usage vs limits,
+     * #476 S3: read-only view of the orchestrator rounds, usage vs limits,
      * approvers/comments and stored tool result summaries for one article.
+     *
+     * @param string $base_url Workbench page URL (with post/tab) that receives the payload-viewer query args.
      */
-    public static function render_orchestrator_rounds( int $post_id, string $date ): string {
+    public static function render_orchestrator_rounds( int $post_id, string $date, string $base_url = '' ): string {
         if ( $post_id <= 0 || ! class_exists( 'PressHub_AI_Research_Orchestrator' ) ) {
             return '';
         }
@@ -2822,9 +2773,10 @@ class PressHub_AI_Research_Articles {
             foreach ( $by_round as $round => $rows ) {
                 $html .= '<div class="presshub-orchestrator-round"><p><strong>' . esc_html( sprintf( /* translators: %d: round */ __( 'Orchestrator round %d', 'presshub-ai-editor' ), (int) $round ) ) . '</strong></p><ul>';
                 foreach ( $rows as $row ) {
-                    $rid = (string) $row['result_id'];
-                    $url = admin_url( 'admin.php?page=presshub-ai-briefing-hub&briefing_date=' . rawurlencode( $date ) . '&presshub_orchestrator_post=' . (int) $post_id . '&presshub_orchestrator_result=' . rawurlencode( $rid ) );
-                    $url = wp_nonce_url( $url, 'presshub_orchestrator_result_' . $rid, '_wpnonce' );
+                    $rid  = (string) $row['result_id'];
+                    $base = '' !== $base_url ? $base_url : admin_url( 'admin.php?page=presshub-ai-research-articles&post_id=' . (int) $post_id . '&tab=timeline' );
+                    $url  = add_query_arg( [ 'presshub_orchestrator_result' => $rid ], $base );
+                    $url  = wp_nonce_url( $url, 'presshub_orchestrator_result_' . $rid, '_wpnonce' );
                     $html .= '<li><strong>' . esc_html( (string) $row['tool'] ) . '</strong> (turn ' . (int) $row['turn'] . '): ' . esc_html( (string) $row['summary'] );
                     $html .= ' · <a href="' . esc_url( $url ) . '">' . esc_html__( 'Open payload', 'presshub-ai-editor' ) . '</a></li>';
                 }
@@ -2841,7 +2793,7 @@ class PressHub_AI_Research_Articles {
      * #476 S3: read-only, escaped full payload viewer for one stored tool
      * result. Opening it is audited. Secrets are masked before display.
      */
-    public static function render_orchestrator_payload( int $post_id, string $result_id ): string {
+    public static function render_orchestrator_payload( int $post_id, string $result_id, string $source = 'workbench' ): string {
         if ( ! class_exists( 'PressHub_AI_Research_Orchestrator' ) ) {
             return '';
         }
@@ -2856,7 +2808,7 @@ class PressHub_AI_Research_Articles {
                 'result_id' => $result_id,
                 'tool'      => (string) ( $res['tool'] ?? '' ),
                 'summary'   => (string) ( $res['summary'] ?? '' ),
-                'source'    => 'hub',
+                'source'    => sanitize_key( $source ),
             ] );
         }
         $json = wp_json_encode( (array) ( $res['payload'] ?? [] ), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
@@ -2870,204 +2822,6 @@ class PressHub_AI_Research_Articles {
         $html .= '<p><strong>' . esc_html__( 'Stored tool result (read-only):', 'presshub-ai-editor' ) . '</strong> ' . esc_html( (string) ( $res['tool'] ?? '' ) ) . ' · ' . esc_html( (string) $result_id );
         $html .= ' · ' . esc_html( (string) ( $res['summary'] ?? '' ) ) . ' · ' . esc_html( (string) ( $res['created_at'] ?? '' ) ) . '</p>';
         $html .= '<pre class="presshub-orchestrator-payload-json">' . esc_html( $json ) . '</pre></div>';
-        return $html;
-    }
-
-    /**
-     * #501/#524: one failed topic's retry form inside its own topic row,
-     * naming the topic and the next attempt. It is a manual override, so it
-     * stays available even after the daily attempt limit.
-     */
-    private static function render_topic_retry( string $date, array $topic ): string {
-        $tstatus = (string) ( $topic['status'] ?? '' );
-        $slug    = (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) );
-        $halted  = ( 'pending' === $tstatus ) && self::is_save_failed_halted( $date, $slug );
-        if ( 'failed' !== $tstatus && ! $halted ) {
-            return '';
-        }
-        $attempts = (int) ( $topic['attempts'] ?? 0 );
-        $title    = trim( (string) ( $topic['title'] ?? '' ) );
-        if ( '' === $title ) {
-            $title = '' !== $slug ? $slug : __( 'this topic', 'presshub-ai-editor' );
-        }
-        $next  = $attempts + 1;
-        $label = sprintf(
-            /* translators: 1: topic title, 2: next attempt number, 3: maximum automatic attempts. */
-            __( 'Retry "%1$s" (attempt %2$d of %3$d)', 'presshub-ai-editor' ),
-            $title,
-            $next,
-            (int) self::MAX_ATTEMPTS
-        );
-        $help = $halted
-            ? __( 'Clears the save-failure halt and retries this topic once the database issue is resolved. Each retry is recorded in the audit log.', 'presshub-ai-editor' )
-            : sprintf(
-                /* translators: %d: maximum automatic attempts per day. */
-                __( 'Manual override: retries even after the daily limit of %d attempts. The attempt count keeps going up and each retry is recorded in the audit log.', 'presshub-ai-editor' ),
-                (int) self::MAX_ATTEMPTS
-            );
-        $html  = '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-retry">';
-        $html .= '<input type="hidden" name="action" value="' . esc_attr( self::RETRY_ACTION ) . '" />';
-        $html .= '<input type="hidden" name="date" value="' . esc_attr( $date ) . '" />';
-        $html .= '<input type="hidden" name="slug" value="' . esc_attr( $slug ) . '" />';
-        $html .= wp_nonce_field( self::RETRY_ACTION, '_wpnonce', false, false );
-        $html .= '<button type="submit" class="button button-secondary">' . esc_html( $label ) . '</button>';
-        $html .= ' <span class="description">' . esc_html( $help ) . '</span>';
-        $html .= '</form>';
-        return $html;
-    }
-
-    /** Hub card: today's research run, team status, Run now and per-topic retry. */
-    public static function render_hub_card( string $date = '' ): string {
-        if ( function_exists( 'current_user_can' ) && ! current_user_can( PressHub_Capabilities::briefing() ) ) {
-            return '';
-        }
-        $date  = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
-        $state = self::get_run_state( $date );
-        $html  = '<section class="presshub-section-container presshub-research-articles-card" id="presshub-research-articles-card">';
-        $html .= '<div class="presshub-section-header"><div class="presshub-section-title-wrap"><h2>📰 ' . esc_html__( 'Research articles', 'presshub-ai-editor' ) . '</h2>';
-        $html .= '<p class="description">' . esc_html__( 'The Research Orchestrator drafts research articles and sends them to the configured approvers. Articles stay Pending; nothing is published automatically.', 'presshub-ai-editor' );
-        $html .= ' ' . esc_html__( 'Check warnings, such as a missing source language, are shown on the topic and do not stop the article.', 'presshub-ai-editor' ) . '</p>';
-        $html .= '</div></div>';
-
-        $status = $state ? (string) ( $state['status'] ?? 'running' ) : 'not_started';
-        $labels = [
-            'not_started' => __( 'Not started today', 'presshub-ai-editor' ),
-            'running'     => __( 'Running', 'presshub-ai-editor' ),
-            'done'        => __( 'Finished', 'presshub-ai-editor' ),
-            'partial'     => __( 'Finished with failures', 'presshub-ai-editor' ),
-            'failed'      => __( 'Failed', 'presshub-ai-editor' ),
-            'no_topics'   => __( 'No suitable topics today', 'presshub-ai-editor' ),
-        ];
-        $html .= '<p class="presshub-research-status"><strong>' . esc_html__( 'Today\'s run:', 'presshub-ai-editor' ) . '</strong> ' . esc_html( $labels[ $status ] ?? $status );
-        if ( $state && ! empty( $state['error'] ) ) {
-            $html .= ' — ' . esc_html( (string) $state['error'] );
-        }
-        $html .= '</p>';
-        if ( class_exists( 'PressHub_AI_Research_Lessons' ) ) {
-            $lessons_url = class_exists( 'PressHub_Admin_Menu' ) ? PressHub_Admin_Menu::url( 'presshub-ai-research-lessons' ) : admin_url( 'admin.php?page=presshub-ai-research-lessons' );
-            $html .= '<p class="presshub-research-lessons-link"><a href="' . esc_url( $lessons_url ) . '">' . esc_html__( 'Research lessons', 'presshub-ai-editor' ) . '</a> — ' . esc_html__( 'accept or retire lessons learned from approver feedback. Only accepted lessons reach the Orchestrator as editorial guidance.', 'presshub-ai-editor' ) . '</p>';
-        }
-
-        // #476 S3: open one stored tool result payload (read-only, audited).
-        if ( isset( $_GET['presshub_orchestrator_result'], $_GET['presshub_orchestrator_post'] ) ) {
-            $view_rid  = sanitize_text_field( wp_unslash( (string) $_GET['presshub_orchestrator_result'] ) );
-            $view_post = absint( wp_unslash( (string) $_GET['presshub_orchestrator_post'] ) );
-            $view_nonce = isset( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['_wpnonce'] ) ) : '';
-            if ( '' !== $view_rid && $view_post > 0 ) {
-                if ( ! current_user_can( PressHub_Capabilities::briefing() ) ) {
-                    $html .= '<div class="presshub-orchestrator-payload presshub-orchestrator-payload-error"><p>' . esc_html__( 'You do not have permission to open stored tool results.', 'presshub-ai-editor' ) . '</p></div>';
-                } elseif ( wp_verify_nonce( $view_nonce, 'presshub_orchestrator_result_' . $view_rid ) ) {
-                    $html .= self::render_orchestrator_payload( $view_post, $view_rid );
-                } else {
-                    $html .= '<div class="presshub-orchestrator-payload presshub-orchestrator-payload-error"><p>' . esc_html__( 'The link to open this tool result is invalid or expired.', 'presshub-ai-editor' ) . '</p></div>';
-                }
-            }
-        }
-
-        $has_failed_topic = false;
-        if ( $state && ! empty( $state['topics'] ) ) {
-            $html .= '<ul class="presshub-research-topics">';
-            foreach ( (array) $state['topics'] as $topic ) {
-                $pid     = (int) ( $topic['post_id'] ?? 0 );
-                $tstatus = (string) ( $topic['status'] ?? 'pending' );
-                $tslug   = (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) );
-                $halted  = ( 'pending' === $tstatus ) && self::is_save_failed_halted( $date, $tslug );
-                $tlabels = [
-                    'waiting_question'  => __( 'Waiting for a human answer', 'presshub-ai-editor' ),
-                    'pending'           => __( 'Pending', 'presshub-ai-editor' ),
-                    'save_state_halted' => __( 'Halted after a save failure', 'presshub-ai-editor' ),
-                    'done'              => __( 'Finished', 'presshub-ai-editor' ),
-                    'held'              => __( 'Held by QA', 'presshub-ai-editor' ),
-                    'failed'            => __( 'Failed', 'presshub-ai-editor' ),
-                    'dropped'           => __( 'Dropped by editor', 'presshub-ai-editor' ),
-                ];
-                $display_status = $halted ? 'save_state_halted' : $tstatus;
-                $line           = (string) ( $topic['title'] ?? ( $topic['slug'] ?? '' ) );
-                $html          .= '<li data-status="' . esc_attr( $display_status ) . '"><strong>' . esc_html( $line ) . '</strong> — ' . esc_html( $tlabels[ $display_status ] ?? $display_status );
-                if ( $halted ) {
-                    $html .= ' — <span class="presshub-research-error">' . esc_html__( 'Run state could not be saved to the database; automatic retries are paused until retried below.', 'presshub-ai-editor' ) . '</span>';
-                }
-                if ( ! empty( $topic['fallback'] ) ) {
-                    $html .= ' · ' . esc_html__( 'single-writer fallback', 'presshub-ai-editor' );
-                }
-                if ( ! empty( $topic['error'] ) ) {
-                    $html .= ' — <span class="presshub-research-error">' . esc_html( (string) $topic['error'] ) . '</span>';
-                }
-                if ( $pid > 0 ) {
-                    $warning = (string) get_post_meta( $pid, self::META_WARNING, true );
-                    if ( '' !== $warning ) {
-                        $html .= ' — <span class="presshub-research-warning">' . esc_html( $warning ) . '</span>';
-                    }
-                    $check_warnings = get_post_meta( $pid, self::META_WARNINGS, true );
-                    if ( is_array( $check_warnings ) ) {
-                        foreach ( $check_warnings as $check_warning ) {
-                            $check_warning = (string) $check_warning;
-                            if ( '' !== $check_warning ) {
-                                $html .= ' — <span class="presshub-research-warning">' . esc_html( $check_warning ) . '</span>';
-                            }
-                        }
-                    }
-                }
-                $topic_stats = is_array( $topic['source_stats'] ?? null ) ? $topic['source_stats'] : (array) ( $topic['evidence_pack']['source_stats'] ?? [] );
-                if ( $topic_stats ) {
-                    $html .= self::render_hub_source_stats( $topic_stats );
-                }
-                if ( $pid > 0 ) {
-                    $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit' ) ) . '">' . esc_html__( 'Open draft', 'presshub-ai-editor' ) . '</a>';
-                    $html .= ' · <a href="' . esc_url( admin_url( 'post.php?post=' . $pid . '&action=edit#presshub-team-history' ) ) . '">' . esc_html__( 'Team history', 'presshub-ai-editor' ) . '</a>';
-                    $html .= self::render_orchestrator_rounds( $pid, $date );
-                    if ( class_exists( 'PressHub_AI_Research_Corrections' ) ) {
-                        $html .= PressHub_AI_Research_Corrections::render_hub_box( $pid );
-                    }
-                }
-                $retry_html = self::render_topic_retry( $date, $topic );
-                if ( '' !== $retry_html ) {
-                    $has_failed_topic = true;
-                    $html .= $retry_html;
-                }
-                $html .= '</li>';
-            }
-            $html .= '</ul>';
-        }
-        if ( $state && ! empty( $state['rejections'] ) ) {
-            $html .= '<div class="presshub-research-rejections"><p><strong>' . esc_html__( 'Topics left out (one story check):', 'presshub-ai-editor' ) . '</strong></p><ul>';
-            foreach ( (array) $state['rejections'] as $rejection ) {
-                if ( ! is_array( $rejection ) ) {
-                    continue;
-                }
-                $rlabel = trim( (string) ( $rejection['title'] ?? '' ) );
-                if ( '' === $rlabel ) {
-                    $rlabel = (string) ( $rejection['slug'] ?? ( $rejection['story_key'] ?? '' ) );
-                }
-                $html .= '<li><strong>' . esc_html( $rlabel ) . '</strong> — <span class="presshub-research-error">' . esc_html( (string) ( $rejection['reason'] ?? '' ) ) . '</span></li>';
-            }
-            $html .= '</ul></div>';
-        }
-
-        // Run now: permission + single-use security code checked in handle_run_now().
-        $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-run-now">';
-        $html .= '<input type="hidden" name="action" value="' . esc_attr( self::RUN_ACTION ) . '" />';
-        $html .= '<input type="hidden" name="date" value="' . esc_attr( $date ) . '" />';
-        $html .= wp_nonce_field( self::RUN_ACTION, '_wpnonce', false, false );
-        $html .= '<button type="submit" class="button button-primary">' . esc_html__( 'Run now', 'presshub-ai-editor' ) . '</button>';
-        $html .= '</form>';
-
-        // #501: retry forms live inside their failed topic rows; the disabled
-        // hint is shown only when no topic failed at all.
-        if ( ! $has_failed_topic ) {
-            $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-retry">';
-            $html .= '<input type="hidden" name="action" value="' . esc_attr( self::RETRY_ACTION ) . '" />';
-            $html .= wp_nonce_field( self::RETRY_ACTION, '_wpnonce', false, false );
-            $html .= '<button type="button" class="button button-secondary" disabled="disabled">' . esc_html__( 'Retry failed topic', 'presshub-ai-editor' ) . '</button> <span class="description">' . esc_html__( 'No failed topic to retry.', 'presshub-ai-editor' ) . '</span>';
-            $html .= '</form>';
-        }
-        if ( class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
-            $html .= PressHub_AI_Journalist_Questions::render_hub_section( $date );
-        }
-        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
-            $html .= PressHub_AI_Journalist_Approval::render_hub_section( $date );
-        }
-        $html .= '</section>';
         return $html;
     }
 

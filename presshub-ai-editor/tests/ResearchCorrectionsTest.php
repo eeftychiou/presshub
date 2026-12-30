@@ -355,13 +355,26 @@ $GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_run_2026-12-26'] = [
         [ 'post_id' => 102, 'status' => 'pending', 'slug' => 'pending-one', 'title' => 'Εκκρεμές' ],
     ],
 ];
-$card = PressHub_AI_Research_Articles::render_hub_card( '2026-12-26' );
-rc_check( 'Daily Briefing Hub card shows the full corrections list for published articles', false !== strpos( $card, 'presshub-research-corrections-hub' )
+$old_get = $_GET;
+$_GET = [ 'page' => 'presshub-ai-research-articles', 'post_id' => 101, 'tab' => 'review' ];
+ob_start();
+PressHub_AI_Research_Articles_Admin::render_page();
+$card = (string) ob_get_clean();
+rc_check( 'Research articles workbench shows the full corrections list for a published article', false !== strpos( $card, 'presshub-research-corrections-hub' )
     && false !== strpos( $card, $c_notice )
     && false !== strpos( $card, $u_notice )
-    && false !== strpos( $card, 'Anna Editor' )
-    && false !== strpos( $card, 'Εκκρεμές' ) );
-rc_check( 'Hub card escapes correction and internal reason text', false === strpos( $card, '<script>' ) && false !== strpos( $card, '&lt;script&gt;' ) && false !== strpos( $card, '&lt;b&gt;εσωτερικό&lt;/b&gt;' ) );
+    && false !== strpos( $card, 'Anna Editor' ) );
+$_GET = [ 'page' => 'presshub-ai-research-articles', 'date' => '2026-12-26' ];
+ob_start();
+PressHub_AI_Research_Articles_Admin::render_page();
+$corr_list = (string) ob_get_clean();
+rc_check( 'Research articles list shows the pending topic row on that date', false !== strpos( $corr_list, 'Post #102' ) );
+$_GET = [ 'page' => 'presshub-ai-research-articles', 'post_id' => 201, 'tab' => 'review' ];
+ob_start();
+PressHub_AI_Research_Articles_Admin::render_page();
+$card201 = (string) ob_get_clean();
+$_GET = $old_get;
+rc_check( 'workbench escapes correction and internal reason text', false === strpos( $card201, '<script>' ) && false !== strpos( $card201, '&lt;script&gt;' ) && false !== strpos( $card201, '&lt;b&gt;εσωτερικό&lt;/b&gt;' ) );
 
 // ---------------------------------------------------------------------
 // 8. Help page explains corrections and updates.

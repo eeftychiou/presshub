@@ -72,6 +72,90 @@ function raa_check( string $label, bool $ok ): void {
     }
 }
 
+
+/** Seed a research article awaiting approval with a reviewed version, QA pass, state and tokens. */
+function raa_seed_approval_post( int $pid, string $slug, string $body, array $state_over = [], array $token_users = [ 9 ] ): string {
+    global $wpdb;
+    $H     = 'PressHub_AI_Journalist_History';
+    $AP    = 'PressHub_AI_Journalist_Approval';
+    $RA    = 'PressHub_AI_Research_Articles';
+    $today = $RA::today();
+    $GLOBALS['POSTS_STORE'][ $pid ] = [
+        'ID'           => $pid,
+        'post_type'    => 'post',
+        'post_status'  => 'pending',
+        'post_title'   => 'Safety Story ' . $pid,
+        'post_content' => $body,
+        'post_excerpt' => 'Safety summary.',
+        'post_date'    => $today . ' 10:00:00',
+    ];
+    $GLOBALS['POST_META_STORE'][ $pid ] = [
+        '_presshub_research_article_date'      => $today,
+        '_presshub_research_article_topic_key' => $slug,
+        '_presshub_research_article_story_key' => $slug,
+        '_presshub_journalist_team_state'      => 'awaiting_approval',
+        '_presshub_research_article_sources'   => [
+            [ 'ref' => 'web:1', 'kind' => 'web', 'source_type' => 'web_search', 'title' => 'Source One', 'url' => 'https://news.example/source-1', 'date' => $today, 'language' => 'en' ],
+        ],
+    ];
+    $pack = [
+        'date'             => $today,
+        'topic'            => [ 'topic_key' => $slug, 'story_key' => $slug, 'title' => 'Safety Story ' . $pid, 'angle' => 'Test' ],
+        'sources'          => [
+            [ 'ref' => 'web:1', 'kind' => 'web', 'source_type' => 'web_search', 'title' => 'Source One', 'url' => 'https://news.example/source-1', 'date' => $today, 'content' => 'Official figures.', 'citable' => true, 'language' => 'en' ],
+        ],
+        'verified_sources' => [
+            [ 'ref' => 'web:1', 'url' => 'https://news.example/source-1', 'title' => 'Source One', 'date' => $today, 'source_type' => 'web_search', 'kind' => 'web', 'language' => 'en' ],
+        ],
+        'source_stats'     => [],
+        'cuts'             => [],
+        'dropped'          => [],
+    ];
+    $H::record_work_request( $pid, [ 'date' => $today, 'topic_key' => $slug, 'story_key' => $slug, 'brief' => [ 'title' => 'Safety Story ' . $pid ] ], $pack );
+    $v = $H::record_version( [ 'post_id' => $pid, 'kind' => 'version', 'author_type' => 'ai_role', 'role' => 'writer', 'title' => 'Safety Story ' . $pid, 'content' => $body, 'data' => [ 'summary' => 'v1' ] ] );
+    $H::record_qa_result( $pid, [ 'passed' => true, 'verdict' => 'pass', 'feedback' => 'Ready.' ] );
+    $hash  = md5( $body );
+    $state = array_merge( [
+        'round'          => 1,
+        'approval_state' => 'awaiting_approval',
+        'deadline'       => time() + 3600,
+        'approver_id'    => 9,
+        'approver_ids'   => array_values( array_map( 'intval', $token_users ) ),
+        'version_id'     => (int) $v['id'],
+        'version_hash'   => $hash,
+        'comment_round'  => 0,
+    ], $state_over );
+    $AP::save_state( $pid, $state );
+    foreach ( $token_users as $uid ) {
+        $wpdb->insert( $AP::table(), [
+            'post_id'      => $pid,
+            'round'        => 1,
+            'version_id'   => (int) $v['id'],
+            'version_hash' => $hash,
+            'user_id'      => (int) $uid,
+            'recipient'    => 'ed' . (int) $uid . '@example.test',
+            'token_hash'   => hash( 'sha256', 'tok_' . $pid . '_' . (int) $uid ),
+            'created_at'   => time(),
+            'expires_at'   => time() + 3600,
+            'used_at'      => 0,
+            'used_action'  => '',
+        ] );
+    }
+    return $hash;
+}
+
+function raa_audit_has( string $event_type, string $needle ): bool {
+    global $wpdb;
+    $table = PressHub_AI_Audit_Logger::get_table_name();
+    $rows  = (array) $wpdb->get_results( "SELECT * FROM {$table} WHERE event_type = '" . $event_type . "' ORDER BY id ASC", ARRAY_A );
+    foreach ( $rows as $row ) {
+        if ( false !== strpos( (string) ( $row['details'] ?? '' ), $needle ) ) {
+            return true;
+        }
+    }
+    return false;
+}
+
 $A  = 'PressHub_AI_Research_Articles_Admin';
 $RA = 'PressHub_AI_Research_Articles';
 $AP = 'PressHub_AI_Journalist_Approval';
@@ -99,6 +183,7 @@ foreach ( [ 'register_hooks', 'add_admin_menu', 'enqueue_assets', 'url', 'articl
 }
 $admin_src = (string) file_get_contents( $admin_file );
 raa_check( 'zero inline style= attributes in class-research-articles-admin.php', 0 === preg_match( '/\bstyle\s*=\s*["\']/i', $admin_src ) );
+raa_check( 'admin class translated strings carry no block-level HTML', 0 === preg_match( '/\b(?:esc_html__|esc_html_e|esc_attr__|esc_attr_e|__)\s*\(\s*\'[^\']*<(?:p|div|ul|ol|li|h[1-6]|table|form)\b/i', $admin_src ) );
 
 // 2. Menu order, capabilities, and scoped stylesheet enqueue.
 $order_idx_hub = array_search( 'presshub-ai-briefing-hub', PressHub_Admin_Menu::ORDER, true );
@@ -145,6 +230,7 @@ $GLOBALS['CURRENT_USER_ID']   = 9;
 $GLOBALS['MOCK_USERS'] = [
     9  => (object) [ 'ID' => 9, 'display_name' => 'Editor Nine', 'user_login' => 'ed9', 'user_email' => 'ed9@example.test', 'roles' => [ 'editor' ], 'caps' => [ 'edit_others_posts' => true, 'publish_posts' => true ] ],
     10 => (object) [ 'ID' => 10, 'display_name' => 'Non-approver Ten', 'user_login' => 'ed10', 'user_email' => 'ed10@example.test', 'roles' => [ 'editor' ], 'caps' => [ 'edit_others_posts' => true, 'publish_posts' => true ] ],
+    11 => (object) [ 'ID' => 11, 'display_name' => 'Approver Eleven', 'user_login' => 'ed11', 'user_email' => 'ed11@example.test', 'roles' => [ 'editor' ], 'caps' => [ 'edit_others_posts' => true, 'publish_posts' => true ] ],
     42 => (object) [ 'ID' => 42, 'display_name' => 'Author', 'user_login' => 'author', 'user_email' => 'author@example.test', 'roles' => [ 'author' ], 'caps' => [ 'edit_posts' => true ] ],
 ];
 $GLOBALS['OPTIONS_STORE'] = [
@@ -370,6 +456,7 @@ raa_check(
         && false !== strpos( $rev_html, 'name="approval_action" value="approve"' )
         && false !== strpos( $rev_html, 'name="approval_action" value="comments"' )
         && false !== strpos( $rev_html, 'name="approval_action" value="corrected"' )
+        && false !== strpos( $rev_html, 'name="expected_version_hash" value="' . esc_attr( $v2_hash ) . '"' )
 );
 
 $GLOBALS['CURRENT_USER_ID'] = 10;
@@ -397,6 +484,22 @@ raa_check(
         && false !== strpos( $tl_html, 'Clarify cost' )
         && ! $has_full_scan( $wpdb->queries, $pid )
 );
+raa_check( 'rendered workbench/list tabs contain zero inline style attributes', 0 === preg_match( '/\bstyle\s*=\s*["\']/i', $tl_html ) && 0 === preg_match( '/\bstyle\s*=\s*["\']/i', $rev_html ) );
+
+// Open payload links round-trip into the workbench viewer and audit the workbench source.
+$wpdb->queries = [];
+$_GET = [ 'page' => $A::PAGE_SLUG, 'post_id' => $pid, 'tab' => 'timeline', 'presshub_orchestrator_result' => $stored_rid, '_wpnonce' => wp_create_nonce( 'presshub_orchestrator_result_' . $stored_rid ) ];
+ob_start();
+$A::render_page();
+$payload_html = (string) ob_get_clean();
+raa_check(
+    'timeline Open payload link targets the workbench viewer and round-trips the stored payload with audit',
+    false !== strpos( $tl_html, 'page=presshub-ai-research-articles' )
+        && false !== strpos( $tl_html, 'presshub_orchestrator_result=' )
+        && false !== strpos( $payload_html, 'presshub-orchestrator-payload' )
+        && false !== strpos( $payload_html, 'news.example/source-1' )
+        && raa_audit_has( 'research_orchestrator_tool_result_opened', 'research_articles_workbench' )
+);
 
 // 5c. Revisions tab with word-level diff.
 $_GET = [ 'page' => $A::PAGE_SLUG, 'post_id' => $pid, 'tab' => 'revisions', 'compare_from' => (int) $v1['id'], 'compare_to' => (int) $v2['id'] ];
@@ -409,6 +512,7 @@ raa_check(
         && false !== strpos( $rv_html, 'v2' )
         && false !== strpos( $rv_html, 'presshub-pv-diff' )
         && false !== strpos( $rv_html, 'added' )
+        && 0 === preg_match( '/\bstyle\s*=\s*["\']/i', $rv_html )
 );
 
 // 5d. Sources tab.
@@ -434,10 +538,10 @@ raa_check( 'workbench opens pre-post failed topic with error and Retry button', 
 
 // 6. Direct signed-in approver actions (without email token).
 raa_check( 'token-based approve still strictly rejects empty token', is_wp_error( $AP::approve( $pid, '', 9 ) ) );
-$non_approver_res = method_exists( $AP, 'approve_from_screen' ) ? $AP::approve_from_screen( $pid, 10 ) : new WP_Error( 'missing', 'missing' );
+$non_approver_res = method_exists( $AP, 'approve_from_screen' ) ? $AP::approve_from_screen( $pid, 10, $v2_hash ) : new WP_Error( 'missing', 'missing' );
 raa_check( 'approve_from_screen rejects non-approver editor', is_wp_error( $non_approver_res ) && 'approval_wrong_user' === $non_approver_res->get_error_code() );
 
-$direct_approve = method_exists( $AP, 'approve_from_screen' ) ? $AP::approve_from_screen( $pid, 9 ) : new WP_Error( 'missing', 'missing' );
+$direct_approve = method_exists( $AP, 'approve_from_screen' ) ? $AP::approve_from_screen( $pid, 9, $v2_hash ) : new WP_Error( 'missing', 'missing' );
 $tok_after      = $AP::get_tokens( $pid );
 raa_check(
     'approve_from_screen succeeds for active approver without email token and invalidates outstanding tokens',
@@ -445,6 +549,334 @@ raa_check(
         && 'publish' === ( $GLOBALS['POSTS_STORE'][ $pid ]['post_status'] ?? '' )
         && ! empty( $tok_after[0]['used_at'] )
 );
+
+
+// 6b. Approval security guards on the screen_direct path, sibling tokens and audit provenance.
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'manage_options' ];
+$GLOBALS['CURRENT_USER_ID']   = 9;
+$GLOBALS['NONCE_VALID']       = true;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
+
+$pid_stale  = 601;
+$hash_stale = raa_seed_approval_post( $pid_stale, 'stale-story', '<p>Reviewed stale body with <a href="https://news.example/source-1">Source One</a>.</p>' );
+$GLOBALS['POSTS_STORE'][ $pid_stale ]['post_content'] = '<p>Edited by hand after the reviewed version.</p>';
+$r_stale_approve = $AP::approve_from_screen( $pid_stale, 9, $hash_stale );
+$r_stale_comments = $AP::submit_comments_from_screen( $pid_stale, 'Please revise.', 9, $hash_stale );
+$r_stale_corrected = $AP::submit_corrected_from_screen( $pid_stale, 'Stale Title', '<p>Corrected body.</p>', 9, $hash_stale );
+raa_check(
+    'screen approve/comments/corrected refuse a post edited after the reviewed version',
+    is_wp_error( $r_stale_approve ) && 'approval_stale_version' === $r_stale_approve->get_error_code()
+        && is_wp_error( $r_stale_comments ) && 'approval_stale_version' === $r_stale_comments->get_error_code()
+        && is_wp_error( $r_stale_corrected ) && 'approval_stale_version' === $r_stale_corrected->get_error_code()
+        && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_stale ]['post_status'] ?? '' )
+        && 'awaiting_approval' === ( $AP::get_state( $pid_stale )['approval_state'] ?? '' )
+);
+
+$pid_tab  = 602;
+$hash_tab = raa_seed_approval_post( $pid_tab, 'tab-story', '<p>Reviewed tab body with <a href="https://news.example/source-1">Source One</a>.</p>' );
+$r_tab = $AP::approve_from_screen( $pid_tab, 9, 'deadbeefdeadbeef' );
+raa_check(
+    'screen approve refuses a mismatched expected_version_hash (stale browser tab)',
+    is_wp_error( $r_tab ) && 'approval_stale_version' === $r_tab->get_error_code()
+        && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_tab ]['post_status'] ?? '' )
+        && 'awaiting_approval' === ( $AP::get_state( $pid_tab )['approval_state'] ?? '' )
+);
+
+$pid_exp  = 603;
+$hash_exp = raa_seed_approval_post( $pid_exp, 'expired-story', '<p>Expired story body.</p>', [ 'deadline' => time() - 10 ] );
+$r_exp = $AP::approve_from_screen( $pid_exp, 9, $hash_exp );
+raa_check( 'screen approve refuses an expired approval deadline', is_wp_error( $r_exp ) && 'approval_expired' === $r_exp->get_error_code() );
+
+$pid_closed  = 604;
+$hash_closed = raa_seed_approval_post( $pid_closed, 'closed-story', '<p>Closed story body.</p>', [ 'approval_state' => 'published' ] );
+$r_closed = $AP::approve_from_screen( $pid_closed, 9, $hash_closed );
+raa_check( 'screen approve refuses a closed approval state', is_wp_error( $r_closed ) && 'approval_not_waiting' === $r_closed->get_error_code() );
+
+$pid_nonce  = 605;
+$hash_nonce = raa_seed_approval_post( $pid_nonce, 'nonce-story', '<p>Nonce story body.</p>' );
+$GLOBALS['NONCE_VALID'] = false;
+$_POST = [
+    '_wpnonce'              => 'bad',
+    'post_id'               => $pid_nonce,
+    'approval_action'       => 'approve',
+    'approval_via'          => 'screen_direct',
+    'expected_version_hash' => $hash_nonce,
+    'redirect_to'           => admin_url( 'admin.php?page=' . $A::PAGE_SLUG . '&post_id=' . $pid_nonce ),
+];
+$bad_nonce = false;
+try { $AP::handle_action(); } catch ( Throwable $t ) { $bad_nonce = 0 === strpos( $t->getMessage(), 'check_admin_referer' ); }
+raa_check(
+    'screen_direct handle_action refuses a bad nonce without publishing or consuming',
+    $bad_nonce && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_nonce ]['post_status'] ?? '' )
+        && 'awaiting_approval' === ( $AP::get_state( $pid_nonce )['approval_state'] ?? '' )
+        && 0 === (int) ( $AP::get_tokens( $pid_nonce )[0]['used_at'] ?? 1 )
+);
+
+$GLOBALS['NONCE_VALID']      = true;
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts' ];
+$_POST['_wpnonce']           = 'valid';
+$no_cap = false;
+try { $AP::handle_action(); } catch ( Throwable $t ) { $no_cap = 0 === strpos( $t->getMessage(), 'wp_die' ); }
+raa_check( 'screen_direct handle_action refuses a user without the briefing capability', $no_cap && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_nonce ]['post_status'] ?? '' ) );
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'manage_options' ];
+
+$pid_unknown  = 606;
+$hash_unknown = raa_seed_approval_post( $pid_unknown, 'unknown-story', '<p>Unknown action body.</p>' );
+foreach ( [ '', 'bogus' ] as $bad_action ) {
+    $_POST = [
+        '_wpnonce'              => 'valid',
+        'post_id'               => $pid_unknown,
+        'approval_action'       => $bad_action,
+        'approval_via'          => 'screen_direct',
+        'expected_version_hash' => $hash_unknown,
+        'redirect_to'           => admin_url( 'admin.php?page=' . $A::PAGE_SLUG . '&post_id=' . $pid_unknown ),
+    ];
+    $redir = '';
+    try { $AP::handle_action(); } catch ( Throwable $t ) { $redir = $t->getMessage(); }
+    raa_check(
+        'screen_direct fails closed for unknown/empty approval_action',
+        0 === strpos( $redir, 'wp_safe_redirect:' ) && false !== strpos( $redir, 'ph_ra_error' )
+            && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_unknown ]['post_status'] ?? '' )
+            && 'awaiting_approval' === ( $AP::get_state( $pid_unknown )['approval_state'] ?? '' )
+    );
+}
+$_POST = [
+    '_wpnonce'              => 'valid',
+    'post_id'               => $pid_unknown,
+    'approval_action'       => 'approve',
+    'approval_via'          => 'screen_direct',
+    'expected_version_hash' => '',
+    'redirect_to'           => admin_url( 'admin.php?page=' . $A::PAGE_SLUG . '&post_id=' . $pid_unknown ),
+];
+$redir_missing = '';
+try { $AP::handle_action(); } catch ( Throwable $t ) { $redir_missing = $t->getMessage(); }
+raa_check( 'screen_direct refuses a form without expected_version_hash', 0 === strpos( $redir_missing, 'wp_safe_redirect:' ) && false !== strpos( $redir_missing, 'ph_ra_error' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_unknown ]['post_status'] ?? '' ) );
+
+// Comments from the screen: acting approver's token is consumed, sibling token survives, via=screen_direct recorded.
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 11 ];
+$pid_comments  = 607;
+$hash_comments = raa_seed_approval_post( $pid_comments, 'comments-story', '<p>Comments story body with <a href="https://news.example/source-1">Source One</a>.</p>', [], [ 9, 11 ] );
+$_POST = [
+    '_wpnonce'              => 'valid',
+    'post_id'               => $pid_comments,
+    'approval_action'       => 'comments',
+    'approval_via'          => 'screen_direct',
+    'expected_version_hash' => $hash_comments,
+    'comments'              => 'Tighten the opening paragraph.',
+    'redirect_to'           => admin_url( 'admin.php?page=' . $A::PAGE_SLUG . '&post_id=' . $pid_comments . '&tab=review' ),
+];
+$redir_comments = '';
+try { $AP::handle_action(); } catch ( Throwable $t ) { $redir_comments = $t->getMessage(); }
+$state_comments = $AP::get_state( $pid_comments );
+$tok9 = null; $tok11 = null;
+foreach ( $AP::get_tokens( $pid_comments ) as $tr ) {
+    if ( 9 === (int) $tr['user_id'] ) { $tok9 = $tr; }
+    if ( 11 === (int) $tr['user_id'] ) { $tok11 = $tr; }
+}
+$hist_comments = $H::rows_by_kinds( $pid_comments, [ 'approval_answer' ] );
+$hist_via = '';
+foreach ( $hist_comments as $hr ) {
+    if ( 'Approver comments' === (string) ( $hr['title'] ?? '' ) ) {
+        $hist_via = (string) ( $hr['data']['via'] ?? '' );
+    }
+}
+raa_check(
+    'screen comments move to comments_open, consume only the acting approver token, keep sibling token, record via=screen_direct',
+    0 === strpos( $redir_comments, 'wp_safe_redirect:' ) && false !== strpos( $redir_comments, 'ph_ra_notice=comments_sent' )
+        && 'comments_open' === ( $state_comments['approval_state'] ?? '' )
+        && $tok9 && (int) $tok9['used_at'] > 0 && 'comments' === (string) $tok9['used_action']
+        && $tok11 && 0 === (int) $tok11['used_at']
+        && 'screen_direct' === $hist_via
+        && raa_audit_has( 'journalist_approval_comments', 'screen_direct' )
+);
+
+$_GET = [ 'page' => $A::PAGE_SLUG, 'post_id' => $pid_comments, 'tab' => 'review' ];
+ob_start();
+$A::render_page();
+$open_html = (string) ob_get_clean();
+raa_check(
+    'workbench renders direct approver forms while comments_open',
+    false !== strpos( $open_html, 'name="approval_via" value="screen_direct"' )
+        && false !== strpos( $open_html, 'name="expected_version_hash" value="' . esc_attr( $hash_comments ) . '"' )
+);
+
+// Corrected version from the screen goes through the normal checks/QA gate and records screen_direct.
+$pid_corr  = 608;
+$hash_corr = raa_seed_approval_post( $pid_corr, 'corrected-story', '<p>Original reviewed body with <a href="https://news.example/source-1">Source One</a>.</p>' );
+$_POST = [
+    '_wpnonce'              => 'valid',
+    'post_id'               => $pid_corr,
+    'approval_action'       => 'corrected',
+    'approval_via'          => 'screen_direct',
+    'expected_version_hash' => $hash_corr,
+    'corrected_title'       => 'Corrected Safety Story',
+    'corrected_body'        => '<p>Corrected body with <a href="https://news.example/source-1">Source One</a>.</p>',
+    'redirect_to'           => admin_url( 'admin.php?page=' . $A::PAGE_SLUG . '&post_id=' . $pid_corr . '&tab=review' ),
+];
+$redir_corr = '';
+try { $AP::handle_action(); } catch ( Throwable $t ) { $redir_corr = $t->getMessage(); }
+$state_corr = $AP::get_state( $pid_corr );
+$hist_corr  = $H::rows_by_kinds( $pid_corr, [ 'corrected_version', 'approval_answer' ] );
+$via_corr   = false;
+foreach ( $hist_corr as $hr ) {
+    if ( 'screen_direct' === (string) ( $hr['data']['via'] ?? '' ) ) {
+        $via_corr = true;
+    }
+}
+raa_check(
+    'screen corrected version is checked, gated and recorded via=screen_direct',
+    0 === strpos( $redir_corr, 'wp_safe_redirect:' ) && false !== strpos( $redir_corr, 'ph_ra_notice=' )
+        && ! in_array( (string) ( $state_corr['approval_state'] ?? '' ), [ 'awaiting_approval', 'comments_open' ], true )
+        && $via_corr
+        && raa_audit_has( 'journalist_approval_corrected_submitted', 'screen_direct' )
+);
+
+// Token paths remain strict and unchanged (valid single-use token works; empty token stays missing).
+$pid_tok  = 609;
+$hash_tok = raa_seed_approval_post( $pid_tok, 'token-story', '<p>Token story body with <a href="https://news.example/source-1">Source One</a>.</p>' );
+$r_tok_approve = $AP::approve( $pid_tok, 'tok_' . $pid_tok . '_9', 9 );
+$empty_comments = $AP::submit_comments( $pid_unknown, '', 'x', 9 );
+$empty_corrected = $AP::submit_corrected( $pid_unknown, '', 'T', '<p>B</p>', 9 );
+raa_check(
+    'token approval still works with its single-use token and empty tokens stay approval_token_missing',
+    ! is_wp_error( $r_tok_approve ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $pid_tok ]['post_status'] ?? '' )
+        && is_wp_error( $empty_comments ) && 'approval_token_missing' === $empty_comments->get_error_code()
+        && is_wp_error( $empty_corrected ) && 'approval_token_missing' === $empty_corrected->get_error_code()
+        && raa_audit_has( 'journalist_approval_approve_published', '"via":"screen"' )
+);
+
+// 6c. Commission restrict/idempotency, full list + pagination, batched questions, bounded history/tab loads.
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts' ];
+$GLOBALS['CURRENT_USER_ID']   = 10;
+$GLOBALS['NONCE_VALID']       = true;
+$_POST = [ '_wpnonce' => 'valid', 'title' => 'Not Allowed Topic', 'instructions' => 'x' ];
+$comm_not_approver = false;
+try { $A::handle_commission(); } catch ( Throwable $t ) { $comm_not_approver = 0 === strpos( $t->getMessage(), 'wp_die' ); }
+raa_check( 'handle_commission refuses a briefing editor who is not an active Research approver', $comm_not_approver );
+$_GET = [ 'page' => $A::PAGE_SLUG ];
+ob_start();
+$A::render_page();
+$nonapprover_list = (string) ob_get_clean();
+raa_check( 'commission form is hidden from a non-approver editor', false === strpos( $nonapprover_list, 'name="action" value="' . $A::COMMISSION_ACTION . '"' ) && false !== strpos( $nonapprover_list, 'Only a configured Research approver can commission' ) );
+
+$GLOBALS['CURRENT_USER_ID'] = 9;
+$state_before_dup = $RA::get_run_state( $today );
+$topics_before_dup = count( (array) ( $state_before_dup['topics'] ?? [] ) );
+$_POST = [ '_wpnonce' => 'valid', 'title' => 'Water Desalination Plan', 'instructions' => 'Duplicate submit.' ];
+$dup_redirect = '';
+try { $A::handle_commission(); } catch ( Throwable $t ) { $dup_redirect = $t->getMessage(); }
+$state_after_dup = $RA::get_run_state( $today );
+raa_check(
+    'handle_commission rejects a duplicate same-day title (idempotency)',
+    0 === strpos( $dup_redirect, 'wp_safe_redirect:' ) && false !== strpos( $dup_redirect, 'ph_ra_error' )
+        && $topics_before_dup === count( (array) ( $state_after_dup['topics'] ?? [] ) )
+);
+$_POST = [];
+
+$bulk_ids = [];
+for ( $i = 1; $i <= 30; $i++ ) {
+    $bid = 800 + $i;
+    $bulk_ids[] = $bid;
+    $bdate = '2026-10-' . sprintf( '%02d', $i );
+    $GLOBALS['POSTS_STORE'][ $bid ] = [
+        'ID' => $bid, 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Bulk Research Story ' . $i,
+        'post_content' => '<p>Bulk body.</p>', 'post_excerpt' => 'Bulk summary.', 'post_date' => $bdate . ' 08:00:00',
+    ];
+    $GLOBALS['POST_META_STORE'][ $bid ] = [
+        '_presshub_research_article_date'      => $bdate,
+        '_presshub_research_article_topic_key' => 'bulk-' . $i,
+        '_presshub_research_article_story_key' => 'bulk-' . $i,
+        '_presshub_journalist_team_state'      => 'published',
+    ];
+}
+$GLOBALS['GET_POSTS_RESULT'] = array_merge( [ $pid, $old_pid ], $bulk_ids );
+$wpdb->queries = [];
+$all_collected = $A::collect_articles();
+$q_queries = array_values( array_filter( $wpdb->queries, static function ( $q ) { return is_string( $q ) && false !== strpos( $q, 'journalist_questions' ); } ) );
+raa_check(
+    'collect_articles includes all research posts without a 200 cap and batches pending questions once',
+    in_array( 'Bulk Research Story 30', array_column( $all_collected, 'title' ), true ) && count( $all_collected ) >= 31 && count( $q_queries ) <= 1
+);
+
+$_GET = [ 'page' => $A::PAGE_SLUG ];
+ob_start();
+$A::render_page();
+$page1 = (string) ob_get_clean();
+raa_check(
+    'master list reports total and paginates the full set',
+    false !== strpos( $page1, 'Showing 1–' ) && false !== strpos( $page1, ' of ' ) && false !== strpos( $page1, 'paged=2' )
+);
+$_GET = [ 'page' => $A::PAGE_SLUG, 's' => 'Bulk Research Story 30' ];
+ob_start();
+$A::render_page();
+$search_page = (string) ob_get_clean();
+raa_check( 'search over the full set finds an older research post and reports the match count', false !== strpos( $search_page, 'Bulk Research Story 30' ) && false !== strpos( $search_page, 'Showing 1–1 of 1' ) );
+
+// Timeline uses bounded paged light history (no unbounded SELECT * scan) and only page rows reload data.
+$pid_tl = 610;
+$hash_tl = raa_seed_approval_post( $pid_tl, 'timeline-story', '<p>Timeline body.</p>' );
+for ( $i = 1; $i <= 55; $i++ ) {
+    $H::record_decision( [ 'post_id' => $pid_tl, 'role' => 'orchestrator', 'round' => 1, 'title' => 'Decision ' . $i, 'content' => 'Step ' . $i ] );
+}
+$wpdb->queries = [];
+$_GET = [ 'page' => $A::PAGE_SLUG, 'post_id' => $pid_tl, 'tab' => 'timeline' ];
+ob_start();
+$A::render_page();
+$tl_page1 = (string) ob_get_clean();
+$tl_queries = array_values( array_filter( $wpdb->queries, static function ( $q ) {
+    return is_string( $q ) && false !== strpos( $q, 'journalist_team_history' ) && false !== strpos( $q, 'LIMIT 50' );
+} ) );
+raa_check(
+    'timeline loads a bounded page of light history with paging over the full count',
+    false !== strpos( $tl_page1, 'Page 1 of 2' ) && false !== strpos( $tl_page1, 'tl_page=2' ) && ! empty( $tl_queries )
+        && false === strpos( $tl_page1, 'Decision 1<' )
+);
+
+// Review tab must not load the full work_request evidence blob; mail tab loads the mail store once.
+$wpdb->queries = [];
+$_GET = [ 'page' => $A::PAGE_SLUG, 'post_id' => $pid, 'tab' => 'review' ];
+ob_start();
+$A::render_page();
+ob_end_clean();
+$wr_queries = array_values( array_filter( $wpdb->queries, static function ( $q ) {
+    return is_string( $q ) && false !== strpos( $q, 'journalist_team_history' ) && false !== strpos( $q, "kind = 'work_request'" );
+} ) );
+raa_check( 'workbench review tab does not query the full work_request evidence row', empty( $wr_queries ) );
+
+$wpdb->queries = [];
+$_GET = [ 'page' => $A::PAGE_SLUG, 'post_id' => $pid, 'tab' => 'mail' ];
+ob_start();
+$A::render_page();
+ob_end_clean();
+$mail_queries = array_values( array_filter( $wpdb->queries, static function ( $q ) {
+    return is_string( $q ) && false !== strpos( $q, 'approval_mail' );
+} ) );
+raa_check( 'workbench mail tab loads the approval mail store once', count( $mail_queries ) <= 1 );
+
+// Question asked before a working post exists is answerable on the workbench.
+$q_before = $Q::ask( [
+    'post_id'   => 0,
+    'date'      => $today,
+    'topic_key' => 'pre-post-fail',
+    'work_key'  => $today . ':pre-post-fail',
+    'question'  => 'Should we include the tariff table?',
+    'reason'    => 'Need editor choice before drafting.',
+    'blocking'  => false,
+] );
+$GLOBALS['CURRENT_USER_ID'] = 9;
+$_GET = [ 'page' => $A::PAGE_SLUG, 'date' => $today, 'slug' => 'pre-post-fail', 'tab' => 'review' ];
+ob_start();
+$A::render_page();
+$pp_q_html = (string) ob_get_clean();
+raa_check(
+    'workbench shows the answer form for a pre-post question (post_id 0)',
+    ! is_wp_error( $q_before ) && false !== strpos( $pp_q_html, 'Should we include the tariff table?' ) && false !== strpos( $pp_q_html, 'name="question_id"' )
+);
+
+$_GET = [];
+$_POST = [];
+$GLOBALS['GET_POSTS_RESULT'] = [ $pid, $old_pid ];
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
 
 // 7. Daily Briefing Hub no longer renders the Research articles card.
 $hub_admin = new PressHub_AI_Briefing_Admin();

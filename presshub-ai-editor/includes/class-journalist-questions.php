@@ -813,9 +813,7 @@ class PressHub_AI_Journalist_Questions {
         }
         $deadline  = function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d H:i', (int) $row['expires_at'] ) : gmdate( 'Y-m-d H:i', (int) $row['expires_at'] );
         $edit_link = $row['post_id'] > 0 ? admin_url( 'post.php?post=' . (int) $row['post_id'] . '&action=edit#presshub-team-question' ) : '';
-        $hub_link  = class_exists( 'PressHub_AI_Research_Articles_Admin' )
-            ? PressHub_AI_Research_Articles_Admin::url()
-            : admin_url( 'admin.php?page=presshub-ai-research-articles' );
+        $hub_link  = PressHub_AI_Research_Articles_Admin::url();
         $outcome   = ! empty( $row['blocking'] )
             ? __( 'If nobody answers before the deadline, the team run stops and the single-writer fallback runs into the same post when fallback is on.', 'presshub-ai-editor' )
             : __( 'If nobody answers before the deadline, the question becomes an open question and the team continues without inventing an answer.', 'presshub-ai-editor' );
@@ -1434,9 +1432,7 @@ class PressHub_AI_Journalist_Questions {
         $result = self::respond( $id, $answer, $decline, $reason, $user_id, [ 'via' => 'screen', 'action' => $run_action ] );
         $back    = $row && (int) $row['post_id'] > 0
             ? admin_url( 'post.php?post=' . (int) $row['post_id'] . '&action=edit#presshub-team-question' )
-            : ( class_exists( 'PressHub_AI_Research_Articles_Admin' )
-                ? PressHub_AI_Research_Articles_Admin::url()
-                : admin_url( 'admin.php?page=presshub-ai-research-articles' ) );
+            : PressHub_AI_Research_Articles_Admin::url();
         if ( function_exists( 'wp_get_referer' ) ) {
             $ref = wp_get_referer();
             if ( $ref ) {
@@ -1654,6 +1650,43 @@ class PressHub_AI_Journalist_Questions {
     /** Callback wrapper for add_meta_box. */
     public static function render_post_box_meta( $post ): void {
         echo self::render_post_box( $post ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in render_post_box().
+    }
+
+    /**
+     * Render the question box for one research topic on the workbench, including
+     * questions asked before a working post existed (post_id = 0, matched by date + topic slug).
+     */
+    public static function render_topic_box( int $post_id, string $date = '', string $slug = '' ): string {
+        if ( ! self::can_see() ) {
+            return '';
+        }
+        $rows     = self::all_rows();
+        $slug_key = sanitize_title( $slug );
+        $show     = array_values( array_filter( $rows, static function ( $r ) use ( $post_id, $date, $slug_key ) {
+            if ( ! in_array( (string) ( $r['status'] ?? '' ), [ 'pending', 'open' ], true ) ) {
+                return false;
+            }
+            $rpid = (int) ( $r['post_id'] ?? 0 );
+            if ( $post_id > 0 && $rpid === $post_id ) {
+                return true;
+            }
+            if ( 0 === $rpid && '' !== $date && $date === (string) ( $r['date'] ?? '' ) && '' !== $slug_key ) {
+                $row_slug = sanitize_title( (string) ( $r['topic_key'] ?? '' ) );
+                $work_key = (string) ( $r['work_key'] ?? '' );
+                return $row_slug === $slug_key || $work_key === $date . ':' . $slug_key || sanitize_title( $work_key ) === $slug_key;
+            }
+            return false;
+        } ) );
+        if ( empty( $show ) ) {
+            return '';
+        }
+        $html  = '<div id="presshub-team-question" class="presshub-team-question-box">';
+        $html .= '<h2>' . esc_html__( 'Team question', 'presshub-ai-editor' ) . '</h2>';
+        foreach ( $show as $row ) {
+            $html .= self::question_details_html( $row, 'pending' === (string) $row['status'] );
+        }
+        $html .= '</div>';
+        return $html;
     }
 
     public static function render_post_box( $post ): string {

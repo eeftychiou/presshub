@@ -240,24 +240,37 @@ $O::store_result( 'result:602:2:1:1', 'academic_search', [ 'papers' => [] ], 'ac
 update_post_meta( 602, $O::NOTICE_META, [ 'reason_code' => 'invalid_plan', 'reason' => 'Stopped <script>why</script>' ] );
 $A::save_state( 602, [ 'round' => 2, 'approval_state' => 'awaiting_approval', 'approver_ids' => [ 9, 10 ], 'version_hash' => 'abc123', 'approvals' => [ 9 => [ 'user_id' => 9, 'version_hash' => 'abc123', 'at' => time() ] ], 'round_comments' => [ [ 'comment_id' => 'c9', 'approver_id' => 10, 'text' => 'Comment <script>c</script> here' ] ], 'comment_report' => [ [ 'comment_id' => 'c9', 'approvers' => [ 10 ], 'text' => 'Comment <script>c</script> here', 'status' => 'not_done', 'reason' => 'Not found', 'searches_tried' => [ 'web_search (failed)' ] ] ] ] );
 $GLOBALS['SITE_SYSTEM_MENU_SLUG'] = 'presshub-ai';
-$hub = $RA::render_hub_card( $date );
-s3_check( 'Hub shows orchestrator rounds and tool result summaries', false !== strpos( $hub, 'Orchestrator round 1' ) && false !== strpos( $hub, 'Orchestrator round 2' ) && false !== strpos( $hub, 'web_search: ok &lt;script&gt;summary&lt;/script&gt;' ) && false !== strpos( $hub, 'academic_search: ok; sources=0' ) );
-s3_check( 'Hub shows Open payload links for stored results', false !== strpos( $hub, 'presshub_orchestrator_result=result%3A602%3A1%3A1%3A1' ) || false !== strpos( $hub, 'presshub_orchestrator_result=result:602:1:1:1' ) );
-s3_check( 'Hub shows usage vs limits (turns, searches, cost)', false !== strpos( $hub, 'turns' ) && false !== strpos( $hub, 'searches' ) && false !== strpos( $hub, '$0.42' ) && false !== strpos( $hub, '7' ) );
-s3_check( 'Hub shows approver status, comments and report escaped', false !== strpos( $hub, 'Ada Approver' ) && false !== strpos( $hub, 'Nikos Editor' ) && false !== strpos( $hub, 'approved' ) && false !== strpos( $hub, 'pending' ) && false !== strpos( $hub, 'Comment &lt;script&gt;c&lt;/script&gt; here' ) && false === strpos( $hub, 'Comment <script>c</script> here' ) && false !== strpos( $hub, 'not_done' ) );
-s3_check( 'Hub shows why it stopped, escaped', false !== strpos( $hub, 'Stopped &lt;script&gt;why&lt;/script&gt;' ) && false === strpos( $hub, 'Stopped <script>why</script>' ) );
-s3_check( 'full payload is not printed in the Hub lists until opened', false === strpos( $hub, 'PAYLOAD_OPEN_SECRET' ) );
-$payload_uri = admin_url( 'admin.php?page=presshub-ai-briefing-hub&briefing_date=' . $date . '&presshub_orchestrator_post=602&presshub_orchestrator_result=result%3A602%3A1%3A1%3A1' );
-$_GET = [ 'briefing_date' => $date, 'presshub_orchestrator_post' => '602', 'presshub_orchestrator_result' => 'result:602:1:1:1', '_wpnonce' => wp_create_nonce( 'presshub_orchestrator_result_result:602:1:1:1' ) ];
-$opened = $RA::render_hub_card( $date );
+$old_get = $_GET;
+$_GET = [ 'page' => 'presshub-ai-research-articles', 'post_id' => 602, 'tab' => 'timeline' ];
+ob_start();
+PressHub_AI_Research_Articles_Admin::render_page();
+$hub = (string) ob_get_clean();
+s3_check( 'Research articles workbench shows orchestrator rounds and tool result summaries', false !== strpos( $hub, 'Orchestrator round 1' ) && false !== strpos( $hub, 'Orchestrator round 2' ) && false !== strpos( $hub, 'web_search: ok &lt;script&gt;summary&lt;/script&gt;' ) && false !== strpos( $hub, 'academic_search: ok; sources=0' ) );
+s3_check( 'workbench shows Open payload links for stored results', false !== strpos( $hub, 'presshub_orchestrator_result=result%3A602%3A1%3A1%3A1' ) || false !== strpos( $hub, 'presshub_orchestrator_result=result:602:1:1:1' ) );
+s3_check( 'workbench shows usage vs limits (turns, searches, cost)', false !== strpos( $hub, 'turns' ) && false !== strpos( $hub, 'searches' ) && false !== strpos( $hub, '$0.42' ) && false !== strpos( $hub, '7' ) );
+s3_check( 'workbench shows approver status, comments and report escaped', false !== strpos( $hub, 'Ada Approver' ) && false !== strpos( $hub, 'Nikos Editor' ) && false !== strpos( $hub, 'approved' ) && false !== strpos( $hub, 'pending' ) && false !== strpos( $hub, 'Comment &lt;script&gt;c&lt;/script&gt; here' ) && false === strpos( $hub, 'Comment <script>c</script> here' ) && false !== strpos( $hub, 'not_done' ) );
+s3_check( 'workbench shows why it stopped, escaped', false !== strpos( $hub, 'Stopped &lt;script&gt;why&lt;/script&gt;' ) && false === strpos( $hub, 'Stopped <script>why</script>' ) );
+s3_check( 'full payload is not printed in the workbench lists until opened', false === strpos( $hub, 'PAYLOAD_OPEN_SECRET' ) );
+$_GET = [ 'page' => 'presshub-ai-research-articles', 'post_id' => 602, 'tab' => 'timeline', 'presshub_orchestrator_result' => 'result:602:1:1:1', '_wpnonce' => wp_create_nonce( 'presshub_orchestrator_result_result:602:1:1:1' ) ];
+ob_start();
+PressHub_AI_Research_Articles_Admin::render_page();
+$opened = (string) ob_get_clean();
 s3_check( 'opening a payload shows the full payload read-only and escaped', false !== strpos( $opened, 'presshub-orchestrator-payload' ) && false !== strpos( $opened, 'PAYLOAD_OPEN_SECRET' ) && false !== strpos( $opened, '&lt;b&gt;payload&lt;/b&gt;' ) && false === strpos( $opened, '<b>payload</b>' ) && false !== strpos( $opened, '<pre' ) );
-s3_check( 'opening a payload is audited', in_array( 'research_orchestrator_tool_result_opened', s3_audit_events(), true ) );
+$payload_audit = false;
+foreach ( (array) ( $GLOBALS['wpdb']->tables[ PressHub_AI_Audit_Logger::get_table_name() ] ?? [] ) as $arow ) {
+    if ( 'research_orchestrator_tool_result_opened' === (string) ( $arow['event_type'] ?? '' ) && false !== strpos( (string) ( $arow['details'] ?? '' ), 'research_articles_workbench' ) ) {
+        $payload_audit = true;
+    }
+}
+s3_check( 'opening a payload is audited with workbench source', $payload_audit );
 $before = count( array_filter( s3_audit_events(), static function ( $e ) { return 'research_orchestrator_tool_result_opened' === $e; } ) );
 $_GET['_wpnonce'] = '';
-$denied = $RA::render_hub_card( $date );
+ob_start();
+PressHub_AI_Research_Articles_Admin::render_page();
+$denied = (string) ob_get_clean();
 $after  = count( array_filter( s3_audit_events(), static function ( $e ) { return 'research_orchestrator_tool_result_opened' === $e; } ) );
 s3_check( 'payload opening needs a valid nonce and is not shown/audited without it', false === strpos( $denied, 'PAYLOAD_OPEN_SECRET' ) && $before === $after );
-$_GET = [];
+$_GET = $old_get;
 
 // ---------------------------------------------------------------------
 // 5. Docs updated.

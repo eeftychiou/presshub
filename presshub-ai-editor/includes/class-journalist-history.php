@@ -491,6 +491,107 @@ class PressHub_AI_Journalist_History {
         return $merged;
     }
 
+    /**
+     * Count non-work_request history rows for a post (optionally limited to kinds).
+     */
+    public static function count_history_light( int $post_id, array $kinds = [] ): int {
+        global $wpdb;
+        if ( $post_id <= 0 ) {
+            return 0;
+        }
+        $table = self::table();
+        $where = "post_id = %d AND kind != 'work_request'";
+        $args  = [ $post_id ];
+        $clean = self::clean_kinds( $kinds );
+        if ( $clean ) {
+            $where .= ' AND kind IN (' . implode( ', ', array_fill( 0, count( $clean ), '%s' ) ) . ')';
+            $args   = array_merge( $args, $clean );
+        }
+        $sql = $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE {$where}", ...$args ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- table name from plugin prefix, placeholders prepared.
+        return (int) $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL prepared above.
+    }
+
+    /**
+     * One bounded page of light history rows (no work_request blobs, no unbounded SELECT *).
+     * Rows carry no `data` JSON; callers that need data for a visible row read it with get().
+     *
+     * @return array<int,array>
+     */
+    public static function history_light_page( int $post_id, int $limit = 50, int $offset = 0, array $kinds = [] ): array {
+        global $wpdb;
+        if ( $post_id <= 0 ) {
+            return [];
+        }
+        $limit  = max( 1, min( 200, $limit ) );
+        $offset = max( 0, $offset );
+        $table  = self::table();
+        $where  = "post_id = %d AND kind != 'work_request'";
+        $args   = [ $post_id ];
+        $clean  = self::clean_kinds( $kinds );
+        if ( $clean ) {
+            $where .= ' AND kind IN (' . implode( ', ', array_fill( 0, count( $clean ), '%s' ) ) . ')';
+            $args   = array_merge( $args, $clean );
+        }
+        $sql = $wpdb->prepare(
+            'SELECT ' . self::LIGHT_COLUMNS . " FROM {$table} WHERE {$where} ORDER BY id DESC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- static column list and table name; placeholders prepared.
+            ...array_merge( $args, [ $limit, $offset ] )
+        );
+        $rows = (array) $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL prepared above.
+        $out  = [];
+        foreach ( $rows as $row ) {
+            if ( is_array( $row ) ) {
+                $row['data'] = '';
+                $out[]       = self::hydrate( $row );
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Version metadata for the revisions list (no content/data blobs); fetch the
+     * full row only for the selected comparison/preview.
+     *
+     * @return array<int,array>
+     */
+    public static function version_meta_light( int $post_id ): array {
+        global $wpdb;
+        if ( $post_id <= 0 ) {
+            return [];
+        }
+        $table = self::table();
+        $kinds = self::VERSION_KINDS;
+        $in    = implode( ', ', array_fill( 0, count( $kinds ), '%s' ) );
+        $sql   = $wpdb->prepare(
+            "SELECT id, post_id, round, version_no, kind, approval_state, author_type, user_id, role, title, created_at FROM {$table} WHERE post_id = %d AND kind IN ({$in}) ORDER BY version_no ASC", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- table name from plugin prefix, placeholders prepared.
+            ...array_merge( [ $post_id ], $kinds )
+        );
+        $rows = (array) $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL prepared above.
+        $out  = [];
+        foreach ( $rows as $row ) {
+            if ( ! is_array( $row ) ) {
+                continue;
+            }
+            if ( 'preview' === (string) ( $row['kind'] ?? '' ) || (int) ( $row['version_no'] ?? 0 ) <= 0 ) {
+                continue;
+            }
+            $row['data'] = '';
+            $out[]       = self::hydrate( $row );
+        }
+        return $out;
+    }
+
+    /** Clean a list of history kinds against the declared KINDS list. */
+    private static function clean_kinds( array $kinds ): array {
+        $clean = [];
+        foreach ( $kinds as $kind ) {
+            $kind = sanitize_key( (string) $kind );
+            if ( '' !== $kind && in_array( $kind, self::KINDS, true ) ) {
+                $clean[] = $kind;
+            }
+        }
+        return array_values( array_unique( $clean ) );
+    }
+
     /** Distinct non-empty work keys recorded for a post (lightweight column query). */
     private static function work_keys_for_post( int $post_id ): array {
         global $wpdb;
@@ -1416,6 +1517,13 @@ class PressHub_AI_Journalist_History {
             wp_die( esc_html( $result->get_error_message() ) );
         }
         $url = admin_url( 'post.php?post=' . $post_id . '&action=edit#presshub-team-history' );
+        $redirect_to = isset( $_POST['redirect_to'] ) ? esc_url_raw( wp_unslash( (string) $_POST['redirect_to'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+        if ( '' !== $redirect_to && false !== strpos( $redirect_to, 'page=presshub-ai-research-articles' ) && function_exists( 'wp_validate_redirect' ) ) {
+            $valid = wp_validate_redirect( $redirect_to, '' );
+            if ( '' !== $valid ) {
+                $url = $valid;
+            }
+        }
         if ( function_exists( 'wp_safe_redirect' ) ) {
             wp_safe_redirect( $url );
             exit;

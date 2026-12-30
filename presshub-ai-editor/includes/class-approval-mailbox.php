@@ -1473,9 +1473,7 @@ class PressHub_AI_Approval_Mailbox {
                 $body .= "\n" . __( 'Draft link:', 'presshub-ai-editor' ) . ' ' . admin_url( 'post.php?post=' . (int) $question['post_id'] . '&action=edit#presshub-team-question' );
             }
         }
-        $ra_url = class_exists( 'PressHub_AI_Research_Articles_Admin' )
-            ? PressHub_AI_Research_Articles_Admin::url()
-            : admin_url( 'admin.php?page=presshub-ai-research-articles' );
+        $ra_url = PressHub_AI_Research_Articles_Admin::url();
         $body .= "\n\n" . __( 'Research articles:', 'presshub-ai-editor' ) . ' ' . $ra_url;
         $sent = false;
         if ( class_exists( 'PressHub_AI_Approval_Mailer' ) ) {
@@ -1515,9 +1513,7 @@ class PressHub_AI_Approval_Mailbox {
                 $body .= "\n" . __( 'Draft link:', 'presshub-ai-editor' ) . ' ' . admin_url( 'post.php?post=' . $post_id . '&action=edit#presshub-team-question' );
             }
         }
-        $ra_url = class_exists( 'PressHub_AI_Research_Articles_Admin' )
-            ? PressHub_AI_Research_Articles_Admin::url()
-            : admin_url( 'admin.php?page=presshub-ai-research-articles' );
+        $ra_url = PressHub_AI_Research_Articles_Admin::url();
         $body .= "\n" . __( 'Research articles:', 'presshub-ai-editor' ) . ' ' . $ra_url;
         $subject = '[' . self::site_name() . '] ' . __( 'Question reply accepted', 'presshub-ai-editor' );
         $sent    = false;

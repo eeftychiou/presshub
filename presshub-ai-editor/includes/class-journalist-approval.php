@@ -362,18 +362,40 @@ class PressHub_AI_Journalist_Approval {
 
     private static function consume_token( array $token, string $action, bool $close_siblings = true ): void {
         global $wpdb;
-        $tid = (int) ( $token['id'] ?? 0 );
-        if ( $tid > 0 ) {
-            $wpdb->update( self::table(), [ 'used_at' => self::now(), 'used_action' => sanitize_key( $action ) ], [ 'id' => $tid ] );
-        }
+        $wpdb->update( self::table(), [ 'used_at' => self::now(), 'used_action' => sanitize_key( $action ) ], [ 'id' => (int) $token['id'] ] );
         if ( ! $close_siblings ) {
             return;
         }
         foreach ( self::get_tokens( (int) $token['post_id'] ) as $row ) {
-            if ( (int) $row['id'] !== $tid && (int) $row['used_at'] === 0 ) {
+            if ( (int) $row['id'] !== (int) $token['id'] && (int) $row['used_at'] === 0 ) {
                 $wpdb->update( self::table(), [ 'used_at' => self::now(), 'used_action' => 'new_round' ], [ 'id' => (int) $row['id'] ] );
             }
         }
+    }
+
+    /** Find the unused token row issued to one approver for the current round (if any). */
+    private static function current_round_token_for_user( int $post_id, int $round, int $user_id ): ?array {
+        foreach ( self::get_tokens( $post_id ) as $row ) {
+            if ( (int) $row['used_at'] > 0 ) {
+                continue;
+            }
+            if ( (int) $row['round'] === $round && (int) ( $row['user_id'] ?? 0 ) === $user_id ) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
+    /** Version-integrity guard shared by the approval actions: the reviewed version must still be the live post. */
+    private static function verify_current_version( int $post_id, array $state ) {
+        $info = self::current_version_info( $post_id );
+        if ( empty( $info['version'] ) || empty( $info['match'] ) ) {
+            return new WP_Error( 'approval_stale_version', __( 'The article changed after this revision was recorded. Reload and review the current version before acting.', 'presshub-ai-editor' ) );
+        }
+        if ( (string) ( $state['version_hash'] ?? '' ) === '' || ! hash_equals( (string) $info['version_hash'], (string) $state['version_hash'] ) ) {
+            return new WP_Error( 'approval_stale_version', __( 'The approval request belongs to an older article version. Reload the page and review the current version.', 'presshub-ai-editor' ) );
+        }
+        return $info;
     }
 
     public static function get_state( int $post_id ): array {
@@ -612,17 +634,22 @@ class PressHub_AI_Journalist_Approval {
      * Never exposes internal dossier ids, correction notes, raw background
      * material, or secrets.
      */
-    public static function approval_package( int $post_id, ?array $state = null ): array {
+    public static function approval_package( int $post_id, ?array $state = null, bool $include_evidence = true ): array {
         $post  = get_post( $post_id );
         $state = is_array( $state ) ? $state : self::get_state( $post_id );
         $info  = self::current_version_info( $post_id );
-        $req   = self::request_for_post( $post_id );
+        $req   = $include_evidence ? self::request_for_post( $post_id ) : [];
         $sources = [];
-        $raw_sources = ! empty( $req['sources'] ) && is_array( $req['sources'] )
-            ? $req['sources']
-            : ( ! empty( $req['verified_sources'] ) && is_array( $req['verified_sources'] )
-                ? $req['verified_sources']
-                : ( (array) ( $req['evidence_pack']['sources'] ?? [] ) ) );
+        if ( $include_evidence ) {
+            $raw_sources = ! empty( $req['sources'] ) && is_array( $req['sources'] )
+                ? $req['sources']
+                : ( ! empty( $req['verified_sources'] ) && is_array( $req['verified_sources'] )
+                    ? $req['verified_sources']
+                    : ( (array) ( $req['evidence_pack']['sources'] ?? [] ) ) );
+        } else {
+            $raw_sources = get_post_meta( $post_id, '_presshub_research_article_sources', true );
+            $raw_sources = is_array( $raw_sources ) ? $raw_sources : [];
+        }
         foreach ( $raw_sources as $s ) {
             if ( ! is_array( $s ) ) {
                 continue;
@@ -644,7 +671,7 @@ class PressHub_AI_Journalist_Approval {
         $orch_meta = is_array( $orch_meta ) ? $orch_meta : [];
         $warnings  = (array) get_post_meta( $post_id, PressHub_AI_Research_Articles::META_WARNINGS, true );
         $warnings  = array_values( array_filter( array_map( 'strval', $warnings ), 'strlen' ) );
-        $evidence_pack   = ( class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'latest_evidence_pack' ) )
+        $evidence_pack   = ( $include_evidence && class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'latest_evidence_pack' ) )
             ? PressHub_AI_Journalist_History::latest_evidence_pack( $post_id )
             : [];
         $evidence_pack   = is_array( $evidence_pack ) ? $evidence_pack : [];
@@ -1923,16 +1950,21 @@ class PressHub_AI_Journalist_Approval {
         return $result;
     }
 
-    private static function perform_approve( int $post_id, int $user_id, array $state, array $token, string $via = 'screen', array $context = [] ) {
-        $info = self::current_version_info( $post_id );
+    private static function perform_approve( int $post_id, int $user_id, array $state, ?array $token = null, string $via = 'screen', array $context = [] ) {
+        $info = self::verify_current_version( $post_id, $state );
+        if ( is_wp_error( $info ) ) {
+            return $info;
+        }
         if ( ! self::latest_qa_passes( $post_id, (string) $info['version_hash'] ) ) {
             return new WP_Error( 'approval_gate_not_passing', __( 'The current version does not have a matching passing QA gate.', 'presshub-ai-editor' ) );
         }
         $version_hash = (string) $info['version_hash'];
-        if ( (string) ( $token['version_hash'] ?? '' ) !== $version_hash ) {
+        if ( null !== $token && (string) ( $token['version_hash'] ?? '' ) !== $version_hash ) {
             return new WP_Error( 'approval_stale_version', __( 'This approval link does not match the current article version.', 'presshub-ai-editor' ) );
         }
-        self::consume_token( $token, 'approve', false );
+        if ( null !== $token ) {
+            self::consume_token( $token, 'approve', false );
+        }
         $approvals = isset( $state['approvals'] ) && is_array( $state['approvals'] ) ? $state['approvals'] : [];
         $approvals[ $user_id ] = [
             'user_id'      => $user_id,
@@ -1970,8 +2002,14 @@ class PressHub_AI_Journalist_Approval {
         return $res;
     }
 
-    private static function perform_comments( int $post_id, int $user_id, array $state, array $token, string $comments, string $via = 'screen', array $context = [] ) {
-        self::consume_token( $token, 'comments', false );
+    private static function perform_comments( int $post_id, int $user_id, array $state, ?array $token = null, string $comments = '', string $via = 'screen', array $context = [] ) {
+        $info = self::verify_current_version( $post_id, $state );
+        if ( is_wp_error( $info ) ) {
+            return $info;
+        }
+        if ( null !== $token ) {
+            self::consume_token( $token, 'comments', false );
+        }
         $round_comments = isset( $state['round_comments'] ) && is_array( $state['round_comments'] ) ? $state['round_comments'] : [];
         $comment_id     = 'c_' . (int) $state['round'] . '_' . $user_id . '_' . ( count( $round_comments ) + 1 );
         $round_comments[] = [
@@ -2337,8 +2375,14 @@ class PressHub_AI_Journalist_Approval {
         return [ 'outcome' => 'awaiting_approval', 'state' => $started, 'comment_report' => $comment_report ];
     }
 
-    private static function perform_corrected( int $post_id, int $user_id, array $state, array $token, string $title, string $body, string $via = 'screen', array $context = [] ) {
-        self::consume_token( $token, 'corrected' );
+    private static function perform_corrected( int $post_id, int $user_id, array $state, ?array $token = null, string $title = '', string $body = '', string $via = 'screen', array $context = [] ) {
+        $info = self::verify_current_version( $post_id, $state );
+        if ( is_wp_error( $info ) ) {
+            return $info;
+        }
+        if ( null !== $token ) {
+            self::consume_token( $token, 'corrected' );
+        }
         $request = self::request_for_post( $post_id );
         $post    = get_post( $post_id );
         $summary = (string) ( $post->post_excerpt ?? '' );
@@ -2622,42 +2666,50 @@ class PressHub_AI_Journalist_Approval {
      * Validate a signed-in active Research approver acting directly from the
      * Research articles workbench (without requiring the single-use email token).
      *
-     * @return array{state:array,token:array}|WP_Error
+     * Runs the same state/version checks as validate_token(), plus requires the
+     * reviewed version hash posted by the rendered form so a stale browser tab
+     * cannot act on a version it did not show.
+     *
+     * @return array{state:array,token:?array}|WP_Error
      */
-    private static function validate_screen_approver( int $post_id, int $user_id ) {
+    private static function validate_screen_approver( int $post_id, int $user_id, string $expected_version_hash = '' ) {
         if ( $post_id <= 0 || ! get_post( $post_id ) ) {
             return new WP_Error( 'approval_post_missing', __( 'The research article could not be found.', 'presshub-ai-editor' ) );
         }
         if ( $user_id <= 0 || ! in_array( $user_id, self::active_approvers(), true ) ) {
             return new WP_Error( 'approval_wrong_user', __( 'Only a configured Research approver can perform this approval action.', 'presshub-ai-editor' ) );
         }
-        $state = self::get_state( $post_id );
-        if ( 'awaiting_approval' !== (string) $state['approval_state'] ) {
-            return new WP_Error( 'approval_not_waiting', __( 'This article is not currently awaiting approval.', 'presshub-ai-editor' ) );
+        $state          = self::get_state( $post_id );
+        $approval_state = (string) ( $state['approval_state'] ?? '' );
+        if ( ! in_array( $approval_state, [ 'awaiting_approval', 'comments_open' ], true ) ) {
+            return new WP_Error( 'approval_not_waiting', __( 'This article is not currently awaiting approval or revision comments.', 'presshub-ai-editor' ) );
         }
         if ( (int) $state['deadline'] > 0 && self::now() > (int) $state['deadline'] ) {
             return new WP_Error( 'approval_expired', __( 'This approval round expired; resend approval to open a fresh round.', 'presshub-ai-editor' ) );
         }
+        $info = self::verify_current_version( $post_id, $state );
+        if ( is_wp_error( $info ) ) {
+            return $info;
+        }
+        $expected = trim( $expected_version_hash );
+        if ( '' === $expected || ! hash_equals( (string) $state['version_hash'], $expected ) ) {
+            return new WP_Error( 'approval_stale_version', __( 'The article changed after this form was opened. Reload the page and review the current version before acting.', 'presshub-ai-editor' ) );
+        }
         return [
             'state' => $state,
-            'token' => [
-                'id'           => 0,
-                'post_id'      => $post_id,
-                'round'        => (int) $state['round'],
-                'version_hash' => (string) $state['version_hash'],
-            ],
+            'token' => self::current_round_token_for_user( $post_id, (int) $state['round'], $user_id ),
         ];
     }
 
     /** Approve directly from the Research articles workbench as a signed-in active approver. */
-    public static function approve_from_screen( int $post_id, int $user_id = 0 ) {
+    public static function approve_from_screen( int $post_id, int $user_id = 0, string $expected_version_hash = '' ) {
         $user_id = $user_id > 0 ? $user_id : (int) get_current_user_id();
-        $check   = self::validate_screen_approver( $post_id, $user_id );
+        $check   = self::validate_screen_approver( $post_id, $user_id, $expected_version_hash );
         if ( is_wp_error( $check ) ) {
             self::record_refused( $post_id, 'approve', $user_id, $check );
             return $check;
         }
-        $res = self::perform_approve( $post_id, $user_id, $check['state'], $check['token'], 'screen' );
+        $res = self::perform_approve( $post_id, $user_id, $check['state'], $check['token'], 'screen_direct' );
         if ( is_wp_error( $res ) ) {
             self::record_refused( $post_id, 'approve', $user_id, $res );
         }
@@ -2665,7 +2717,7 @@ class PressHub_AI_Journalist_Approval {
     }
 
     /** Submit revision comments directly from the Research articles workbench as a signed-in active approver. */
-    public static function submit_comments_from_screen( int $post_id, string $comments, int $user_id = 0 ) {
+    public static function submit_comments_from_screen( int $post_id, string $comments, int $user_id = 0, string $expected_version_hash = '' ) {
         $user_id  = $user_id > 0 ? $user_id : (int) get_current_user_id();
         $comments = trim( sanitize_textarea_field( $comments ) );
         if ( '' === $comments ) {
@@ -2673,17 +2725,20 @@ class PressHub_AI_Journalist_Approval {
             self::record_refused( $post_id, 'comments', $user_id, $err );
             return $err;
         }
-        $check = self::validate_screen_approver( $post_id, $user_id );
+        $check = self::validate_screen_approver( $post_id, $user_id, $expected_version_hash );
         if ( is_wp_error( $check ) ) {
             self::record_refused( $post_id, 'comments', $user_id, $check );
             return $check;
         }
-        self::invalidate_tokens( $post_id, 'comments' );
-        return self::perform_comments( $post_id, $user_id, $check['state'], $check['token'], $comments, 'screen' );
+        $res = self::perform_comments( $post_id, $user_id, $check['state'], $check['token'], $comments, 'screen_direct' );
+        if ( is_wp_error( $res ) ) {
+            self::record_refused( $post_id, 'comments', $user_id, $res );
+        }
+        return $res;
     }
 
     /** Submit a corrected version directly from the Research articles workbench as a signed-in active approver. */
-    public static function submit_corrected_from_screen( int $post_id, string $title, string $body, int $user_id = 0 ) {
+    public static function submit_corrected_from_screen( int $post_id, string $title, string $body, int $user_id = 0, string $expected_version_hash = '' ) {
         $user_id = $user_id > 0 ? $user_id : (int) get_current_user_id();
         $title   = trim( sanitize_text_field( $title ) );
         $body    = trim( wp_kses_post( (string) $body ) );
@@ -2692,12 +2747,16 @@ class PressHub_AI_Journalist_Approval {
             self::record_refused( $post_id, 'corrected', $user_id, $err );
             return $err;
         }
-        $check = self::validate_screen_approver( $post_id, $user_id );
+        $check = self::validate_screen_approver( $post_id, $user_id, $expected_version_hash );
         if ( is_wp_error( $check ) ) {
             self::record_refused( $post_id, 'corrected', $user_id, $check );
             return $check;
         }
-        return self::perform_corrected( $post_id, $user_id, $check['state'], $check['token'], $title, $body, 'screen' );
+        $res = self::perform_corrected( $post_id, $user_id, $check['state'], $check['token'], $title, $body, 'screen_direct' );
+        if ( is_wp_error( $res ) ) {
+            self::record_refused( $post_id, 'corrected', $user_id, $res );
+        }
+        return $res;
     }
 
     public static function handle_action(): void {
@@ -2712,6 +2771,7 @@ class PressHub_AI_Journalist_Approval {
         $approval_via = isset( $_POST['approval_via'] ) ? sanitize_key( wp_unslash( (string) $_POST['approval_via'] ) ) : '';
         $redirect_to  = isset( $_POST['redirect_to'] ) ? (string) wp_unslash( (string) $_POST['redirect_to'] ) : '';
         $token        = isset( $_POST[ self::TOKEN_FIELD ] ) ? sanitize_text_field( wp_unslash( (string) $_POST[ self::TOKEN_FIELD ] ) ) : ( isset( $_POST['token'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['token'] ) ) : '' );
+        $expected_ver = isset( $_POST['expected_version_hash'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['expected_version_hash'] ) ) : '';
         $comments     = isset( $_POST['comments'] ) ? sanitize_textarea_field( wp_unslash( (string) $_POST['comments'] ) ) : '';
         $c_title      = isset( $_POST['corrected_title'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['corrected_title'] ) ) : '';
         $c_body       = isset( $_POST['corrected_body'] ) ? (string) wp_unslash( (string) $_POST['corrected_body'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- HTML body is sanitised by wp_kses_post() in submit_corrected() after its link/quote checks.
@@ -2724,12 +2784,18 @@ class PressHub_AI_Journalist_Approval {
         } elseif ( 'run_pending_comments' === $action ) {
             $result = self::run_pending_comments( $post_id, $user_id );
         } elseif ( 'screen_direct' === $approval_via && '' === $token ) {
-            if ( 'comments' === $action ) {
-                $result = self::submit_comments_from_screen( $post_id, $comments, $user_id );
+            if ( '' === $expected_ver ) {
+                $result = new WP_Error( 'approval_stale_version', __( 'Reload the Research articles page before acting; the form did not name the reviewed article version.', 'presshub-ai-editor' ) );
+                self::record_refused( $post_id, '' !== $action ? $action : 'unknown', $user_id, $result );
+            } elseif ( 'approve' === $action ) {
+                $result = self::approve_from_screen( $post_id, $user_id, $expected_ver );
+            } elseif ( 'comments' === $action ) {
+                $result = self::submit_comments_from_screen( $post_id, $comments, $user_id, $expected_ver );
             } elseif ( 'corrected' === $action ) {
-                $result = self::submit_corrected_from_screen( $post_id, $c_title, $c_body, $user_id );
+                $result = self::submit_corrected_from_screen( $post_id, $c_title, $c_body, $user_id, $expected_ver );
             } else {
-                $result = self::approve_from_screen( $post_id, $user_id );
+                $result = new WP_Error( 'approval_unknown_action', __( 'Unknown approval action.', 'presshub-ai-editor' ) );
+                self::record_refused( $post_id, '' !== $action ? $action : 'unknown', $user_id, $result );
             }
         } elseif ( 'comments' === $action ) {
             $result = self::submit_comments( $post_id, $token, $comments, $user_id );
@@ -2741,10 +2807,11 @@ class PressHub_AI_Journalist_Approval {
         if ( is_wp_error( $result ) ) {
             self::log( 'warning', 'Approval action failed: ' . $result->get_error_message(), [ 'post_id' => $post_id, 'action' => $action ] );
         }
-        $back = admin_url( 'post.php?post=' . $post_id . '&action=edit#presshub-approval' );
+        $back        = admin_url( 'post.php?post=' . $post_id . '&action=edit#presshub-approval' );
+        $work_slug   = class_exists( 'PressHub_AI_Research_Articles_Admin' ) ? PressHub_AI_Research_Articles_Admin::PAGE_SLUG : 'presshub-ai-research-articles';
         if ( '' !== $redirect_to && function_exists( 'wp_validate_redirect' ) ) {
             $valid = wp_validate_redirect( $redirect_to, '' );
-            if ( '' !== $valid ) {
+            if ( '' !== $valid && false !== strpos( $valid, 'page=' . $work_slug ) ) {
                 $back = $valid;
             }
         } elseif ( function_exists( 'wp_get_referer' ) ) {
