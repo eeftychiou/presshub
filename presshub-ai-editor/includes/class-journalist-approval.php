@@ -2384,6 +2384,80 @@ class PressHub_AI_Journalist_Approval {
         return [ 'outcome' => 'awaiting_approval', 'state' => $started, 'comment_report' => $comment_report ];
     }
 
+    /** Remove the corrected-run busy markers from a state array. */
+    private static function clear_corrected_busy_fields( array $state ): array {
+        unset( $state['corrected_busy_token'], $state['corrected_busy_started_at'], $state['corrected_previous_state'], $state['corrected_previous_marker'] );
+        return $state;
+    }
+
+    /**
+     * Restore the approval state that existed before a corrected-version run died mid-way
+     * (exception, fatal error, time limit). Logs a WARNING and writes an audit event.
+     */
+    public static function recover_corrected_busy_state( int $post_id, int $user_id, string $busy_token, string $reason, string $source = 'exception' ): bool {
+        $state = self::get_state( $post_id );
+        if ( 'corrected_pending_gate' !== (string) ( $state['approval_state'] ?? '' ) ) {
+            return false;
+        }
+        if ( '' !== $busy_token && (string) ( $state['corrected_busy_token'] ?? '' ) !== $busy_token ) {
+            return false;
+        }
+        $previous_state  = (string) ( $state['corrected_previous_state'] ?? 'awaiting_approval' );
+        if ( ! in_array( $previous_state, [ 'awaiting_approval', 'comments_open' ], true ) ) {
+            $previous_state = 'awaiting_approval';
+        }
+        $previous_marker = (string) ( $state['corrected_previous_marker'] ?? $previous_state );
+        if ( ! in_array( $previous_marker, [ 'awaiting_approval', 'comments_open' ], true ) ) {
+            $previous_marker = $previous_state;
+        }
+        $state = self::clear_corrected_busy_fields( $state );
+        $state['approval_state'] = $previous_state;
+        $state['error']          = sprintf(
+            /* translators: %s: error reason */
+            __( 'The corrected version run stopped before finishing (%s). The article is open for approval again; you can resubmit the corrected version.', 'presshub-ai-editor' ),
+            '' !== trim( $reason ) ? trim( $reason ) : __( 'request ended early', 'presshub-ai-editor' )
+        );
+        self::save_state( $post_id, $state );
+        self::set_marker( $post_id, $previous_marker );
+        self::log( 'warning', 'Corrected version run did not finish; restored the previous approval state.', [
+            'post_id'        => $post_id,
+            'user_id'        => $user_id,
+            'previous_state' => $previous_state,
+            'reason'         => $reason,
+            'source'         => $source,
+        ] );
+        self::audit( 'journalist_approval_corrected_recovered', $post_id, [
+            'round'          => (int) ( $state['round'] ?? 0 ),
+            'user_id'        => $user_id,
+            'previous_state' => $previous_state,
+            'source'         => $source,
+            'reason'         => $reason,
+        ] );
+        return true;
+    }
+
+    /**
+     * Shutdown fallback for unrecoverable PHP errors/time limits during a corrected run.
+     * Busy state still present -> restore the earlier approval state; post-review gate stuck -> held_qa.
+     */
+    public static function recover_corrected_on_shutdown( int $post_id, int $user_id, string $busy_token ): void {
+        $state = self::get_state( $post_id );
+        if ( 'corrected_pending_gate' !== (string) ( $state['approval_state'] ?? '' ) ) {
+            return;
+        }
+        if ( '' !== $busy_token && (string) ( $state['corrected_busy_token'] ?? '' ) === $busy_token ) {
+            self::recover_corrected_busy_state( $post_id, $user_id, $busy_token, 'PHP request ended before the corrected version finished', 'shutdown' );
+            return;
+        }
+        $state = self::clear_corrected_busy_fields( $state );
+        $state['approval_state'] = 'held_qa';
+        $state['error']          = __( 'The corrected version check did not finish because the request ended early. The article is Pending in Held by QA; resubmit the corrected version or edit it in WordPress.', 'presshub-ai-editor' );
+        self::save_state( $post_id, $state );
+        self::set_marker( $post_id, 'held' );
+        self::log( 'warning', 'Corrected version check ended early; marked held for editors.', [ 'post_id' => $post_id, 'user_id' => $user_id ] );
+        self::audit( 'journalist_approval_corrected_gate_recovered', $post_id, [ 'round' => (int) ( $state['round'] ?? 0 ), 'user_id' => $user_id, 'source' => 'shutdown' ] );
+    }
+
     private static function perform_corrected( int $post_id, int $user_id, array $state, ?array $token = null, string $title = '', string $body = '', string $via = 'screen', array $context = [] ) {
         $info = self::verify_current_version( $post_id, $state );
         if ( is_wp_error( $info ) ) {
@@ -2394,10 +2468,30 @@ class PressHub_AI_Journalist_Approval {
         }
         // Mark the article busy before deterministic checks and the synchronous principles review so no sibling
         // approver can approve/comment the old version, start another revision, or reply by email while this runs.
-        $state['approval_state'] = 'corrected_pending_gate';
-        $state['error']          = '';
+        $previous_state_name = (string) ( $state['approval_state'] ?? 'awaiting_approval' );
+        if ( ! in_array( $previous_state_name, [ 'awaiting_approval', 'comments_open' ], true ) ) {
+            $previous_state_name = 'awaiting_approval';
+        }
+        $previous_marker = (string) get_post_meta( $post_id, self::META_STATE, true );
+        if ( ! in_array( $previous_marker, [ 'awaiting_approval', 'comments_open' ], true ) ) {
+            $previous_marker = $previous_state_name;
+        }
+        $busy_token = md5( $post_id . '|' . $user_id . '|' . self::now() . '|' . uniqid( '', true ) );
+        $state['approval_state']           = 'corrected_pending_gate';
+        $state['error']                    = '';
+        $state['corrected_busy_token']     = $busy_token;
+        $state['corrected_busy_started_at'] = self::now();
+        $state['corrected_previous_state'] = $previous_state_name;
+        $state['corrected_previous_marker'] = $previous_marker;
         self::save_state( $post_id, $state );
         self::set_marker( $post_id, 'corrected_pending_gate' );
+        $busy_active = true;
+        register_shutdown_function( static function () use ( &$busy_active, $post_id, $user_id, $busy_token ) {
+            if ( $busy_active ) {
+                self::recover_corrected_on_shutdown( $post_id, $user_id, $busy_token );
+            }
+        } );
+        try {
         $request = self::request_for_post( $post_id );
         $post    = get_post( $post_id );
         $summary = (string) ( $post->post_excerpt ?? '' );
@@ -2424,6 +2518,8 @@ class PressHub_AI_Journalist_Approval {
             $errors[] = (string) ( $piges_check['reason'] ?? __( 'The Πηγές list could not be built from verified sources.', 'presshub-ai-editor' ) );
         }
         if ( $errors ) {
+            $busy_active = false;
+            $state = self::clear_corrected_busy_fields( $state );
             return self::corrected_failed( $post_id, $title, $clean_body, $summary, $state, $user_id, implode( ' ', array_filter( $errors ) ), false );
         }
         $all_warnings = array_values( array_unique( array_filter( array_merge(
@@ -2457,10 +2553,18 @@ class PressHub_AI_Journalist_Approval {
                 md5( $content )
             );
         }
+        } catch ( \Throwable $e ) {
+            $busy_active = false;
+            self::recover_corrected_busy_state( $post_id, $user_id, $busy_token, $e->getMessage(), 'exception' );
+            return new WP_Error( 'approval_corrected_failed', __( 'The corrected version could not finish; the article is open for approval again.', 'presshub-ai-editor' ) );
+        }
+        $busy_active = false;
+        $state = self::clear_corrected_busy_fields( $state );
         self::set_marker( $post_id, 'corrected_pending_gate' );
         $state['approval_state'] = 'corrected_pending_gate';
         $state['error']          = '';
         self::save_state( $post_id, $state );
+        try {
         if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
             PressHub_AI_Journalist_History::begin_internal_write();
         }
@@ -2522,6 +2626,24 @@ class PressHub_AI_Journalist_Approval {
         }
         self::forward_editor_response( $post_id, $user_id, 'corrected', $summary, $title, $via );
         return array_merge( [ 'outcome' => 'published', 'status' => 'done' ], $result );
+        } catch ( \Throwable $e ) {
+            // Late failure after the corrected draft was committed: never leave corrected_pending_gate stuck.
+            $after = self::get_state( $post_id );
+            if ( 'corrected_pending_gate' === (string) ( $after['approval_state'] ?? '' ) ) {
+                $after = self::clear_corrected_busy_fields( $after );
+                $after['approval_state'] = 'held_qa';
+                $after['error']          = sprintf(
+                    /* translators: %s: error reason */
+                    __( 'The corrected version check could not finish: %s. The article stays Pending in Held by QA; resubmit the corrected version or edit it in WordPress.', 'presshub-ai-editor' ),
+                    $e->getMessage()
+                );
+                self::save_state( $post_id, $after );
+                self::set_marker( $post_id, 'held' );
+                self::audit( 'journalist_approval_corrected_gate_failed', $post_id, [ 'round' => (int) ( $after['round'] ?? 0 ), 'user_id' => $user_id, 'error' => $e->getMessage() ] );
+            }
+            self::log( 'warning', 'Corrected version run failed after the draft was saved.', [ 'post_id' => $post_id, 'user_id' => $user_id, 'error' => $e->getMessage() ] );
+            return new WP_Error( 'approval_corrected_failed', __( 'The corrected version could not finish; the article was moved to Held by QA so editors can retry.', 'presshub-ai-editor' ) );
+        }
     }
 
     public static function submit_corrected( int $post_id, string $raw_token, string $title, string $body, int $user_id = 0 ) {

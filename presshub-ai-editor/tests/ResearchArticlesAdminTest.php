@@ -812,6 +812,48 @@ raa_check(
 );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
 
+// A corrected run that dies mid-way restores the earlier approval state, logs WARNING, audits, and approvals work again.
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 11 ];
+$pid_die  = 614;
+$hash_die = raa_seed_approval_post( $pid_die, 'die-story', '<p>Original die body with <a href="https://news.example/source-1">Source One</a>.</p>', [], [ 9, 11 ] );
+$rec_log  = sys_get_temp_dir() . '/presshub-594-log-' . getmypid() . '.log';
+@unlink( $rec_log );
+PressHub_AI_Logger::set_log_file_path( $rec_log );
+add_action( 'presshub_ai_research_corrected_before_review', function ( $rpid ) use ( $pid_die ) {
+    if ( (int) $rpid === $pid_die ) {
+        throw new RuntimeException( 'Simulated mid-run death' );
+    }
+}, 10, 2 );
+$GLOBALS['CURRENT_USER_ID'] = 9;
+$die_res = null; $die_threw = '';
+try {
+    $die_res = $AP::submit_corrected_from_screen( $pid_die, 'Die Corrected Title', '<p>Corrected die body with <a href="https://news.example/source-1">Source One</a>.</p>', 9, $hash_die );
+} catch ( Throwable $t ) {
+    $die_threw = $t->getMessage();
+}
+$state_die = $AP::get_state( $pid_die );
+$log_die   = (string) PressHub_AI_Logger::get_recent_logs();
+PressHub_AI_Logger::set_log_file_path( null );
+@unlink( $rec_log );
+$marker_die = (string) get_post_meta( $pid_die, '_presshub_journalist_team_state', true );
+$status_die = (string) ( $GLOBALS['POSTS_STORE'][ $pid_die ]['post_status'] ?? '' );
+$after_approve = $AP::approve( $pid_die, 'tok_' . $pid_die . '_11', 11 );
+raa_check(
+    'a corrected run dying mid-way restores the earlier approval state, logs WARNING, audits, and approvals work again',
+    '' === $die_threw && is_wp_error( $die_res ) && 'approval_corrected_failed' === $die_res->get_error_code()
+        && 'awaiting_approval' === ( $state_die['approval_state'] ?? '' )
+        && empty( $state_die['corrected_busy_token'] )
+        && '' !== (string) ( $state_die['error'] ?? '' )
+        && 'awaiting_approval' === $marker_die
+        && 'pending' === $status_die
+        && false !== strpos( $log_die, '[WARNING]' )
+        && false !== strpos( $log_die, 'Corrected version run did not finish' )
+        && raa_audit_has( 'journalist_approval_corrected_recovered', 'Simulated mid-run death' )
+        && ! is_wp_error( $after_approve )
+        && 'publish' === ( $GLOBALS['POSTS_STORE'][ $pid_die ]['post_status'] ?? '' )
+);
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
+
 // Token paths remain strict and unchanged (valid single-use token works; empty token stays missing).
 $pid_tok  = 609;
 $hash_tok = raa_seed_approval_post( $pid_tok, 'token-story', '<p>Token story body with <a href="https://news.example/source-1">Source One</a>.</p>' );
