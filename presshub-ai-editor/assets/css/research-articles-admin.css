@@ -1,0 +1,553 @@
+/* PressHub -> Research articles submenu & editorial workbench */
+
+.presshub-ra-wrap {
+    max-width: 1280px;
+    margin-top: 16px;
+}
+
+.presshub-ra-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 16px;
+}
+
+.presshub-ra-header-text h1 {
+    margin: 0 0 4px;
+    padding: 0;
+}
+
+.presshub-ra-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.presshub-ra-inline-form {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+}
+
+.presshub-ra-card {
+    background: #fff;
+    border: 1px solid #dcdcde;
+    border-radius: 8px;
+    padding: 16px 20px;
+    margin-bottom: 16px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.presshub-ra-card h2,
+.presshub-ra-card h3 {
+    margin-top: 0;
+}
+
+.presshub-ra-card-warn {
+    border-left: 4px solid #dba617;
+}
+
+.presshub-ra-card-alert {
+    border-left: 4px solid #d63638;
+}
+
+.presshub-ra-notice {
+    margin: 12px 0;
+}
+
+/* Commission drawer */
+.presshub-ra-commission-summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: #2271b1;
+}
+
+.presshub-ra-commission-form {
+    margin-top: 12px;
+}
+
+.presshub-ra-commission-form label,
+.presshub-ra-action-form label {
+    display: block;
+    margin-bottom: 4px;
+}
+
+/* KPI filter strip */
+.presshub-ra-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.presshub-ra-kpi {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background: #fff;
+    border: 1px solid #dcdcde;
+    border-radius: 8px;
+    padding: 12px 14px;
+    text-decoration: none;
+    color: #1d2327;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.presshub-ra-kpi:hover,
+.presshub-ra-kpi:focus {
+    border-color: #2271b1;
+    box-shadow: 0 0 0 1px #2271b1;
+    outline: none;
+}
+
+.presshub-ra-kpi-active {
+    border-color: #2271b1;
+    background: #f0f6fc;
+}
+
+.presshub-ra-kpi-count {
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.1;
+}
+
+.presshub-ra-kpi-label {
+    font-size: 12px;
+    color: #50575e;
+}
+
+/* Filters */
+.presshub-ra-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+/* Article cards */
+.presshub-ra-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.presshub-ra-item-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.presshub-ra-item-title-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.presshub-ra-item-title-wrap h1,
+.presshub-ra-item-title-wrap h2 {
+    margin: 0;
+    padding: 0;
+    font-size: 18px;
+}
+
+.presshub-ra-item-title-wrap h2 a {
+    text-decoration: none;
+    color: #1d2327;
+}
+
+.presshub-ra-item-title-wrap h2 a:hover,
+.presshub-ra-item-title-wrap h2 a:focus {
+    color: #2271b1;
+    text-decoration: underline;
+}
+
+.presshub-ra-item-date {
+    color: #646970;
+    font-size: 13px;
+}
+
+/* Status badges */
+.presshub-ra-badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.6;
+    background: #f0f0f1;
+    color: #2c3338;
+}
+
+.presshub-ra-badge-needs_action {
+    background: #fcf0d6;
+    color: #7c4a03;
+}
+
+.presshub-ra-badge-in_progress {
+    background: #e5f0fa;
+    color: #135e96;
+}
+
+.presshub-ra-badge-attention {
+    background: #fce8e8;
+    color: #8a1f1f;
+}
+
+.presshub-ra-badge-published {
+    background: #e6f4ea;
+    color: #135d33;
+}
+
+.presshub-ra-badge-dropped {
+    background: #f0f0f1;
+    color: #50575e;
+}
+
+/* 6-stage horizontal stepper */
+.presshub-ra-stepper {
+    display: flex;
+    flex-wrap: wrap;
+    list-style: none;
+    margin: 12px 0;
+    padding: 0;
+    gap: 8px;
+}
+
+.presshub-ra-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    background: #f6f7f7;
+    color: #646970;
+    border: 1px solid #dcdcde;
+}
+
+.presshub-ra-step-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #a7aaad;
+}
+
+.presshub-ra-step-done {
+    background: #e6f4ea;
+    border-color: #9ed4b0;
+    color: #135d33;
+}
+
+.presshub-ra-step-done .presshub-ra-step-dot {
+    background: #008a20;
+}
+
+.presshub-ra-step-active {
+    background: #e5f0fa;
+    border-color: #72aee6;
+    color: #135e96;
+    font-weight: 600;
+}
+
+.presshub-ra-step-active .presshub-ra-step-dot {
+    background: #2271b1;
+}
+
+.presshub-ra-step-warn {
+    background: #fcf0d6;
+    border-color: #dba617;
+    color: #7c4a03;
+    font-weight: 600;
+}
+
+.presshub-ra-step-warn .presshub-ra-step-dot {
+    background: #dba617;
+}
+
+.presshub-ra-step-alert {
+    background: #fce8e8;
+    border-color: #d63638;
+    color: #8a1f1f;
+    font-weight: 600;
+}
+
+.presshub-ra-step-alert .presshub-ra-step-dot {
+    background: #d63638;
+}
+
+/* Meta chips */
+.presshub-ra-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.presshub-ra-chip {
+    display: inline-block;
+    padding: 2px 8px;
+    font-size: 12px;
+    border-radius: 4px;
+    background: #f0f0f1;
+    color: #3c434a;
+}
+
+.presshub-ra-chip-warn {
+    background: #fcf0d6;
+    color: #7c4a03;
+}
+
+.presshub-ra-error-line {
+    color: #8a1f1f;
+    font-weight: 500;
+}
+
+.presshub-ra-item-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+/* Workbench breadcrumb & tabs */
+.presshub-ra-breadcrumb {
+    margin-bottom: 10px;
+}
+
+.presshub-ra-breadcrumb a {
+    text-decoration: none;
+    font-weight: 500;
+}
+
+.presshub-ra-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    border-bottom: 1px solid #c3c4c7;
+    margin-bottom: 16px;
+}
+
+.presshub-ra-tab {
+    padding: 10px 16px;
+    text-decoration: none;
+    color: #50575e;
+    font-weight: 600;
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+}
+
+.presshub-ra-tab:hover,
+.presshub-ra-tab:focus {
+    color: #135e96;
+    outline: none;
+}
+
+.presshub-ra-tab-active {
+    background: #fff;
+    color: #1d2327;
+    border-color: #c3c4c7;
+    margin-bottom: -1px;
+}
+
+/* Workbench 2-column grid */
+.presshub-ra-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+    gap: 16px;
+    align-items: start;
+}
+
+@media (max-width: 960px) {
+    .presshub-ra-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.presshub-ra-summary {
+    font-size: 15px;
+    color: #3c434a;
+    border-left: 3px solid #2271b1;
+    padding-left: 12px;
+}
+
+.presshub-ra-draft-body {
+    max-height: 600px;
+    overflow-y: auto;
+    line-height: 1.65;
+    padding-right: 6px;
+}
+
+.presshub-ra-action-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 12px 0;
+}
+
+.presshub-ra-btn-full {
+    width: 100%;
+    text-align: center;
+}
+
+.presshub-ra-corrected-details summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: #2271b1;
+    margin-top: 8px;
+}
+
+/* Checklist */
+.presshub-ra-checklist {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.presshub-ra-checklist li {
+    padding: 6px 0;
+    border-bottom: 1px solid #f0f0f1;
+}
+
+.presshub-ra-ck-mark {
+    display: inline-block;
+    min-width: 58px;
+    text-align: center;
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: 4px;
+    padding: 1px 6px;
+    margin-right: 6px;
+}
+
+.presshub-ra-ck-done .presshub-ra-ck-mark {
+    background: #e6f4ea;
+    color: #135d33;
+}
+
+.presshub-ra-ck-todo .presshub-ra-ck-mark {
+    background: #fcf0d6;
+    color: #7c4a03;
+}
+
+/* Timeline */
+.presshub-ra-actor-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.presshub-ra-pill {
+    padding: 4px 10px;
+    border-radius: 999px;
+    text-decoration: none;
+    font-size: 12px;
+    border: 1px solid #dcdcde;
+    color: #3c434a;
+    background: #fff;
+}
+
+.presshub-ra-pill-active {
+    background: #2271b1;
+    border-color: #2271b1;
+    color: #fff;
+}
+
+.presshub-ra-timeline {
+    list-style: none;
+    margin: 12px 0 0;
+    padding: 0 0 0 18px;
+    border-left: 2px solid #dcdcde;
+}
+
+.presshub-ra-tl-item {
+    position: relative;
+    padding: 0 0 16px 14px;
+}
+
+.presshub-ra-tl-item::before {
+    content: "";
+    position: absolute;
+    left: -24px;
+    top: 6px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #2271b1;
+    border: 2px solid #fff;
+}
+
+.presshub-ra-tl-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+
+.presshub-ra-tl-meta time {
+    color: #646970;
+    font-size: 12px;
+}
+
+.presshub-ra-tl-sublist {
+    margin: 6px 0 0 18px;
+}
+
+/* Revisions & diff */
+.presshub-ra-versions {
+    list-style: none;
+    margin: 12px 0 0;
+    padding: 0;
+}
+
+.presshub-ra-version-row {
+    padding: 12px 0;
+    border-bottom: 1px solid #f0f0f1;
+}
+
+.presshub-ra-diff {
+    background: #f6f7f7;
+    border: 1px solid #dcdcde;
+    border-radius: 6px;
+    padding: 12px;
+    margin: 12px 0;
+}
+
+.presshub-ra-diff ins,
+.presshub-ra-diff .presshub-pv-ins {
+    background: #d1fadf;
+    color: #065f46;
+    text-decoration: none;
+}
+
+.presshub-ra-diff del,
+.presshub-ra-diff .presshub-pv-del {
+    background: #fee4e2;
+    color: #912018;
+}
+
+/* Sources table */
+.presshub-ra-table {
+    margin-top: 12px;
+}
+
+@media (max-width: 480px) {
+    .presshub-ra-kpis {
+        grid-template-columns: repeat(2, 1fr);
+    }
+    .presshub-ra-card {
+        padding: 12px 14px;
+    }
+}

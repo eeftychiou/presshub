@@ -55,6 +55,7 @@ function amc_build_menu(): array {
     $GLOBALS['MENU_PAGES']    = [];
     $GLOBALS['SUBMENU_PAGES'] = [];
     PressHub_Admin_Menu::add_top_level();
+    PressHub_AI_Research_Articles_Admin::add_admin_menu();
     ( new PressHub_AI_Briefing_Admin() )->add_admin_menu();
     ( new PressHub_AI_QA_Reviews_Admin() )->add_admin_menu();
     ( new PressHub_AI_QA_Held_Admin() )->add_admin_menu();
@@ -88,6 +89,7 @@ function amc_ajax( callable $fn, array $post = [] ): ?array {
 
 $expected = [
     'presshub-ai-briefing-hub'       => 'Daily Briefing Hub',
+    'presshub-ai-research-articles'  => 'Research articles',
     'presshub-ai-generation-records' => 'Generation records',
     'presshub-ai-qa-reviews'         => 'QA reviews',
     'presshub-ai-qa-held'            => 'Held by QA',

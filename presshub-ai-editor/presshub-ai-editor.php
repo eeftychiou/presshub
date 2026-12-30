@@ -294,6 +294,8 @@ require_once PRESSHUB_AI_DIR . 'includes/class-journalist-research-profile.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-pipeline.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-research-articles.php';
 PressHub_AI_Research_Articles::register_hooks();
+require_once PRESSHUB_AI_DIR . 'includes/class-research-articles-admin.php';
+PressHub_AI_Research_Articles_Admin::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-questions.php';
 PressHub_AI_Journalist_Questions::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-journalist-approval.php';

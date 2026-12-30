@@ -274,6 +274,11 @@ class PressHub_AI_Research_Articles {
             && (bool) get_transient( self::save_fail_transient_key( $date, $slug ) );
     }
 
+    /** Public read-only check whether a topic is currently halted after a run-state save failure. */
+    public static function is_topic_save_halted( string $date, string $slug ): bool {
+        return self::is_save_failed_halted( $date, $slug );
+    }
+
     private static function clear_save_failed_halt( string $date, string $slug ): void {
         if ( '' !== sanitize_key( sanitize_title( $slug ) ) && function_exists( 'delete_transient' ) ) {
             delete_transient( self::save_fail_transient_key( $date, $slug ) );

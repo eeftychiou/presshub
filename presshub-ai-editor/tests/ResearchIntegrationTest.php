@@ -568,7 +568,11 @@ ri_check( 'multi-story heuristic topic is not rejected: both slots run and the H
 $card = $RA::render_hub_card( $date );
 ri_check( 'Hub research card shows Run now, Retry failed topic and nonce action', false !== strpos( $card, 'Research articles' ) && false !== strpos( $card, 'Run now' ) && false !== strpos( $card, 'Retry failed topic' ) && false !== strpos( $card, $RA::RUN_ACTION ) && false !== strpos( $card, $RA::RETRY_ACTION ) );
 $hub = presshub_test_render_hub_page( $date );
-ri_check( 'Hub research card is rendered on the Daily Briefing Hub page', false !== strpos( $hub, 'presshub-research-articles-card' ) && false !== strpos( $hub, 'Research articles' ) );
+ri_check( 'Daily Briefing Hub no longer renders the removed Research articles card', false === strpos( $hub, 'presshub-research-articles-card' ) );
+ob_start();
+PressHub_AI_Research_Articles_Admin::render_page();
+$ra_page = (string) ob_get_clean();
+ri_check( 'Research articles submenu renders the dedicated Research articles page', false !== strpos( $ra_page, 'presshub-research-articles-page' ) && false !== strpos( $ra_page, 'Research articles' ) );
 
 // #501/#524: each failed topic's retry form lives inside its own topic row,
 // named with the topic and the next attempt; a topic at MAX_ATTEMPTS keeps its

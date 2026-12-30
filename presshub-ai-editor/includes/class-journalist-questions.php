@@ -813,7 +813,9 @@ class PressHub_AI_Journalist_Questions {
         }
         $deadline  = function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d H:i', (int) $row['expires_at'] ) : gmdate( 'Y-m-d H:i', (int) $row['expires_at'] );
         $edit_link = $row['post_id'] > 0 ? admin_url( 'post.php?post=' . (int) $row['post_id'] . '&action=edit#presshub-team-question' ) : '';
-        $hub_link  = admin_url( 'admin.php?page=presshub-ai&section=daily-briefing#presshub-research-articles-card' );
+        $hub_link  = class_exists( 'PressHub_AI_Research_Articles_Admin' )
+            ? PressHub_AI_Research_Articles_Admin::url()
+            : admin_url( 'admin.php?page=presshub-ai-research-articles' );
         $outcome   = ! empty( $row['blocking'] )
             ? __( 'If nobody answers before the deadline, the team run stops and the single-writer fallback runs into the same post when fallback is on.', 'presshub-ai-editor' )
             : __( 'If nobody answers before the deadline, the question becomes an open question and the team continues without inventing an answer.', 'presshub-ai-editor' );
@@ -1432,7 +1434,9 @@ class PressHub_AI_Journalist_Questions {
         $result = self::respond( $id, $answer, $decline, $reason, $user_id, [ 'via' => 'screen', 'action' => $run_action ] );
         $back    = $row && (int) $row['post_id'] > 0
             ? admin_url( 'post.php?post=' . (int) $row['post_id'] . '&action=edit#presshub-team-question' )
-            : admin_url( 'admin.php?page=presshub-ai&section=daily-briefing#presshub-research-articles-card' );
+            : ( class_exists( 'PressHub_AI_Research_Articles_Admin' )
+                ? PressHub_AI_Research_Articles_Admin::url()
+                : admin_url( 'admin.php?page=presshub-ai-research-articles' ) );
         if ( function_exists( 'wp_get_referer' ) ) {
             $ref = wp_get_referer();
             if ( $ref ) {
