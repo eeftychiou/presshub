@@ -144,6 +144,15 @@ function raa_seed_approval_post( int $pid, string $slug, string $body, array $st
     return $hash;
 }
 
+function raa_has_corrected_busy_fields( array $state ): bool {
+    foreach ( [ 'corrected_busy_token', 'corrected_busy_started_at', 'corrected_busy_stage', 'corrected_previous_state', 'corrected_previous_marker' ] as $key ) {
+        if ( array_key_exists( $key, $state ) ) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function raa_audit_has( string $event_type, string $needle ): bool {
     global $wpdb;
     $table = PressHub_AI_Audit_Logger::get_table_name();
@@ -852,6 +861,132 @@ raa_check(
         && ! is_wp_error( $after_approve )
         && 'publish' === ( $GLOBALS['POSTS_STORE'][ $pid_die ]['post_status'] ?? '' )
 );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
+
+// Shutdown fallback, comments_open restoration, gate-stage catch, and refused-correction cleanliness.
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 11 ];
+$rec_log2 = sys_get_temp_dir() . '/presshub-594-log2-' . getmypid() . '.log';
+@unlink( $rec_log2 );
+PressHub_AI_Logger::set_log_file_path( $rec_log2 );
+
+// (a) Shutdown fallback during review restores the earlier state and approvals work again.
+$pid_shut = 615;
+$hash_shut = raa_seed_approval_post( $pid_shut, 'shutdown-review-story', '<p>Shutdown review body with <a href="https://news.example/source-1">Source One</a>.</p>', [], [ 9, 11 ] );
+$state_shut = $AP::get_state( $pid_shut );
+$state_shut['approval_state']           = 'corrected_pending_gate';
+$state_shut['error']                    = '';
+$state_shut['corrected_busy_token']     = 'busy_shutdown_615';
+$state_shut['corrected_busy_started_at'] = time();
+$state_shut['corrected_busy_stage']     = 'review';
+$state_shut['corrected_previous_state'] = 'awaiting_approval';
+$state_shut['corrected_previous_marker'] = 'awaiting_approval';
+$AP::save_state( $pid_shut, $state_shut );
+update_post_meta( $pid_shut, '_presshub_journalist_team_state', 'corrected_pending_gate' );
+$AP::recover_corrected_on_shutdown( $pid_shut, 9, 'busy_shutdown_615' );
+$after_shut = $AP::get_state( $pid_shut );
+$marker_shut = (string) get_post_meta( $pid_shut, '_presshub_journalist_team_state', true );
+$approve_shut = $AP::approve( $pid_shut, 'tok_' . $pid_shut . '_11', 11 );
+raa_check(
+    'shutdown fallback during review restores earlier state, clears busy fields, logs/audits and approvals work again',
+    'awaiting_approval' === ( $after_shut['approval_state'] ?? '' )
+        && 'awaiting_approval' === $marker_shut
+        && '' !== (string) ( $after_shut['error'] ?? '' )
+        && ! raa_has_corrected_busy_fields( $after_shut )
+        && raa_audit_has( 'journalist_approval_corrected_recovered', '"source":"shutdown"' )
+        && ! is_wp_error( $approve_shut )
+        && 'publish' === ( $GLOBALS['POSTS_STORE'][ $pid_shut ]['post_status'] ?? '' )
+);
+
+// (b) Shutdown fallback during the gate marks Held by QA and audits the gate recovery.
+$pid_shut_gate = 617;
+raa_seed_approval_post( $pid_shut_gate, 'shutdown-gate-story', '<p>Shutdown gate body.</p>', [], [ 9, 11 ] );
+$state_sg = $AP::get_state( $pid_shut_gate );
+$state_sg['approval_state']           = 'corrected_pending_gate';
+$state_sg['error']                    = '';
+$state_sg['corrected_busy_token']     = 'busy_shutdown_gate_617';
+$state_sg['corrected_busy_started_at'] = time();
+$state_sg['corrected_busy_stage']     = 'gate';
+$state_sg['corrected_previous_state'] = 'awaiting_approval';
+$state_sg['corrected_previous_marker'] = 'awaiting_approval';
+$AP::save_state( $pid_shut_gate, $state_sg );
+update_post_meta( $pid_shut_gate, '_presshub_journalist_team_state', 'corrected_pending_gate' );
+$AP::recover_corrected_on_shutdown( $pid_shut_gate, 9, 'busy_shutdown_gate_617' );
+$after_sg = $AP::get_state( $pid_shut_gate );
+raa_check(
+    'shutdown fallback during the gate moves the article to held_qa with marker held, audit and cleared busy fields',
+    'held_qa' === ( $after_sg['approval_state'] ?? '' )
+        && 'held' === (string) get_post_meta( $pid_shut_gate, '_presshub_journalist_team_state', true )
+        && '' !== (string) ( $after_sg['error'] ?? '' )
+        && ! raa_has_corrected_busy_fields( $after_sg )
+        && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_shut_gate ]['post_status'] ?? '' )
+        && raa_audit_has( 'journalist_approval_corrected_gate_recovered', '"source":"shutdown"' )
+);
+
+$log2_so_far = (string) PressHub_AI_Logger::get_recent_logs();
+raa_check( 'shutdown recovery paths log WARNING lines', false !== strpos( $log2_so_far, '[WARNING]' ) && false !== strpos( $log2_so_far, 'Corrected version run did not finish' ) && false !== strpos( $log2_so_far, 'Corrected version check ended early' ) );
+
+// (c) A comments_open previous state comes back as comments_open.
+$pid_shut_open = 616;
+raa_seed_approval_post( $pid_shut_open, 'shutdown-open-story', '<p>Shutdown open body.</p>', [], [ 9, 11 ] );
+$state_so = $AP::get_state( $pid_shut_open );
+$state_so['approval_state']           = 'corrected_pending_gate';
+$state_so['error']                    = '';
+$state_so['comments_started_at']      = time();
+$state_so['corrected_busy_token']     = 'busy_shutdown_open_616';
+$state_so['corrected_busy_started_at'] = time();
+$state_so['corrected_busy_stage']     = 'review';
+$state_so['corrected_previous_state'] = 'comments_open';
+$state_so['corrected_previous_marker'] = 'comments_open';
+$AP::save_state( $pid_shut_open, $state_so );
+update_post_meta( $pid_shut_open, '_presshub_journalist_team_state', 'corrected_pending_gate' );
+$AP::recover_corrected_on_shutdown( $pid_shut_open, 9, 'busy_shutdown_open_616' );
+$after_so = $AP::get_state( $pid_shut_open );
+raa_check(
+    'shutdown fallback restores a comments_open previous state and marker, clearing busy fields',
+    'comments_open' === ( $after_so['approval_state'] ?? '' )
+        && 'comments_open' === (string) get_post_meta( $pid_shut_open, '_presshub_journalist_team_state', true )
+        && (int) ( $after_so['comments_started_at'] ?? 0 ) > 0
+        && ! raa_has_corrected_busy_fields( $after_so )
+);
+
+// (d) Gate-stage Throwable moves the article to held_qa, audits gate failure, logs WARNING.
+$pid_gate = 618;
+$hash_gate = raa_seed_approval_post( $pid_gate, 'gate-death-story', '<p>Original gate body with <a href="https://news.example/source-1">Source One</a>.</p>', [], [ 9, 11 ] );
+add_action( 'presshub_ai_research_corrected_before_gate', function ( $gpid ) use ( $pid_gate ) {
+    if ( (int) $gpid === $pid_gate ) {
+        throw new RuntimeException( 'Simulated gate death' );
+    }
+}, 10, 2 );
+$GLOBALS['CURRENT_USER_ID'] = 9;
+$gate_res = $AP::submit_corrected_from_screen( $pid_gate, 'Gate Corrected Title', '<p>Gate corrected body with <a href="https://news.example/source-1">Source One</a>.</p>', 9, $hash_gate );
+$state_gate = $AP::get_state( $pid_gate );
+raa_check(
+    'a Throwable in the gate stage moves the article to held_qa, clears busy fields, audits gate failure and logs WARNING',
+    is_wp_error( $gate_res ) && 'approval_corrected_failed' === $gate_res->get_error_code()
+        && 'held_qa' === ( $state_gate['approval_state'] ?? '' )
+        && 'held' === (string) get_post_meta( $pid_gate, '_presshub_journalist_team_state', true )
+        && ! raa_has_corrected_busy_fields( $state_gate )
+        && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pid_gate ]['post_status'] ?? '' )
+        && raa_audit_has( 'journalist_approval_corrected_gate_failed', 'Simulated gate death' )
+        && raa_audit_has( 'journalist_approval_corrected_gate_failed', '"result_state":"held_qa"' )
+        && raa_audit_has( 'journalist_approval_corrected_gate_failed', '"moved_to_held":true' )
+        && false !== strpos( (string) PressHub_AI_Logger::get_recent_logs(), 'Corrected version run failed after the draft was saved' )
+);
+
+// (e) A deterministic check refusal leaves no busy fields behind.
+$pid_refuse = 619;
+$hash_refuse = raa_seed_approval_post( $pid_refuse, 'refuse-death-story', '<p>Original refuse body.</p>', [], [ 9, 11 ] );
+$refuse = $AP::submit_corrected_from_screen( $pid_refuse, 'Refused Corrected Title', '<p>Bad <a href="https://evil.example/unverified">link</a>.</p>', 9, $hash_refuse );
+$state_refuse = $AP::get_state( $pid_refuse );
+raa_check(
+    'a refused corrected version leaves no corrected_busy_* fields and stays held_qa',
+    is_array( $refuse ) && 'failed' === (string) ( $refuse['outcome'] ?? '' )
+        && 'held_qa' === ( $state_refuse['approval_state'] ?? '' )
+        && 'held' === (string) get_post_meta( $pid_refuse, '_presshub_journalist_team_state', true )
+        && ! raa_has_corrected_busy_fields( $state_refuse )
+);
+PressHub_AI_Logger::set_log_file_path( null );
+@unlink( $rec_log2 );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
 
 // Token paths remain strict and unchanged (valid single-use token works; empty token stays missing).
