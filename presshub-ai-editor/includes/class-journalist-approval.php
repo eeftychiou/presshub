@@ -711,8 +711,8 @@ class PressHub_AI_Journalist_Approval {
         return [
             'post_id'        => $post_id,
             'round'          => (int) ( $state['round'] ?? 0 ),
-            'version_no'     => max( 1, (int) ( $info['version']['version_no'] ?? 1 ) ),
-            'version_hash'   => (string) ( $info['version_hash'] ?? '' ),
+            'version_no'     => max( 1, (int) ( $info['version']['version_no'] ?? ( $state['version_no'] ?? 1 ) ) ),
+            'version_hash'   => (string) ( $info['version_hash'] ?? ( $state['version_hash'] ?? '' ) ),
             'headline'       => $post ? (string) $post->post_title : '',
             'summary'        => $post ? (string) $post->post_excerpt : '',
             'body'           => $post ? (string) $post->post_content : '',
@@ -2007,6 +2007,15 @@ class PressHub_AI_Journalist_Approval {
         if ( is_wp_error( $info ) ) {
             return $info;
         }
+        $current_round = (int) ( $state['round'] ?? 0 );
+        foreach ( (array) ( $state['round_comments'] ?? [] ) as $existing_comment ) {
+            if ( is_array( $existing_comment ) && (int) ( $existing_comment['approver_id'] ?? 0 ) === $user_id && (int) ( $existing_comment['round'] ?? 0 ) === $current_round ) {
+                return new WP_Error( 'approval_comments_duplicate', __( 'You already sent comments for this approval round.', 'presshub-ai-editor' ) );
+            }
+        }
+        if ( 'comments_open' === (string) ( $state['approval_state'] ?? '' ) && ( ! empty( $state['comments_queued'] ) || (int) ( $state['comments_started_at'] ?? 0 ) > 0 ) ) {
+            return new WP_Error( 'approval_revision_running', __( 'A comment revision is already queued or running; wait for it to finish before sending more comments.', 'presshub-ai-editor' ) );
+        }
         if ( null !== $token ) {
             self::consume_token( $token, 'comments', false );
         }
@@ -2383,6 +2392,12 @@ class PressHub_AI_Journalist_Approval {
         if ( null !== $token ) {
             self::consume_token( $token, 'corrected', false );
         }
+        // Mark the article busy before deterministic checks and the synchronous principles review so no sibling
+        // approver can approve/comment the old version, start another revision, or reply by email while this runs.
+        $state['approval_state'] = 'corrected_pending_gate';
+        $state['error']          = '';
+        self::save_state( $post_id, $state );
+        self::set_marker( $post_id, 'corrected_pending_gate' );
         $request = self::request_for_post( $post_id );
         $post    = get_post( $post_id );
         $summary = (string) ( $post->post_excerpt ?? '' );
@@ -2421,6 +2436,7 @@ class PressHub_AI_Journalist_Approval {
             'via'  => 'corrected',
         ] );
         $content = $clean_body . $piges_html;
+        do_action( 'presshub_ai_research_corrected_before_review', $post_id, $user_id );
         if ( class_exists( 'PressHub_AI_Research_Principles' ) ) {
             $review_topic = [
                 'title' => (string) ( $request['brief']['title'] ?? '' ),

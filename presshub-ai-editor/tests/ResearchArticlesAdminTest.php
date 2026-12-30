@@ -715,6 +715,26 @@ raa_check(
         && raa_audit_has( 'journalist_approval_comments', 'screen_direct' )
 );
 
+// Repeat screen comments are refused while the revision is queued; sibling comments wait for the next round.
+$state_before_repeat = $AP::get_state( $pid_comments );
+$events_before_repeat = count( (array) ( $GLOBALS['SCHEDULED_EVENTS'] ?? [] ) );
+$repeat_comments = $AP::submit_comments_from_screen( $pid_comments, 'Second submit while open', 9, $hash_comments );
+$sibling_comments = $AP::submit_comments( $pid_comments, 'tok_' . $pid_comments . '_11', 'Sibling submit while queued', 11 );
+$state_after_repeat = $AP::get_state( $pid_comments );
+$tok11_after_repeat = null;
+foreach ( $AP::get_tokens( $pid_comments ) as $tr ) {
+    if ( 11 === (int) $tr['user_id'] ) { $tok11_after_repeat = $tr; }
+}
+raa_check(
+    'repeat screen comments while comments_open are refused (one comment per approver; none queued while revision runs)',
+    is_wp_error( $repeat_comments ) && 'approval_comments_duplicate' === $repeat_comments->get_error_code()
+        && is_wp_error( $sibling_comments ) && 'approval_revision_running' === $sibling_comments->get_error_code()
+        && (int) ( $state_after_repeat['comment_round'] ?? 0 ) === (int) ( $state_before_repeat['comment_round'] ?? 0 )
+        && count( (array) ( $state_after_repeat['round_comments'] ?? [] ) ) === count( (array) ( $state_before_repeat['round_comments'] ?? [] ) )
+        && count( (array) ( $GLOBALS['SCHEDULED_EVENTS'] ?? [] ) ) === $events_before_repeat
+        && $tok11_after_repeat && 0 === (int) $tok11_after_repeat['used_at']
+);
+
 $_GET = [ 'page' => $A::PAGE_SLUG, 'post_id' => $pid_comments, 'tab' => 'review' ];
 ob_start();
 $A::render_page();
@@ -756,21 +776,39 @@ raa_check(
         && raa_audit_has( 'journalist_approval_corrected_submitted', 'screen_direct' )
 );
 
-// A refused corrected version must not burn other approvers' email links.
+// A corrected version marks the article busy before checks/review; sibling token, screen and mailbox approvals during the run are refused.
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9, 11 ];
-$pid_corr_bad  = 612;
-$hash_corr_bad = raa_seed_approval_post( $pid_corr_bad, 'corrected-refused-story', '<p>Original body with <a href="https://news.example/source-1">Source One</a>.</p>', [], [ 9, 11 ] );
-$GLOBALS['CURRENT_USER_ID'] = 9;
-$bad_corr = $AP::submit_corrected_from_screen( $pid_corr_bad, 'Bad Corrected Story', '<p>Body links to <a href="https://evil.example/unverified">bad</a>.</p>', 9, $hash_corr_bad );
-$tok11_bad = null;
-foreach ( $AP::get_tokens( $pid_corr_bad ) as $tr ) {
-    if ( 11 === (int) $tr['user_id'] ) { $tok11_bad = $tr; }
+$pid_race    = 613;
+$hash_race   = raa_seed_approval_post( $pid_race, 'race-story', '<p>Original race body with <a href="https://news.example/source-1">Source One</a>.</p>', [], [ 9, 11 ] );
+$race_reply  = 'race_reply_' . $pid_race;
+foreach ( ( $wpdb->tables[ $AP::table() ] ?? [] ) as $ri => $rrow ) {
+    if ( (int) ( $rrow['post_id'] ?? 0 ) === $pid_race && (int) ( $rrow['user_id'] ?? 0 ) === 11 ) {
+        $wpdb->tables[ $AP::table() ][ $ri ]['reply_code_hash'] = hash( 'sha256', $race_reply );
+    }
 }
+$race_seen = [];
+add_action( 'presshub_ai_research_corrected_before_review', function ( $rpid, $ruid ) use ( &$race_seen, $pid_race, $hash_race, $race_reply, $AP ) {
+    if ( (int) $rpid !== $pid_race ) {
+        return;
+    }
+    $race_seen['token']      = $AP::approve( $rpid, 'tok_' . $rpid . '_11', 11 );
+    $race_seen['screen']     = $AP::approve_from_screen( $rpid, 11, $hash_race );
+    $race_seen['mail']       = $AP::handle_mailbox_reply( $rpid, $race_reply, 'approve', '', 11 );
+    $race_seen['state_mid']  = (string) ( $AP::get_state( $rpid )['approval_state'] ?? '' );
+    $race_seen['status_mid'] = (string) ( $GLOBALS['POSTS_STORE'][ $rpid ]['post_status'] ?? '' );
+}, 10, 2 );
+$GLOBALS['CURRENT_USER_ID'] = 9;
+$race_res = $AP::submit_corrected_from_screen( $pid_race, 'Race Corrected Title', '<p>Corrected race body with <a href="https://news.example/source-1">Source One</a>.</p>', 9, $hash_race );
 raa_check(
-    'refused screen corrected version does not consume sibling approver tokens',
-    is_array( $bad_corr ) && 'published' !== (string) ( $bad_corr['outcome'] ?? '' )
-        && $tok11_bad && 0 === (int) $tok11_bad['used_at']
-        && 'publish' !== ( $GLOBALS['POSTS_STORE'][ $pid_corr_bad ]['post_status'] ?? '' )
+    'sibling approvals during the corrected-version review are refused and the old version never publishes',
+    is_array( $race_res ) && 'published' === (string) ( $race_res['outcome'] ?? '' )
+        && is_wp_error( $race_seen['token'] ?? null ) && 'approval_state_not_open' === ( $race_seen['token']->get_error_code() ?? '' )
+        && is_wp_error( $race_seen['screen'] ?? null ) && 'approval_not_waiting' === ( $race_seen['screen']->get_error_code() ?? '' )
+        && is_wp_error( $race_seen['mail'] ?? null ) && 'approval_state_not_open' === ( $race_seen['mail']->get_error_code() ?? '' )
+        && 'corrected_pending_gate' === ( $race_seen['state_mid'] ?? '' )
+        && 'pending' === ( $race_seen['status_mid'] ?? '' )
+        && 'publish' === ( $GLOBALS['POSTS_STORE'][ $pid_race ]['post_status'] ?? '' )
+        && false !== strpos( (string) ( $GLOBALS['POSTS_STORE'][ $pid_race ]['post_title'] ?? '' ), 'Race Corrected Title' )
 );
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
 
@@ -893,6 +931,8 @@ $wr_history_queries = array_values( array_filter( $wpdb->queries, static functio
 } ) );
 raa_check( 'workbench review tab does not query the full work_request evidence row', empty( $wr_queries ) );
 raa_check( 'workbench review tab loads no history rows (uses post meta + light package only)', empty( $wr_history_queries ) );
+$light_pkg = $AP::approval_package( $pid, null, false );
+raa_check( 'light review approval package still names the reviewed version hash', (string) ( $light_pkg['version_hash'] ?? '' ) === (string) ( $AP::get_state( $pid )['version_hash'] ?? '' ) && (string) ( $light_pkg['version_hash'] ?? '' ) !== '' );
 
 $wpdb->queries = [];
 $_GET = [ 'page' => $A::PAGE_SLUG, 'post_id' => $pid, 'tab' => 'mail' ];

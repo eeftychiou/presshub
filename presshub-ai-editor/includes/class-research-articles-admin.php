@@ -40,6 +40,9 @@ class PressHub_AI_Research_Articles_Admin {
     /** @var array<string,array> Pending questions for pre-post topics keyed by date:sanitized-slug. */
     private static array $pending_by_topic = [];
 
+    /** @var array<int,array> Light post rows (ID, title, status — never post_content) primed for the list. */
+    private static array $light_posts = [];
+
     public static function register_hooks(): void {
         if ( self::$hooks_registered || ! function_exists( 'add_action' ) ) {
             return;
@@ -268,6 +271,7 @@ class PressHub_AI_Research_Articles_Admin {
         self::prime_pending_questions();
 
         $source_ids = [];
+        $run_topics = [];
         if ( class_exists( 'PressHub_AI_Research_Articles' ) ) {
             foreach ( $dates as $date ) {
                 if ( '' !== $date_f && $date !== $date_f ) {
@@ -286,15 +290,7 @@ class PressHub_AI_Research_Articles_Admin {
                     if ( $post_id > 0 ) {
                         $source_ids[] = $post_id;
                     }
-                    $item    = self::build_item( $date, $slug, $post_id, $topic );
-                    $idx     = count( $items );
-                    $items[] = $item;
-                    if ( $post_id > 0 ) {
-                        $by_post[ $post_id ] = $idx;
-                    }
-                    if ( '' !== $slug ) {
-                        $by_topic[ $date . ':' . sanitize_title( $slug ) ] = $idx;
-                    }
+                    $run_topics[] = [ 'date' => $date, 'slug' => $slug, 'post_id' => $post_id, 'topic' => $topic ];
                 }
             }
         }
@@ -302,15 +298,15 @@ class PressHub_AI_Research_Articles_Admin {
         $post_ids = [];
         if ( function_exists( 'get_posts' ) ) {
             $args = [
-                'post_type'              => 'post',
-                'post_status'            => [ 'publish', 'future', 'pending', 'draft', 'private' ],
-                'posts_per_page'         => -1,
-                'no_found_rows'          => true,
-                'suppress_filters'       => false,
-                'update_post_meta_cache' => true,
-                'meta_key'               => '_presshub_research_article_date', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- research posts only; every post meta cached in one batch below.
-                'orderby'                => 'meta_value',
-                'order'                  => 'DESC',
+                'post_type'        => 'post',
+                'post_status'      => [ 'publish', 'future', 'pending', 'draft', 'private' ],
+                'posts_per_page'   => -1,
+                'fields'           => 'ids',
+                'no_found_rows'    => true,
+                'suppress_filters' => false,
+                'meta_key'         => '_presshub_research_article_date', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- research posts only; light rows and one meta cache batch below.
+                'orderby'          => 'meta_value',
+                'order'            => 'DESC',
             ];
             if ( '' !== $date_f ) {
                 $args['meta_query'] = [ [ 'key' => '_presshub_research_article_date', 'value' => $date_f ] ]; // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- exact day filter.
@@ -318,7 +314,7 @@ class PressHub_AI_Research_Articles_Admin {
             $posts = get_posts( $args );
             foreach ( (array) $posts as $p ) {
                 $pid = is_object( $p ) ? (int) ( $p->ID ?? 0 ) : (int) $p;
-                if ( $pid <= 0 || isset( $by_post[ $pid ] ) ) {
+                if ( $pid <= 0 || in_array( $pid, $post_ids, true ) ) {
                     continue;
                 }
                 $post_ids[] = $pid;
@@ -328,9 +324,28 @@ class PressHub_AI_Research_Articles_Admin {
         if ( $all_ids && function_exists( 'update_meta_cache' ) ) {
             update_meta_cache( 'post', $all_ids );
         }
+        self::prime_light_posts( $all_ids );
+
+        foreach ( $run_topics as $rt ) {
+            $date    = (string) $rt['date'];
+            $slug    = (string) $rt['slug'];
+            $post_id = (int) $rt['post_id'];
+            $item    = self::build_item( $date, $slug, $post_id, (array) $rt['topic'] );
+            $idx     = count( $items );
+            $items[] = $item;
+            if ( $post_id > 0 ) {
+                $by_post[ $post_id ] = $idx;
+            }
+            if ( '' !== $slug ) {
+                $by_topic[ $date . ':' . sanitize_title( $slug ) ] = $idx;
+            }
+        }
+
         foreach ( $post_ids as $pid ) {
-            $post = get_post( $pid );
-            if ( ! $post || 'trash' === (string) ( $post->post_status ?? '' ) ) {
+            if ( isset( $by_post[ $pid ] ) ) {
+                continue;
+            }
+            if ( ! isset( self::$light_posts[ $pid ] ) ) {
                 continue;
             }
             $pdate = (string) get_post_meta( $pid, '_presshub_research_article_date', true );
@@ -338,6 +353,10 @@ class PressHub_AI_Research_Articles_Admin {
                 continue;
             }
             if ( '' !== $date_f && $pdate !== $date_f ) {
+                continue;
+            }
+            $light_status = isset( self::$light_posts[ $pid ]['post_status'] ) ? (string) self::$light_posts[ $pid ]['post_status'] : '';
+            if ( 'trash' === $light_status ) {
                 continue;
             }
             $pslug = (string) get_post_meta( $pid, '_presshub_research_article_topic_key', true );
@@ -393,8 +412,56 @@ class PressHub_AI_Research_Articles_Admin {
         } ) );
     }
 
+    /**
+     * Prime only ID/title/status for all listed research posts (no post_content).
+     * Uses a direct posts-table query in WordPress; falls back to get_post in minimal test stubs.
+     */
+    private static function prime_light_posts( array $post_ids ): void {
+        global $wpdb;
+        self::$light_posts = [];
+        if ( empty( $post_ids ) ) {
+            return;
+        }
+        if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->posts ) && method_exists( $wpdb, 'get_results' ) && method_exists( $wpdb, 'prepare' ) ) {
+            $in   = implode( ', ', array_fill( 0, count( $post_ids ), '%d' ) );
+            $sql  = $wpdb->prepare( "SELECT ID, post_title, post_status FROM {$wpdb->posts} WHERE ID IN ({$in})", ...$post_ids ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- table from wpdb prefix, IDs placeholdered.
+            $rows = (array) $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL prepared above.
+            foreach ( $rows as $row ) {
+                if ( ! is_array( $row ) || empty( $row['ID'] ) ) {
+                    continue;
+                }
+                self::$light_posts[ (int) $row['ID'] ] = [
+                    'ID'          => (int) $row['ID'],
+                    'post_title'  => (string) ( $row['post_title'] ?? '' ),
+                    'post_status' => (string) ( $row['post_status'] ?? '' ),
+                ];
+            }
+        }
+        foreach ( $post_ids as $pid ) {
+            $pid = (int) $pid;
+            if ( $pid <= 0 || isset( self::$light_posts[ $pid ] ) ) {
+                continue;
+            }
+            $post = get_post( $pid );
+            if ( $post ) {
+                self::$light_posts[ $pid ] = [
+                    'ID'          => $pid,
+                    'post_title'  => (string) ( $post->post_title ?? '' ),
+                    'post_status' => (string) ( $post->post_status ?? '' ),
+                ];
+            }
+        }
+    }
+
     private static function build_item( string $date, string $slug, int $post_id, array $topic ): array {
-        $post           = $post_id > 0 ? get_post( $post_id ) : null;
+        $post = null;
+        if ( $post_id > 0 ) {
+            if ( isset( self::$light_posts[ $post_id ] ) ) {
+                $post = (object) self::$light_posts[ $post_id ];
+            } else {
+                $post = get_post( $post_id );
+            }
+        }
         $post_status    = $post ? (string) ( $post->post_status ?? '' ) : '';
         $marker         = $post_id > 0 ? (string) get_post_meta( $post_id, '_presshub_journalist_team_state', true ) : '';
         $approval_state = ( $post_id > 0 && class_exists( 'PressHub_AI_Journalist_Approval' ) )
