@@ -232,6 +232,7 @@ $reset_world = static function ( array $extra = [] ) use ( $providers ): void {
     $GLOBALS['RT_REQUESTS'] = [];
     $GLOBALS['RT_QUEUE'] = [];
     $GLOBALS['RT_PACK_CALLS'] = 0;
+    $GLOBALS['TRANSIENT_STORE'] = [];
     $GLOBALS['WP_INSERTED_POSTS'] = [];
     $GLOBALS['WP_INSERT_POST_COUNTER'] = 100;
     global $wpdb;
@@ -965,12 +966,15 @@ ri_check(
         && ! empty( $sv_loaded['topics'][0]['source_stats'] )
 );
 
-// 14b. save_run_state() retries once with lossless 4-byte emoji encoding when first DB write fails.
+// 14b. save_run_state() retries once with lossless 4-byte UTF-8 encoding (including non-emoji chars when wp_encode_emoji() exists).
 $em_child = sys_get_temp_dir() . '/presshub-ri-emoji-' . uniqid() . '.php';
 $em_log   = sys_get_temp_dir() . '/presshub-ri-emoji-' . uniqid() . '.log';
 $em_code  = '<?php
 $GLOBALS["OPTIONS_STORE"] = [];
 $GLOBALS["EMOJI_ATTEMPTS"] = 0;
+function wp_encode_emoji( $content ) {
+    return str_replace( "\xF0\x9F\x92\xA1", "&#x1f4a1;", (string) $content );
+}
 function update_option( $key, $value, $autoload = null ) {
     if ( 0 === strpos( (string) $key, "presshub_ai_research_articles_run_" ) ) {
         $GLOBALS["EMOJI_ATTEMPTS"]++;
@@ -989,12 +993,12 @@ PressHub_AI_Logger::set_log_file_path( ' . var_export( $em_log, true ) . ' );
 $ok = PressHub_AI_Research_Articles::save_run_state( "2026-12-16", [
     "date" => "2026-12-16",
     "status" => "running",
-    "topics" => [ [ "slug" => "emoji-topic", "title" => "News \xF0\x9F\x92\xA1 update", "status" => "pending" ] ],
+    "topics" => [ [ "slug" => "emoji-topic", "title" => "News \xF0\x9F\x92\xA1 \xF0\x9D\x97\x95 update", "status" => "pending" ] ],
 ] );
 $saved = PressHub_AI_Research_Articles::get_run_state( "2026-12-16" );
 $title = (string) ( $saved["topics"][0]["title"] ?? "" );
 $log   = file_exists( ' . var_export( $em_log, true ) . ' ) ? (string) file_get_contents( ' . var_export( $em_log, true ) . ' ) : "";
-echo ( $ok ? "OK" : "FAIL" ) . "|" . $GLOBALS["EMOJI_ATTEMPTS"] . "|" . ( false !== stripos( $title, "&#x1f4a1;" ) ? "ENC" : "NOENC" ) . "|" . ( 0 === preg_match( "/[\\xF0-\\xF7][\\x80-\\xBF]{3}/", $title ) ? "CLEAN" : "RAW" ) . "|" . ( false !== strpos( $log, "WARNING" ) ? "WARN" : "NOWARN" );
+echo ( $ok ? "OK" : "FAIL" ) . "|" . $GLOBALS["EMOJI_ATTEMPTS"] . "|" . ( false !== stripos( $title, "&#x1f4a1;" ) ? "ENC" : "NOENC" ) . "|" . ( false !== stripos( $title, "&#x1d5d5;" ) ? "MATH" : "NOMATH" ) . "|" . ( 0 === preg_match( "/[\\xF0-\\xF7][\\x80-\\xBF]{3}/", $title ) ? "CLEAN" : "RAW" ) . "|" . ( false !== strpos( $log, "WARNING" ) ? "WARN" : "NOWARN" );
 ';
 file_put_contents( $em_child, $em_code );
 $em_out = [];
@@ -1003,8 +1007,8 @@ exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $em_child ) . ' 2>&1'
 @unlink( $em_child );
 @unlink( $em_log );
 ri_check(
-    'v2.143.52 save_run_state retries with lossless 4-byte emoji encoding on first write failure',
-    0 === $em_rc && false !== strpos( implode( "\n", $em_out ), 'OK|2|ENC|CLEAN|WARN' )
+    'v2.143.52 save_run_state retries with lossless 4-byte UTF-8 encoding (emojis and non-emoji chars even with wp_encode_emoji)',
+    0 === $em_rc && false !== strpos( implode( "\n", $em_out ), 'OK|2|ENC|MATH|CLEAN|WARN' )
 );
 
 // 14c. Persistent save_run_state() failure returns false, logs ERROR, and step() does not reschedule STEP_HOOK.
@@ -1138,6 +1142,142 @@ ri_check(
         && 'done' === ( $da_after['status'] ?? '' )
         && 0 === count( $GLOBALS['RT_REQUESTS'] )
         && 0 === count( $GLOBALS['SENT_EMAILS'] )
+);
+
+// 14g. run_topic() rehydrates evidence_pack from PressHub_AI_Journalist_History::latest_evidence_pack() on resume and retry.
+$count_work_requests = static function ( int $post_id ): int {
+    $n = 0;
+    foreach ( PressHub_AI_Journalist_History::history( $post_id ) as $row ) {
+        if ( 'work_request' === (string) ( $row['kind'] ?? '' ) ) {
+            $n++;
+        }
+    }
+    return $n;
+};
+
+// 14g-1: Resume after question answer rehydrates evidence pack without calling build_evidence() or duplicating work_request.
+$reset_world( [
+    'presshub_ai_research_orchestrator_max_turns_per_article' => 8,
+    'presshub_ai_research_orchestrator_max_turns_per_round'   => 8,
+    'presshub_ai_journalist_team_max_human_questions'         => 2,
+] );
+PressHub_AI_Journalist_History::create_table();
+PressHub_AI_Journalist_Questions::create_table();
+$rhg1_date = '2026-12-23';
+$seed_state( $rhg1_date );
+$rhg1_post = (int) $RA::ensure_working_post( $rhg1_date, $topic );
+$sync_posts();
+update_post_meta( $rhg1_post, $QO::USAGE_META, [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 2, 'extra_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$rhg1_step1 = $RA::step( $rhg1_date );
+$rhg1_pending = $Q::get_pending( $rhg1_post );
+$rhg1_qid = (int) ( $rhg1_pending[0]['id'] ?? 0 );
+$rhg1_wr1 = $count_work_requests( $rhg1_post );
+ri_check(
+    'v2.143.52 resume setup builds evidence once and persists work_request without embedding evidence_pack in run state',
+    is_array( $rhg1_step1 )
+        && 'waiting_question' === ( $rhg1_step1['topics'][0]['status'] ?? '' )
+        && ! isset( $rhg1_step1['topics'][0]['evidence_pack'] )
+        && 1 === $GLOBALS['RT_PACK_CALLS']
+        && 1 === $rhg1_wr1
+        && $rhg1_qid > 0
+);
+$Q::respond( $rhg1_qid, 'CONTINUE', false, '', 9, [ 'strict' => true, 'via' => 'email', 'action' => 'continue' ] );
+$GLOBALS['RT_PACK_CALLS'] = 0;
+$queue_openai( [ $orch_ready, $article_json( 'Resumed rehydrated' ) ] );
+$rhg1_step2 = $RA::step( $rhg1_date );
+$rhg1_wr2 = $count_work_requests( $rhg1_post );
+ri_check(
+    'v2.143.52 resuming after CONTINUE rehydrates latest_evidence_pack without rebuilding evidence or duplicating work_request',
+    is_array( $rhg1_step2 )
+        && 'done' === ( $rhg1_step2['topics'][0]['status'] ?? '' )
+        && 0 === $GLOBALS['RT_PACK_CALLS']
+        && 1 === $rhg1_wr2
+        && false !== strpos( (string) get_post( $rhg1_post )->post_content, 'https://news.example/a' )
+);
+
+// 14g-2: retry_topic() rehydrates evidence pack without calling build_evidence() or duplicating work_request.
+$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 0 ] );
+PressHub_AI_Journalist_History::create_table();
+PressHub_AI_Journalist_Questions::create_table();
+$rhg2_date = '2026-12-24';
+$seed_state( $rhg2_date );
+$rhg2_post = (int) $RA::ensure_working_post( $rhg2_date, $topic );
+$sync_posts();
+PressHub_AI_Journalist_Questions::ask( [ 'post_id' => $rhg2_post, 'work_key' => $rhg2_date . ':roads', 'date' => $rhg2_date, 'topic_key' => 'roads', 'question' => 'Pending question;', 'reason' => 'Pending', 'blocking' => false, 'skip_email' => true ] );
+$queue_openai( [ 'bad json 1', 'bad json 2' ] );
+$rhg2_step1 = $RA::step( $rhg2_date );
+$rhg2_wr1 = $count_work_requests( $rhg2_post );
+ri_check(
+    'v2.143.52 retry setup fails cleanly with one evidence build and one work_request row',
+    is_array( $rhg2_step1 )
+        && 'failed' === ( $rhg2_step1['topics'][0]['status'] ?? '' )
+        && 1 === $GLOBALS['RT_PACK_CALLS']
+        && 1 === $rhg2_wr1
+);
+$GLOBALS['RT_PACK_CALLS'] = 0;
+$sync_posts();
+$queue_openai( [ $orch_ready, $article_json( 'Retried rehydrated' ) ] );
+$rhg2_retry = $RA::retry_topic( $rhg2_date, 'roads' );
+$rhg2_wr2 = $count_work_requests( $rhg2_post );
+ri_check(
+    'v2.143.52 retry_topic rehydrates latest_evidence_pack without rebuilding evidence or duplicating work_request',
+    is_array( $rhg2_retry )
+        && 'done' === ( $rhg2_retry['topics'][0]['status'] ?? '' )
+        && 0 === $GLOBALS['RT_PACK_CALLS']
+        && 1 === $rhg2_wr2
+);
+
+// 14h. Save-failure circuit-breaker transient stops hourly handle_tick() loops on draft posts without starving other topics.
+$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 0 ] );
+$cb_date = '2026-12-25';
+$seed_state( $cb_date );
+$queue_openai( [ 'not json one', 'not json two' ] );
+$GLOBALS['UPDATE_OPTION_FAIL_KEYS'] = [ $RA::RUN_PREFIX . $cb_date ];
+$cb_step1 = $RA::step( $cb_date );
+$GLOBALS['UPDATE_OPTION_FAIL_KEYS'] = [];
+$cb_posts = $RA::find_working_posts( $cb_date, 'roads' );
+$cb_post  = (int) ( $cb_posts[0] ?? 0 );
+ri_check(
+    'v2.143.52 persistent save failure on draft topic returns research_save_state_failed and leaves post in draft',
+    is_wp_error( $cb_step1 )
+        && 'research_save_state_failed' === $cb_step1->get_error_code()
+        && $cb_post > 0
+        && 'draft' === (string) get_post_meta( $cb_post, $RA::META_STATE, true )
+);
+$GLOBALS['RT_REQUESTS']   = [];
+$GLOBALS['RT_PACK_CALLS'] = 0;
+$RA::handle_tick();
+ri_check(
+    'v2.143.52 hourly handle_tick skips topic halted by save-failure circuit-breaker transient',
+    0 === count( $GLOBALS['RT_REQUESTS'] ) && 0 === $GLOBALS['RT_PACK_CALLS']
+);
+$cb_step2 = $RA::step( $cb_date );
+ri_check(
+    'v2.143.52 step returns research_save_state_halted when only halted pending topic remains',
+    is_wp_error( $cb_step2 )
+        && 'research_save_state_halted' === $cb_step2->get_error_code()
+        && 0 === count( $GLOBALS['RT_REQUESTS'] )
+);
+$cb_topic2 = array_merge( $topic, [ 'slug' => 'energy', 'topic_key' => 'energy', 'story_key' => 'energy', 'title' => 'Ενέργεια' ] );
+$cb_state  = $RA::get_run_state( $cb_date );
+$cb_state['topics'][] = array_merge( $cb_topic2, [ 'status' => 'pending', 'post_id' => 0, 'error' => '', 'attempts' => 0, 'next_at' => 0, 'path' => '', 'fallback' => false, 'generation_record_ids' => [] ] );
+$RA::save_run_state( $cb_date, $cb_state );
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$queue_openai( [ $orch_ready, $article_json( 'Energy unstarved' ) ] );
+$RA::handle_tick();
+$cb_after_tick = $RA::get_run_state( $cb_date );
+$cb_hooks = array_filter( $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) use ( $RA ) { return $RA::STEP_HOOK === ( $e['hook'] ?? '' ); } );
+ri_check(
+    'v2.143.52 halted topic does not starve another pending topic and does not reschedule STEP_HOOK',
+    'pending' === ( $cb_after_tick['topics'][0]['status'] ?? '' )
+        && 'done' === ( $cb_after_tick['topics'][1]['status'] ?? '' )
+        && 0 === count( $cb_hooks )
+);
+$queue_openai( [ $orch_ready, $article_json( 'Roads manually retried' ) ] );
+$cb_retried = $RA::retry_topic( $cb_date, 'roads' );
+ri_check(
+    'v2.143.52 retry_topic clears the save-failure breaker and completes the topic',
+    is_array( $cb_retried ) && 'done' === ( $cb_retried['topics'][0]['status'] ?? '' )
 );
 
 @unlink( $ri_log_file );

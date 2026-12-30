@@ -302,8 +302,9 @@ class PressHub_AI_Generation_Recorder {
     }
 
     /**
-     * Scrub invalid UTF-8 bytes and losslessly encode 4-byte UTF-8 sequences
-     * (e.g. emojis) as hex HTML entities for non-utf8mb4 fallback retries.
+     * Scrub invalid UTF-8 bytes and losslessly encode all 4-byte UTF-8 sequences
+     * (emojis, mathematical alphanumeric symbols, and other supplementary-plane
+     * characters) as hex HTML entities for non-utf8mb4 fallback retries.
      */
     private static function sanitize_text_for_db( ?string $value ): ?string {
         if ( null === $value || '' === $value ) {
@@ -313,9 +314,6 @@ class PressHub_AI_Generation_Recorder {
             $value = wp_check_invalid_utf8( $value, true );
         } elseif ( function_exists( 'mb_convert_encoding' ) ) {
             $value = (string) mb_convert_encoding( $value, 'UTF-8', 'UTF-8' );
-        }
-        if ( function_exists( 'wp_encode_emoji' ) ) {
-            return wp_encode_emoji( $value );
         }
         $encoded = preg_replace_callback(
             '/[\xF0-\xF7][\x80-\xBF]{3}/',
