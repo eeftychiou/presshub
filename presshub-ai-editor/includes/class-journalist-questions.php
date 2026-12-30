@@ -588,7 +588,14 @@ class PressHub_AI_Journalist_Questions {
     }
 
     private static function latest_work_request( int $post_id ): array {
-        if ( $post_id <= 0 || ! class_exists( 'PressHub_AI_Journalist_History' ) || ! method_exists( 'PressHub_AI_Journalist_History', 'history' ) ) {
+        if ( $post_id <= 0 || ! class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            return [];
+        }
+        if ( method_exists( 'PressHub_AI_Journalist_History', 'latest_by_kind' ) ) {
+            $row = PressHub_AI_Journalist_History::latest_by_kind( $post_id, 'work_request' );
+            return ( is_array( $row ) && is_array( $row['data'] ?? null ) ) ? $row['data'] : [];
+        }
+        if ( ! method_exists( 'PressHub_AI_Journalist_History', 'history' ) ) {
             return [];
         }
         $data = [];

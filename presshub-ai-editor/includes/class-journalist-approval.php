@@ -480,11 +480,19 @@ class PressHub_AI_Journalist_Approval {
         $topic_key = sanitize_title( (string) get_post_meta( $post_id, '_presshub_research_article_topic_key', true ) );
         $story_key = sanitize_title( (string) get_post_meta( $post_id, '_presshub_research_article_story_key', true ) );
         if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
-            foreach ( array_reverse( PressHub_AI_Journalist_History::history( $post_id ) ) as $row ) {
-                if ( 'work_request' !== (string) ( $row['kind'] ?? '' ) ) {
-                    continue;
+            $wr_row = method_exists( 'PressHub_AI_Journalist_History', 'latest_by_kind' )
+                ? PressHub_AI_Journalist_History::latest_by_kind( $post_id, 'work_request' )
+                : null;
+            if ( ! is_array( $wr_row ) && ! method_exists( 'PressHub_AI_Journalist_History', 'latest_by_kind' ) ) {
+                foreach ( array_reverse( PressHub_AI_Journalist_History::history( $post_id ) ) as $row ) {
+                    if ( 'work_request' === (string) ( $row['kind'] ?? '' ) ) {
+                        $wr_row = $row;
+                        break;
+                    }
                 }
-                $data = (array) ( $row['data'] ?? [] );
+            }
+            if ( is_array( $wr_row ) ) {
+                $data = (array) ( $wr_row['data'] ?? [] );
                 if ( ! empty( $data['brief'] ) && is_array( $data['brief'] ) ) {
                     $brief = array_merge( $brief, $data['brief'] );
                 }
@@ -509,7 +517,6 @@ class PressHub_AI_Journalist_Approval {
                 if ( ! empty( $data['evidence_pack'] ) && is_array( $data['evidence_pack'] ) ) {
                     $pack = $data['evidence_pack'];
                 }
-                break;
             }
         }
         if ( empty( $pack ) ) {
@@ -548,6 +555,14 @@ class PressHub_AI_Journalist_Approval {
 
     private static function latest_qa_passes( int $post_id, string $hash ): bool {
         if ( ! class_exists( 'PressHub_AI_Journalist_History' ) ) {
+            return false;
+        }
+        if ( method_exists( 'PressHub_AI_Journalist_History', 'latest_by_kind' ) ) {
+            $qa_row = PressHub_AI_Journalist_History::latest_by_kind( $post_id, 'qa_result' );
+            if ( is_array( $qa_row ) ) {
+                $data = (array) ( $qa_row['data'] ?? [] );
+                return ! empty( $data['passed'] ) && (string) ( $data['version_hash'] ?? '' ) === $hash;
+            }
             return false;
         }
         $rows = PressHub_AI_Journalist_History::history( $post_id );

@@ -65,6 +65,9 @@ class PressHub_AI_Journalist_History {
     const METABOX_ID     = 'presshub-journalist-team-history';
     const RETENTION_DAYS = 7;
 
+    /** Metadata columns without the large `data` JSON blob (used for lightweight history timelines). */
+    const LIGHT_COLUMNS = 'id, output_type, work_key, post_id, date, edition, topic_key, story_key, round, kind, version_no, approval_state, author_type, user_id, role, provider, model, prompt_version, generation_record_id, title, content, created_at';
+
     /** Nested internal writes (team or restore) the human-save detector must ignore. */
     private static int $internal_writes = 0;
 
@@ -189,10 +192,9 @@ class PressHub_AI_Journalist_History {
         if ( '' !== $date && '' !== $topic ) {
             return $date . ':' . $topic;
         }
-        $rows = self::history( $post_id );
-        foreach ( $rows as $row ) {
-            if ( '' !== (string) ( $row['work_key'] ?? '' ) && 0 !== strpos( (string) $row['work_key'], 'preview:' ) ) {
-                return (string) $row['work_key'];
+        foreach ( self::work_keys_for_post( $post_id ) as $work_key ) {
+            if ( 0 !== strpos( $work_key, 'preview:' ) ) {
+                return $work_key;
             }
         }
         return 'post:' . $post_id;
@@ -410,11 +412,110 @@ class PressHub_AI_Journalist_History {
         return $out;
     }
 
+    /** Newest single history row of one kind for a post, or null. */
+    public static function latest_by_kind( int $post_id, string $kind ): ?array {
+        global $wpdb;
+        $kind = sanitize_key( $kind );
+        if ( $post_id <= 0 || ! in_array( $kind, self::KINDS, true ) ) {
+            return null;
+        }
+        $table = self::table();
+        $sql   = $wpdb->prepare( "SELECT * FROM {$table} WHERE post_id = %d AND kind = %s ORDER BY id DESC LIMIT 1", $post_id, $kind ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from the plugin prefix.
+        $rows  = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL prepared above.
+        return ! empty( $rows[0] ) && is_array( $rows[0] ) ? self::hydrate( $rows[0] ) : null;
+    }
+
+    /** History rows matching specific kinds for a post, oldest first. */
+    public static function rows_by_kinds( int $post_id, array $kinds ): array {
+        global $wpdb;
+        if ( $post_id <= 0 ) {
+            return [];
+        }
+        $clean = [];
+        foreach ( $kinds as $k ) {
+            $k = sanitize_key( (string) $k );
+            if ( in_array( $k, self::KINDS, true ) ) {
+                $clean[] = $k;
+            }
+        }
+        $clean = array_values( array_unique( $clean ) );
+        if ( empty( $clean ) ) {
+            return [];
+        }
+        $table        = self::table();
+        $placeholders = implode( ', ', array_fill( 0, count( $clean ), '%s' ) );
+        $sql          = $wpdb->prepare(
+            "SELECT * FROM {$table} WHERE post_id = %d AND kind IN ({$placeholders}) ORDER BY id ASC", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- table name and placeholders built from validated constants.
+            ...array_merge( [ $post_id ], $clean )
+        );
+        $rows         = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL prepared above.
+        $out          = [];
+        foreach ( (array) $rows as $row ) {
+            if ( is_array( $row ) ) {
+                $out[] = self::hydrate( $row );
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * All history rows for a post in chronological order without loading the
+     * oversized `data` JSON blob of `work_request` rows (prevents OOM on posts
+     * that accumulated many evidence snapshots).
+     */
+    public static function history_light( int $post_id ): array {
+        global $wpdb;
+        if ( $post_id <= 0 ) {
+            return [];
+        }
+        $table  = self::table();
+        $sql1   = $wpdb->prepare( "SELECT * FROM {$table} WHERE post_id = %d AND kind != %s ORDER BY id ASC", $post_id, 'work_request' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from the plugin prefix.
+        $sql2   = $wpdb->prepare( 'SELECT ' . self::LIGHT_COLUMNS . " FROM {$table} WHERE post_id = %d AND kind = %s ORDER BY id ASC", $post_id, 'work_request' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- static column list and table name.
+        $other  = (array) $wpdb->get_results( $sql1, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL prepared above.
+        $wreqs  = (array) $wpdb->get_results( $sql2, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL prepared above.
+        $merged = [];
+        foreach ( $other as $row ) {
+            if ( is_array( $row ) ) {
+                $merged[] = self::hydrate( $row );
+            }
+        }
+        foreach ( $wreqs as $row ) {
+            if ( is_array( $row ) ) {
+                $row['data'] = '';
+                $merged[]    = self::hydrate( $row );
+            }
+        }
+        usort( $merged, static function ( $a, $b ) {
+            return (int) ( $a['id'] ?? 0 ) <=> (int) ( $b['id'] ?? 0 );
+        } );
+        return $merged;
+    }
+
+    /** Distinct non-empty work keys recorded for a post (lightweight column query). */
+    private static function work_keys_for_post( int $post_id ): array {
+        global $wpdb;
+        if ( $post_id <= 0 ) {
+            return [];
+        }
+        $table = self::table();
+        $sql   = $wpdb->prepare( "SELECT work_key FROM {$table} WHERE post_id = %d ORDER BY id ASC", $post_id ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from the plugin prefix.
+        $rows  = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL prepared above.
+        $keys  = [];
+        foreach ( (array) $rows as $row ) {
+            $wk = is_array( $row ) ? (string) ( $row['work_key'] ?? '' ) : '';
+            if ( '' !== $wk ) {
+                $keys[] = $wk;
+            }
+        }
+        return array_values( array_unique( $keys ) );
+    }
+
     /** Saved draft versions of a post (AI, human, corrected, fallback), oldest first. */
     public static function versions( int $post_id ): array {
-        $out = [];
-        foreach ( self::history( $post_id ) as $row ) {
-            if ( in_array( (string) ( $row['kind'] ?? '' ), self::VERSION_KINDS, true ) && 'preview' !== ( $row['kind'] ?? '' ) && (int) ( $row['version_no'] ?? 0 ) > 0 ) {
+        $kinds = array_values( array_diff( self::VERSION_KINDS, [ 'preview' ] ) );
+        $out   = [];
+        foreach ( self::rows_by_kinds( $post_id, $kinds ) as $row ) {
+            if ( (int) ( $row['version_no'] ?? 0 ) > 0 ) {
                 $out[] = $row;
             }
         }
@@ -561,17 +662,12 @@ class PressHub_AI_Journalist_History {
      * Used by QA and approval to render the full Source Mix (#554 slice 5).
      */
     public static function latest_evidence_pack( int $post_id ): array {
-        $rows = self::history( $post_id );
-        for ( $i = count( $rows ) - 1; $i >= 0; $i-- ) {
-            if ( 'work_request' !== (string) ( $rows[ $i ]['kind'] ?? '' ) ) {
-                continue;
-            }
-            $data = is_array( $rows[ $i ]['data'] ?? null ) ? $rows[ $i ]['data'] : [];
-            if ( ! empty( $data['evidence_pack'] ) && is_array( $data['evidence_pack'] ) ) {
-                return $data['evidence_pack'];
-            }
+        $row = self::latest_by_kind( $post_id, 'work_request' );
+        if ( ! is_array( $row ) ) {
+            return [];
         }
-        return [];
+        $data = is_array( $row['data'] ?? null ) ? $row['data'] : [];
+        return ( ! empty( $data['evidence_pack'] ) && is_array( $data['evidence_pack'] ) ) ? $data['evidence_pack'] : [];
     }
 
     public static function record_contribution( array $args ) {
@@ -813,13 +909,7 @@ class PressHub_AI_Journalist_History {
     }
 
     private static function latest_qa_result( int $post_id ): ?array {
-        $rows = self::history( $post_id );
-        for ( $i = count( $rows ) - 1; $i >= 0; $i-- ) {
-            if ( 'qa_result' === (string) ( $rows[ $i ]['kind'] ?? '' ) ) {
-                return $rows[ $i ];
-            }
-        }
-        return null;
+        return self::latest_by_kind( $post_id, 'qa_result' );
     }
 
     private static function has_current_gate( int $post_id ): bool {
@@ -1128,8 +1218,16 @@ class PressHub_AI_Journalist_History {
             return '';
         }
         $post_id  = (int) $post->ID;
-        $rows     = self::history( $post_id );
-        $versions = self::versions( $post_id );
+        $rows     = self::history_light( $post_id );
+        $versions = [];
+        foreach ( $rows as $hrow ) {
+            if ( in_array( (string) ( $hrow['kind'] ?? '' ), self::VERSION_KINDS, true ) && 'preview' !== ( $hrow['kind'] ?? '' ) && (int) ( $hrow['version_no'] ?? 0 ) > 0 ) {
+                $versions[] = $hrow;
+            }
+        }
+        usort( $versions, static function ( $a, $b ) {
+            return (int) $a['version_no'] <=> (int) $b['version_no'];
+        } );
         $current  = self::current_version( $post_id );
         $qx       = isset( $_GET['presshub_team_from'] ) ? (int) $_GET['presshub_team_from'] : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only compare selection.
         $qy       = isset( $_GET['presshub_team_to'] ) ? (int) $_GET['presshub_team_to'] : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only compare selection.
@@ -1334,13 +1432,7 @@ class PressHub_AI_Journalist_History {
         if ( $post_id <= 0 ) {
             return;
         }
-        $rows = self::history( $post_id );
-        $keys = [ self::work_key_for_post( $post_id ) ];
-        foreach ( $rows as $row ) {
-            if ( '' !== (string) ( $row['work_key'] ?? '' ) ) {
-                $keys[] = (string) $row['work_key'];
-            }
-        }
+        $keys = array_merge( [ self::work_key_for_post( $post_id ) ], self::work_keys_for_post( $post_id ) );
         foreach ( array_unique( $keys ) as $work_key ) {
             if ( '' !== $work_key && 'post:' . $post_id !== $work_key ) {
                 self::delete_run_state( $work_key );
