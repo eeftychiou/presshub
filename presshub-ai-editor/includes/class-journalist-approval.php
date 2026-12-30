@@ -27,6 +27,7 @@ class PressHub_AI_Journalist_Approval {
     const TOKEN_FIELD  = 'approval_token';
     const TIMEOUT_HOOK = 'presshub_ai_journalist_team_approval_timeout';
     const RECHECK_HOOK = 'presshub_ai_journalist_team_approval_recheck';
+    const COMMENTS_HOOK = 'presshub_ai_research_comment_revision';
     const METABOX_ID   = 'presshub-journalist-team-approval';
     const META_APPROVAL = '_presshub_journalist_team_approval';
     const TOKENS_TABLE  = 'presshub_journalist_team_approval_tokens';
@@ -114,6 +115,7 @@ class PressHub_AI_Journalist_Approval {
         add_action( 'admin_post_' . self::ACTION, [ __CLASS__, 'handle_action' ] );
         add_action( self::TIMEOUT_HOOK, [ __CLASS__, 'handle_timeout' ], 10, 2 );
         add_action( self::RECHECK_HOOK, [ __CLASS__, 'handle_recheck' ] );
+        add_action( self::COMMENTS_HOOK, [ __CLASS__, 'handle_comments_revision' ], 10, 3 );
         add_action( 'add_meta_boxes', [ __CLASS__, 'add_meta_box' ], 10, 2 );
         add_action( 'transition_post_status', [ __CLASS__, 'on_post_status_transition' ], 20, 3 );
         add_action( 'update_option_presshub_ai_research_approvers', [ __CLASS__, 'on_approvers_changed' ], 10, 2 );
@@ -2014,11 +2016,15 @@ class PressHub_AI_Journalist_Approval {
         $state['approval_state'] = 'comments_open';
         $state['conflicts']      = [];
         $state['error']          = '';
+        $state['comments_started_at'] = self::now();
         self::save_state( $post_id, $state );
         self::set_marker( $post_id, 'comments_open' );
         self::audit( 'journalist_approval_comments', $post_id, [ 'round' => (int) $state['round'], 'comment_round' => $next_round, 'user_id' => $user_id, 'comment_id' => $comment_id, 'via' => $via ] );
         self::forward_editor_response( $post_id, $user_id, 'comments', __( 'Comments received; the Research Orchestrator is revising the article now.', 'presshub-ai-editor' ), $comments, $via );
-        $result = self::run_comments_revision( $post_id, $comments, $user_id, $next_round, $combined['pooled'] );
+        if ( self::queue_comments_revision( $post_id, $user_id, $next_round ) ) {
+            return [ 'outcome' => 'queued', 'comment_round' => $next_round, 'state' => self::get_state( $post_id ) ];
+        }
+        $result = self::run_comments_revision( $post_id, $comments, $user_id, $next_round, $combined['pooled'], 'mailbox_reply' === $via ? [ 'automatic' => true ] : [] );
         if ( is_wp_error( $result ) ) {
             $state = self::get_state( $post_id );
             $state['approval_state'] = 'awaiting_approval';
@@ -2056,6 +2062,111 @@ class PressHub_AI_Journalist_Approval {
         return self::perform_comments( $post_id, $user_id, $check['state'], $check['token'], $comments );
     }
 
+    /** #581: set by handle_action() so screen comment revisions run in WP-Cron. */
+    private static bool $defer_revisions = false;
+
+    /**
+     * #581: queue a comment revision for WP-Cron when the caller asked for it.
+     * Returns true when queued (the caller returns at once).
+     */
+    private static function queue_comments_revision( int $post_id, int $user_id, int $comment_round ): bool {
+        if ( ! self::$defer_revisions || ! function_exists( 'wp_schedule_single_event' ) ) {
+            return false;
+        }
+        $args = [ $post_id, $user_id, $comment_round ];
+        $ok   = wp_schedule_single_event( time() + 1, self::COMMENTS_HOOK, $args );
+        if ( false === $ok || is_wp_error( $ok ) ) {
+            return false;
+        }
+        $state = self::get_state( $post_id );
+        $state['comments_queued'] = $args;
+        self::save_state( $post_id, $state );
+        if ( function_exists( 'spawn_cron' ) ) {
+            spawn_cron();
+        }
+        self::log( 'info', 'Research comment revision queued for the background.', [ 'post_id' => $post_id, 'comment_round' => $comment_round ] );
+        return true;
+    }
+
+    /**
+     * #581: WP-Cron handler for a queued comment revision. Runs only while the
+     * article is still in the same comments_open round.
+     */
+    public static function handle_comments_revision( $post_id, $user_id = 0, $comment_round = 0 ): void {
+        $post_id       = (int) $post_id;
+        $user_id       = (int) $user_id;
+        $comment_round = (int) $comment_round;
+        $state         = self::get_state( $post_id );
+        if ( 'comments_open' !== (string) ( $state['approval_state'] ?? '' ) || $comment_round !== (int) ( $state['comment_round'] ?? 0 ) ) {
+            return;
+        }
+        $round_comments = array_values( (array) ( $state['round_comments'] ?? [] ) );
+        $combined       = self::combine_comments( $round_comments );
+        $texts          = [];
+        foreach ( $round_comments as $rc ) {
+            $t = trim( (string) ( $rc['text'] ?? '' ) );
+            if ( '' !== $t ) {
+                $texts[] = $t;
+            }
+        }
+        $result = self::run_comments_revision( $post_id, implode( "\n\n", $texts ), $user_id, $comment_round, (array) ( $combined['pooled'] ?? [] ), [ 'automatic' => true ] );
+        if ( is_wp_error( $result ) ) {
+            self::comments_revision_failed( $post_id, $result, (array) ( $combined['pooled'] ?? [] ), $comment_round, 'cron' );
+        }
+    }
+
+    /** #581: shared failure handling for a comment revision that could not finish. */
+    private static function comments_revision_failed( int $post_id, WP_Error $result, array $pooled, int $next_round, string $via ): void {
+        $state = self::get_state( $post_id );
+        $state['approval_state'] = 'awaiting_approval';
+        $state['comment_round']  = max( 0, $next_round - 1 );
+        $state['error']          = $result->get_error_message();
+        self::save_state( $post_id, $state );
+        self::set_marker( $post_id, 'awaiting_approval' );
+        self::audit( 'journalist_approval_comments_failed', $post_id, [ 'reason' => $result->get_error_code(), 'comment_round' => $next_round, 'via' => $via ] );
+        $after_state = self::get_state( $post_id );
+        $fail_report = ( ! empty( $after_state['comment_report'] ) && is_array( $after_state['comment_report'] ) )
+            ? (array) $after_state['comment_report']
+            : self::report_from_comments( $pooled, sprintf( /* translators: %s: error */ __( 'The comment revision could not finish: %s', 'presshub-ai-editor' ), $result->get_error_message() ) );
+        $fail_note   = sprintf( /* translators: %s: error */ __( 'The comment revision could not finish: %s. No fallback ran; the article stays Pending.', 'presshub-ai-editor' ), $result->get_error_message() );
+        self::record_comment_report( $post_id, $fail_report, [ 'outcome' => 'failed', 'note' => $fail_note, 'round' => (int) ( $state['round'] ?? 0 ), 'comment_round' => $next_round ] );
+        self::send_comment_report_email( $post_id, $fail_report, 'failed', $fail_note );
+        self::notify_editors( $post_id, __( 'Research article comment revision failed', 'presshub-ai-editor' ), sprintf( /* translators: %s: error */ __( 'The comment revision could not finish: %s. No fallback ran; the article stays Pending. You can approve the last complete version if its gate passed, submit a Corrected version, or edit/publish in WordPress.', 'presshub-ai-editor' ), $result->get_error_message() ) );
+    }
+
+    /**
+     * #581: called by the research watchdog. A comments_open round older than
+     * $max_age with no queued revision lost its request (timeout or fatal):
+     * reopen it as awaiting_approval with an error so Run pending comments
+     * shows, and tell the editors. Returns true when it recovered the post.
+     */
+    public static function recover_stale_comments( int $post_id, int $max_age ): bool {
+        $state = self::get_state( $post_id );
+        if ( 'comments_open' !== (string) ( $state['approval_state'] ?? '' ) ) {
+            return false;
+        }
+        $started = (int) ( $state['comments_started_at'] ?? 0 );
+        if ( $started <= 0 ) {
+            // Rounds started before this field existed: start the clock now.
+            $state['comments_started_at'] = self::now();
+            self::save_state( $post_id, $state );
+            return false;
+        }
+        if ( self::now() - $started < max( 60, $max_age ) ) {
+            return false;
+        }
+        $round = (int) ( $state['comment_round'] ?? 0 );
+        $queued = is_array( $state['comments_queued'] ?? null ) ? array_values( array_map( 'intval', $state['comments_queued'] ) ) : [];
+        if ( $queued && function_exists( 'wp_next_scheduled' ) && wp_next_scheduled( self::COMMENTS_HOOK, $queued ) ) {
+            return false;
+        }
+        $minutes = (int) floor( ( self::now() - $started ) / 60 );
+        $error   = new WP_Error( 'approval_comments_stale', sprintf( /* translators: %d: minutes */ __( 'the revision started %d minutes ago and never finished (the request probably timed out)', 'presshub-ai-editor' ), $minutes ) );
+        self::comments_revision_failed( $post_id, $error, (array) ( self::combine_comments( (array) ( $state['round_comments'] ?? [] ) )['pooled'] ?? [] ), $round, 'watchdog' );
+        self::log( 'warning', 'Stale research comment revision reopened for the editors.', [ 'post_id' => $post_id, 'comment_round' => $round, 'minutes' => $minutes ] );
+        return true;
+    }
+
     /** Run the orchestrator approval-round revision and QA preparation on the same post. */
     private static function run_comments_revision( int $post_id, string $comments, int $user_id, int $comment_round, array $pooled_comments = [], array $options = [] ) {
         $post = get_post( $post_id );
@@ -2064,6 +2175,10 @@ class PressHub_AI_Journalist_Approval {
         }
         if ( ! class_exists( 'PressHub_AI_Research_Orchestrator' ) ) {
             return new WP_Error( 'approval_orchestrator_missing', __( 'The Research Orchestrator is unavailable; no fallback revision ran.', 'presshub-ai-editor' ) );
+        }
+        // #582: switching research articles off stops automatic revisions (WP-Cron and mailbox replies).
+        if ( ! empty( $options['automatic'] ) && class_exists( 'PressHub_AI_Research_Articles' ) && ! PressHub_AI_Research_Articles::automation_allowed() ) {
+            return new WP_Error( 'research_articles_disabled', __( 'Daily research articles are switched off, so no automatic comment revision ran. Switch them on and use Run pending comments, or edit the article in WordPress.', 'presshub-ai-editor' ) );
         }
         $request = self::request_for_post( $post_id );
         $current = class_exists( 'PressHub_AI_Journalist_History' ) ? PressHub_AI_Journalist_History::draft_for_request( $post_id ) : null;
@@ -2456,10 +2571,14 @@ class PressHub_AI_Journalist_Approval {
         $state['approval_state'] = 'comments_open';
         $state['conflicts']      = [];
         $state['error']          = '';
+        $state['comments_started_at'] = self::now();
         self::save_state( $post_id, $state );
         self::set_marker( $post_id, 'comments_open' );
         self::audit( 'journalist_approval_pending_comments_started', $post_id, [ 'round' => (int) $state['round'], 'comment_round' => $next_round, 'user_id' => $user_id ] );
         self::forward_editor_response( $post_id, $user_id, 'comments', __( 'Pending comments started; the Research Orchestrator is revising the article now.', 'presshub-ai-editor' ), $comments_text, 'screen' );
+        if ( self::queue_comments_revision( $post_id, $user_id, $next_round ) ) {
+            return [ 'outcome' => 'queued', 'comment_round' => $next_round, 'state' => self::get_state( $post_id ) ];
+        }
         $result = self::run_comments_revision( $post_id, $comments_text, $user_id, $next_round, $combined['pooled'] );
         if ( is_wp_error( $result ) ) {
             $state = self::get_state( $post_id );
@@ -2496,6 +2615,8 @@ class PressHub_AI_Journalist_Approval {
         $c_body   = isset( $_POST['corrected_body'] ) ? (string) wp_unslash( (string) $_POST['corrected_body'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- HTML body is sanitised by wp_kses_post() in submit_corrected() after its link/quote checks.
         // phpcs:enable WordPress.Security.NonceVerification.Missing
         $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        // #581: a comment revision from the approval box runs in WP-Cron, not in this request.
+        self::$defer_revisions = true;
         if ( 'resend' === $action ) {
             $result = self::resend_approval( $post_id, $user_id );
         } elseif ( 'run_pending_comments' === $action ) {
@@ -2662,30 +2783,6 @@ class PressHub_AI_Journalist_Approval {
 
     public static function on_approval_editor_changed( $old_value, $new_value ): void {
         self::on_approvers_changed( [ (int) $old_value ], [ (int) $new_value ] );
-    }
-
-    /** Called when the team switch is turned off while articles wait for approval/comments. */
-    public static function on_team_switch_off(): void {
-        $index = get_option( self::INDEX_OPTION, [] );
-        $posts = is_array( $index ) ? array_map( 'intval', $index ) : [];
-        foreach ( $posts as $post_id ) {
-            $post = get_post( $post_id );
-            if ( ! $post ) {
-                continue;
-            }
-            $state  = self::get_state( $post_id );
-            $marker = (string) get_post_meta( $post_id, self::META_STATE, true );
-            if ( ! in_array( (string) $state['approval_state'], self::ACTIVE_STATES, true ) && ! in_array( $marker, [ 'awaiting_approval', 'comments_open', 'corrected_pending_gate' ], true ) ) {
-                continue;
-            }
-            self::invalidate_tokens( $post_id, 'switch_off' );
-            $state['approval_state'] = 'expired';
-            $state['error']          = __( 'The AI journalist team was switched off while the article waited; it stays Pending for normal WordPress human approval and nothing publishes automatically.', 'presshub-ai-editor' );
-            self::save_state( $post_id, $state );
-            self::set_marker( $post_id, 'finalised' );
-            self::audit( 'journalist_approval_closed_switch_off', $post_id, [ 'round' => (int) $state['round'] ] );
-            self::notify_editors( $post_id, __( 'Research article closed to team approval', 'presshub-ai-editor' ), sprintf( /* translators: %s: title */ __( 'The AI journalist team was switched off. "%s" stays Pending for normal WordPress human approval; outstanding approval links were cancelled and nothing was published automatically.', 'presshub-ai-editor' ), (string) $post->post_title ) );
-        }
     }
 
     public static function on_post_status_transition( $new_status, $old_status, $post ): void {

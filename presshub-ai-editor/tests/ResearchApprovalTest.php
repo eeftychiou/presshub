@@ -1062,6 +1062,45 @@ rap_check(
     && 1 === (int) ( $pf_after_retry['comment_round'] ?? 0 )
 );
 
+// ---------------------------------------------------------------------
+// #581: approval-box comments are queued for WP-Cron; a lost revision is reopened by the watchdog.
+// ---------------------------------------------------------------------
+$reset_world( [ 'presshub_ai_research_round_max_loops' => 2 ] );
+$q_post = $make_ready_post();
+$A::start_approval( $q_post );
+$q_tok = $raw_token_from_emails();
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$GLOBALS['RAP_REQUESTS']      = [];
+$GLOBALS['CURRENT_USER_ID']   = 9;
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'manage_options' ];
+$GLOBALS['NONCE_VALID']       = true;
+$_POST = [ '_wpnonce' => 'valid', 'post_id' => $q_post, 'approval_action' => 'comments', 'approval_token' => $q_tok, 'comments' => 'Πρόσθεσε μια πηγή.' ];
+try { $A::handle_action(); } catch ( Throwable $t ) { /* redirect */ }
+$_POST = [];
+$q_state  = $A::get_state( $q_post );
+$q_events = array_values( array_filter( (array) $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) use ( $A ) { return $A::COMMENTS_HOOK === ( $e['hook'] ?? '' ); } ) );
+rap_check( '#581 approval-box Comments are queued for WP-Cron (no AI call in the request)', 'comments_open' === ( $q_state['approval_state'] ?? '' ) && 1 === count( $q_events ) && [ $q_post, 9, 1 ] === array_map( 'intval', (array) ( $q_events[0]['args'] ?? [] ) ) && 0 === count( $GLOBALS['RAP_REQUESTS'] ) && (int) ( $q_state['comments_started_at'] ?? 0 ) > 0 );
+// The queued revision runs from the cron handler (only while research articles are on, #582).
+update_option( 'presshub_ai_research_articles_enabled', 1 );
+$queue_openai( [ $orch_ready, $article_json( 'Μετά από ουρά' ), $review_none, $good_qa ] );
+$A::handle_comments_revision( $q_post, 9, 1 );
+update_option( 'presshub_ai_research_articles_enabled', 0 );
+$q_after = $A::get_state( $q_post );
+
+rap_check( '#581 the cron handler runs the queued revision and opens a fresh round', 'awaiting_approval' === ( $q_after['approval_state'] ?? '' ) && 1 === (int) ( $q_after['comment_round'] ?? 0 ) && count( $GLOBALS['RAP_REQUESTS'] ) > 0 );
+// A revision that never finished is reopened after the stale window.
+$s_state = $A::get_state( $q_post );
+$s_state['approval_state']      = 'comments_open';
+$s_state['comment_round']       = 2;
+$s_state['comments_started_at'] = time() - 3 * 3600;
+$s_state['comments_queued']     = [];
+$A::save_state( $q_post, $s_state );
+update_post_meta( $q_post, '_presshub_journalist_team_state', 'comments_open' );
+$recovered = $A::recover_stale_comments( $q_post, 45 * 60 );
+$s_after   = $A::get_state( $q_post );
+rap_check( '#581 a comments_open round older than the window is reopened with an error', true === $recovered && 'awaiting_approval' === ( $s_after['approval_state'] ?? '' ) && 1 === (int) ( $s_after['comment_round'] ?? 0 ) && '' !== (string) ( $s_after['error'] ?? '' ) && 'awaiting_approval' === get_post_meta( $q_post, '_presshub_journalist_team_state', true ) );
+rap_check( '#581 a fresh comments_open round is left alone', false === $A::recover_stale_comments( $q_post, 45 * 60 ) );
+
 if ( $failures > 0 ) {
     echo "ResearchApprovalTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

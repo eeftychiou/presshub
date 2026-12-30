@@ -84,7 +84,7 @@ class PressHub_AI_Research_Articles {
         add_action( 'admin_post_' . self::RUN_ACTION, [ __CLASS__, 'handle_run_now' ] );
         add_action( 'admin_post_' . self::RETRY_ACTION, [ __CLASS__, 'handle_retry_topic' ] );
         add_action( self::TICK_HOOK, [ __CLASS__, 'handle_tick' ] );
-        add_action( self::STEP_HOOK, [ __CLASS__, 'handle_step' ] );
+        add_action( self::STEP_HOOK, [ __CLASS__, 'handle_step' ], 10, 2 );
         add_action( self::COMPLETE_HOOK, [ __CLASS__, 'on_morning_pipeline_complete' ] );
         add_action( 'presshub_ai_prune_memory_entries', [ __CLASS__, 'prune' ] );
         add_action( 'transition_post_status', [ __CLASS__, 'on_post_status_transition' ], 10, 3 );
@@ -227,37 +227,167 @@ class PressHub_AI_Research_Articles {
         return self::POST_LOCK_PREFIX . md5( $date . ':' . sanitize_key( $topic_key ) );
     }
 
+    /** @var array<string,string> #578: locks this request holds, option => claim ("expires|token"). */
+    private static array $held_locks = [];
+
+    /** #578: whether the real options table can be used for atomic lock claims. */
+    private static function has_db_options_table(): bool {
+        global $wpdb;
+        return isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) && method_exists( $wpdb, 'query' ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_var' );
+    }
+
+    /**
+     * #578: parse a stored lock value into [expires_at, token]. Accepts the
+     * "expires|token" claim, an older array (`expires_at`/`token`), a
+     * serialized array read straight from the table, or a bare timestamp.
+     *
+     * @param mixed $value Stored value.
+     * @return array{0:int,1:string}
+     */
+    private static function parse_lock( $value ): array {
+        if ( is_string( $value ) && function_exists( 'maybe_unserialize' ) ) {
+            $value = maybe_unserialize( $value );
+        } elseif ( is_string( $value ) && 0 === strpos( $value, 'a:' ) ) {
+            $un    = @unserialize( $value, [ 'allowed_classes' => false ] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- plain array lock rows only.
+            $value = false !== $un ? $un : $value;
+        }
+        if ( is_array( $value ) ) {
+            return [ (int) ( $value['expires_at'] ?? 0 ), (string) ( $value['token'] ?? '' ) ];
+        }
+        $value = (string) $value;
+        if ( false !== strpos( $value, '|' ) ) {
+            list( $exp, $tok ) = explode( '|', $value, 2 );
+            return [ (int) $exp, (string) $tok ];
+        }
+        return [ (int) $value, '' ];
+    }
+
+    private static function forget_option_cache( string $option ): void {
+        if ( function_exists( 'wp_cache_delete' ) ) {
+            wp_cache_delete( $option, 'options' );
+            wp_cache_delete( 'notoptions', 'options' );
+        }
+    }
+
+    /**
+     * #578: claim a lock option atomically (INSERT IGNORE on the options
+     * table, compare-and-swap takeover of an expired claim). Returns the
+     * claim string, or '' when another worker holds an unexpired lock.
+     */
+    private static function claim_lock( string $option, int $ttl, string $token ): string {
+        $now   = time();
+        $claim = ( $now + max( 1, $ttl ) ) . '|' . $token;
+        if ( self::has_db_options_table() ) {
+            global $wpdb;
+            $inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$wpdb->options}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, 'no')", $option, $claim ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            if ( 1 !== (int) $inserted ) {
+                $held_raw = (string) $wpdb->get_var( $wpdb->prepare( "SELECT `option_value` FROM `{$wpdb->options}` WHERE `option_name` = %s", $option ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                list( $held_exp ) = self::parse_lock( $held_raw );
+                if ( $held_exp > $now ) {
+                    return '';
+                }
+                $taken = $wpdb->query( $wpdb->prepare( "UPDATE `{$wpdb->options}` SET `option_value` = %s WHERE `option_name` = %s AND `option_value` = %s", $claim, $option, $held_raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                if ( 1 !== (int) $taken ) {
+                    return '';
+                }
+            }
+            self::forget_option_cache( $option );
+        } else {
+            // Unit-test stubs without an options table: read-then-write.
+            list( $held_exp ) = self::parse_lock( get_option( $option, '' ) );
+            if ( $held_exp > $now ) {
+                return '';
+            }
+            update_option( $option, $claim, false );
+        }
+        self::$held_locks[ $option ] = $claim;
+        return $claim;
+    }
+
+    /** #578: release a lock only while it still holds this worker's claim. */
+    private static function release_lock( string $option, string $claim ): void {
+        unset( self::$held_locks[ $option ] );
+        if ( '' === $claim ) {
+            return;
+        }
+        if ( self::has_db_options_table() ) {
+            global $wpdb;
+            $wpdb->query( $wpdb->prepare( "DELETE FROM `{$wpdb->options}` WHERE `option_name` = %s AND `option_value` = %s", $option, $claim ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            self::forget_option_cache( $option );
+            return;
+        }
+        list( , $tok ) = self::parse_lock( get_option( $option, '' ) );
+        list( , $mine ) = self::parse_lock( $claim );
+        if ( '' !== $mine && hash_equals( $mine, $tok ) ) {
+            delete_option( $option );
+        }
+    }
+
+    /**
+     * #578: extend every lock this request holds (called by the orchestrator
+     * loop each turn), so a long topic does not lose its locks after the TTL.
+     */
+    public static function refresh_held_locks(): void {
+        foreach ( self::$held_locks as $option => $claim ) {
+            list( , $token ) = self::parse_lock( $claim );
+            $ttl  = 0 === strpos( $option, self::POST_LOCK_PREFIX ) ? self::POST_LOCK_TTL : self::LOCK_TTL;
+            $next = ( time() + $ttl ) . '|' . $token;
+            if ( self::has_db_options_table() ) {
+                global $wpdb;
+                $ok = 1 === (int) $wpdb->query( $wpdb->prepare( "UPDATE `{$wpdb->options}` SET `option_value` = %s WHERE `option_name` = %s AND `option_value` = %s", $next, $option, $claim ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                self::forget_option_cache( $option );
+            } else {
+                list( , $cur ) = self::parse_lock( get_option( $option, '' ) );
+                $ok = '' !== $token && hash_equals( $token, $cur );
+                if ( $ok ) {
+                    update_option( $option, $next, false );
+                }
+            }
+            if ( $ok ) {
+                self::$held_locks[ $option ] = $next;
+            } else {
+                unset( self::$held_locks[ $option ] );
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Research articles lock was taken over by another worker while this one was still running.', [ 'option' => $option ] );
+                }
+            }
+        }
+    }
+
+    private static function new_lock_token(): string {
+        return function_exists( 'random_bytes' ) ? bin2hex( random_bytes( 8 ) ) : (string) wp_rand( 100000, 999999 ) . (string) wp_rand( 100000, 999999 );
+    }
+
     /** Acquire the per-post lock; a stale lock (past its expiry) is taken over. */
     public static function acquire_post_lock( string $date, string $topic_key, int $ttl = self::POST_LOCK_TTL ) {
-        $option  = self::post_lock_option( $date, $topic_key );
-        $current = get_option( $option, 0 );
-        $expires = is_array( $current ) ? (int) ( $current['expires_at'] ?? 0 ) : (int) $current;
-        if ( $expires > time() ) {
+        $claim = self::claim_lock( self::post_lock_option( $date, $topic_key ), $ttl, self::new_lock_token() );
+        if ( '' === $claim ) {
             return new WP_Error( 'research_post_locked', __( 'Another worker is already drafting this research article. Try again in a few minutes.', 'presshub-ai-editor' ) );
         }
-        update_option( $option, time() + max( 1, $ttl ), false );
         return true;
     }
 
+    /** Release the per-post lock only when this request still owns it (#578). */
     public static function release_post_lock( string $date, string $topic_key ): void {
-        delete_option( self::post_lock_option( $date, $topic_key ) );
+        $option = self::post_lock_option( $date, $topic_key );
+        self::release_lock( $option, (string) ( self::$held_locks[ $option ] ?? '' ) );
     }
 
     /** Acquire the short daily run lock. Returns a token or WP_Error. */
     public static function acquire_date_lock( string $date, int $ttl = self::LOCK_TTL ) {
-        $current = get_option( self::LOCK_OPTION, null );
-        if ( is_array( $current ) && (int) ( $current['expires_at'] ?? 0 ) > time() ) {
+        $token = 'run_' . $date . '_' . self::new_lock_token();
+        $claim = self::claim_lock( self::LOCK_OPTION, $ttl, $token );
+        if ( '' === $claim ) {
             return new WP_Error( 'research_articles_busy', __( 'A research articles run is already running. Try again in a few minutes.', 'presshub-ai-editor' ) );
         }
-        $token = 'run_' . $date . '_' . wp_rand( 100000, 999999 );
-        update_option( self::LOCK_OPTION, [ 'date' => $date, 'expires_at' => time() + max( 1, $ttl ), 'token' => $token ], false );
         return $token;
     }
 
     public static function release_date_lock( string $token ): void {
-        $current = get_option( self::LOCK_OPTION, null );
-        if ( is_array( $current ) && hash_equals( (string) ( $current['token'] ?? '' ), $token ) ) {
-            delete_option( self::LOCK_OPTION );
+        $claim = (string) ( self::$held_locks[ self::LOCK_OPTION ] ?? '' );
+        list( , $held_token ) = self::parse_lock( $claim );
+        if ( '' !== $claim && hash_equals( $held_token, $token ) ) {
+            self::release_lock( self::LOCK_OPTION, $claim );
         }
     }
 
@@ -750,8 +880,73 @@ class PressHub_AI_Research_Articles {
         return $state;
     }
 
-    /** Process the next pending topic of a day (watchdog-safe; one short lock). */
-    public static function step( string $date = '' ) {
+    /** #579: topics a watchdog tick may still step, counted back from today (filterable). */
+    const WATCHDOG_DAYS = 2;
+
+    /** #579: retry backoff after a failed hard stop, per attempt, in seconds (capped at an hour). */
+    const RETRY_BACKOFF = 600;
+
+    /**
+     * #578: index of the topic with this slug in a run state, or -1.
+     */
+    private static function topic_index_by_slug( array $state, string $slug ): int {
+        foreach ( (array) ( $state['topics'] ?? [] ) as $i => $t ) {
+            if ( is_array( $t ) && sanitize_title( (string) ( $t['slug'] ?? '' ) ) === $slug ) {
+                return (int) $i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * #578: write one topic back into the freshest saved run state, so
+     * changes other writers made while this topic ran (answers, new editor
+     * topics, retries) are kept. Returns the saved state.
+     */
+    private static function save_topic( string $date, array $topic, array $fallback_state ): array {
+        $slug  = sanitize_title( (string) ( $topic['slug'] ?? '' ) );
+        $fresh = self::get_run_state( $date ) ?? $fallback_state;
+        $idx   = self::topic_index_by_slug( $fresh, $slug );
+        $fresh['topics'] = array_values( (array) ( $fresh['topics'] ?? [] ) );
+        if ( $idx < 0 ) {
+            $fresh['topics'][] = $topic;
+        } else {
+            $fresh['topics'][ $idx ] = $topic;
+        }
+        $fresh = self::finalise_run_state( $fresh );
+        self::save_run_state( $date, $fresh );
+        return $fresh;
+    }
+
+    /**
+     * #582: automatic runs (WP-Cron step, watchdog, question timeouts) stop
+     * while Daily research articles are switched off. The run state is kept,
+     * so switching back on resumes. Logs once per request.
+     */
+    public static function automation_allowed( string $date = '' ): bool {
+        if ( ! class_exists( 'PressHub_AI_Settings_Storage' ) || PressHub_AI_Settings_Storage::get_research_articles_enabled() ) {
+            return true;
+        }
+        static $logged = false;
+        if ( ! $logged && class_exists( 'PressHub_AI_Logger' ) ) {
+            $logged = true;
+            PressHub_AI_Logger::info( 'Daily research articles are switched off; pending research work was not run.', [ 'date' => $date ] );
+        }
+        return false;
+    }
+
+    /** #579: whether a pending topic may run now (its retry backoff has passed). */
+    private static function topic_runnable( array $topic, int $now ): bool {
+        return 'pending' === (string) ( $topic['status'] ?? '' ) && (int) ( $topic['next_at'] ?? 0 ) <= $now;
+    }
+
+    /**
+     * Process the next pending topic of a day (watchdog-safe; one short lock).
+     *
+     * @param string $date        Run date (Y-m-d).
+     * @param string $prefer_slug #581: run this topic first when it is pending (Retry button).
+     */
+    public static function step( string $date = '', string $prefer_slug = '' ) {
         $date  = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
         $state = self::get_run_state( $date );
         if ( null === $state ) {
@@ -762,12 +957,22 @@ class PressHub_AI_Research_Articles {
             return $lock;
         }
         try {
-            $state = self::get_run_state( $date ) ?? $state;
-            $index = -1;
-            foreach ( (array) ( $state['topics'] ?? [] ) as $i => $topic ) {
-                if ( 'pending' === (string) ( $topic['status'] ?? '' ) ) {
-                    $index = (int) $i;
-                    break;
+            $state       = self::get_run_state( $date ) ?? $state;
+            $now         = time();
+            $prefer_slug = sanitize_title( $prefer_slug );
+            $index       = -1;
+            if ( '' !== $prefer_slug ) {
+                $pi = self::topic_index_by_slug( $state, $prefer_slug );
+                if ( $pi >= 0 && self::topic_runnable( (array) $state['topics'][ $pi ], $now ) ) {
+                    $index = $pi;
+                }
+            }
+            if ( $index < 0 ) {
+                foreach ( (array) ( $state['topics'] ?? [] ) as $i => $topic ) {
+                    if ( is_array( $topic ) && self::topic_runnable( $topic, $now ) ) {
+                        $index = (int) $i;
+                        break;
+                    }
                 }
             }
             if ( $index < 0 ) {
@@ -776,22 +981,55 @@ class PressHub_AI_Research_Articles {
                 return $state;
             }
             $topic = (array) $state['topics'][ $index ];
-            $topic['attempts'] = (int) ( $topic['attempts'] ?? 0 ) + 1;
-            $result            = self::run_topic( $date, $topic );
+            $slug  = sanitize_title( (string) ( $topic['slug'] ?? '' ) );
+            $attempts_before = (int) ( $topic['attempts'] ?? 0 );
+            // #579: the daily attempt limit applies to every automatic run; only the
+            // Hub Retry button (manual_override) may run a topic past it.
+            // A resume after a human editor's answer (resume_action set) is not an automatic retry.
+            $human_resume = '' !== (string) ( $topic['resume_action'] ?? '' );
+            if ( empty( $topic['manual_override'] ) && ! $human_resume && $attempts_before >= self::MAX_ATTEMPTS ) {
+                $topic['status'] = 'failed';
+                $topic['error']  = sprintf(
+                    /* translators: %d: attempt limit */
+                    __( 'This research topic used its %d automatic attempts for today and was stopped. Use Retry failed topic on the Daily Briefing Hub to try again.', 'presshub-ai-editor' ),
+                    self::MAX_ATTEMPTS
+                );
+                $state = self::save_topic( $date, $topic, $state );
+                if ( 'failed' !== (string) ( $state['status'] ?? '' ) ) {
+                    self::notify_topic_failed( $date, $topic );
+                }
+                return $state;
+            }
+            $topic['attempts']        = $attempts_before + 1;
+            $topic['manual_override'] = false;
+            // #579: save the attempt before running, so a hard stop cannot lose it.
+            $state = self::save_topic( $date, $topic, $state );
+            $result = self::run_topic( $date, $topic );
             if ( is_wp_error( $result ) ) {
-                // Lock contention or a hard stop: leave the topic pending for the watchdog/retry.
+                if ( 'research_post_locked' === $result->get_error_code() ) {
+                    // Another worker holds this topic: this was not an attempt.
+                    $topic['attempts'] = $attempts_before;
+                } else {
+                    // #579: back off before the watchdog runs it again.
+                    $topic['next_at'] = time() + min( 3600, self::RETRY_BACKOFF * max( 1, (int) $topic['attempts'] ) );
+                    $topic['error']   = $result->get_error_message();
+                }
+                self::save_topic( $date, $topic, $state );
                 return $result;
             }
-            $state['topics'][ $index ] = $result;
+            // #578: merge only this topic into the freshest state.
+            $state = self::save_topic( $date, $result, $state );
+            // The whole-run alert (#520) already covers a run that failed outright.
+            if ( 'failed' === (string) ( $result['status'] ?? '' ) && 'failed' !== (string) ( $state['status'] ?? '' ) ) {
+                self::notify_topic_failed( $date, $result );
+            }
             $pending_left = false;
             foreach ( (array) $state['topics'] as $t ) {
-                if ( 'pending' === (string) ( $t['status'] ?? '' ) ) {
+                if ( is_array( $t ) && 'pending' === (string) ( $t['status'] ?? '' ) ) {
                     $pending_left = true;
                     break;
                 }
             }
-            $state = self::finalise_run_state( $state );
-            self::save_run_state( $date, $state );
             if ( $pending_left && function_exists( 'wp_schedule_single_event' ) ) {
                 wp_schedule_single_event( time() + 60, self::STEP_HOOK, [ $date ] );
             }
@@ -799,6 +1037,24 @@ class PressHub_AI_Research_Articles {
         } finally {
             self::release_date_lock( (string) $lock );
         }
+    }
+
+    /**
+     * #583: email the Research approvers once when one topic ends failed,
+     * whatever the status of the rest of the run (deduped per attempt).
+     */
+    private static function notify_topic_failed( string $date, array $topic ): void {
+        if ( ! class_exists( 'PressHub_AI_Research_Notifications' ) || ! method_exists( 'PressHub_AI_Research_Notifications', 'notify_topic_failed' ) ) {
+            return;
+        }
+        PressHub_AI_Research_Notifications::notify_topic_failed( [
+            'date'    => $date,
+            'slug'    => sanitize_title( (string) ( $topic['slug'] ?? '' ) ),
+            'title'   => (string) ( $topic['title'] ?? '' ),
+            'post_id' => (int) ( $topic['post_id'] ?? 0 ),
+            'attempt' => (int) ( $topic['attempts'] ?? 0 ),
+            'reason'  => (string) ( $topic['error'] ?? '' ),
+        ] );
     }
 
     /** Derive the run status from its topics. */
@@ -878,7 +1134,7 @@ class PressHub_AI_Research_Articles {
      * @param string $slug            Topic slug.
      * @param bool   $manual_override True only for the "Retry failed topic" button.
      */
-    public static function retry_topic( string $date, string $slug, bool $manual_override = false ) {
+    public static function retry_topic( string $date, string $slug, bool $manual_override = false, bool $run_now = true ) {
         $date  = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
         $slug  = sanitize_title( $slug );
         $state = self::get_run_state( $date );
@@ -909,13 +1165,21 @@ class PressHub_AI_Research_Articles {
         $topic['resume_action'] = '';
         $topic['resume_question_id'] = 0;
         $topic['dropped_reason'] = '';
+        // #579: let exactly the next run of this topic go past MAX_ATTEMPTS.
+        $topic['manual_override'] = $manual_override;
         if ( (int) ( $topic['post_id'] ?? 0 ) > 0 && class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'reset_round_budget' ) ) {
             PressHub_AI_Research_Orchestrator::reset_round_budget( (int) $topic['post_id'], $date );
         }
         $state['topics'][ $found ] = $topic;
         $state['status'] = 'running';
         self::save_run_state( $date, $state );
-        return self::step( $date );
+        if ( ! $run_now ) {
+            // #581: the Hub button only queues the topic; WP-Cron drafts it.
+            self::schedule_step( $date, $slug );
+            return self::get_run_state( $date ) ?? $state;
+        }
+        // #581: run the retried topic itself, not whichever topic is first.
+        return self::step( $date, $slug );
     }
 
     // ------------------------------------------------------------------
@@ -931,12 +1195,29 @@ class PressHub_AI_Research_Articles {
             return new WP_Error( 'research_evidence_unavailable', __( 'The research evidence layer is unavailable.', 'presshub-ai-editor' ) );
         }
         $post_id = $exclude_post_id > 0 ? $exclude_post_id : (int) ( $topic['post_id'] ?? 0 );
-        return PressHub_AI_Research_Evidence::build( $topic, [
+        // #580: every priced call of the evidence build (web, academic and
+        // social searches, PDF reading) is charged once, here, so the build
+        // itself leaves record_cost off.
+        $mark = class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'cost_mark' ) ? PressHub_AI_Research_Orchestrator::cost_mark() : -1;
+        $pack = PressHub_AI_Research_Evidence::build( $topic, [
             'date'            => $date,
             'exclude_post_id' => $post_id,
             'post_id'         => $post_id,
-            'record_cost'     => true,
+            'record_cost'     => $mark < 0,
         ] );
+        self::charge_since( $post_id, $date, $mark );
+        return $pack;
+    }
+
+    /** #580: charge the calls this request logged since $mark to the article and the day. */
+    private static function charge_since( int $post_id, string $date, int $mark ): void {
+        if ( $mark < 0 || $post_id <= 0 || ! class_exists( 'PressHub_AI_Token_Logger' ) || ! method_exists( 'PressHub_AI_Token_Logger', 'request_cost_since' ) ) {
+            return;
+        }
+        $usd = PressHub_AI_Token_Logger::request_cost_since( $mark );
+        if ( $usd > 0 && method_exists( 'PressHub_AI_Research_Orchestrator', 'record_cost' ) ) {
+            PressHub_AI_Research_Orchestrator::record_cost( $post_id, $date, $usd );
+        }
     }
 
     /** Process one topic into its working post. Returns the updated topic record or WP_Error on lock contention. */
@@ -986,7 +1267,9 @@ class PressHub_AI_Research_Articles {
             if ( class_exists( 'PressHub_AI_Journalist_Questions' ) && method_exists( 'PressHub_AI_Journalist_Questions', 'get_for_post' ) ) {
                 foreach ( PressHub_AI_Journalist_Questions::get_for_post( $post_id ) as $qrow ) {
                     $qstatus = (string) ( $qrow['status'] ?? '' );
-                    if ( ! in_array( $qstatus, [ 'answered', 'declined' ], true ) && (int) ( $qrow['answered_at'] ?? 0 ) <= 0 ) {
+                    // #579: expired questions are passed back too, so the orchestrator
+                    // knows nobody answered and does not ask the same question again.
+                    if ( ! in_array( $qstatus, [ 'answered', 'declined', 'expired' ], true ) && (int) ( $qrow['answered_at'] ?? 0 ) <= 0 ) {
                         continue;
                     }
                     $human_answers[] = [
@@ -1122,7 +1405,8 @@ class PressHub_AI_Research_Articles {
             } ) );
             update_post_meta( $post_id, '_presshub_research_orchestrator_summary', [
                 'what_it_did'    => array_column( (array) ( $out['summaries'] ?? [] ), 'summary' ),
-                'could_not_find' => [],
+                // #583: the orchestrator's open issues are what it could not find or settle.
+                'could_not_find' => array_values( array_filter( array_map( 'strval', (array) ( $out['issues'] ?? [] ) ), 'strlen' ) ),
                 'open_doubts'    => (array) ( $out['open_doubts'] ?? [] ),
                 'usage'          => (array) ( $out['usage'] ?? [] ),
                 'reviews'        => (array) ( $out['reviews'] ?? [] ),
@@ -1172,9 +1456,22 @@ class PressHub_AI_Research_Articles {
                 update_post_meta( $post_id, '_presshub_research_article_path', $path );
                 $approval = PressHub_AI_Journalist_Approval::start_approval( $post_id );
                 if ( is_wp_error( $approval ) ) {
-                    $topic['status'] = 'done';
+                    // #583: approval could not start, so the article cannot move on by
+                    // itself: hold the topic (not "done") and tell the approvers.
+                    $topic['status'] = 'held';
                     $topic['error']  = $approval->get_error_message();
                     $topic['approval_blocked'] = true;
+                    if ( class_exists( 'PressHub_AI_Research_Notifications' ) && method_exists( 'PressHub_AI_Research_Notifications', 'notify_topic_failed' ) ) {
+                        PressHub_AI_Research_Notifications::notify_topic_failed( [
+                            'date'    => $date,
+                            'slug'    => $slug,
+                            'title'   => (string) ( $topic['title'] ?? '' ),
+                            'post_id' => $post_id,
+                            'attempt' => (int) ( $topic['attempts'] ?? 0 ),
+                            'reason'  => $topic['error'],
+                            'kind'    => 'approval_blocked',
+                        ] );
+                    }
                 } else {
                     $topic['status'] = 'done';
                     $topic['error']  = '';
@@ -1477,6 +1774,8 @@ class PressHub_AI_Research_Articles {
         }
         $title   = (string) ( $post->post_title ?? '' );
         $content = (string) ( $post->post_content ?? '' );
+        // #580: image, SEO and QA gate calls count toward the cost limits too.
+        $cost_mark = class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'cost_mark' ) ? PressHub_AI_Research_Orchestrator::cost_mark() : -1;
 
         // #475 (D1): all research articles wait Pending until approvers approve.
         $target = 'pending';
@@ -1565,6 +1864,7 @@ class PressHub_AI_Research_Articles {
             PressHub_AI_Journalist_History::sync_post_version( $post_id );
             PressHub_AI_Journalist_History::record_qa_result( $post_id, $result );
         }
+        self::charge_since( $post_id, $date, $cost_mark );
         return $result;
     }
 
@@ -1610,61 +1910,8 @@ class PressHub_AI_Research_Articles {
     // Switch-off, watchdog, Hub and pruning.
     // ------------------------------------------------------------------
 
-    /**
-     * When the team switch is turned off: finished Pending posts close to team
-     * automation; a topic waiting for a human question has that question
-     * cancelled and will run the single-writer fallback (or fail) at the next
-     * step, as the design's switch-off rule says.
-     */
-    public static function on_team_switch_changed( $old_value, $new_value ): void {
-        if ( ! empty( $new_value ) ) {
-            return;
-        }
-        $index = get_option( self::RUN_INDEX, [] );
-        foreach ( (array) ( is_array( $index ) ? $index : [] ) as $date ) {
-            $state = self::get_run_state( (string) $date );
-            if ( null === $state ) {
-                continue;
-            }
-            $changed   = false;
-            $needs_step = false;
-            foreach ( (array) ( $state['topics'] ?? [] ) as $i => $topic ) {
-                if ( 'waiting_question' === (string) ( $topic['status'] ?? '' ) ) {
-                    $qid = (int) ( $topic['question_id'] ?? 0 );
-                    if ( $qid > 0 && class_exists( 'PressHub_AI_Journalist_Questions' ) ) {
-                        PressHub_AI_Journalist_Questions::cancel_question( $qid, __( 'The AI journalist team switch was turned off while waiting for an answer.', 'presshub-ai-editor' ) );
-                    }
-                    $state['topics'][ $i ]['status']              = 'pending';
-                    $state['topics'][ $i ]['resume_question_id']  = 0;
-                    $state['topics'][ $i ]['team_failure_reason'] = __( 'The AI journalist team switch was turned off while waiting for a human answer.', 'presshub-ai-editor' );
-                    $state['topics'][ $i ]['error']               = '';
-                    $changed    = true;
-                    $needs_step = true;
-                    continue;
-                }
-                $pid = (int) ( $topic['post_id'] ?? 0 );
-                if ( $pid <= 0 ) {
-                    continue;
-                }
-                $marker = (string) get_post_meta( $pid, self::META_STATE, true );
-                $post   = get_post( $pid );
-                if ( in_array( $marker, self::ACTIVE_MARKERS, true ) && $post && 'pending' === (string) ( $post->post_status ?? '' ) ) {
-                    update_post_meta( $pid, self::META_STATE, self::STATE_FINALISED );
-                    $changed = true;
-                }
-            }
-            if ( $changed ) {
-                $state['status'] = 'running';
-                self::save_run_state( (string) $date, $state );
-                if ( $needs_step && function_exists( 'wp_schedule_single_event' ) ) {
-                    wp_schedule_single_event( time() + 1, self::STEP_HOOK, [ (string) $date ] );
-                }
-            }
-        }
-        if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
-            PressHub_AI_Journalist_Approval::on_team_switch_off();
-        }
-    }
+    // #582: the retired team-switch handler (never hooked) was removed; the
+    // research articles switch is now checked in step() and the approval paths.
 
     /** Question deadline passed: blocking -> team failure/fallback; non-blocking -> open + continue. */
     public static function on_question_timeout( array $question, bool $blocking ): bool {
@@ -1758,6 +2005,9 @@ class PressHub_AI_Research_Articles {
         $run['topics'][ $idx ] = $topic;
         $run['status'] = 'running';
         self::save_run_state( $date, $run );
+        if ( ! self::automation_allowed( $date ) ) {
+            return true;
+        }
         $result = self::step( $date );
         if ( is_wp_error( $result ) && function_exists( 'wp_schedule_single_event' ) ) {
             wp_schedule_single_event( time() + 1, self::STEP_HOOK, [ $date ] );
@@ -1817,8 +2067,16 @@ class PressHub_AI_Research_Articles {
         if ( ! in_array( $today, $dates, true ) ) {
             $dates[] = $today;
         }
+        // #579: only recent runs are stepped by the watchdog; an older pending
+        // topic waits for a manual Retry instead of re-running for days.
+        $days   = max( 0, (int) apply_filters( 'presshub_ai_research_watchdog_days', self::WATCHDOG_DAYS ) );
+        $oldest = gmdate( 'Y-m-d', (int) strtotime( $today . ' -' . $days . ' days' ) );
+        self::recover_stale_comment_rounds();
         foreach ( $dates as $date ) {
             $date  = (string) $date;
+            if ( strcmp( $date, $oldest ) < 0 ) {
+                continue;
+            }
             $state = self::get_run_state( $date );
             if ( null === $state ) {
                 continue;
@@ -1830,7 +2088,7 @@ class PressHub_AI_Research_Articles {
                     break;
                 }
             }
-            if ( $has_pending ) {
+            if ( $has_pending && self::automation_allowed( $date ) ) {
                 self::step( $date );
             }
         }
@@ -1838,6 +2096,38 @@ class PressHub_AI_Research_Articles {
         // the morning brief is ready (with the podcast, or after the grace period).
         if ( class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_enabled() && null === self::get_run_state( $today ) && self::morning_pipeline_due( $today ) ) {
             self::run_now( $today );
+        }
+    }
+
+    /** #581: minutes after which a comment revision still "running" is treated as lost. */
+    const STALE_COMMENTS_MIN = 45;
+
+    /**
+     * #581: a comment revision whose request died (timeout, fatal) leaves the
+     * article in comments_open forever. Put such articles back to
+     * awaiting_approval with an error so Run pending comments shows, and tell
+     * the editors once.
+     */
+    public static function recover_stale_comment_rounds(): void {
+        if ( ! class_exists( 'PressHub_AI_Journalist_Approval' ) || ! method_exists( 'PressHub_AI_Journalist_Approval', 'recover_stale_comments' ) || ! function_exists( 'get_posts' ) ) {
+            return;
+        }
+        $ids = get_posts( [
+            'post_type'        => 'post',
+            'post_status'      => 'any',
+            'posts_per_page'   => 50,
+            'fields'           => 'ids',
+            'no_found_rows'    => true,
+            'suppress_filters' => false,
+            'meta_query'       => [ // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- bounded lookup by research post marker.
+                [ 'key' => self::META_STATE, 'value' => 'comments_open' ],
+            ],
+        ] );
+        foreach ( (array) $ids as $item ) {
+            $id = is_object( $item ) ? (int) ( $item->ID ?? 0 ) : (int) $item;
+            if ( $id > 0 ) {
+                PressHub_AI_Journalist_Approval::recover_stale_comments( $id, self::STALE_COMMENTS_MIN * 60 );
+            }
         }
     }
 
@@ -1948,10 +2238,27 @@ class PressHub_AI_Research_Articles {
         return ( $now ?? time() ) >= $ts + $fallback * 60;
     }
 
-    public static function handle_step( $date = '' ): void {
+    public static function handle_step( $date = '', $slug = '' ): void {
         $date = is_string( $date ) && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ? $date : self::today();
-        if ( null !== self::get_run_state( $date ) ) {
-            self::step( $date );
+        if ( null !== self::get_run_state( $date ) && self::automation_allowed( $date ) ) {
+            self::step( $date, is_string( $slug ) ? $slug : '' );
+        }
+    }
+
+    /**
+     * #581: run the day's work in a background WP-Cron request instead of the
+     * admin request that asked for it.
+     */
+    private static function schedule_step( string $date, string $slug = '' ): void {
+        if ( ! function_exists( 'wp_schedule_single_event' ) ) {
+            return;
+        }
+        $args = '' !== $slug ? [ $date, $slug ] : [ $date ];
+        if ( ! function_exists( 'wp_next_scheduled' ) || ! wp_next_scheduled( self::STEP_HOOK, $args ) ) {
+            wp_schedule_single_event( time() + 1, self::STEP_HOOK, $args );
+        }
+        if ( function_exists( 'spawn_cron' ) ) {
+            spawn_cron();
         }
     }
 
@@ -2462,7 +2769,12 @@ class PressHub_AI_Research_Articles {
         if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
             $date = self::today();
         }
-        $result = self::run_now( $date );
+        // #581: start the run here (topic choice is one call) and draft the
+        // topics in the background, so the admin request cannot time out.
+        $result = self::start_run( $date );
+        if ( ! is_wp_error( $result ) ) {
+            self::schedule_step( $date );
+        }
         $state  = self::get_run_state( $date );
         if ( class_exists( 'PressHub_AI_Audit_Logger' ) ) {
             PressHub_AI_Audit_Logger::log( 'research_articles_run_now', 'research_run', $date, [
@@ -2486,7 +2798,7 @@ class PressHub_AI_Research_Articles {
         }
         $slug            = isset( $_POST['slug'] ) ? sanitize_text_field( wp_unslash( $_POST['slug'] ) ) : '';
         $attempts_before = self::topic_attempts( $date, sanitize_title( $slug ) );
-        $result          = self::retry_topic( $date, $slug, true );
+        $result          = self::retry_topic( $date, $slug, true, false );
         $error_code      = is_wp_error( $result ) ? $result->get_error_code() : '';
         $refused         = in_array( $error_code, [ 'research_no_run', 'research_topic_missing', 'research_topic_not_retryable', 'research_attempts_exhausted' ], true );
         $manual_override = $attempts_before >= self::MAX_ATTEMPTS && ! $refused;

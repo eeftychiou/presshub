@@ -403,7 +403,8 @@ $good_qa = wp_json_encode( [ 'score' => 92, 'feedback' => 'Έτοιμο.', 'libe
 $queue_openai( [ $orch_ready, $article_json( 'Άρθρο για QA pass' ), $review_none, $good_qa ] );
 $step = $RA::step( $date );
 $post_id = (int) ( $step['topics'][0]['post_id'] ?? 0 );
-ri_check( 'QA pass finishes the same post Pending with target cleared', 'done' === ( $step['topics'][0]['status'] ?? '' ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && '' === (string) get_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, true ) );
+// #583: with no valid approver the approval round cannot start, so the topic is held (not "done") and flagged.
+ri_check( 'QA pass finishes the same post Pending with target cleared', 'held' === ( $step['topics'][0]['status'] ?? '' ) && ! empty( $step['topics'][0]['approval_blocked'] ) && 'pending' === ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_status'] ?? '' ) && '' === (string) get_post_meta( $post_id, PressHub_AI_Publish_Gate::META_TARGET_STATUS, true ) );
 ri_check( 'QA pass sends no Held by QA email', empty( $GLOBALS['SENT_EMAILS'] ) );
 
 // Other topics carry on after one topic fails (single-writer path).
@@ -453,7 +454,13 @@ $GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) {
     return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [ 'choices' => [ [ 'message' => [ 'content' => (string) $next ] ] ] ] ) ];
 };
 $GLOBALS['RT_QUEUE'] = [ $orch_ready, $article_json( 'Watchdog resumed' ) ];
+// #582: the watchdog only steps runs while the feature is on; #579: and only recent dates.
+update_option( 'presshub_ai_research_articles_enabled', 1 );
+$ri_wd_days = static function () { return 3650; };
+add_filter( 'presshub_ai_research_watchdog_days', $ri_wd_days );
 $RA::handle_tick();
+remove_filter( 'presshub_ai_research_watchdog_days', $ri_wd_days );
+update_option( 'presshub_ai_research_articles_enabled', 0 );
 $state = $RA::get_run_state( $date );
 ri_check( 'watchdog tick resumes and completes the unfinished run', 'done' === ( $state['topics'][0]['status'] ?? '' ) && 1 === count( $GLOBALS['POSTS_STORE'] ) );
 
@@ -526,6 +533,10 @@ $audit_before = 0;
 foreach ( (array) ( $wpdb->tables ?? [] ) as $name => $rows ) { if ( false !== strpos( (string) $name, 'audit' ) ) { $audit_before += count( (array) $rows ); } }
 $redirect = '';
 try { $RA::handle_retry_topic(); } catch ( Throwable $t ) { $redirect = $t->getMessage(); }
+// #581: the Hub button only queues the topic; WP-Cron runs the queued step.
+$ri_queued_retry = $RA::get_run_state( $date );
+ri_check( '#581 Hub Retry queues the topic instead of drafting in the request', 'pending' === ( $ri_queued_retry['topics'][0]['status'] ?? '' ) && ! empty( array_filter( (array) ( $GLOBALS['SCHEDULED_EVENTS'] ?? [] ), static function ( $e ) use ( $RA, $date ) { return $RA::STEP_HOOK === ( $e['hook'] ?? '' ) && [ $date, 'roads' ] === ( $e['args'] ?? [] ); } ) ) );
+$RA::step( $date, 'roads' );
 $audit_after = 0;
 foreach ( (array) ( $wpdb->tables ?? [] ) as $name => $rows ) { if ( false !== strpos( (string) $name, 'audit' ) ) { $audit_after += count( (array) $rows ); } }
 $_POST = [];
@@ -614,6 +625,7 @@ $queue_openai( [ $orch_ready, $article_json( 'Άρθρο μετά από manual 
 $ov_redirect = '';
 try { $RA::handle_retry_topic(); } catch ( Throwable $t ) { $ov_redirect = $t->getMessage(); }
 $_POST = [];
+$RA::step( $ov_date, 'roads' ); // #581: the queued step runs the override.
 $ov_state = $RA::get_run_state( $ov_date );
 $ov_rows  = $wpdb->tables[ PressHub_AI_Audit_Logger::get_table_name() ] ?? [];
 $ov_audit = null;
@@ -936,6 +948,105 @@ foreach ( [ 'max_turns_per_round', 'max_cost_per_article' ] as $lim_code ) {
             && 0 === count( $GLOBALS['SENT_EMAILS'] )
     );
 }
+
+// ---------------------------------------------------------------------
+// 14. Research review fixes (#578–#583).
+// ---------------------------------------------------------------------
+$ri_audit_events = static function ( string $event ) use ( &$wpdb ): array {
+    $out = [];
+    foreach ( (array) ( $wpdb->tables[ PressHub_AI_Audit_Logger::get_table_name() ] ?? [] ) as $row ) {
+        if ( $event === ( $row['event_type'] ?? '' ) ) {
+            $out[] = json_decode( (string) ( $row['details'] ?? '' ), true ) ?: [];
+        }
+    }
+    return $out;
+};
+
+// #578: changes saved while a topic runs (an answer, a new editor topic) survive the end of step().
+$reset_world();
+$lu_date = '2026-12-29';
+$lu_b    = array_merge( $topic, [ 'slug' => 'water', 'topic_key' => 'water', 'story_key' => 'water', 'title' => 'Νερό', 'status' => 'waiting_question', 'post_id' => 0, 'attempts' => 1, 'next_at' => 0, 'question_id' => 77 ] );
+$seed_state( $lu_date );
+$lu_state = $RA::get_run_state( $lu_date );
+$lu_state['topics'][] = $lu_b;
+$RA::save_run_state( $lu_date, $lu_state );
+$lu_mutate = static function ( $override, $d, $t ) use ( $RA, $lu_date ) {
+    if ( $lu_date === $d && 'roads' === ( $t['slug'] ?? '' ) ) {
+        $st = $RA::get_run_state( $lu_date );
+        $st['topics'][1]['status']             = 'pending';
+        $st['topics'][1]['resume_question_id'] = 77;
+        $st['topics'][1]['next_at']            = time() + 3600; // keep it from running in this test
+        $st['topics'][] = [ 'slug' => 'editor-new', 'topic_key' => 'editor-new', 'title' => 'Νέο από email', 'status' => 'pending', 'post_id' => 0, 'attempts' => 0, 'next_at' => time() + 3600, 'source' => 'editor_email', 'message_id' => '<m1@x>' ];
+        $RA::save_run_state( $lu_date, $st );
+    }
+    return $override;
+};
+add_filter( 'presshub_ai_research_articles_evidence_pack', $lu_mutate, 1, 3 );
+$queue_openai( [ $orch_ready, $article_json( 'Δρόμοι' ) ] );
+$lu_step = $RA::step( $lu_date, 'roads' );
+remove_filter( 'presshub_ai_research_articles_evidence_pack', $lu_mutate, 1 );
+$lu_after = $RA::get_run_state( $lu_date );
+$lu_slugs = array_column( (array) ( $lu_after['topics'] ?? [] ), 'status', 'slug' );
+ri_check( '#578 an answer and a new editor topic saved during run_topic() survive the save at the end of step()', ! is_wp_error( $lu_step ) && 'done' === ( $lu_slugs['roads'] ?? '' ) && 'pending' === ( $lu_slugs['water'] ?? '' ) && 'pending' === ( $lu_slugs['editor-new'] ?? '' ) && 77 === (int) ( $lu_after['topics'][1]['resume_question_id'] ?? 0 ) );
+ri_check( '#578 the post lock is released by its owner after the step', '' === (string) get_option( $RA::post_lock_option( $lu_date, 'roads' ), '' ) );
+// A lock taken over by another worker is not released by the first one.
+$RA::acquire_post_lock( $lu_date, 'water', 1 );
+$GLOBALS['OPTIONS_STORE'][ $RA::post_lock_option( $lu_date, 'water' ) ] = ( time() + 600 ) . '|someone-else';
+$RA::release_post_lock( $lu_date, 'water' );
+ri_check( '#578 release_post_lock() leaves another worker\'s lock in place', ( time() + 600 ) . '|someone-else' === (string) get_option( $RA::post_lock_option( $lu_date, 'water' ), '' ) );
+
+// #579: automatic runs stop at MAX_ATTEMPTS; a lock clash is not counted as an attempt.
+$reset_world();
+$ma_date = '2026-12-29';
+$seed_state( $ma_date, [ 'attempts' => $RA::MAX_ATTEMPTS ] );
+$ma_step = $RA::step( $ma_date );
+ri_check( '#579 a pending topic at MAX_ATTEMPTS is failed without any AI call', is_array( $ma_step ) && 'failed' === ( $ma_step['topics'][0]['status'] ?? '' ) && 0 === count( $GLOBALS['RT_REQUESTS'] ) );
+$reset_world();
+$seed_state( $ma_date, [ 'attempts' => $RA::MAX_ATTEMPTS, 'resume_action' => 'answer' ] );
+$ma_human = $RA::step( $ma_date );
+ri_check( '#579 a resume after an editor answer is not blocked by the automatic attempt limit', is_array( $ma_human ) && ( $RA::MAX_ATTEMPTS + 1 ) === (int) ( $ma_human['topics'][0]['attempts'] ?? 0 ) && false === strpos( (string) ( $ma_human['topics'][0]['error'] ?? '' ), 'automatic attempts' ) );
+$reset_world();
+$seed_state( $ma_date, [ 'attempts' => 1 ] );
+update_option( $RA::post_lock_option( $ma_date, 'roads' ), time() + 600, false );
+$RA::step( $ma_date );
+ri_check( '#579 a lock clash keeps the attempt count and the topic pending', 1 === (int) ( $RA::get_run_state( $ma_date )['topics'][0]['attempts'] ?? 0 ) && 'pending' === ( $RA::get_run_state( $ma_date )['topics'][0]['status'] ?? '' ) );
+// A deferred topic (next_at in the future) is not run.
+$reset_world();
+$seed_state( $ma_date, [ 'next_at' => time() + 600 ] );
+$RA::step( $ma_date );
+ri_check( '#579 a topic in its retry backoff is not run', 0 === count( $GLOBALS['RT_REQUESTS'] ) && 'pending' === ( $RA::get_run_state( $ma_date )['topics'][0]['status'] ?? '' ) );
+// The watchdog skips old dates and does nothing while the feature is off.
+$reset_world( [ 'presshub_ai_research_articles_enabled' => 1 ] );
+$seed_state( '2026-01-02' );
+$RA::handle_tick();
+ri_check( '#579 the watchdog does not step a run older than its window', 0 === count( $GLOBALS['RT_REQUESTS'] ) && 'pending' === ( $RA::get_run_state( '2026-01-02' )['topics'][0]['status'] ?? '' ) );
+$reset_world( [ 'presshub_ai_research_articles_enabled' => 0 ] );
+$seed_state( $RA::today() );
+$RA::handle_tick();
+$RA::handle_step( $RA::today() );
+ri_check( '#582 with research articles off the watchdog and the queued step run nothing', 0 === count( $GLOBALS['RT_REQUESTS'] ) && 'pending' === ( $RA::get_run_state( $RA::today() )['topics'][0]['status'] ?? '' ) );
+
+// #580: the per-request cost ledger and an additive day total.
+$cl_mark = PressHub_AI_Token_Logger::request_cost_mark();
+PressHub_AI_Token_Logger::log_llm_request( 'research_orchestrator', 'openai', 'gpt-4o', 100000, 20000, 10 );
+ri_check( '#580 calls logged by this request are priced in its own ledger', PressHub_AI_Token_Logger::request_cost_since( $cl_mark ) > 0 && 0.0 === PressHub_AI_Token_Logger::request_cost_since( PressHub_AI_Token_Logger::request_cost_mark() ) );
+$reset_world();
+PressHub_AI_Research_Orchestrator::record_cost( 501, '2026-12-29', 1.0 );
+PressHub_AI_Research_Orchestrator::record_cost( 502, '2026-12-29', 2.0 );
+PressHub_AI_Research_Orchestrator::grant_extra_turns( 501, '2026-12-29', 1 ); // saves 501's usage again
+ri_check( '#580 two articles add to the same day total and a later save does not overwrite it', 3.0 === (float) ( PressHub_AI_Research_Orchestrator::usage( 501, '2026-12-29', 1 )['cost_day_usd'] ?? 0 ) && 1.0 === (float) ( PressHub_AI_Research_Orchestrator::usage( 501, '2026-12-29', 1 )['cost_article_usd'] ?? 0 ) );
+
+// #583: a failed topic in a partial run alerts the approvers (or records why it could not).
+$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 0 ] );
+$pr_date = '2026-12-29';
+$seed_state( $pr_date );
+$pr_state = $RA::get_run_state( $pr_date );
+$pr_state['topics'][] = array_merge( $topic, [ 'slug' => 'water', 'topic_key' => 'water', 'story_key' => 'water', 'title' => 'Νερό', 'status' => 'done', 'post_id' => 0, 'attempts' => 1 ] );
+$RA::save_run_state( $pr_date, $pr_state );
+$queue_openai( [ 'bad one', 'bad two' ] );
+$pr_step = $RA::step( $pr_date );
+$pr_alerts = array_merge( $ri_audit_events( 'research_topic_failed_emailed' ), $ri_audit_events( 'research_approver_alert_no_recipient' ) );
+ri_check( '#583 a failed topic in a partial run sends a per-topic approver alert', is_array( $pr_step ) && 'partial' === ( $pr_step['status'] ?? '' ) && ! empty( array_filter( $pr_alerts, static function ( $d ) { return 'roads' === ( $d['slug'] ?? '' ); } ) ) );
 
 if ( $failures > 0 ) {
     echo "ResearchIntegrationTest: FAIL ({$failures} of {$checks} checks failed)\n";

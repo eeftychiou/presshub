@@ -240,6 +240,8 @@ $reset_world = static function ( array $extra = [] ) use ( $providers, $H, $A ):
         'presshub_ai_journalist_team_max_human_questions' => 1,
         'presshub_ai_journalist_team_human_answer_wait_min' => 30,
         'presshub_ai_research_approvers' => [ 9 ],
+        // #582: mailbox comment revisions run only while research articles are on.
+        'presshub_ai_research_articles_enabled' => 1,
         'presshub_ai_journalist_team_approval_wait_hours' => 24,
         'presshub_ai_research_round_max_loops' => 2,
         'presshub_ai_research_round_max_searches' => 2,
@@ -999,6 +1001,29 @@ $na_c4->add( $make_new_mail( [ 'auth' => 'Authentication-Results: mx.test; spf=f
 $na_r4 = ( new $M( $na_c4, $mailbox_cfg ) )->poll();
 am_check( 'NEW ARTICLE email failing SPF/DKIM/DMARC is rejected with auth_fail', 1 === (int) ( $na_r4['rejected'] ?? 0 ) && 'auth_fail' === ( $na_r4['messages'][0]['reason'] ?? '' ) && $na_topics_pre === count( (array) ( $RA::get_run_state( $today_na )['topics'] ?? [] ) ) );
 
+// #584: NEW ARTICLE needs positive, From-aligned authentication from the provider.
+$na584 = [
+    'missing results'                 => [ "X-Note: none", false ],
+    'dmarc=none with unaligned dkim'  => [ 'Authentication-Results: mx.test; spf=pass smtp.mailfrom=evil.test; dkim=pass header.d=evil.test; dmarc=none header.from=example.test', false ],
+    'aligned dkim pass, no dmarc'     => [ 'Authentication-Results: mx.test; spf=neutral; dkim=pass header.d=example.test; dmarc=none', true ],
+];
+$na584_i = 0;
+foreach ( $na584 as $label => $case ) {
+    $na584_i++;
+    $pre = count( (array) ( $RA::get_run_state( $today_na )['topics'] ?? [] ) );
+    $c   = new AM_Fake_Imap_Client();
+    $c->add( $make_new_mail( [ 'auth' => $case[0], 'subject' => 'Grid storage tender ' . $na584_i, 'message_id' => '<na-584-' . $na584_i . '@example.test>' ] ) );
+    $r   = ( new $M( $c, $mailbox_cfg ) )->poll();
+    $post = count( (array) ( $RA::get_run_state( $today_na )['topics'] ?? [] ) );
+    am_check(
+        "#584 NEW ARTICLE with {$label} is " . ( $case[1] ? 'accepted' : 'rejected as auth_unverified' ),
+        $case[1]
+            ? ( 1 === (int) ( $r['accepted'] ?? 0 ) && $post === $pre + 1 )
+            : ( 1 === (int) ( $r['rejected'] ?? 0 ) && 'auth_unverified' === ( $r['messages'][0]['reason'] ?? '' ) && $post === $pre )
+    );
+}
+am_check( '#584 the topmost Authentication-Results decides (a forged lower dmarc=pass does not count)', false === $M::new_article_auth_verified( [ 'from' => 'approver@example.test', 'auth_top' => 'mx.test; spf=pass; dkim=pass header.d=evil.test; dmarc=none', 'auth' => 'mx.test; dmarc=none evil.test; dmarc=pass' ] ) );
+
 // 6. Stray email without marker and without reply code is still rejected with reply_code_missing.
 $na_c5 = new AM_Fake_Imap_Client();
 $na_c5->add( $make_new_mail( [ 'subject' => 'Random note', 'text' => 'Just checking in.', 'message_id' => '<na-stray@example.test>' ] ) );
@@ -1134,7 +1159,8 @@ $flex_new_article_subjects = [
 foreach ( $flex_new_article_subjects as $na_sub ) {
     $enable_mailbox();
     $nac = new AM_Fake_Imap_Client();
-    $nac->add( $reply_raw( [ 'subject' => $na_sub, 'text' => 'Please prepare a balanced research brief.' ] ) );
+    // #584: a NEW ARTICLE email needs the provider's DMARC pass.
+    $nac->add( $reply_raw( [ 'subject' => $na_sub, 'text' => 'Please prepare a balanced research brief.', 'auth' => 'mx.test; spf=pass; dkim=pass; dmarc=pass' ] ) );
     $nar = ( new $M( $nac, $mailbox_cfg ) )->poll();
     am_check(
         "v2.143.51 new article subject variation accepted: {$na_sub}",

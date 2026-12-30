@@ -512,8 +512,40 @@ class PressHub_AI_Token_Logger {
      * @param array $data Row data to insert.
      * @return int|null Inserted ID or null.
      */
+    /** @var float[] #580: estimated USD of every call logged by this PHP request, in order. */
+    private static array $request_costs = [];
+
+    /**
+     * #580: a mark in this request's own cost ledger. Pass it to
+     * request_cost_since() to get the estimated cost of the calls this
+     * request logged after the mark (other requests never count).
+     */
+    public static function request_cost_mark(): int {
+        return count( self::$request_costs );
+    }
+
+    /** #580: estimated USD of the calls this request logged since a mark. */
+    public static function request_cost_since( int $mark ): float {
+        $sum = 0.0;
+        foreach ( array_slice( self::$request_costs, max( 0, $mark ) ) as $usd ) {
+            $sum += (float) $usd;
+        }
+        return round( $sum, 6 );
+    }
+
     private static function insert_row( array $data ): ?int {
         global $wpdb;
+        // #580: priced in-request so research cost limits see every call, even when the insert fails.
+        $usd = 0.0;
+        if ( class_exists( 'PressHub_AI_Cost_Estimator' ) ) {
+            try {
+                $est = PressHub_AI_Cost_Estimator::estimate( $data );
+                $usd = max( 0.0, (float) ( $est['usd'] ?? 0.0 ) );
+            } catch ( \Throwable $t ) {
+                $usd = 0.0;
+            }
+        }
+        self::$request_costs[] = $usd;
         if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
             return null;
         }
