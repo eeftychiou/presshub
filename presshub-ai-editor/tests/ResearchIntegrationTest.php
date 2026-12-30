@@ -1258,6 +1258,16 @@ ri_check(
         && 'research_save_state_halted' === $cb_step2->get_error_code()
         && 0 === count( $GLOBALS['RT_REQUESTS'] )
 );
+$cb_card = $RA::render_hub_card( $cb_date );
+ri_check(
+    'v2.143.52 Hub card shows Halted after a save failure status and inline Retry button for halted pending topic',
+    false !== strpos( $cb_card, 'data-status="save_state_halted"' )
+        && false !== strpos( $cb_card, 'Halted after a save failure' )
+        && false !== strpos( $cb_card, 'class="presshub-research-retry"' )
+        && false !== strpos( $cb_card, 'name="action" value="' . $RA::RETRY_ACTION . '"' )
+        && false !== strpos( $cb_card, 'name="slug" value="roads"' )
+        && false === strpos( $cb_card, 'No failed topic to retry.' )
+);
 $cb_topic2 = array_merge( $topic, [ 'slug' => 'energy', 'topic_key' => 'energy', 'story_key' => 'energy', 'title' => 'Ενέργεια' ] );
 $cb_state  = $RA::get_run_state( $cb_date );
 $cb_state['topics'][] = array_merge( $cb_topic2, [ 'status' => 'pending', 'post_id' => 0, 'error' => '', 'attempts' => 0, 'next_at' => 0, 'path' => '', 'fallback' => false, 'generation_record_ids' => [] ] );
@@ -1274,10 +1284,16 @@ ri_check(
         && 0 === count( $cb_hooks )
 );
 $queue_openai( [ $orch_ready, $article_json( 'Roads manually retried' ) ] );
-$cb_retried = $RA::retry_topic( $cb_date, 'roads' );
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'manage_options' ];
+$GLOBALS['NONCE_VALID']       = true;
+$_POST                        = [ '_wpnonce' => 'valid', 'date' => $cb_date, 'slug' => 'roads' ];
+$cb_redirect                  = '';
+try { $RA::handle_retry_topic(); } catch ( Throwable $t ) { $cb_redirect = $t->getMessage(); }
+$_POST = [];
+$cb_retried = $RA::get_run_state( $cb_date );
 ri_check(
-    'v2.143.52 retry_topic clears the save-failure breaker and completes the topic',
-    is_array( $cb_retried ) && 'done' === ( $cb_retried['topics'][0]['status'] ?? '' )
+    'v2.143.52 Hub handle_retry_topic clears the save-failure breaker and completes the halted topic',
+    0 === strpos( $cb_redirect, 'wp_safe_redirect:' ) && 'done' === ( $cb_retried['topics'][0]['status'] ?? '' )
 );
 
 @unlink( $ri_log_file );

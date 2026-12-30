@@ -2544,11 +2544,13 @@ class PressHub_AI_Research_Articles {
      * stays available even after the daily attempt limit.
      */
     private static function render_topic_retry( string $date, array $topic ): string {
-        if ( 'failed' !== (string) ( $topic['status'] ?? '' ) ) {
+        $tstatus = (string) ( $topic['status'] ?? '' );
+        $slug    = (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) );
+        $halted  = ( 'pending' === $tstatus ) && self::is_save_failed_halted( $date, $slug );
+        if ( 'failed' !== $tstatus && ! $halted ) {
             return '';
         }
         $attempts = (int) ( $topic['attempts'] ?? 0 );
-        $slug     = (string) ( $topic['slug'] ?? '' );
         $title    = trim( (string) ( $topic['title'] ?? '' ) );
         if ( '' === $title ) {
             $title = '' !== $slug ? $slug : __( 'this topic', 'presshub-ai-editor' );
@@ -2561,11 +2563,13 @@ class PressHub_AI_Research_Articles {
             $next,
             (int) self::MAX_ATTEMPTS
         );
-        $help = sprintf(
-            /* translators: %d: maximum automatic attempts per day. */
-            __( 'Manual override: retries even after the daily limit of %d attempts. The attempt count keeps going up and each retry is recorded in the audit log.', 'presshub-ai-editor' ),
-            (int) self::MAX_ATTEMPTS
-        );
+        $help = $halted
+            ? __( 'Clears the save-failure halt and retries this topic once the database issue is resolved. Each retry is recorded in the audit log.', 'presshub-ai-editor' )
+            : sprintf(
+                /* translators: %d: maximum automatic attempts per day. */
+                __( 'Manual override: retries even after the daily limit of %d attempts. The attempt count keeps going up and each retry is recorded in the audit log.', 'presshub-ai-editor' ),
+                (int) self::MAX_ATTEMPTS
+            );
         $html  = '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-retry">';
         $html .= '<input type="hidden" name="action" value="' . esc_attr( self::RETRY_ACTION ) . '" />';
         $html .= '<input type="hidden" name="date" value="' . esc_attr( $date ) . '" />';
@@ -2631,16 +2635,23 @@ class PressHub_AI_Research_Articles {
             foreach ( (array) $state['topics'] as $topic ) {
                 $pid     = (int) ( $topic['post_id'] ?? 0 );
                 $tstatus = (string) ( $topic['status'] ?? 'pending' );
+                $tslug   = (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) );
+                $halted  = ( 'pending' === $tstatus ) && self::is_save_failed_halted( $date, $tslug );
                 $tlabels = [
-                    'waiting_question' => __( 'Waiting for a human answer', 'presshub-ai-editor' ),
-                    'pending'          => __( 'Pending', 'presshub-ai-editor' ),
-                    'done'             => __( 'Finished', 'presshub-ai-editor' ),
-                    'held'             => __( 'Held by QA', 'presshub-ai-editor' ),
-                    'failed'           => __( 'Failed', 'presshub-ai-editor' ),
-                    'dropped'          => __( 'Dropped by editor', 'presshub-ai-editor' ),
+                    'waiting_question'  => __( 'Waiting for a human answer', 'presshub-ai-editor' ),
+                    'pending'           => __( 'Pending', 'presshub-ai-editor' ),
+                    'save_state_halted' => __( 'Halted after a save failure', 'presshub-ai-editor' ),
+                    'done'              => __( 'Finished', 'presshub-ai-editor' ),
+                    'held'              => __( 'Held by QA', 'presshub-ai-editor' ),
+                    'failed'            => __( 'Failed', 'presshub-ai-editor' ),
+                    'dropped'           => __( 'Dropped by editor', 'presshub-ai-editor' ),
                 ];
-                $line    = (string) ( $topic['title'] ?? ( $topic['slug'] ?? '' ) );
-                $html   .= '<li data-status="' . esc_attr( $tstatus ) . '"><strong>' . esc_html( $line ) . '</strong> — ' . esc_html( $tlabels[ $tstatus ] ?? $tstatus );
+                $display_status = $halted ? 'save_state_halted' : $tstatus;
+                $line           = (string) ( $topic['title'] ?? ( $topic['slug'] ?? '' ) );
+                $html          .= '<li data-status="' . esc_attr( $display_status ) . '"><strong>' . esc_html( $line ) . '</strong> — ' . esc_html( $tlabels[ $display_status ] ?? $display_status );
+                if ( $halted ) {
+                    $html .= ' — <span class="presshub-research-error">' . esc_html__( 'Run state could not be saved to the database; automatic retries are paused until retried below.', 'presshub-ai-editor' ) . '</span>';
+                }
                 if ( ! empty( $topic['fallback'] ) ) {
                     $html .= ' · ' . esc_html__( 'single-writer fallback', 'presshub-ai-editor' );
                 }
