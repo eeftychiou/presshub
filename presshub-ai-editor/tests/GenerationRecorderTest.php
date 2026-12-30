@@ -252,6 +252,128 @@ function test_generation_recorder() {
     gen_rec_check( [ 'a' => 1 ] === PressHub_AI_Generation_Recorder::build_client_config( null, [ 'a' => 1 ] ), 'null client yields only extras' );
     echo '  [12] build_client_config: OK' . PHP_EOL;
 
+    // 13. v2.143.52: UTF-8 / 4-byte emoji retry fallback on wpdb::strip_invalid_text() error
+    $emoji_prompt = "Ενδεικτική σύνοψη \xF0\x9F\x92\xA1 με emoji";
+    $id_raw_emoji = PressHub_AI_Generation_Recorder::record( [
+        'kind'          => 'briefing_text',
+        'trace_id'      => 'trace-emoji-raw',
+        'system_prompt' => 'sys',
+        'user_prompt'   => $emoji_prompt,
+        'response_text' => 'resp',
+    ] );
+    $rec_raw_emoji = PressHub_AI_Generation_Recorder::get( (int) $id_raw_emoji );
+    gen_rec_check( is_int( $id_raw_emoji ) && $id_raw_emoji > 0 && $emoji_prompt === ( $rec_raw_emoji['user_prompt'] ?? '' ), 'normal insert without DB error keeps raw emoji verbatim' );
+
+    $orig_wpdb = $wpdb;
+    $strict_wpdb = new class( $orig_wpdb ) extends PressHub_Test_WPDB {
+        public $reject_attempts = 0;
+        public $last_error      = '';
+        public function __construct( $source ) {
+            $this->prefix          = $source->prefix;
+            $this->tables          = $source->tables;
+            $this->queries         = $source->queries;
+            $this->auto_increments = $source->auto_increments;
+        }
+        public function insert( $table, $data, $format = null ) {
+            foreach ( [ 'system_prompt', 'user_prompt', 'response_text', 'error_message' ] as $col ) {
+                if ( isset( $data[ $col ] ) && is_string( $data[ $col ] ) && 1 === preg_match( '/[\xF0-\xF7][\x80-\xBF]{3}/', $data[ $col ] ) ) {
+                    $this->reject_attempts++;
+                    $this->insert_id  = 0;
+                    $this->last_error = 'WordPress database error: Processing the value for the following field failed: ' . $col . '. The supplied value may be too long or contains invalid data.';
+                    return false;
+                }
+            }
+            $this->last_error = '';
+            return parent::insert( $table, $data, $format );
+        }
+    };
+    $wpdb = $strict_wpdb;
+    $id_retry_emoji = PressHub_AI_Generation_Recorder::record( [
+        'kind'          => 'journalist_writer',
+        'trace_id'      => 'trace-emoji-retry',
+        'system_prompt' => 'sys',
+        'user_prompt'   => $emoji_prompt,
+        'response_text' => 'resp',
+    ] );
+    $rec_retry_emoji = PressHub_AI_Generation_Recorder::get( (int) $id_retry_emoji );
+    $wpdb = $orig_wpdb;
+    $wpdb->tables          = $strict_wpdb->tables;
+    $wpdb->auto_increments = $strict_wpdb->auto_increments;
+    $log_after_retry = file_exists( $log_file ) ? (string) file_get_contents( $log_file ) : '';
+    gen_rec_check(
+        is_int( $id_retry_emoji )
+            && $id_retry_emoji > 0
+            && 1 === $strict_wpdb->reject_attempts
+            && false !== stripos( (string) ( $rec_retry_emoji['user_prompt'] ?? '' ), '&#x1f4a1;' )
+            && 0 === preg_match( '/[\xF0-\xF7][\x80-\xBF]{3}/', (string) ( $rec_retry_emoji['user_prompt'] ?? '' ) )
+            && false !== strpos( $log_after_retry, 'trace-emoji-retry' )
+            && false !== strpos( $log_after_retry, 'WARNING' ),
+        'strip_invalid_text insert error triggers lossless 4-byte emoji encoding retry and returns inserted ID'
+    );
+
+    // Child process check: even when wp_encode_emoji() exists and encodes only emojis,
+    // non-emoji 4-byte UTF-8 chars (e.g. Mathematical Alphanumeric Bold 𝗕, U+1D5D5) must also be encoded.
+    $math_child = sys_get_temp_dir() . '/presshub-genrec-math-' . uniqid() . '.php';
+    $math_log   = sys_get_temp_dir() . '/presshub-genrec-math-' . uniqid() . '.log';
+    $math_code  = '<?php
+function wp_encode_emoji( $content ) {
+    return str_replace( "\xF0\x9F\x92\xA1", "&#x1f4a1;", (string) $content );
+}
+require ' . var_export( __DIR__ . '/wordpress-stubs.php', true ) . ';
+require ' . var_export( dirname( __DIR__ ) . '/includes/class-logger.php', true ) . ';
+require ' . var_export( dirname( __DIR__ ) . '/includes/class-generation-recorder.php', true ) . ';
+PressHub_AI_Logger::set_log_file_path( ' . var_export( $math_log, true ) . ' );
+global $wpdb;
+$wpdb = new class( $wpdb ) extends PressHub_Test_WPDB {
+    public $reject_attempts = 0;
+    public $last_error      = "";
+    public function __construct( $source ) {
+        $this->prefix          = $source->prefix;
+        $this->tables          = $source->tables;
+        $this->queries         = $source->queries;
+        $this->auto_increments = $source->auto_increments;
+    }
+    public function insert( $table, $data, $format = null ) {
+        foreach ( [ "system_prompt", "user_prompt", "response_text", "error_message" ] as $col ) {
+            if ( isset( $data[ $col ] ) && is_string( $data[ $col ] ) && 1 === preg_match( "/[\\xF0-\\xF7][\\x80-\\xBF]{3}/", $data[ $col ] ) ) {
+                $this->reject_attempts++;
+                $this->insert_id  = 0;
+                $this->last_error = "WordPress database error: Processing the value for the following field failed: " . $col . ".";
+                return false;
+            }
+        }
+        $this->last_error = "";
+        return parent::insert( $table, $data, $format );
+    }
+};
+PressHub_AI_Generation_Recorder::create_table();
+$id = PressHub_AI_Generation_Recorder::record( [
+    "kind"          => "journalist_writer",
+    "trace_id"      => "trace-math-retry",
+    "system_prompt" => "sys",
+    "user_prompt"   => "Test \xF0\x9F\x92\xA1 and \xF0\x9D\x97\x95 bold",
+    "response_text" => "resp",
+] );
+$rec    = is_int( $id ) ? PressHub_AI_Generation_Recorder::get( $id ) : null;
+$stored = (string) ( $rec["user_prompt"] ?? "" );
+echo ( ( is_int( $id ) && $id > 0 ) ? "OK" : "FAIL" )
+    . "|" . $wpdb->reject_attempts
+    . "|" . ( false !== stripos( $stored, "&#x1f4a1;" ) ? "EMOJI" : "NOEMOJI" )
+    . "|" . ( false !== stripos( $stored, "&#x1d5d5;" ) ? "MATH" : "NOMATH" )
+    . "|" . ( 0 === preg_match( "/[\\xF0-\\xF7][\\x80-\\xBF]{3}/", $stored ) ? "CLEAN" : "RAW" );
+';
+    file_put_contents( $math_child, $math_code );
+    $math_out = [];
+    $math_rc  = 0;
+    exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $math_child ) . ' 2>&1', $math_out, $math_rc );
+    @unlink( $math_child );
+    @unlink( $math_log );
+    gen_rec_check(
+        0 === $math_rc && false !== strpos( implode( "\n", $math_out ), 'OK|1|EMOJI|MATH|CLEAN' ),
+        'non-emoji 4-byte UTF-8 chars (U+1D5D5) are encoded on retry even when wp_encode_emoji() exists (got: ' . implode( ' ', $math_out ) . ')'
+    );
+    echo '  [13] UTF-8/emoji retry fallback: OK' . PHP_EOL;
+
     @unlink( $log_file );
 
     if ( $GLOBALS['GEN_REC_FAILURES'] > 0 ) {

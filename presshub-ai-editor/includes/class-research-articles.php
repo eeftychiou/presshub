@@ -67,8 +67,9 @@ class PressHub_AI_Research_Articles {
     const LOCK_TTL         = 900;
     const POST_LOCK_TTL    = 900;
     const MAX_ATTEMPTS     = 3;
-    const PRUNE_DAYS       = 7;
-    const ATTEMPT_PREFIX   = 'presshub_ai_research_article_attempt_';
+    const PRUNE_DAYS                 = 7;
+    const ATTEMPT_PREFIX             = 'presshub_ai_research_article_attempt_';
+    const SAVE_FAIL_TRANSIENT_PREFIX = 'presshub_ai_ra_sf_';
 
     public static function today(): string {
         return function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', time() ) : gmdate( 'Y-m-d' );
@@ -195,12 +196,126 @@ class PressHub_AI_Research_Articles {
         return is_array( $state ) ? $state : null;
     }
 
+    /**
+     * Remove oversized runtime blobs (evidence_pack) before persisting run state
+     * to wp_options, preserving compact source_stats for the Hub card.
+     */
+    private static function strip_topic_runtime_blobs( array $state ): array {
+        if ( empty( $state['topics'] ) || ! is_array( $state['topics'] ) ) {
+            return $state;
+        }
+        foreach ( $state['topics'] as $i => $topic ) {
+            if ( ! is_array( $topic ) ) {
+                continue;
+            }
+            if ( isset( $topic['evidence_pack'] ) && is_array( $topic['evidence_pack'] ) ) {
+                if ( empty( $topic['source_stats'] ) && ! empty( $topic['evidence_pack'] ) ) {
+                    $topic['source_stats'] = self::pack_source_stats( $topic['evidence_pack'] );
+                }
+                unset( $topic['evidence_pack'] );
+                $state['topics'][ $i ] = $topic;
+            }
+        }
+        return $state;
+    }
+
+    /**
+     * Scrub invalid UTF-8 bytes and losslessly encode all 4-byte UTF-8 sequences
+     * (emojis, mathematical alphanumeric symbols, and other supplementary-plane
+     * characters) as hex HTML entities when retrying wp_options writes.
+     *
+     * @param mixed $value Array or scalar value.
+     * @return mixed
+     */
+    private static function encode_utf8_for_db( $value ) {
+        if ( is_array( $value ) ) {
+            $out = [];
+            foreach ( $value as $k => $v ) {
+                $out[ $k ] = self::encode_utf8_for_db( $v );
+            }
+            return $out;
+        }
+        if ( ! is_string( $value ) || '' === $value ) {
+            return $value;
+        }
+        if ( function_exists( 'wp_check_invalid_utf8' ) ) {
+            $value = wp_check_invalid_utf8( $value, true );
+        } elseif ( function_exists( 'mb_convert_encoding' ) ) {
+            $value = (string) mb_convert_encoding( $value, 'UTF-8', 'UTF-8' );
+        }
+        $encoded = preg_replace_callback(
+            '/[\xF0-\xF7][\x80-\xBF]{3}/',
+            static function ( array $m ): string {
+                $b  = $m[0];
+                $cp = ( ( ord( $b[0] ) & 0x07 ) << 18 )
+                    | ( ( ord( $b[1] ) & 0x3F ) << 12 )
+                    | ( ( ord( $b[2] ) & 0x3F ) << 6 )
+                    | ( ord( $b[3] ) & 0x3F );
+                return '&#x' . dechex( $cp ) . ';';
+            },
+            $value
+        );
+        return is_string( $encoded ) ? $encoded : $value;
+    }
+
+    private static function save_fail_transient_key( string $date, string $slug ): string {
+        return self::SAVE_FAIL_TRANSIENT_PREFIX . md5( $date . ':' . sanitize_key( sanitize_title( $slug ) ) );
+    }
+
+    private static function mark_save_failed_halt( string $date, string $slug ): void {
+        if ( '' !== sanitize_key( sanitize_title( $slug ) ) && function_exists( 'set_transient' ) ) {
+            set_transient( self::save_fail_transient_key( $date, $slug ), 1, defined( 'DAY_IN_SECONDS' ) ? (int) DAY_IN_SECONDS : 86400 );
+        }
+    }
+
+    private static function is_save_failed_halted( string $date, string $slug ): bool {
+        return '' !== sanitize_key( sanitize_title( $slug ) )
+            && function_exists( 'get_transient' )
+            && (bool) get_transient( self::save_fail_transient_key( $date, $slug ) );
+    }
+
+    private static function clear_save_failed_halt( string $date, string $slug ): void {
+        if ( '' !== sanitize_key( sanitize_title( $slug ) ) && function_exists( 'delete_transient' ) ) {
+            delete_transient( self::save_fail_transient_key( $date, $slug ) );
+        }
+    }
+
     public static function save_run_state( string $date, array $state ): bool {
+        $state               = self::strip_topic_runtime_blobs( $state );
         $state['date']       = $date;
         $state['updated_at'] = time();
-        $saved = (bool) update_option( self::RUN_PREFIX . $date, $state, false );
+        $option              = self::RUN_PREFIX . $date;
+        $before              = get_option( $option, null );
+        $saved               = (bool) update_option( $option, $state, false );
         if ( ! $saved ) {
-            return false;
+            if ( is_array( $before ) && $before === $state ) {
+                $saved = true;
+            } else {
+                $encoded = self::encode_utf8_for_db( $state );
+                $saved   = (bool) update_option( $option, $encoded, false );
+                if ( ! $saved ) {
+                    $after = get_option( $option, null );
+                    if ( is_array( $after ) && $after === $encoded ) {
+                        $saved = true;
+                    }
+                }
+                if ( $saved ) {
+                    $state = $encoded;
+                    if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                        PressHub_AI_Logger::warning( 'Saved research articles run state after encoding 4-byte/invalid UTF-8 characters.', [
+                            'date' => $date,
+                        ] );
+                    }
+                } else {
+                    if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                        PressHub_AI_Logger::error( 'Failed to save research articles run state.', [
+                            'date'     => $date,
+                            'db_error' => ( isset( $GLOBALS['wpdb'] ) && is_object( $GLOBALS['wpdb'] ) ) ? (string) ( $GLOBALS['wpdb']->last_error ?? '' ) : '',
+                        ] );
+                    }
+                    return false;
+                }
+            }
         }
         $index = get_option( self::RUN_INDEX, [] );
         $index = is_array( $index ) ? $index : [];
@@ -210,6 +325,11 @@ class PressHub_AI_Research_Articles {
         }
         if ( 'failed' === (string) ( $state['status'] ?? '' ) && class_exists( 'PressHub_AI_Research_Notifications' ) ) {
             PressHub_AI_Research_Notifications::maybe_notify_failed_run( $date, $state );
+        }
+        foreach ( (array) ( $state['topics'] ?? [] ) as $t ) {
+            if ( is_array( $t ) && 'pending' !== (string) ( $t['status'] ?? '' ) ) {
+                self::clear_save_failed_halt( $date, (string) ( $t['slug'] ?? ( $t['topic_key'] ?? '' ) ) );
+            }
         }
         return true;
     }
@@ -762,15 +882,30 @@ class PressHub_AI_Research_Articles {
             return $lock;
         }
         try {
-            $state = self::get_run_state( $date ) ?? $state;
-            $index = -1;
+            $state          = self::get_run_state( $date ) ?? $state;
+            $index          = -1;
+            $skipped_halted = 0;
             foreach ( (array) ( $state['topics'] ?? [] ) as $i => $topic ) {
-                if ( 'pending' === (string) ( $topic['status'] ?? '' ) ) {
-                    $index = (int) $i;
-                    break;
+                if ( 'pending' !== (string) ( $topic['status'] ?? '' ) ) {
+                    continue;
                 }
+                if ( self::is_save_failed_halted( $date, (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) ) ) {
+                    $skipped_halted++;
+                    continue;
+                }
+                $index = (int) $i;
+                break;
             }
             if ( $index < 0 ) {
+                if ( $skipped_halted > 0 ) {
+                    if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                        PressHub_AI_Logger::warning( 'Research articles step skipped pending topic(s) halted after a prior run-state save failure.', [
+                            'date'           => $date,
+                            'skipped_halted' => $skipped_halted,
+                        ] );
+                    }
+                    return new WP_Error( 'research_save_state_halted', __( 'Pending research topic(s) are halted after a run-state save failure; resolve the database error and retry from the Hub.', 'presshub-ai-editor' ) );
+                }
                 $state = self::finalise_run_state( $state );
                 self::save_run_state( $date, $state );
                 return $state;
@@ -785,13 +920,26 @@ class PressHub_AI_Research_Articles {
             $state['topics'][ $index ] = $result;
             $pending_left = false;
             foreach ( (array) $state['topics'] as $t ) {
-                if ( 'pending' === (string) ( $t['status'] ?? '' ) ) {
+                if ( 'pending' === (string) ( $t['status'] ?? '' )
+                    && ! self::is_save_failed_halted( $date, (string) ( $t['slug'] ?? ( $t['topic_key'] ?? '' ) ) )
+                ) {
                     $pending_left = true;
                     break;
                 }
             }
             $state = self::finalise_run_state( $state );
-            self::save_run_state( $date, $state );
+            $saved = self::save_run_state( $date, $state );
+            if ( ! $saved ) {
+                self::mark_save_failed_halt( $date, (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) );
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::error( 'Research articles step halted: could not persist run state; not rescheduling STEP_HOOK.', [
+                        'date'  => $date,
+                        'index' => $index,
+                        'slug'  => (string) ( $topic['slug'] ?? '' ),
+                    ] );
+                }
+                return new WP_Error( 'research_save_state_failed', __( 'Could not save the daily research run state; step stopped to avoid looping.', 'presshub-ai-editor' ) );
+            }
             if ( $pending_left && function_exists( 'wp_schedule_single_event' ) ) {
                 wp_schedule_single_event( time() + 60, self::STEP_HOOK, [ $date ] );
             }
@@ -902,6 +1050,7 @@ class PressHub_AI_Research_Articles {
         if ( ! $manual_override && (int) ( $topic['attempts'] ?? 0 ) >= self::MAX_ATTEMPTS ) {
             return new WP_Error( 'research_attempts_exhausted', __( 'This research topic already used its 3 attempts for today; the editor was alerted.', 'presshub-ai-editor' ) );
         }
+        self::clear_save_failed_halt( $date, (string) ( $topic['slug'] ?? $slug ) );
         $topic['status'] = 'pending';
         $topic['error']  = '';
         $topic['next_at'] = 0;
@@ -950,27 +1099,103 @@ class PressHub_AI_Research_Articles {
             return $lock;
         }
         try {
-            $post = self::ensure_working_post( $date, $topic );
+            $resume_action = sanitize_key( (string) ( $topic['resume_action'] ?? '' ) );
+            $is_resume     = ! empty( $topic['resume_question_id'] ) || '' !== $resume_action;
+            $closed_error  = null;
+            $post          = self::ensure_working_post( $date, $topic );
             if ( is_wp_error( $post ) ) {
-                return self::failed_topic( $topic, $post->get_error_message() );
+                if ( ! $is_resume && 'research_closed_post' === $post->get_error_code() ) {
+                    $existing_closed = self::find_working_posts( $date, $slug );
+                    if ( 1 === count( $existing_closed ) ) {
+                        $post_id      = (int) $existing_closed[0];
+                        $closed_error = $post;
+                    } else {
+                        return self::failed_topic( $topic, $post->get_error_message() );
+                    }
+                } else {
+                    return self::failed_topic( $topic, $post->get_error_message() );
+                }
+            } else {
+                $post_id = (int) $post;
             }
-            $post_id     = (int) $post;
 
-            $pack = ( isset( $topic['evidence_pack'] ) && is_array( $topic['evidence_pack'] ) && ! empty( $topic['evidence_pack'] ) ) ? $topic['evidence_pack'] : null;
+            $post_marker = (string) get_post_meta( $post_id, self::META_STATE, true );
+            if ( ! $is_resume && in_array( $post_marker, [ 'awaiting_approval', 'comments_open', 'corrected_pending_gate', self::STATE_FINALISED, 'scheduled', 'published' ], true ) ) {
+                $topic['post_id'] = $post_id;
+                $topic['status']  = 'done';
+                $topic['error']   = '';
+                $topic['next_at'] = 0;
+                unset( $topic['evidence_pack'] );
+                if ( class_exists( 'PressHub_AI_Journalist_Approval' ) ) {
+                    $approval_state = PressHub_AI_Journalist_Approval::get_state( $post_id );
+                    $topic['approval_state'] = (string) ( $approval_state['approval_state'] ?? $post_marker );
+                    $topic['approval_round'] = (int) ( $approval_state['round'] ?? 0 );
+                }
+                if ( in_array( $post_marker, [ 'awaiting_approval', self::STATE_FINALISED, 'scheduled', 'published' ], true )
+                    && class_exists( 'PressHub_AI_Journalist_Questions' )
+                    && method_exists( 'PressHub_AI_Journalist_Questions', 'get_for_post' )
+                    && method_exists( 'PressHub_AI_Journalist_Questions', 'cancel_question' )
+                ) {
+                    foreach ( PressHub_AI_Journalist_Questions::get_for_post( $post_id ) as $qrow ) {
+                        if ( 'pending' === (string) ( $qrow['status'] ?? '' ) && (int) ( $qrow['id'] ?? 0 ) > 0 ) {
+                            PressHub_AI_Journalist_Questions::cancel_question( (int) $qrow['id'], __( 'The research article is already awaiting approval or finalised.', 'presshub-ai-editor' ) );
+                        }
+                    }
+                }
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::info( 'Research topic already completed on working post; reconciled run state without re-running.', [
+                        'date'    => $date,
+                        'post_id' => $post_id,
+                        'slug'    => $slug,
+                        'marker'  => $post_marker,
+                    ] );
+                }
+                return $topic;
+            }
+            if ( ! $is_resume && self::STATE_HELD === $post_marker ) {
+                $topic['post_id'] = $post_id;
+                $topic['status']  = 'held';
+                $topic['next_at'] = 0;
+                unset( $topic['evidence_pack'] );
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::info( 'Research topic already held on working post; reconciled run state without re-running.', [
+                        'date'    => $date,
+                        'post_id' => $post_id,
+                        'slug'    => $slug,
+                        'marker'  => $post_marker,
+                    ] );
+                }
+                return $topic;
+            }
+            if ( null !== $closed_error ) {
+                return self::failed_topic( $topic, $closed_error->get_error_message(), $post_id );
+            }
+
+            $pack            = ( isset( $topic['evidence_pack'] ) && is_array( $topic['evidence_pack'] ) && ! empty( $topic['evidence_pack'] ) ) ? $topic['evidence_pack'] : null;
+            $rehydrated_pack = false;
+            if ( ! is_array( $pack ) && $post_id > 0 && class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'latest_evidence_pack' ) ) {
+                $stored_pack = PressHub_AI_Journalist_History::latest_evidence_pack( $post_id );
+                if ( is_array( $stored_pack ) && ! empty( $stored_pack['sources'] ) && is_array( $stored_pack['sources'] ) ) {
+                    $pack            = $stored_pack;
+                    $rehydrated_pack = true;
+                }
+            }
             if ( ! is_array( $pack ) ) {
                 $pack = self::build_evidence( $date, $topic, $post_id );
                 if ( is_wp_error( $pack ) ) {
                     return self::failed_topic( $topic, $pack->get_error_message(), $post_id );
                 }
             }
-            $topic['evidence_pack'] = $pack;
-            $topic['source_stats']  = self::pack_source_stats( $pack );
+            unset( $topic['evidence_pack'] );
+            $topic['source_stats'] = self::pack_source_stats( $pack );
 
             // #441: snapshot the work request/evidence pack before orchestrating.
             $base_req      = PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $date, $topic, $pack, $post_id, 'orchestrator' );
             $current_draft = null;
             if ( class_exists( 'PressHub_AI_Journalist_History' ) ) {
-                PressHub_AI_Journalist_History::record_work_request( $post_id, $base_req, $pack );
+                if ( ! $rehydrated_pack ) {
+                    PressHub_AI_Journalist_History::record_work_request( $post_id, $base_req, $pack );
+                }
                 $current_draft = PressHub_AI_Journalist_History::draft_for_request( $post_id );
             }
 
@@ -1030,9 +1255,8 @@ class PressHub_AI_Research_Articles {
             if ( isset( $out['context'] ) && is_array( $out['context'] ) ) {
                 $before_req_ids = array_values( array_map( 'strval', array_column( (array) ( $base_req['verified_sources'] ?? [] ), 'id' ) ) );
                 if ( isset( $out['context']['evidence_pack'] ) && is_array( $out['context']['evidence_pack'] ) ) {
-                    $pack = $out['context']['evidence_pack'];
-                    $topic['evidence_pack'] = $pack;
-                    $topic['source_stats']  = self::pack_source_stats( $pack );
+                    $pack                  = $out['context']['evidence_pack'];
+                    $topic['source_stats'] = self::pack_source_stats( $pack );
                 }
                 if ( isset( $out['context']['request'] ) && is_array( $out['context']['request'] ) ) {
                     $base_req = $out['context']['request'];
@@ -1059,6 +1283,7 @@ class PressHub_AI_Research_Articles {
                     $topic['prompt_version_refs']   = $prompt_refs;
                     $topic['source_stats']          = self::pack_source_stats( $pack );
                     $topic['next_at']               = 0;
+                    unset( $topic['evidence_pack'] );
                     return $topic;
                 }
                 $reason = trim( (string) ( $out['reason'] ?? '' ) );
@@ -1194,6 +1419,7 @@ class PressHub_AI_Research_Articles {
             $topic['prompt_version_refs']   = $prompt_refs;
             $topic['source_stats']          = self::pack_source_stats( $pack );
             $topic['next_at']               = 0;
+            unset( $topic['evidence_pack'] );
             return $topic;
         } finally {
             self::release_post_lock( $date, $slug );
@@ -1275,6 +1501,7 @@ class PressHub_AI_Research_Articles {
     private static function failed_topic( array $topic, string $error, int $post_id = 0, array $records = [], string $team_error = '' ): array {
         $topic['status'] = 'failed';
         $topic['error']  = $error;
+        unset( $topic['evidence_pack'] );
         if ( $post_id > 0 ) {
             $topic['post_id'] = $post_id;
             if ( ! empty( $records ) ) {
@@ -1673,21 +1900,64 @@ class PressHub_AI_Research_Articles {
         if ( null === $run ) {
             return false;
         }
-        $qid = (int) ( $question['id'] ?? 0 );
-        $idx = self::find_topic_index( $run, $question );
-        if ( $idx < 0 ) {
-            return false;
-        }
-        $topic = (array) $run['topics'][ $idx ];
-        if ( 'waiting_question' !== (string) ( $topic['status'] ?? '' ) || (int) ( $topic['question_id'] ?? 0 ) !== $qid ) {
-            return false;
-        }
+        $qid           = (int) ( $question['id'] ?? 0 );
         $reason_code   = sanitize_key( (string) ( $question['reason'] ?? '' ) );
         $question_kind = class_exists( 'PressHub_AI_Journalist_Questions' ) && method_exists( 'PressHub_AI_Journalist_Questions', 'question_kind' )
             ? PressHub_AI_Journalist_Questions::question_kind( $question )
             : '';
         $is_limit_stop = in_array( $question_kind, [ 'turn_limit', 'cost_limit' ], true )
             || in_array( $reason_code, [ 'max_turns_per_round', 'max_turns_per_article', 'max_cost_per_article', 'max_cost_per_day' ], true );
+        $idx     = self::find_topic_index( $run, $question );
+        $drifted = false;
+        if ( $idx < 0 && $is_limit_stop ) {
+            $qpost = (int) ( $question['post_id'] ?? 0 );
+            $qslug = sanitize_title( (string) ( $question['topic_key'] ?? '' ) );
+            foreach ( (array) ( $run['topics'] ?? [] ) as $i => $candidate ) {
+                if ( ! is_array( $candidate ) || 'pending' !== (string) ( $candidate['status'] ?? '' ) ) {
+                    continue;
+                }
+                $cpid  = (int) ( $candidate['post_id'] ?? 0 );
+                $cslug = sanitize_title( (string) ( $candidate['slug'] ?? '' ) );
+                if ( ( $qpost > 0 && $cpid === $qpost ) || ( '' !== $qslug && $cslug === $qslug ) ) {
+                    $idx     = (int) $i;
+                    $drifted = true;
+                    break;
+                }
+            }
+        }
+        if ( $idx < 0 ) {
+            return false;
+        }
+        $topic = (array) $run['topics'][ $idx ];
+        if ( ! $drifted && ( 'waiting_question' !== (string) ( $topic['status'] ?? '' ) || (int) ( $topic['question_id'] ?? 0 ) !== $qid ) ) {
+            return false;
+        }
+        if ( $drifted ) {
+            $post_id_check = (int) ( $question['post_id'] ?? ( $topic['post_id'] ?? 0 ) );
+            $post_marker   = $post_id_check > 0 ? (string) get_post_meta( $post_id_check, self::META_STATE, true ) : '';
+            if ( in_array( $post_marker, [ 'awaiting_approval', 'comments_open', 'corrected_pending_gate', self::STATE_FINALISED, 'scheduled', 'published' ], true ) ) {
+                $topic['post_id']            = $post_id_check;
+                $topic['status']             = 'done';
+                $topic['error']              = '';
+                $topic['question_id']        = 0;
+                $topic['resume_question_id'] = 0;
+                $topic['resume_action']      = '';
+                unset( $topic['evidence_pack'] );
+                $run['topics'][ $idx ] = $topic;
+                $run                   = self::finalise_run_state( $run );
+                self::save_run_state( $date, $run );
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::info( 'Research limit escalation timed out on a drifted topic whose working post is already awaiting approval or finalised; reconciled run state to done.', [
+                        'date'        => $date,
+                        'post_id'     => $post_id_check,
+                        'question_id' => $qid,
+                        'marker'      => $post_marker,
+                        'reason'      => $reason_code,
+                    ] );
+                }
+                return true;
+            }
+        }
         if ( $is_limit_stop ) {
             $summary = [
                 'id'         => $qid,
@@ -1825,7 +2095,9 @@ class PressHub_AI_Research_Articles {
             }
             $has_pending = false;
             foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
-                if ( 'pending' === (string) ( $topic['status'] ?? '' ) ) {
+                if ( 'pending' === (string) ( $topic['status'] ?? '' )
+                    && ! self::is_save_failed_halted( $date, (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) ) )
+                ) {
                     $has_pending = true;
                     break;
                 }
@@ -2272,11 +2544,13 @@ class PressHub_AI_Research_Articles {
      * stays available even after the daily attempt limit.
      */
     private static function render_topic_retry( string $date, array $topic ): string {
-        if ( 'failed' !== (string) ( $topic['status'] ?? '' ) ) {
+        $tstatus = (string) ( $topic['status'] ?? '' );
+        $slug    = (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) );
+        $halted  = ( 'pending' === $tstatus ) && self::is_save_failed_halted( $date, $slug );
+        if ( 'failed' !== $tstatus && ! $halted ) {
             return '';
         }
         $attempts = (int) ( $topic['attempts'] ?? 0 );
-        $slug     = (string) ( $topic['slug'] ?? '' );
         $title    = trim( (string) ( $topic['title'] ?? '' ) );
         if ( '' === $title ) {
             $title = '' !== $slug ? $slug : __( 'this topic', 'presshub-ai-editor' );
@@ -2289,11 +2563,13 @@ class PressHub_AI_Research_Articles {
             $next,
             (int) self::MAX_ATTEMPTS
         );
-        $help = sprintf(
-            /* translators: %d: maximum automatic attempts per day. */
-            __( 'Manual override: retries even after the daily limit of %d attempts. The attempt count keeps going up and each retry is recorded in the audit log.', 'presshub-ai-editor' ),
-            (int) self::MAX_ATTEMPTS
-        );
+        $help = $halted
+            ? __( 'Clears the save-failure halt and retries this topic once the database issue is resolved. Each retry is recorded in the audit log.', 'presshub-ai-editor' )
+            : sprintf(
+                /* translators: %d: maximum automatic attempts per day. */
+                __( 'Manual override: retries even after the daily limit of %d attempts. The attempt count keeps going up and each retry is recorded in the audit log.', 'presshub-ai-editor' ),
+                (int) self::MAX_ATTEMPTS
+            );
         $html  = '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-research-retry">';
         $html .= '<input type="hidden" name="action" value="' . esc_attr( self::RETRY_ACTION ) . '" />';
         $html .= '<input type="hidden" name="date" value="' . esc_attr( $date ) . '" />';
@@ -2359,16 +2635,23 @@ class PressHub_AI_Research_Articles {
             foreach ( (array) $state['topics'] as $topic ) {
                 $pid     = (int) ( $topic['post_id'] ?? 0 );
                 $tstatus = (string) ( $topic['status'] ?? 'pending' );
+                $tslug   = (string) ( $topic['slug'] ?? ( $topic['topic_key'] ?? '' ) );
+                $halted  = ( 'pending' === $tstatus ) && self::is_save_failed_halted( $date, $tslug );
                 $tlabels = [
-                    'waiting_question' => __( 'Waiting for a human answer', 'presshub-ai-editor' ),
-                    'pending'          => __( 'Pending', 'presshub-ai-editor' ),
-                    'done'             => __( 'Finished', 'presshub-ai-editor' ),
-                    'held'             => __( 'Held by QA', 'presshub-ai-editor' ),
-                    'failed'           => __( 'Failed', 'presshub-ai-editor' ),
-                    'dropped'          => __( 'Dropped by editor', 'presshub-ai-editor' ),
+                    'waiting_question'  => __( 'Waiting for a human answer', 'presshub-ai-editor' ),
+                    'pending'           => __( 'Pending', 'presshub-ai-editor' ),
+                    'save_state_halted' => __( 'Halted after a save failure', 'presshub-ai-editor' ),
+                    'done'              => __( 'Finished', 'presshub-ai-editor' ),
+                    'held'              => __( 'Held by QA', 'presshub-ai-editor' ),
+                    'failed'            => __( 'Failed', 'presshub-ai-editor' ),
+                    'dropped'           => __( 'Dropped by editor', 'presshub-ai-editor' ),
                 ];
-                $line    = (string) ( $topic['title'] ?? ( $topic['slug'] ?? '' ) );
-                $html   .= '<li data-status="' . esc_attr( $tstatus ) . '"><strong>' . esc_html( $line ) . '</strong> — ' . esc_html( $tlabels[ $tstatus ] ?? $tstatus );
+                $display_status = $halted ? 'save_state_halted' : $tstatus;
+                $line           = (string) ( $topic['title'] ?? ( $topic['slug'] ?? '' ) );
+                $html          .= '<li data-status="' . esc_attr( $display_status ) . '"><strong>' . esc_html( $line ) . '</strong> — ' . esc_html( $tlabels[ $display_status ] ?? $display_status );
+                if ( $halted ) {
+                    $html .= ' — <span class="presshub-research-error">' . esc_html__( 'Run state could not be saved to the database; automatic retries are paused until retried below.', 'presshub-ai-editor' ) . '</span>';
+                }
                 if ( ! empty( $topic['fallback'] ) ) {
                     $html .= ' · ' . esc_html__( 'single-writer fallback', 'presshub-ai-editor' );
                 }
