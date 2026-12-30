@@ -2545,6 +2545,95 @@ PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $us
 } );
 PressHub_Social_Queue::reset_memory_store();
 
+// #575 slice 1: a translated short prepared before the Greek one keeps the Greek
+// topic and script as the story image's title/content metadata, not the translation.
+update_option( 'presshub_social_shorts_languages', [ 'en' ] );
+$saved_short_count  = PressHub_Social_Settings_Storage::get_tiktok_shorts_count();
+$saved_short_images = PressHub_Social_Settings_Storage::get_tiktok_shorts_images();
+update_option( 'presshub_social_tiktok_shorts_count', 1 );
+update_option( 'presshub_social_tiktok_shorts_images', 1 );
+$GLOBALS['POSTS_STORE'][882] = [
+    'ID'           => 882,
+    'post_title'   => 'Podcast 882',
+    'post_content' => '<audio controls src="https://example.com/uploads/podcast-882.mp3"></audio>',
+    'post_excerpt' => '',
+    'post_status'  => 'publish',
+];
+$GLOBALS['test_posts'][882] = new WP_Post( $GLOBALS['POSTS_STORE'][882] );
+update_post_meta( 882, '_presshub_briefing_type', 'podcast' );
+update_post_meta( 882, '_presshub_briefing_date', '2026-11-13' );
+update_post_meta( 882, '_presshub_audio_url', 'https://example.com/uploads/podcast-882.mp3' );
+update_post_meta( 882, '_presshub_podcast_script', "[TOPIC_START: Οικονομία]\n[SPEAKER_1]: Ο κατώτατος μισθός αυξάνεται.\n[TOPIC_END]" );
+delete_post_meta( 882, PressHub_Social_TikTok_Shorts::PLAN_META );
+delete_post_meta( 882, PressHub_Social_TikTok_Shorts::TRANSLATIONS_META );
+delete_post_meta( 882, PressHub_Social_Image_Library::META );
+PressHub_Social_Queue::reset_memory_store();
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( $short_json ) {
+    if ( ! str_contains( $sys, 'You translate a PressHub.cy news short' ) ) {
+        return $short_json( 1 );
+    }
+    $greek = json_decode( explode( "\n\n", substr( $user, strpos( $user, '{' ) ) )[0], true );
+    $lines = array_map( fn( $l ) => preg_replace( '/^(\[SPEAKER_\d\]:)\s*/', '$1 In English: ', (string) $l ), (array) $greek['lines'] );
+    return wp_json_encode( [ 'topic' => 'Topic EN', 'hook' => 'Hook EN', 'badge' => 'news', 'caption' => "Caption EN\n#cyprus", 'stories' => [], 'lines' => array_values( $lines ) ] );
+} );
+PressHub_Social_TikTok_Shorts::set_synthesizer( fn( array $short, array $job ) => [
+    'url'      => 'https://example.com/uploads/short-882.wav',
+    'id'       => 982,
+    'segments' => [ [ 'speaker' => 1, 'text' => 'Γεγονός.', 'start' => 0.0, 'end' => 1.0 ] ],
+] );
+$meta_jobs = PressHub_Social_Dispatcher::enqueue_for_post( 882, [ 'tiktok' ] );
+assert_equals( 2, count( $meta_jobs ), 'The metadata test queues a Greek and an English copy of the short' );
+$meta_en = array_values( array_filter( array_map( fn( $id ) => PressHub_Social_Queue::get_job( $id ), $meta_jobs ), fn( $j ) => 'en' === PressHub_Social_TikTok_Shorts::language_of( $j ) ) );
+$meta_el = array_values( array_filter( array_map( fn( $id ) => PressHub_Social_Queue::get_job( $id ), $meta_jobs ), fn( $j ) => '' === PressHub_Social_TikTok_Shorts::language_of( $j ) ) );
+assert_true( 1 === count( $meta_en ) && 1 === count( $meta_el ), 'The metadata test has one Greek and one English short job' );
+// The translated job runs first: the Greek job is already done.
+PressHub_Social_Queue::update_job( (int) $meta_el[0]['id'], [ 'status' => 'published' ] );
+PressHub_Social_Queue::update_job( (int) $meta_en[0]['id'], [ 'scheduled_at' => gmdate( 'Y-m-d H:i:s', time() - 60 ) ] );
+$meta_contexts = [];
+PressHub_Social_TikTok_Shorts::set_image_generator( null );
+PressHub_Social_Image_Library::set_generator( function ( $prompt, $aspect, $post_id, $context ) use ( &$meta_contexts ) {
+    $meta_contexts[] = $context;
+    return [ 'url' => 'https://example.com/uploads/meta-882.png', 'id' => 1882 ];
+} );
+PressHub_Social_TikTok_Shorts::prepare_post( 882 );
+assert_equals( 1, count( $meta_contexts ), 'The translated job prepares the shared story image first' );
+assert_equals( 'Θέμα 1', $meta_contexts[0]['title'] ?? '', 'A translated short image keeps the Greek topic as its attachment title' );
+assert_true( ! str_contains( (string) ( $meta_contexts[0]['title'] ?? '' ), 'Topic EN' ), 'A translated topic never becomes the story image attachment title' );
+$meta_content = (string) ( $meta_contexts[0]['content'] ?? '' );
+assert_equals( 'Γεγονός 1, γιατί μας αφορά; Γιατί αλλάζει το πορτοφόλι μας. Ακολούθησε το PressHub.', preg_replace( '/\s+/u', ' ', trim( $meta_content ) ), 'A translated short image keeps the Greek script as its content metadata' );
+assert_true( ! str_contains( $meta_content, 'In English:' ), 'The translated script never becomes the story image content metadata' );
+PressHub_Social_Image_Library::set_generator( null );
+PressHub_Social_TikTok_Shorts::set_synthesizer( function ( array $short, array $job ) use ( &$shorts_tts ) {
+    $shorts_tts[] = $short['script'];
+    return [
+        'url'      => 'https://example.com/uploads/short-' . count( $shorts_tts ) . '.wav',
+        'id'       => 950 + count( $shorts_tts ),
+        'segments' => [ [ 'speaker' => 1, 'text' => 'Γεγονός.', 'start' => 0.0, 'end' => 1.2 ], [ 'speaker' => 2, 'text' => 'Γιατί.', 'start' => 1.6, 'end' => 2.4 ] ],
+    ];
+} );
+PressHub_Social_TikTok_Shorts::set_image_generator( function ( string $prompt, int $post_id, array $short ) use ( &$shorts_images ) {
+    $shorts_images[] = $prompt;
+    if ( str_contains( $prompt, 'payslip 3' ) ) {
+        return new WP_Error( 'image_http_429', 'Image API rate limit' );
+    }
+    return [ 'url' => 'https://example.com/uploads/short-img-' . count( $shorts_images ) . '.png', 'id' => 1200 + count( $shorts_images ) ];
+} );
+PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$shorts_ai_calls, $short_json ) {
+    $shorts_ai_calls[] = $user;
+    return $short_json( 3 );
+} );
+delete_option( 'presshub_social_shorts_languages' );
+delete_option( 'presshub_social_tiktok_shorts_count' );
+delete_option( 'presshub_social_tiktok_shorts_images' );
+if ( $saved_short_count ) {
+    update_option( 'presshub_social_tiktok_shorts_count', $saved_short_count );
+}
+if ( $saved_short_images ) {
+    update_option( 'presshub_social_tiktok_shorts_images', $saved_short_images );
+}
+unset( $GLOBALS['POSTS_STORE'][882], $GLOBALS['test_posts'][882] );
+PressHub_Social_Queue::reset_memory_store();
+
 // Test render: real preparation, claimed with test_render, saved by the worker, never posted.
 update_option( 'presshub_social_tiktok_shorts_enabled', false );
 PressHub_Social_Queue::reset_memory_store();

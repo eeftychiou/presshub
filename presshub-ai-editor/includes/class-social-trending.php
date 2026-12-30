@@ -2361,7 +2361,7 @@ class PressHub_AI_Social_Trending {
                 self::log( 'warning', 'Social trending: AI image prompt failed; using the top post picture.', [ 'error' => is_wp_error( $prompt ) ? $prompt->get_error_message() : 'empty prompt' ] );
                 return 0;
             }
-            $img = $client->generate_featured_image( (string) $prompt, '', $post_id );
+            $img = $client->generate_featured_image( (string) $prompt, '', $post_id, [ 'template_id' => $tpl['id'] ] );
             if ( is_wp_error( $img ) || empty( $img['id'] ) ) {
                 self::log( 'warning', 'Social trending: AI image failed; using the top post picture.', [ 'error' => is_wp_error( $img ) ? $img->get_error_message() : 'no attachment' ] );
                 return 0;

@@ -396,6 +396,12 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     // SEO metadata and SEO review results stored on posts.
     if ( function_exists( 'delete_post_meta_by_key' ) ) {
         delete_post_meta_by_key( '_presshub_ai_seo' );
+        delete_post_meta_by_key( '_presshub_ai_image_aspect' );
+        delete_post_meta_by_key( '_presshub_ai_image_template' );
+        delete_post_meta_by_key( '_presshub_ai_image_source_kind' );
+        delete_post_meta_by_key( '_presshub_ai_image_style_hash' );
+        delete_post_meta_by_key( '_presshub_ai_image_summary' );
+        delete_post_meta_by_key( '_presshub_ai_image_subject_tags' );
         delete_post_meta_by_key( '_presshub_trending_ai_image_queued' );
         delete_post_meta_by_key( '_presshub_trending_ai_release_pending' );
         delete_post_meta_by_key( '_presshub_trending_ai_watchdog_release' );

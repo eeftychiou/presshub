@@ -2138,7 +2138,7 @@ class PressHub_AI_Research_Articles {
                 }
                 return [ 'enabled' => true, 'ok' => false ];
             }
-            $img = $client->generate_featured_image( (string) $prompt, '', $post_id );
+            $img = $client->generate_featured_image( (string) $prompt, '', $post_id, [ 'template_id' => $tpl['id'] ] );
             $att = ( is_wp_error( $img ) || empty( $img['id'] ) ) ? 0 : (int) $img['id'];
             if ( $att > 0 ) {
                 if ( function_exists( 'set_post_thumbnail' ) ) {
