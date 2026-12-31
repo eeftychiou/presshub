@@ -119,10 +119,11 @@ Exported timestamps are ISO-8601 UTC: every row with a datetime `created_at` car
 `timestamp_utc` (`app_log`/`wp_debug_log` entries, `token_log`, `audit_log`, `qa_reviews`,
 `generation_records`, `journalist_history`, prompt-template versions, `social_state`
 jobs, `post_details` history, `research_tool_results` and `research_comment_reports`).
-`app_log` timestamp-less continuation lines are attached to their parent entry as
-`continuation_lines`; leading orphans go to the masked `unparsed_samples` (capped at 50
-samples, full count in the part notes) and are omitted when a post or research filter is
-active because they have no timestamp. `token_log` rows add `action`,
+`app_log` and `wp_debug_log` timestamp-less continuation lines (including blank lines
+inside an entry) are attached to their parent entry as `continuation_lines`; leading
+orphans go to the masked `unparsed_samples` (capped at 50 samples, full count in the
+part notes, which note they are not limited to the time window) and are omitted when a
+post or research filter is active because they have no timestamp. `token_log` rows add `action`,
 `journalist_history` rows add `status` and `summary`, and `qa_reviews` rows add `trigger`
 and `editorial`/`legal`/`seo` verdict blocks without overwriting the stored flat columns.
 
@@ -144,8 +145,9 @@ size cap. Add `--fail-on-partial` when a script must fail on a partial export.
 (status, step, mode, attempts, post_id, topic_key (the first non-terminal topic,
 else the first topic), last_error and timestamps; topic summaries without
 `evidence_pack` or other heavy blobs), option locks
-(`presshub_ai_research_articles_lock`, `presshub_ai_journalist_team_lock_*`,
-`presshub_ai_dossier_lock_*`, `presshub_ai_approval_mailbox_poll_lock`) with type,
+(`presshub_ai_research_articles_lock`, `presshub_ai_journalist_team_lock_*` (typed
+`research_post` or `journalist_team` from the run index), `presshub_ai_dossier_lock_*`,
+`presshub_ai_approval_mailbox_poll_lock`) with type,
 masked owner, expiry/TTL and active flag, active `presshub_ai_ra_sf_*` circuit-breaker
 transients with expiry, and next PressHub WP-Cron times with masked args. Secrets are
 masked like every other part.
