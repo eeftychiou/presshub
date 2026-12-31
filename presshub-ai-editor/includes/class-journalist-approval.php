@@ -1598,6 +1598,12 @@ class PressHub_AI_Journalist_Approval {
         return null;
     }
 
+    /** Whether a comment revision is queued for WP-Cron or already running in an open comments round. */
+    public static function is_comment_revision_running( array $state ): bool {
+        return 'comments_open' === (string) ( $state['approval_state'] ?? '' )
+            && ( ! empty( $state['comments_queued'] ) || (int) ( $state['comments_started_at'] ?? 0 ) > 0 );
+    }
+
     /**
      * Validate a mailbox reply code: it must match a current, unexpired,
      * unused approval round for the current version and valid Approval Editor.
@@ -1628,6 +1634,9 @@ class PressHub_AI_Journalist_Approval {
             return new WP_Error( 'approval_reply_code_expired', __( 'This approval reply code has expired.', 'presshub-ai-editor' ) );
         }
         $state = self::get_state( $token_post );
+        if ( self::is_comment_revision_running( $state ) ) {
+            return new WP_Error( 'approval_revision_running', __( 'A comment revision is queued or running; wait for it to finish before answering the approval email.', 'presshub-ai-editor' ) );
+        }
         if ( 'awaiting_approval' !== (string) $state['approval_state'] ) {
             return new WP_Error( 'approval_state_not_open', __( 'This article is not waiting for approval.', 'presshub-ai-editor' ) );
         }
@@ -1956,6 +1965,9 @@ class PressHub_AI_Journalist_Approval {
         if ( is_wp_error( $info ) ) {
             return $info;
         }
+        if ( self::is_comment_revision_running( $state ) ) {
+            return new WP_Error( 'approval_revision_running', __( 'A comment revision is queued or running; wait for it to finish before approving the article.', 'presshub-ai-editor' ) );
+        }
         if ( ! self::latest_qa_passes( $post_id, (string) $info['version_hash'] ) ) {
             return new WP_Error( 'approval_gate_not_passing', __( 'The current version does not have a matching passing QA gate.', 'presshub-ai-editor' ) );
         }
@@ -2014,7 +2026,7 @@ class PressHub_AI_Journalist_Approval {
                 return new WP_Error( 'approval_comments_duplicate', __( 'You already sent comments for this approval round.', 'presshub-ai-editor' ) );
             }
         }
-        if ( 'comments_open' === (string) ( $state['approval_state'] ?? '' ) && ( ! empty( $state['comments_queued'] ) || (int) ( $state['comments_started_at'] ?? 0 ) > 0 ) ) {
+        if ( self::is_comment_revision_running( $state ) ) {
             return new WP_Error( 'approval_revision_running', __( 'A comment revision is already queued or running; wait for it to finish before sending more comments.', 'presshub-ai-editor' ) );
         }
         if ( null !== $token ) {
@@ -2468,6 +2480,9 @@ class PressHub_AI_Journalist_Approval {
         $info = self::verify_current_version( $post_id, $state );
         if ( is_wp_error( $info ) ) {
             return $info;
+        }
+        if ( self::is_comment_revision_running( $state ) ) {
+            return new WP_Error( 'approval_revision_running', __( 'A comment revision is queued or running; wait for it to finish before submitting a corrected version.', 'presshub-ai-editor' ) );
         }
         if ( null !== $token ) {
             self::consume_token( $token, 'corrected', false );
@@ -3308,7 +3323,11 @@ class PressHub_AI_Journalist_Approval {
         } elseif ( '' === $token && 'awaiting_approval' === (string) $state['approval_state'] ) {
             $html .= '<p class="description">' . esc_html__( 'Open the latest link from the approval email to act. Closing and reopening a link never changes anything.', 'presshub-ai-editor' ) . '</p>';
         }
-        if ( $token_ok ) {
+        $revision_running = self::is_comment_revision_running( $state );
+        if ( $revision_running ) {
+            $html .= '<p class="description presshub-approval-revision-running">' . esc_html__( 'A comment revision is queued or running. Approve and corrected versions are available after the new version is ready.', 'presshub-ai-editor' ) . '</p>';
+        }
+        if ( $token_ok && ! $revision_running ) {
             $html .= '<h3 id="presshub-approval-approve">' . esc_html__( 'Approve', 'presshub-ai-editor' ) . '</h3>';
             $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-approval-form">';
             $html .= '<input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '" />';

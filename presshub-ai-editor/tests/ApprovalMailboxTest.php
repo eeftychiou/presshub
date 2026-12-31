@@ -1187,6 +1187,39 @@ $nc->add( $reply_raw( [ 'subject' => 'Re: ' . $ninfo['subject'], 'text' => 'just
 $nr = ( new $M( $nc, $mailbox_cfg ) )->poll();
 am_check( 'v2.143.51 plain non-marker note still rejects with marker_missing', 1 === (int) ( $nr['rejected'] ?? 0 ) && 'marker_missing' === ( $nr['messages'][0]['reason'] ?? '' ) );
 
+// #595: an APPROVE reply during a queued/running comment revision gets a plain reason, not the raw error code.
+$enable_mailbox();
+$pv = $make_post();
+$start( $pv );
+$vinfo = $extract_code();
+$vstate = $A::get_state( $pv );
+$vstate['approval_state']      = 'comments_open';
+$vstate['comment_round']       = 1;
+$vstate['comments_queued']     = [ $pv, 9, 1 ];
+$vstate['comments_started_at'] = time();
+$A::save_state( $pv, $vstate );
+update_post_meta( $pv, '_presshub_journalist_team_state', 'comments_open' );
+$GLOBALS['SENT_EMAILS'] = [];
+$vc = new AM_Fake_Imap_Client();
+$vc->add( $reply_raw( [ 'subject' => 'Re: ' . $vinfo['subject'], 'text' => 'APPROVE', 'in_reply_to' => $vinfo['message_id'] ] ) );
+$vr = ( new $M( $vc, $mailbox_cfg ) )->poll();
+$vnotice = '';
+foreach ( $GLOBALS['SENT_EMAILS'] as $vm ) {
+    if ( false !== strpos( (string) ( $vm['subject'] ?? '' ), 'Approval reply not accepted' ) ) {
+        $vnotice = (string) ( $vm['message'] ?? '' );
+    }
+}
+am_check(
+    '#595 APPROVE reply during a queued comment revision rejects with a plain reason and no raw code',
+    1 === (int) ( $vr['rejected'] ?? 0 )
+        && '' !== $vnotice
+        && false === strpos( $vnotice, 'approval_revision_running' )
+        && false !== stripos( $vnotice, 'comment revision is queued or running' )
+        && false !== stripos( $vnotice, 'wait for the new version' )
+        && 'pending' === ( $GLOBALS['POSTS_STORE'][ $pv ]['post_status'] ?? '' )
+        && 0 === (int) ( $A::get_tokens( $pv )[0]['used_at'] ?? 1 )
+);
+
 // #581 (second review): the poll lock's atomic SQL path.
 $pl_db = new class() {
     public $options = 'wp_options';
