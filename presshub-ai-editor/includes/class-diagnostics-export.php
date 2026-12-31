@@ -1965,6 +1965,7 @@ class PressHub_AI_Diagnostics_Export {
         $problems = [];
         $orphans = 0;
         $orphan_samples = [];
+        $sampling = ! self::filters_active( $req );
         $filtered_out = 0;
         foreach ( $info['files'] as $file_info ) {
             $path = (string) ( $file_info['path'] ?? '' );
@@ -1989,7 +1990,7 @@ class PressHub_AI_Diagnostics_Export {
                     } elseif ( ! $after_timestamped ) {
                         // A timestamp-less line before any entry in this file has no parent to attach to.
                         $orphans++;
-                        if ( count( $orphan_samples ) < self::UNPARSED_SAMPLE_LIMIT ) {
+                        if ( $sampling && count( $orphan_samples ) < self::UNPARSED_SAMPLE_LIMIT ) {
                             $orphan_samples[] = [ 'source' => $label, 'line' => $line ];
                         }
                     }
@@ -2034,10 +2035,12 @@ class PressHub_AI_Diagnostics_Export {
             fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- read-only stream.
         }
         if ( $orphans > 0 ) {
-            if ( $orphans > count( $orphan_samples ) ) {
-                $notes[] = sprintf( /* translators: 1: total lines, 2: kept samples. */ __( '%1$d log lines had no parseable timestamp; the first %2$d were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans, count( $orphan_samples ) );
+            if ( ! $sampling ) {
+                $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines had no timestamp and were left out because a post or research filter is active.', 'presshub-ai-editor' ), $orphans );
+            } elseif ( $orphans > count( $orphan_samples ) ) {
+                $notes[] = sprintf( /* translators: 1: total lines, 2: kept samples. */ __( '%1$d log lines had no timestamp; the first %2$d were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans, count( $orphan_samples ) );
             } else {
-                $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines had no parseable timestamp and were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans );
+                $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines had no timestamp and were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans );
             }
         }
         if ( $filtered_out > 0 ) {
@@ -2208,7 +2211,7 @@ class PressHub_AI_Diagnostics_Export {
                 $row['details'] = [];
             }
             unset( $row['details_json'] );
-            foreach ( [ 'id', 'post_id', 'user_id', 'override_user_id' ] as $k ) {
+            foreach ( [ 'id', 'post_id', 'user_id', 'override_user_id', 'editorial_score', 'editorial_threshold', 'seo_score', 'seo_threshold' ] as $k ) {
                 if ( isset( $row[ $k ] ) ) {
                     $row[ $k ] = (int) $row[ $k ];
                 }
@@ -2235,16 +2238,9 @@ class PressHub_AI_Diagnostics_Export {
                 $lg_risk = trim( (string) $d_lg['risk'] );
             }
 
+            // Keep the stored flat columns untouched so a store/details disagreement stays visible;
+            // the normalized trigger and nested blocks carry the merged values.
             $row['trigger']              = $trigger;
-            $row['trigger_type']         = $trigger;
-            $row['editorial_result']     = $ed_result;
-            $row['editorial_score']      = $ed_score;
-            $row['editorial_threshold']  = $ed_thresh;
-            $row['legal_result']         = $lg_result;
-            $row['legal_risk']           = $lg_risk;
-            $row['seo_result']           = $seo_result;
-            $row['seo_score']            = $seo_score;
-            $row['seo_threshold']        = $seo_thresh;
             $row['editorial']            = [ 'result' => $ed_result, 'score' => $ed_score, 'threshold' => $ed_thresh ];
             $row['legal']                = [ 'result' => $lg_result, 'risk' => $lg_risk ];
             $row['seo']                  = [ 'result' => $seo_result, 'score' => $seo_score, 'threshold' => $seo_thresh ];
@@ -2363,6 +2359,7 @@ class PressHub_AI_Diagnostics_Export {
                         'restored_from' => (int) $v['restored_from'],
                         'user_id'       => (int) $v['user_id'],
                         'created_at'    => (string) $v['created_at'],
+                        'timestamp_utc' => self::iso_utc_from_local( (string) ( $v['created_at'] ?? '' ) ),
                         'used_by_records' => $used,
                     ];
                 }
@@ -2653,6 +2650,7 @@ class PressHub_AI_Diagnostics_Export {
                             $item[ $key ] = $row[ $key ];
                         }
                     }
+                    $item['timestamp_utc'] = self::iso_utc_from_utc( (string) ( $row['created_at'] ?? '' ) );
                     $jobs++;
                     if ( ! $add( $item ) ) {
                         break 2;
@@ -2815,12 +2813,7 @@ class PressHub_AI_Diagnostics_Export {
                 $rows = PressHub_AI_Journalist_History::history( (int) $pid );
                 foreach ( (array) $rows as $row ) {
                     if ( is_array( $row ) ) {
-                        if ( '' !== $password ) {
-                            $row = self::sanitize_history_row( $row, true );
-                        } else {
-                            unset( $row['data_json'] );
-                        }
-                        $history[] = $row;
+                        $history[] = self::sanitize_history_row( $row, '' !== $password );
                     }
                 }
             }
@@ -3163,6 +3156,7 @@ class PressHub_AI_Diagnostics_Export {
         $row['timestamp_utc'] = self::iso_utc_from_utc( (string) ( $row['created_at'] ?? '' ) );
         if ( $omit_content ) {
             $row['content']          = null;
+            $row['summary']          = null;
             $row['content_omitted']  = 'post_password';
         }
         return $row;
@@ -3583,7 +3577,12 @@ class PressHub_AI_Diagnostics_Export {
     // Helpers.
     // ------------------------------------------------------------------
 
-    /** Convert a site-local MySQL datetime (as stored by token/audit/QA logs) to ISO-8601 UTC. */
+    /**
+     * Convert a site-local MySQL datetime (as stored by token/audit/QA logs) to ISO-8601 UTC.
+     *
+     * The stored value has no offset; for the ambiguous local hour when DST ends,
+     * DateTimeImmutable resolves it to the first (DST) occurrence.
+     */
     private static function iso_utc_from_local( string $local ): string {
         $local = trim( $local );
         if ( '' === $local ) {

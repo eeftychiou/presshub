@@ -115,12 +115,16 @@ scp -r presshub@192.168.77.199:/home/presshub/presshub-exports/EXPORT_ID exports
 chmod -R go-rwx exports/EXPORT_ID
 ```
 
-Exported timestamps are ISO-8601 UTC (`timestamp_utc` on `app_log` entries and
-`token_log`, `audit_log`, `qa_reviews`, `generation_records` and `journalist_history`
-rows; `app_log` timestamp-less continuation lines are attached to their parent entry as
-`continuation_lines`, with masked leading orphans in `unparsed_samples`, capped at 50 samples and the full count in the part notes). `token_log` rows add
-`action`, `journalist_history` rows add `status` and `summary`, and `qa_reviews` rows add
-`trigger` and `editorial`/`legal`/`seo` verdict blocks.
+Exported timestamps are ISO-8601 UTC: every row with a datetime `created_at` carries
+`timestamp_utc` (`app_log`/`wp_debug_log` entries, `token_log`, `audit_log`, `qa_reviews`,
+`generation_records`, `journalist_history`, prompt-template versions, `social_state`
+jobs, `post_details` history, `research_tool_results` and `research_comment_reports`).
+`app_log` timestamp-less continuation lines are attached to their parent entry as
+`continuation_lines`; leading orphans go to the masked `unparsed_samples` (capped at 50
+samples, full count in the part notes) and are omitted when a post or research filter is
+active because they have no timestamp. `token_log` rows add `action`,
+`journalist_history` rows add `status` and `summary`, and `qa_reviews` rows add `trigger`
+and `editorial`/`legal`/`seo` verdict blocks without overwriting the stored flat columns.
 
 `minimal` includes `app_log`, `token_log`, `audit_log`, `journalist_questions` and
 `research_costs`. `standard` adds `generation_records`, `qa_reviews`, `post_details`,
