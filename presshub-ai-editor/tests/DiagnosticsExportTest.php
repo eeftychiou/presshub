@@ -395,7 +395,7 @@ $raw['parts']['wp_debug_log'] = '1';
 $run_dbg = dx_run( $raw );
 $dbgl = $run_dbg['data']['parts']['wp_debug_log']['lines'] ?? [];
 dx_check( 'Debug log enabled includes masked line in range only with multiline continuations kept', count( $dbgl ) === 1 && false !== strpos( $dbgl[0]['line'] ?? '', 'PHP Warning' ) && false === strpos( $run_dbg['out'], 'DEBUGPASS' ) && false === strpos( $run_dbg['out'], 'sk-DEBUGLEAK' ) && ( $dbgl[0]['continuation_lines'] ?? [] ) === [ '#0 stack frame debug', '', '#1 next frame' ] && ( $run_dbg['data']['parts']['wp_debug_log']['status'] ?? '' ) === 'ok' );
-// debug.log edge cases: leading orphan is a cut; continuations of filtered/out-of-range entries are dropped and not counted.
+// debug.log edge cases: under a post filter leading orphans are left out with a note (like app_log); without a filter they stay an unparsed_lines cut. Excluded continuations are dropped and not counted either way.
 $dbg_edges = $upload . '/debug-edges.log';
 file_put_contents( $dbg_edges, "orphan leading debug line\n[22-Dec-2026 16:30:00 UTC] PHP Warning: in range {\"post_id\":3303}\nstack frame in range\n[22-Dec-2026 16:31:00 UTC] PHP Warning: other {\"post_id\":9999}\nfiltered stack frame\n[22-Dec-2026 18:00:00 UTC] PHP Warning: later\nlate stack frame\n" );
 PressHub_AI_Diagnostics_Export::set_debug_log_path_override( $dbg_edges );
@@ -405,7 +405,14 @@ $raw_dbg_edges['post_id'] = '3303';
 $run_dbg_edges = dx_run( $raw_dbg_edges );
 $dbg_edge_lines = $run_dbg_edges['data']['parts']['wp_debug_log']['lines'] ?? [];
 $dbg_edge_cuts = array_values( array_filter( (array) ( $run_dbg_edges['data']['cuts'] ?? [] ), static function ( $c ) { return ( $c['part'] ?? '' ) === 'wp_debug_log' && ( $c['reason'] ?? '' ) === 'unparsed_lines'; } ) );
-dx_check( 'Debug log keeps leading orphan as unparsed_lines cut and drops excluded continuations uncounted', 1 === count( $dbg_edge_lines ) && ( $dbg_edge_lines[0]['continuation_lines'] ?? [] ) === [ 'stack frame in range' ] && 1 === count( $dbg_edge_cuts ) && (int) ( $dbg_edge_cuts[0]['count'] ?? 0 ) === 1 && ( $run_dbg_edges['data']['parts']['wp_debug_log']['status'] ?? '' ) === 'partial' && false === strpos( (string) $run_dbg_edges['out'], 'filtered stack frame' ) && false === strpos( (string) $run_dbg_edges['out'], 'late stack frame' ) && false === strpos( (string) $run_dbg_edges['out'], 'orphan leading debug line' ) );
+$dbg_edge_notes = (array) ( $run_dbg_edges['data']['parts']['wp_debug_log']['notes'] ?? [] );
+dx_check( 'Debug log under a post filter leaves leading orphan out with a note and no unparsed_lines cut (matches app_log)', 1 === count( $dbg_edge_lines ) && ( $dbg_edge_lines[0]['continuation_lines'] ?? [] ) === [ 'stack frame in range' ] && empty( $dbg_edge_cuts ) && ( $run_dbg_edges['data']['parts']['wp_debug_log']['status'] ?? '' ) === 'ok' && false !== strpos( (string) $run_dbg_edges['out'], 'stack frame in range' ) && false === strpos( (string) $run_dbg_edges['out'], 'filtered stack frame' ) && false === strpos( (string) $run_dbg_edges['out'], 'late stack frame' ) && false === strpos( (string) $run_dbg_edges['out'], 'orphan leading debug line' ) && ! empty( array_filter( $dbg_edge_notes, static function ( $n ) { return false !== stripos( (string) $n, 'filter' ) && false !== stripos( (string) $n, 'timestamp' ) && false !== strpos( (string) $n, '1' ); } ) ) );
+$raw_dbg_edges_all = $raw_dbg_edges;
+$raw_dbg_edges_all['post_id'] = '';
+$run_dbg_edges_all = dx_run( $raw_dbg_edges_all );
+$dbg_edge_all_lines = $run_dbg_edges_all['data']['parts']['wp_debug_log']['lines'] ?? [];
+$dbg_edge_all_cuts = array_values( array_filter( (array) ( $run_dbg_edges_all['data']['cuts'] ?? [] ), static function ( $c ) { return ( $c['part'] ?? '' ) === 'wp_debug_log' && ( $c['reason'] ?? '' ) === 'unparsed_lines'; } ) );
+dx_check( 'Debug log without filters still records leading orphans as an unparsed_lines cut', 2 === count( $dbg_edge_all_lines ) && 1 === count( $dbg_edge_all_cuts ) && (int) ( $dbg_edge_all_cuts[0]['count'] ?? 0 ) === 1 && ( $run_dbg_edges_all['data']['parts']['wp_debug_log']['status'] ?? '' ) === 'partial' && false === strpos( (string) $run_dbg_edges_all['out'], 'orphan leading debug line' ) );
 PressHub_AI_Diagnostics_Export::set_debug_log_path_override( null );
 @unlink( $dbg_edges );
 PressHub_AI_Diagnostics_Export::set_debug_log_path_override( null );
@@ -626,23 +633,39 @@ $grow_overhead = (int) $ro_rm->invoke( null, (int) ( $grow_full_row['repeat_coun
 $grow_marker = '"audit_log":{"rows":[';
 $grow_prefix_len = strpos( (string) ( $run_grow_full['out'] ?? '' ), $grow_marker ) + strlen( $grow_marker );
 $grow_base_bytes = $grow_prefix_len + strlen( $grow_encoded_base );
-$grow_overhead_two = (int) $ro_rm->invoke( null, 2, (string) ( $grow_full_row['first_timestamp_utc'] ?? '' ), (string) ( $grow_full_row['last_timestamp_utc'] ?? '' ) );
-$grow_desired_soft = $grow_base_bytes + max( 1, $grow_overhead_two - 1 );
-$grow_limit = null;
-for ( $gl = 1024; $gl <= 50000; $gl++ ) {
-    $gl_tail = min( 8192, max( 1024, (int) ( $gl / 3 ) ) );
-    if ( max( 1, $gl - $gl_tail ) === $grow_desired_soft ) {
-        $grow_limit = $gl;
-        break;
+$grow_first_ts = (string) ( $grow_full_row['first_timestamp_utc'] ?? '' );
+$grow_overhead_two = (int) $ro_rm->invoke( null, 2, $grow_first_ts, $grow_first_ts );
+$grow_overhead_nine = (int) $ro_rm->invoke( null, 9, $grow_first_ts, '2026-12-22T16:00:09Z' );
+$grow_overhead_ten = (int) $ro_rm->invoke( null, 10, $grow_first_ts, '2026-12-22T16:00:10Z' );
+$grow_encoded_base_len = strlen( $grow_encoded_base );
+$find_grow_limit = static function ( int $overhead ) use ( $grow_prefix_len, $grow_encoded_base_len ): ?int {
+    for ( $gl = 1024; $gl <= 50000; $gl++ ) {
+        $gl_tail = min( 8192, max( 1024, (int) ( $gl / 3 ) ) );
+        $gl_soft = max( 1, $gl - $gl_tail );
+        $gl_base = ( $grow_prefix_len - ( 6 - strlen( (string) $gl ) ) ) + $grow_encoded_base_len;
+        if ( $gl_soft === $gl_base + $overhead ) {
+            return $gl;
+        }
     }
-}
-$wpdb->queries = [];
-$run_grow = null !== $grow_limit ? dx_run( $raw_grow, $grow_limit ) : [ 'data' => [], 'out' => '' ];
-$grow_queries = array_values( array_filter( $wpdb->queries, static function ( $q ) { return is_string( $q ) && false !== strpos( $q, 'wp_presshub_ai_audit_logs' ) && false !== strpos( $q, 'LIMIT 200' ); } ) );
-$grow_offset200 = array_values( array_filter( $grow_queries, static function ( $q ) { return false !== strpos( $q, 'OFFSET 200' ); } ) );
-$grow_cuts = array_values( array_filter( (array) ( $run_grow['data']['cuts'] ?? [] ), static function ( $c ) { return ( $c['part'] ?? '' ) === 'audit_log' && ( $c['reason'] ?? '' ) === 'max_size'; } ) );
+    return null;
+};
+$run_grow_case = static function ( int $overhead ) use ( $raw_grow, $find_grow_limit ): array {
+    global $wpdb;
+    $limit = $find_grow_limit( $overhead );
+    $wpdb->queries = [];
+    $run = null !== $limit ? dx_run( $raw_grow, $limit ) : [ 'data' => [], 'out' => '' ];
+    $queries = array_values( array_filter( $wpdb->queries, static function ( $q ) { return is_string( $q ) && false !== strpos( $q, 'wp_presshub_ai_audit_logs' ) && false !== strpos( $q, 'LIMIT 200' ); } ) );
+    $offset200 = array_values( array_filter( $queries, static function ( $q ) { return false !== strpos( $q, 'OFFSET 200' ); } ) );
+    $cuts = array_values( array_filter( (array) ( $run['data']['cuts'] ?? [] ), static function ( $c ) { return ( $c['part'] ?? '' ) === 'audit_log' && ( $c['reason'] ?? '' ) === 'max_size'; } ) );
+    return [ 'limit' => $limit, 'run' => $run, 'queries' => $queries, 'offset200' => $offset200, 'cuts' => $cuts ];
+};
+$grow_case_one = $run_grow_case( $grow_overhead_two - 1 );
+$grow_one_rows = $grow_case_one['run']['data']['parts']['audit_log']['rows'] ?? [];
 dx_check( 'Repeat fields estimate matches real collapsed row JSON size', (int) ( $grow_full_row['repeat_count'] ?? 0 ) === 250 && strlen( $grow_encoded_full ) - strlen( $grow_encoded_base ) === $grow_overhead && $grow_overhead_two > 0 );
-dx_check( 'Repeat growth past the estimate limit stops reading early with a max_size cut', null !== $grow_limit && is_array( $run_grow['data'] ?? null ) && ( $run_grow['data']['status'] ?? '' ) === 'partial' && 1 === count( $grow_cuts ) && (int) ( $grow_cuts[0]['total_count'] ?? 0 ) === 250 && 0 === (int) ( $run_grow['data']['parts']['audit_log']['count'] ?? -1 ) && empty( $grow_offset200 ) && count( $grow_queries ) >= 1 );
+dx_check( 'Repeat growth past the estimate limit backs off to count 1 and records a max_size cut', null !== $grow_case_one['limit'] && is_array( $grow_case_one['run']['data'] ?? null ) && ( $grow_case_one['run']['data']['status'] ?? '' ) === 'partial' && 1 === count( $grow_one_rows ) && ! isset( $grow_one_rows[0]['repeat_count'] ) && 1 === count( $grow_case_one['cuts'] ) && (int) ( $grow_case_one['cuts'][0]['exported_count'] ?? -1 ) === 1 && (int) ( $grow_case_one['cuts'][0]['total_count'] ?? 0 ) === 250 && empty( $grow_case_one['offset200'] ) && count( $grow_case_one['queries'] ) >= 1 );
+$grow_case_nine = $run_grow_case( $grow_overhead_ten - 1 );
+$grow_nine_rows = $grow_case_nine['run']['data']['parts']['audit_log']['rows'] ?? [];
+dx_check( 'Repeat growth backs off to the last fitting count (9) with first/last times and a max_size cut', 1 === $grow_overhead_ten - $grow_overhead_nine && null !== $grow_case_nine['limit'] && is_array( $grow_case_nine['run']['data'] ?? null ) && ( $grow_case_nine['run']['data']['status'] ?? '' ) === 'partial' && 1 === count( $grow_nine_rows ) && 9 === (int) ( $grow_nine_rows[0]['repeat_count'] ?? 0 ) && $grow_first_ts === (string) ( $grow_nine_rows[0]['first_timestamp_utc'] ?? '' ) && '2026-12-22T16:00:09Z' === (string) ( $grow_nine_rows[0]['last_timestamp_utc'] ?? '' ) && 1 === count( $grow_case_nine['cuts'] ) && (int) ( $grow_case_nine['cuts'][0]['exported_count'] ?? -1 ) === 1 && (int) ( $grow_case_nine['cuts'][0]['total_count'] ?? 0 ) === 250 && empty( $grow_case_nine['offset200'] ) && count( $grow_case_nine['queries'] ) >= 1 );
 $wpdb->tables['wp_presshub_ai_audit_logs'] = $audit_saved_grow;
 
 // Max size cut produces valid JSON with status partial and cuts.
