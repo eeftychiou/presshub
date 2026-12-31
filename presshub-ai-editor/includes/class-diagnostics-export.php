@@ -2627,10 +2627,11 @@ class PressHub_AI_Diagnostics_Export {
             }
             $after_timestamped = true;
             $pending_blanks = 0;
-            try {
-                $dt = new DateTimeImmutable( $m[1], new DateTimeZone( 'UTC' ) );
-            } catch ( Exception $e ) {
-                // A malformed timestamp is unparseable like a leading orphan: under a filter leave it out with the count note instead of cutting (#612).
+            $dt = DateTimeImmutable::createFromFormat( '!d-M-Y H:i:s', $m[1], new DateTimeZone( 'UTC' ) );
+            $dt_errors = DateTimeImmutable::getLastErrors();
+            $dt_valid = false !== $dt && ( false === $dt_errors || ( 0 === (int) ( $dt_errors['warning_count'] ?? 0 ) && 0 === (int) ( $dt_errors['error_count'] ?? 0 ) ) );
+            if ( ! $dt_valid ) {
+                // A malformed or impossible timestamp (e.g. 31-Feb, which PHP would roll over) is unparseable like a leading orphan: under a filter leave it out with the count note instead of cutting (#612/#614).
                 if ( $filter_active ) {
                     $filtered_unparsed++;
                 } else {
@@ -2663,7 +2664,7 @@ class PressHub_AI_Diagnostics_Export {
                 $filtered_unparsed > 0 ? sprintf( /* translators: %d: lines. */ __( '%d debug.log lines had no parseable timestamp and were left out because a post or research filter is active.', 'presshub-ai-editor' ), $filtered_unparsed ) : '',
                 $unparsed > 0 ? sprintf( /* translators: %d: lines. */ __( '%d debug.log lines had no parseable timestamp and were not included.', 'presshub-ai-editor' ), $unparsed ) : '',
             ] ),
-            'cuts'   => $unparsed > 0 ? [ [ 'part' => 'wp_debug_log', 'reason' => 'unparsed_lines', 'count' => $unparsed, 'note' => __( 'debug.log lines without a timestamp were left out.', 'presshub-ai-editor' ) ] ] : [],
+            'cuts'   => $unparsed > 0 ? [ [ 'part' => 'wp_debug_log', 'reason' => 'unparsed_lines', 'count' => $unparsed, 'note' => __( 'debug.log lines without a parseable timestamp were left out.', 'presshub-ai-editor' ) ] ] : [],
         ];
     }
 
