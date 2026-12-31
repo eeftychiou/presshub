@@ -244,7 +244,7 @@ function ep_seed_full(): string {
     $GLOBALS['UPLOAD_DIR'] = $upload;
     PressHub_AI_Log_Paths::set_base_dir_override( null );
     $app = PressHub_AI_Log_Paths::get_file( 'app' );
-    file_put_contents( $app, "[2026-12-22 16:30:00 UTC] [INFO] [tr_ep] Note sk-EPAPPLEAK {\"post_id\":3303}\n" );
+    file_put_contents( $app, "[2026-12-22 16:30:00 UTC] [INFO] [tr_ep] Note sk-EPAPPLEAK {\"post_id\":3303}\nstack frame continuation\n" );
     $GLOBALS['EP_APP_FILE'] = $app;
 
     $GLOBALS['POSTS_STORE'][3303] = [
@@ -1052,14 +1052,24 @@ ep_check( 'Full export audit has via, export_id, preset and include_content; no 
 $pff = is_array( $data_ff ) ? ( $data_ff['parts'] ?? [] ) : [];
 $tool_items = $pff['research_tool_results']['items'] ?? [];
 ep_check( 'research_tool_results exports in-period decoded payload only', 1 === count( $tool_items ) && 'result:3303:1:1:1' === ( $tool_items[0]['result_id'] ?? '' ) && is_array( $tool_items[0]['payload'] ?? null ) && 'sk-EPTOOLPAYLOADLEAK' !== ( $tool_items[0]['payload']['query'] ?? '' ) && false === strpos( json_encode( $tool_items ), 'OUTOFPROFILE' ) && 30 === (int) ( $pff['research_tool_results']['availability']['retention_days'] ?? 0 ) );
+ep_check( 'research_tool_results rows carry ISO-8601 UTC timestamp_utc', ( $tool_items[0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:30:00Z' );
 $round_items = $pff['research_approval_rounds']['items'] ?? [];
 $round0 = $round_items[0] ?? [];
 ep_check( 'research_approval_rounds exports safe approval state and approval email/answer rows', 1 === count( $round_items ) && 3303 === (int) ( $round0['post_id'] ?? 0 ) && 2 === (int) ( $round0['round'] ?? 0 ) && 'comments_open' === ( $round0['approval_state'] ?? '' ) && ! isset( $round0['tokens'] ) && ! isset( $round0['token_hash'] ) && ! isset( $round0['reply_code_hash'] ) && 2 === count( $round0['history'] ?? [] ) && in_array( 'approval_email', array_column( $round0['history'] ?? [], 'kind' ), true ) && in_array( 'approval_answer', array_column( $round0['history'] ?? [], 'kind' ), true ) );
 $report_items = $pff['research_comment_reports']['items'] ?? [];
 ep_check( 'research_comment_reports exports per-comment reports with outcome/note', 1 === count( $report_items ) && 'c1' === ( $report_items[0]['comment_id'] ?? '' ) && 'done_in_part' === ( $report_items[0]['status'] ?? '' ) && 'awaiting_approval' === ( $report_items[0]['outcome'] ?? '' ) && false !== strpos( (string) ( $report_items[0]['text'] ?? '' ), 'Fix' ) );
+ep_check( 'research_comment_reports rows carry ISO-8601 UTC timestamp_utc', ( $report_items[0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:25:00Z' );
 $hist_items = $pff['journalist_history']['rows'] ?? [];
 $hist_ids = array_map( 'intval', array_column( $hist_items, 'id' ) );
 ep_check( 'journalist_history exports in-period rows with decoded data and no out-of-period row', [ 201, 202, 203, 204 ] === $hist_ids && ! in_array( 205, $hist_ids, true ) && is_array( $hist_items[0]['data'] ?? null ) && ! isset( $hist_items[0]['data_json'] ) && 7 === (int) ( $pff['journalist_history']['availability']['retention_days'] ?? 0 ) );
+$all_hist_have_status_summary = true;
+foreach ( $hist_items as $h ) {
+    if ( '' === (string) ( $h['status'] ?? '' ) || '' === (string) ( $h['summary'] ?? '' ) ) {
+        $all_hist_have_status_summary = false;
+    }
+}
+ep_check( 'journalist_history rows include ISO-8601 UTC timestamp_utc, non-empty status and concise summary', $all_hist_have_status_summary && ( $hist_items[0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:20:00Z' && ( $hist_items[0]['status'] ?? '' ) === 'draft' && ( $hist_items[1]['status'] ?? '' ) === 'comments_open' && ( $hist_items[1]['summary'] ?? '' ) === 'Approval round comment report' && ( $hist_items[3]['status'] ?? '' ) === 'approved' && ( $hist_items[3]['summary'] ?? '' ) === 'Approved' && ( $hist_items[1]['timestamp_utc'] ?? '' ) === '2026-12-22T16:25:00Z' );
+ep_check( 'app_log multiline continuation is attached in the pull export without an unparsed cut', ( $pff['app_log']['entries'][0]['continuation_lines'][0] ?? '' ) === 'stack frame continuation' && ( $pff['app_log']['entries'][0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:30:00Z' && empty( $pff['app_log']['cuts'] ?? [] ) );
 $q_items = $pff['journalist_questions']['rows'] ?? [];
 ep_check( 'journalist_questions exports decoded choices/state and hides reply_code_hash', 1 === count( $q_items ) && 301 === (int) ( $q_items[0]['id'] ?? 0 ) && is_array( $q_items[0]['choices'] ?? null ) && is_array( $q_items[0]['state'] ?? null ) && is_array( $q_items[0]['contributions'] ?? null ) && ! isset( $q_items[0]['reply_code_hash'] ) );
 $cost_items = $pff['research_costs']['items'] ?? [];
@@ -1167,7 +1177,7 @@ $data_pw2 = json_decode( $out_pw2, true );
 $pw_hist = is_array( $data_pw2 ) ? ( $data_pw2['parts']['journalist_history']['rows'][0] ?? [] ) : [];
 $pw_tool = is_array( $data_pw2 ) ? ( $data_pw2['parts']['research_tool_results']['items'][0] ?? [] ) : [];
 $pw_problems = is_array( $data_pw2 ) ? array_column( $data_pw2['problems'] ?? [], 'code' ) : [];
-ep_check( 'post_password omits journalist_history draft content with a recorded problem', false === strpos( $out_pw2, 'Draft content' ) && false === strpos( $out_pw2, 'HISTORYPASSWORD' ) && array_key_exists( 'content', $pw_hist ) && null === $pw_hist['content'] && 'post_password' === ( $pw_hist['content_omitted'] ?? '' ) && in_array( 'post_password_protected', $pw_problems, true ) );
+ep_check( 'post_password omits journalist_history draft content and summary with a recorded problem', false === strpos( $out_pw2, 'Draft content' ) && false === strpos( $out_pw2, 'HISTORYPASSWORD' ) && array_key_exists( 'content', $pw_hist ) && null === $pw_hist['content'] && array_key_exists( 'summary', $pw_hist ) && null === $pw_hist['summary'] && 'post_password' === ( $pw_hist['content_omitted'] ?? '' ) && in_array( 'post_password_protected', $pw_problems, true ) );
 ep_check( 'post_password omits research_tool_results payload too', false === strpos( $out_pw2, 'sk-EPTOOLPAYLOADLEAK' ) && ! is_array( $pw_tool['payload'] ?? null ) && '' !== (string) ( $pw_tool['payload_omitted'] ?? '' ) );
 $GLOBALS['POSTS_STORE'][3303]['post_password'] = '';
 $GLOBALS['POSTS_STORE'][3303]['post_content'] = '<p>Body sk-EPPOSTLEAK</p>';

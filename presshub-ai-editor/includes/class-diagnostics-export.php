@@ -28,6 +28,12 @@ class PressHub_AI_Diagnostics_Export {
     const FORMAT_VER   = 1;
     const BATCH_SIZE   = 200;
     const LAST_PREFIX  = 'presshub_ai_export_last_';
+    /**
+     * Internal safety cap on the app_log `unparsed_samples` list (metadata is not
+     * covered by the streaming size check). Not a settings knob: it only bounds a
+     * diagnostic sample; the full orphan count stays in the part notes.
+     */
+    const UNPARSED_SAMPLE_LIMIT = 50;
 
     const PARTS = [
         'app_log',
@@ -1629,7 +1635,7 @@ class PressHub_AI_Diagnostics_Export {
                     'notes'        => array_values( $part_notes ),
                     'availability' => $part_availability,
                 ],
-                $part_extra,
+                self::deep_mask_strip( $part_extra ),
                 [
                     'problems' => array_values( $part_problems ),
                     'cuts'     => array_values( $part_cuts ),
@@ -1957,16 +1963,21 @@ class PressHub_AI_Diagnostics_Export {
         }
         $notes = [];
         $problems = [];
-        $unparsed = 0;
+        $orphans = 0;
+        $orphan_samples = [];
+        $sampling = ! self::filters_active( $req );
         $filtered_out = 0;
         foreach ( $info['files'] as $file_info ) {
             $path = (string) ( $file_info['path'] ?? '' );
+            $label = (string) ( $file_info['label'] ?? 'app' );
             $fh = @fopen( $path, 'rb' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- read-only stream of a plugin-owned log file.
             if ( ! $fh ) {
-                $problems[] = [ 'part' => 'app_log', 'code' => 'app_log_unreadable', 'message' => sprintf( /* translators: %s: file label. */ __( 'Could not read %s.', 'presshub-ai-editor' ), (string) ( $file_info['label'] ?? 'app log' ) ) ];
+                $problems[] = [ 'part' => 'app_log', 'code' => 'app_log_unreadable', 'message' => sprintf( /* translators: %s: file label. */ __( 'Could not read %s.', 'presshub-ai-editor' ), $label ) ];
                 continue;
             }
             $line_no = 0;
+            $current = null;
+            $after_timestamped = false;
             while ( ( $line = fgets( $fh ) ) !== false ) {
                 $line_no++;
                 $line = rtrim( $line, "\r\n" );
@@ -1974,9 +1985,26 @@ class PressHub_AI_Diagnostics_Export {
                     continue;
                 }
                 if ( ! preg_match( '/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC\]\s+\[([A-Z]+)\]/', $line, $m ) ) {
-                    $unparsed++;
+                    if ( null !== $current ) {
+                        $current['continuation_lines'][] = $line;
+                    } elseif ( ! $after_timestamped ) {
+                        // A timestamp-less line before any entry in this file has no parent to attach to.
+                        $orphans++;
+                        if ( $sampling && count( $orphan_samples ) < self::UNPARSED_SAMPLE_LIMIT ) {
+                            $orphan_samples[] = [ 'source' => $label, 'line' => $line ];
+                        }
+                    }
+                    // Otherwise it is a continuation of an excluded (out of range / filtered) entry.
                     continue;
                 }
+                if ( null !== $current ) {
+                    if ( ! $add( $current ) ) {
+                        fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- read-only stream.
+                        break 2;
+                    }
+                    $current = null;
+                }
+                $after_timestamped = true;
                 $ts = $m[1];
                 if ( $ts < $req['from_utc'] || $ts > $req['to_utc'] ) {
                     continue;
@@ -1989,21 +2017,31 @@ class PressHub_AI_Diagnostics_Export {
                 if ( preg_match( '/\[(tr_[A-Za-z0-9_.\-]+)\]/', $line, $tm ) ) {
                     $trace = $tm[1];
                 }
-                $ok = $add( [
-                    'timestamp_utc' => $ts,
-                    'level'         => $m[2],
-                    'trace_id'      => $trace,
-                    'source'        => (string) ( $file_info['label'] ?? 'app' ),
-                    'line'          => $line,
-                ] );
-                if ( ! $ok ) {
-                    break 2;
+                $current = [
+                    'timestamp_utc'      => self::iso_utc_from_utc( $ts ),
+                    'level'              => $m[2],
+                    'trace_id'           => $trace,
+                    'source'             => $label,
+                    'line'               => $line,
+                    'continuation_lines' => [],
+                ];
+            }
+            if ( null !== $current ) {
+                if ( ! $add( $current ) ) {
+                    fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- read-only stream.
+                    break;
                 }
             }
             fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- read-only stream.
         }
-        if ( $unparsed > 0 ) {
-            $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines had no parseable timestamp and were not included.', 'presshub-ai-editor' ), $unparsed );
+        if ( $orphans > 0 ) {
+            if ( ! $sampling ) {
+                $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines had no timestamp and were left out because a post or research filter is active.', 'presshub-ai-editor' ), $orphans );
+            } elseif ( $orphans > count( $orphan_samples ) ) {
+                $notes[] = sprintf( /* translators: 1: total lines, 2: kept samples. */ __( '%1$d log lines had no timestamp; the first %2$d were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans, count( $orphan_samples ) );
+            } else {
+                $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines had no timestamp and were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans );
+            }
         }
         if ( $filtered_out > 0 ) {
             $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines were outside the filters and were not included.', 'presshub-ai-editor' ), $filtered_out );
@@ -2013,7 +2051,7 @@ class PressHub_AI_Diagnostics_Export {
             'notes'        => $notes,
             'problems'     => $problems,
             'availability' => self::availability( 'app' ),
-            'cuts'         => $unparsed > 0 ? [ [ 'part' => 'app_log', 'reason' => 'unparsed_lines', 'count' => $unparsed, 'note' => __( 'App log lines without a timestamp were left out.', 'presshub-ai-editor' ) ] ] : [],
+            'extra'        => [ 'unparsed_samples' => self::deep_mask_strip( $orphan_samples ) ],
         ];
     }
 
@@ -2057,7 +2095,7 @@ class PressHub_AI_Diagnostics_Export {
                 continue;
             }
             $matched++;
-            if ( ! $add( [ 'timestamp_utc' => $ts, 'line' => $line ] ) ) {
+            if ( ! $add( [ 'timestamp_utc' => self::iso_utc_from_utc( $ts ), 'line' => $line ] ) ) {
                 break;
             }
         }
@@ -2081,6 +2119,19 @@ class PressHub_AI_Diagnostics_Export {
                 $decoded = json_decode( $row['metadata'], true );
                 $row['metadata'] = is_array( $decoded ) ? $decoded : $row['metadata'];
             }
+            $meta = is_array( $row['metadata'] ?? null ) ? $row['metadata'] : [];
+            $action = trim( (string) ( $row['action_trigger'] ?? '' ) );
+            if ( '' === $action ) {
+                foreach ( [ 'action', 'action_trigger' ] as $k ) {
+                    if ( isset( $meta[ $k ] ) && is_scalar( $meta[ $k ] ) && '' !== trim( (string) $meta[ $k ] ) ) {
+                        $action = trim( (string) $meta[ $k ] );
+                        break;
+                    }
+                }
+            }
+            $row['action_trigger'] = $action;
+            $row['action']         = $action;
+            $row['timestamp_utc']  = self::iso_utc_from_local( (string) ( $row['created_at'] ?? '' ) );
             return $row;
         }, [ 'trace_id' ] );
     }
@@ -2094,6 +2145,7 @@ class PressHub_AI_Diagnostics_Export {
             if ( ! self::db_row_matches_filter( $row, $req, $ctx, 'audit' ) ) {
                 return null;
             }
+            $row['timestamp_utc'] = self::iso_utc_from_local( (string) ( $row['created_at'] ?? '' ) );
             return $row;
         }, [ 'event_type', 'entity_type', 'entity_id' ] );
     }
@@ -2123,6 +2175,7 @@ class PressHub_AI_Diagnostics_Export {
                 }
             }
             $row['prompt_versions'] = (array) ( $row['config']['prompt_versions'] ?? [] );
+            $row['timestamp_utc'] = self::iso_utc_from_local( (string) ( $row['created_at'] ?? '' ) );
             if ( empty( $req['include_content'] ) ) {
                 $row['system_prompt']  = null;
                 $row['user_prompt']    = null;
@@ -2163,6 +2216,35 @@ class PressHub_AI_Diagnostics_Export {
                     $row[ $k ] = (int) $row[ $k ];
                 }
             }
+            $details = is_array( $row['details'] ?? null ) ? $row['details'] : [];
+            $checks  = isset( $details['checks'] ) && is_array( $details['checks'] ) ? $details['checks'] : [];
+            $d_ed    = isset( $checks['editorial'] ) && is_array( $checks['editorial'] ) ? $checks['editorial'] : ( isset( $details['editorial'] ) && is_array( $details['editorial'] ) ? $details['editorial'] : [] );
+            $d_lg    = isset( $checks['legal'] ) && is_array( $checks['legal'] ) ? $checks['legal'] : ( isset( $details['legal'] ) && is_array( $details['legal'] ) ? $details['legal'] : [] );
+            $d_seo   = isset( $checks['seo'] ) && is_array( $checks['seo'] ) ? $checks['seo'] : ( isset( $details['seo'] ) && is_array( $details['seo'] ) ? $details['seo'] : [] );
+
+            $trigger = trim( (string) ( $row['trigger_type'] ?? '' ) );
+            if ( '' === $trigger && isset( $details['trigger'] ) && is_scalar( $details['trigger'] ) ) {
+                $trigger = trim( (string) $details['trigger'] );
+            }
+            $ed_result = self::qa_check_value( $row['editorial_result'] ?? '', $d_ed['result'] ?? '' );
+            $lg_result = self::qa_check_value( $row['legal_result'] ?? '', $d_lg['result'] ?? '' );
+            $seo_result = self::qa_check_value( $row['seo_result'] ?? '', $d_seo['result'] ?? '' );
+            $ed_score  = self::qa_int_value( $row['editorial_score'] ?? null, $d_ed['score'] ?? null );
+            $ed_thresh = self::qa_int_value( $row['editorial_threshold'] ?? null, $d_ed['threshold'] ?? null );
+            $seo_score = self::qa_int_value( $row['seo_score'] ?? null, $d_seo['score'] ?? null );
+            $seo_thresh = self::qa_int_value( $row['seo_threshold'] ?? null, $d_seo['threshold'] ?? null );
+            $lg_risk   = trim( (string) ( $row['legal_risk'] ?? '' ) );
+            if ( '' === $lg_risk && isset( $d_lg['risk'] ) && is_scalar( $d_lg['risk'] ) ) {
+                $lg_risk = trim( (string) $d_lg['risk'] );
+            }
+
+            // Keep the stored flat columns untouched so a store/details disagreement stays visible;
+            // the normalized trigger and nested blocks carry the merged values.
+            $row['trigger']              = $trigger;
+            $row['editorial']            = [ 'result' => $ed_result, 'score' => $ed_score, 'threshold' => $ed_thresh ];
+            $row['legal']                = [ 'result' => $lg_result, 'risk' => $lg_risk ];
+            $row['seo']                  = [ 'result' => $seo_result, 'score' => $seo_score, 'threshold' => $seo_thresh ];
+            $row['timestamp_utc']        = self::iso_utc_from_local( (string) ( $row['created_at'] ?? '' ) );
             return $row;
         } );
     }
@@ -2277,6 +2359,7 @@ class PressHub_AI_Diagnostics_Export {
                         'restored_from' => (int) $v['restored_from'],
                         'user_id'       => (int) $v['user_id'],
                         'created_at'    => (string) $v['created_at'],
+                        'timestamp_utc' => self::iso_utc_from_local( (string) ( $v['created_at'] ?? '' ) ),
                         'used_by_records' => $used,
                     ];
                 }
@@ -2567,6 +2650,7 @@ class PressHub_AI_Diagnostics_Export {
                             $item[ $key ] = $row[ $key ];
                         }
                     }
+                    $item['timestamp_utc'] = self::iso_utc_from_utc( (string) ( $row['created_at'] ?? '' ) );
                     $jobs++;
                     if ( ! $add( $item ) ) {
                         break 2;
@@ -2729,12 +2813,7 @@ class PressHub_AI_Diagnostics_Export {
                 $rows = PressHub_AI_Journalist_History::history( (int) $pid );
                 foreach ( (array) $rows as $row ) {
                     if ( is_array( $row ) ) {
-                        if ( '' !== $password ) {
-                            $row = self::sanitize_history_row( $row, true );
-                        } else {
-                            unset( $row['data_json'] );
-                        }
-                        $history[] = $row;
+                        $history[] = self::sanitize_history_row( $row, '' !== $password );
                     }
                 }
             }
@@ -2948,6 +3027,7 @@ class PressHub_AI_Diagnostics_Export {
                 'summary'    => (string) ( $row['summary'] ?? '' ),
                 'payload'    => $payload,
                 'created_at' => (string) ( $row['created_at'] ?? '' ),
+                'timestamp_utc' => self::iso_utc_from_utc( (string) ( $row['created_at'] ?? '' ) ),
             ];
             if ( self::post_is_password_protected( $pid ) ) {
                 $item['summary']        = null;
@@ -3053,8 +3133,30 @@ class PressHub_AI_Diagnostics_Export {
                 $row[ $k ] = (int) $row[ $k ];
             }
         }
+        $kind   = (string) ( $row['kind'] ?? '' );
+        $status = trim( (string) ( $row['approval_state'] ?? '' ) );
+        if ( '' === $status && isset( $row['data']['status'] ) && is_scalar( $row['data']['status'] ) ) {
+            $status = trim( (string) $row['data']['status'] );
+        }
+        if ( '' === $status ) {
+            $status = $kind;
+        }
+        $summary = '';
+        foreach ( [ 'summary', 'story_summary', 'feedback' ] as $key ) {
+            if ( isset( $row['data'][ $key ] ) && is_scalar( $row['data'][ $key ] ) && '' !== trim( (string) $row['data'][ $key ] ) ) {
+                $summary = trim( (string) $row['data'][ $key ] );
+                break;
+            }
+        }
+        if ( '' === $summary ) {
+            $summary = trim( (string) ( $row['title'] ?? '' ) );
+        }
+        $row['status']        = $status;
+        $row['summary']       = $summary;
+        $row['timestamp_utc'] = self::iso_utc_from_utc( (string) ( $row['created_at'] ?? '' ) );
         if ( $omit_content ) {
             $row['content']          = null;
+            $row['summary']          = null;
             $row['content_omitted']  = 'post_password';
         }
         return $row;
@@ -3272,6 +3374,7 @@ class PressHub_AI_Diagnostics_Export {
                 'note'           => $note,
                 'comment_round'  => $comment_round,
                 'created_at'     => $created_at,
+                'timestamp_utc'  => self::iso_utc_from_utc( $created_at ),
                 'history_id'     => $history_id,
             ];
         };
@@ -3473,6 +3576,59 @@ class PressHub_AI_Diagnostics_Export {
     // ------------------------------------------------------------------
     // Helpers.
     // ------------------------------------------------------------------
+
+    /**
+     * Convert a site-local MySQL datetime (as stored by token/audit/QA logs) to ISO-8601 UTC.
+     *
+     * The stored value has no offset; for the ambiguous local hour when DST ends,
+     * DateTimeImmutable resolves it to the first (DST) occurrence.
+     */
+    private static function iso_utc_from_local( string $local ): string {
+        $local = trim( $local );
+        if ( '' === $local ) {
+            return '';
+        }
+        try {
+            $tz = function_exists( 'wp_timezone' ) ? wp_timezone() : new DateTimeZone( 'UTC' );
+            return ( new DateTimeImmutable( $local, $tz ) )->setTimezone( new DateTimeZone( 'UTC' ) )->format( 'Y-m-d\TH:i:s\Z' );
+        } catch ( Exception $e ) {
+            return '';
+        }
+    }
+
+    /** Format an already-UTC MySQL datetime as ISO-8601 UTC. */
+    private static function iso_utc_from_utc( string $utc ): string {
+        $utc = trim( $utc );
+        if ( '' === $utc ) {
+            return '';
+        }
+        try {
+            return ( new DateTimeImmutable( $utc, new DateTimeZone( 'UTC' ) ) )->format( 'Y-m-d\TH:i:s\Z' );
+        } catch ( Exception $e ) {
+            return '';
+        }
+    }
+
+    /** Prefer a populated QA check column; fall back to the stored gate details. */
+    private static function qa_check_value( $column, $detail ): string {
+        $column = is_scalar( $column ) ? trim( (string) $column ) : '';
+        if ( '' !== $column && 'skip' !== $column ) {
+            return $column;
+        }
+        $detail = is_scalar( $detail ) ? trim( (string) $detail ) : '';
+        return '' !== $detail ? $detail : $column;
+    }
+
+    /** Prefer an int QA score/threshold column; fall back to the stored gate details. */
+    private static function qa_int_value( $column, $detail ): ?int {
+        if ( null !== $column && '' !== $column && is_numeric( $column ) ) {
+            return (int) $column;
+        }
+        if ( null !== $detail && '' !== $detail && is_numeric( $detail ) ) {
+            return (int) $detail;
+        }
+        return null;
+    }
 
     private static function filters_active( array $req ): bool {
         return ! empty( $req['post_ids'] ) || (int) ( $req['post_id'] ?? 0 ) > 0 || '' !== (string) ( $req['research_date'] ?? '' );

@@ -147,9 +147,17 @@ function dx_seed(): string {
     file_put_contents( $app, implode( "\n", [
         '[2026-12-22 16:30:00 UTC] [INFO] [tr_455] Research note {"post_id":3303,"action":"research_web_search"}',
         '[2026-12-22 16:31:00 UTC] [ERROR] [tr_other] Other note {"post_id":9999}',
+        'Filtered other continuation should stay out',
+        '[2026-12-22 16:32:00 UTC] [ERROR] [tr_455] Multiline failure {"post_id":3303}',
+        'PHP Warning: Division by zero in /srv/file.php on line 12 sk-CONTLEAK123456789',
+        '#0 /srv/app.php(44): handler()',
         '[2026-12-22 18:00:00 UTC] [INFO] [tr_late] Out of range later',
     ] ) . "\n" );
-    file_put_contents( $rot, "[2026-12-22 16:45:00 UTC] [WARNING] [tr_455] Rotated note\n[2026-12-22 10:00:00 UTC] [INFO] [tr_old] Old rotated note\n" );
+    $rot_orphans = "Orphan rotated line before any timestamp password=ORPHANSECRET123\n";
+    for ( $i = 1; $i <= 59; $i++ ) {
+        $rot_orphans .= "Orphan rotated extra line {$i}\n";
+    }
+    file_put_contents( $rot, $rot_orphans . "[2026-12-22 16:45:00 UTC] [WARNING] [tr_455] Rotated note\nRotated continuation line\n[2026-12-22 10:00:00 UTC] [INFO] [tr_old] Old rotated note\n" );
     $GLOBALS['DX_APP_FILE'] = $app;
     $GLOBALS['DX_ROT_FILE'] = $rot;
 
@@ -180,7 +188,7 @@ function dx_seed(): string {
     $wpdb->tables['wp_presshub_ai_token_logs'] = [
         [ 'id' => 1, 'created_at' => '2026-12-22 18:30:00', 'action_trigger' => 'research_web_search', 'provider' => 'deepseek', 'model' => 'deepseek-flash', 'prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15, 'metric_units' => 0, 'duration_ms' => 100, 'status' => 'success', 'user_id' => 1, 'error_message' => '', 'metadata' => json_encode( [ 'trace_id' => 'tr_455', 'post_id' => 3303, 'api_key' => 'sk-TOKENLEAK', 'queries_run' => [ 'q1' ] ] ) ],
         [ 'id' => 2, 'created_at' => '2026-12-22 18:31:00', 'action_trigger' => 'briefing_text', 'provider' => 'gemini', 'model' => 'gemini-3.1-flash', 'prompt_tokens' => 20, 'completion_tokens' => 10, 'total_tokens' => 30, 'metric_units' => 0, 'duration_ms' => 200, 'status' => 'success', 'user_id' => 1, 'error_message' => '', 'metadata' => json_encode( [ 'trace_id' => 'tr_other', 'post_id' => 9999 ] ) ],
-        [ 'id' => 3, 'created_at' => '2026-12-22 18:32:00', 'action_trigger' => 'harvest', 'provider' => 'scraper', 'model' => '', 'prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0, 'metric_units' => 2, 'duration_ms' => 20, 'status' => 'success', 'user_id' => 0, 'error_message' => '', 'metadata' => null ],
+        [ 'id' => 3, 'created_at' => '2026-12-22 18:32:00', 'action_trigger' => '', 'provider' => 'scraper', 'model' => '', 'prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0, 'metric_units' => 2, 'duration_ms' => 20, 'status' => 'success', 'user_id' => 1, 'error_message' => '', 'metadata' => json_encode( [ 'action' => 'harvest', 'user_id' => 1 ] ) ],
     ];
     $wpdb->tables['wp_presshub_ai_audit_logs'] = [
         [ 'id' => 1, 'created_at' => '2026-12-22 18:30:00', 'user_id' => 1, 'user_login' => 'admin', 'event_type' => 'settings_saved', 'entity_type' => 'post', 'entity_id' => '3303', 'details' => json_encode( [ 'post_id' => 3303, 'note' => 'x' ] ), 'ip_address' => '127.0.0.1' ],
@@ -189,7 +197,7 @@ function dx_seed(): string {
     ];
     $wpdb->tables['wp_presshub_ai_qa_reviews'] = [
         [ 'id' => 1, 'created_at' => '2026-12-22 18:30:00', 'post_id' => 3303, 'trigger_type' => 'research_article', 'context' => 'post', 'verdict' => 'pass', 'content_hash' => 'hash1', 'user_id' => 1, 'trace_id' => 'tr_455', 'editorial_result' => 'pass', 'editorial_score' => 90, 'editorial_threshold' => 80, 'legal_result' => 'pass', 'legal_risk' => 'Low', 'seo_result' => 'pass', 'seo_score' => 85, 'seo_threshold' => 75, 'details_json' => json_encode( [ 'feedback' => 'good', 'token_hash' => 'QAHASHLEAK', 'password' => 'qa-secret' ] ), 'override_user_id' => null, 'override_reason' => null, 'override_at' => null ],
-        [ 'id' => 2, 'created_at' => '2026-12-22 18:31:00', 'post_id' => 9999, 'trigger_type' => 'manual', 'context' => 'post', 'verdict' => 'fail', 'content_hash' => 'hash2', 'user_id' => 1, 'trace_id' => 'tr_other', 'editorial_result' => 'fail', 'editorial_score' => 40, 'editorial_threshold' => 80, 'legal_result' => 'pass', 'legal_risk' => 'Low', 'seo_result' => 'pass', 'seo_score' => 85, 'seo_threshold' => 75, 'details_json' => '{}', 'override_user_id' => null, 'override_reason' => null, 'override_at' => null ],
+        [ 'id' => 2, 'created_at' => '2026-12-22 18:31:00', 'post_id' => 9999, 'trigger_type' => '', 'context' => 'post', 'verdict' => 'fail', 'content_hash' => 'hash2', 'user_id' => 1, 'trace_id' => 'tr_other', 'editorial_result' => 'skip', 'editorial_score' => null, 'editorial_threshold' => null, 'legal_result' => 'skip', 'legal_risk' => '', 'seo_result' => 'skip', 'seo_score' => null, 'seo_threshold' => null, 'details_json' => json_encode( [ 'trigger' => 'manual', 'checks' => [ 'editorial' => [ 'result' => 'fail', 'score' => 40, 'threshold' => 80 ], 'legal' => [ 'result' => 'pass', 'risk' => 'Low' ], 'seo' => [ 'result' => 'pass', 'score' => 85, 'threshold' => 75 ] ] ] ), 'override_user_id' => null, 'override_reason' => null, 'override_at' => null ],
     ];
     $wpdb->tables['wp_presshub_ai_prompt_versions'] = [
         [ 'id' => 12, 'prompt_key' => 'presshub_ai_research_topic_prompt', 'version' => 2, 'content_hash' => md5( 'writer v2' ), 'content' => 'writer v2', 'source' => 'saved', 'restored_from' => 0, 'user_id' => 1, 'created_at' => '2026-12-20 10:00:00' ],
@@ -272,7 +280,28 @@ $gen = $parts['generation_records']['records'] ?? [];
 dx_check( 'Generation records include all kinds in range with exact prompts', count( $gen ) === 4 && false !== strpos( $run['out'], 'SYSTEM PROMPT' ) && false !== strpos( $run['out'], 'RAW RESPONSE' ) && count( array_filter( $gen, static function ( $r ) { return ( $r['kind'] ?? '' ) === 'briefing_text'; } ) ) === 1 );
 dx_check( 'Generation record has decoded config/inputs/usage and prompt versions', isset( $gen[0]['config'], $gen[0]['inputs'], $gen[0]['usage'], $gen[0]['prompt_versions'] ) );
 dx_check( 'QA reviews in range decoded', count( $parts['qa_reviews']['rows'] ?? [] ) === 2 && ( $parts['qa_reviews']['rows'][0]['details']['feedback'] ?? '' ) === 'good' );
+$app_entries = $parts['app_log']['entries'] ?? [];
+$multi_app = array_values( array_filter( $app_entries, static function ( $e ) { return false !== strpos( (string) ( $e['line'] ?? '' ), 'Multiline failure' ); } ) );
+$rot_app = array_values( array_filter( $app_entries, static function ( $e ) { return false !== strpos( (string) ( $e['line'] ?? '' ), 'Rotated note' ); } ) );
+$research_app = array_values( array_filter( $app_entries, static function ( $e ) { return false !== strpos( (string) ( $e['line'] ?? '' ), 'Research note' ); } ) );
+dx_check( 'App log attaches multiline continuation lines to their parent entry', 1 === count( $multi_app ) && is_array( $multi_app[0]['continuation_lines'] ?? null ) && 2 === count( $multi_app[0]['continuation_lines'] ) && false !== strpos( (string) ( $multi_app[0]['continuation_lines'][0] ?? '' ), 'PHP Warning: Division by zero' ) && ( $multi_app[0]['continuation_lines'][1] ?? '' ) === '#0 /srv/app.php(44): handler()' );
+dx_check( 'App log masks secrets inside continuation lines', false === strpos( (string) json_encode( $multi_app[0]['continuation_lines'] ?? [] ), 'sk-CONTLEAK' ) );
+dx_check( 'App log attaches rotated continuation and keeps leading timestamp-less lines in unparsed_samples', 1 === count( $rot_app ) && ( $rot_app[0]['continuation_lines'] ?? [] ) === [ 'Rotated continuation line' ] && count( array_filter( (array) ( $parts['app_log']['unparsed_samples'] ?? [] ), static function ( $s ) { return is_array( $s ) && false !== strpos( (string) ( $s['line'] ?? '' ), 'Orphan rotated line before any timestamp' ); } ) ) === 1 );
+dx_check( 'App log caps unparsed_samples and reports the full orphan count in notes', 50 === count( (array) ( $parts['app_log']['unparsed_samples'] ?? [] ) ) && ! empty( array_filter( (array) ( $parts['app_log']['notes'] ?? [] ), static function ( $n ) { return false !== strpos( (string) $n, '60' ); } ) ) );
+dx_check( 'App log masks secrets in unparsed_samples', false === strpos( (string) json_encode( $parts['app_log']['unparsed_samples'] ?? [] ), 'ORPHANSECRET123' ) );
+dx_check( 'App log has no unparsed_lines cut or partial status when continuations attach', ( $parts['app_log']['status'] ?? '' ) === 'ok' && empty( array_filter( (array) ( $parts['app_log']['cuts'] ?? [] ), static function ( $c ) { return ( $c['reason'] ?? '' ) === 'unparsed_lines'; } ) ) );
+dx_check( 'App log timestamp_utc is ISO-8601 UTC', 1 === count( $research_app ) && ( $research_app[0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:30:00Z' );
+$tok_rows = $parts['token_log']['rows'] ?? [];
+dx_check( 'Token log rows include populated action and action_trigger with metadata fallback', 3 === count( $tok_rows ) && ( $tok_rows[0]['action'] ?? '' ) === 'research_web_search' && ( $tok_rows[0]['action_trigger'] ?? '' ) === 'research_web_search' && ( $tok_rows[2]['action_trigger'] ?? '' ) === 'harvest' && ( $tok_rows[2]['action'] ?? '' ) === 'harvest' );
+dx_check( 'Token/audit/generation/QA rows carry ISO-8601 UTC timestamp_utc converted from site-local created_at', ( $tok_rows[0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:30:00Z' && ( $parts['audit_log']['rows'][0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:30:00Z' && ( $gen[0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:30:00Z' && ( $parts['qa_reviews']['rows'][0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:30:00Z' );
+$qa0 = $parts['qa_reviews']['rows'][0] ?? [];
+$qa1 = $parts['qa_reviews']['rows'][1] ?? [];
+dx_check( 'QA review rows include trigger and nested editorial/legal/seo verdicts', ( $qa0['trigger'] ?? '' ) === 'research_article' && ( $qa0['editorial']['result'] ?? '' ) === 'pass' && ( $qa0['editorial']['score'] ?? null ) === 90 && ( $qa0['editorial']['threshold'] ?? null ) === 80 && ( $qa0['legal']['result'] ?? '' ) === 'pass' && ( $qa0['legal']['risk'] ?? '' ) === 'Low' && ( $qa0['seo']['result'] ?? '' ) === 'pass' && ( $qa0['seo']['score'] ?? null ) === 85 && ( $qa0['seo']['threshold'] ?? null ) === 75 );
+dx_check( 'QA review nested verdicts fall back to decoded details when columns are empty', ( $qa1['trigger'] ?? '' ) === 'manual' && ( $qa1['editorial']['result'] ?? '' ) === 'fail' && ( $qa1['editorial']['score'] ?? null ) === 40 && ( $qa1['editorial']['threshold'] ?? null ) === 80 && ( $qa1['legal']['result'] ?? '' ) === 'pass' && ( $qa1['legal']['risk'] ?? '' ) === 'Low' && ( $qa1['seo']['result'] ?? '' ) === 'pass' && ( $qa1['seo']['score'] ?? null ) === 85 && ( $qa1['seo']['threshold'] ?? null ) === 75 );
+dx_check( 'QA review flat columns stay as stored while trigger/nested blocks use the merged values', ( $qa1['trigger_type'] ?? 'MISSING' ) === '' && ( $qa1['editorial_result'] ?? '' ) === 'skip' && null === ( $qa1['editorial_score'] ?? null ) && ( $qa1['seo_result'] ?? '' ) === 'skip' && ( $qa1['trigger'] ?? '' ) === 'manual' );
 dx_check( 'Prompt templates include full version history and shipped assets', count( array_filter( $parts['prompt_templates']['prompts'] ?? [], static function ( $p ) { return ( $p['key'] ?? '' ) === 'presshub_ai_research_topic_prompt' && count( $p['versions'] ?? [] ) === 2 && in_array( 102, $p['versions'][0]['used_by_records'] ?? [], true ); } ) ) === 1 && count( array_filter( $parts['prompt_templates']['prompts'] ?? [], static function ( $p ) { return ( $p['kind'] ?? '' ) === 'shipped_asset' && ( $p['path'] ?? '' ) === 'research/topic_selector.txt'; } ) ) === 1 );
+$prompt_versions_item = array_values( array_filter( $parts['prompt_templates']['prompts'] ?? [], static function ( $p ) { return ( $p['key'] ?? '' ) === 'presshub_ai_research_topic_prompt'; } ) );
+dx_check( 'Prompt template version rows carry ISO-8601 UTC timestamp_utc converted from site-local created_at', 1 === count( $prompt_versions_item ) && ( $prompt_versions_item[0]['versions'][0]['timestamp_utc'] ?? '' ) === '2026-12-20T08:00:00Z' );
 dx_check( 'Settings snapshot has options and no provider keys', count( $parts['settings']['options'] ?? [] ) >= 1 && isset( $parts['settings']['secrets_left_out'] ) && isset( $parts['settings']['connections'] ) );
 dx_check( 'Environment includes versions, extensions and debug status', count( array_filter( $parts['environment']['items'] ?? [], static function ( $i ) { return ( $i['key'] ?? '' ) === 'presshub_version' && ( $i['value'] ?? '' ) === PRESSHUB_AI_VERSION; } ) ) === 1 && count( array_filter( $parts['environment']['items'] ?? [], static function ( $i ) { return ( $i['key'] ?? '' ) === 'php_extensions'; } ) ) === 1 && ( $parts['environment']['debug_log']['status'] ?? '' ) === 'disabled_by_site' );
 $cron_events = $parts['cron']['events'] ?? [];
@@ -280,17 +309,18 @@ dx_check( 'Cron includes only presshub_* hooks', count( $cron_events ) === 2 && 
 $social_items = $parts['social_state']['items'] ?? [];
 $social_jobs = array_values( array_filter( $social_items, static function ( $i ) { return ! isset( $i['kind'] ); } ) );
 dx_check( 'Social state includes jobs in range without payload/copy/metadata', count( $social_jobs ) === 2 && ! isset( $social_jobs[0]['post_copy'] ) && ! isset( $social_jobs[0]['metadata'] ) && ! isset( $social_jobs[0]['media_url'] ) );
+dx_check( 'Social state job rows carry ISO-8601 UTC timestamp_utc', count( $social_jobs ) === 2 && ( $social_jobs[0]['timestamp_utc'] ?? '' ) === '2026-12-22T18:30:00Z' );
 dx_check( 'Social worker item present', count( array_filter( $social_items, static function ( $i ) { return ( $i['kind'] ?? '' ) === 'worker'; } ) ) === 1 );
-dx_check( 'Secrets and forbidden fields absent from file', ! preg_match( '/sk-LEAK|supersecret|abcdef123456|sk-TOKENLEAK|sk-AUDITLEAK|QAHASHLEAK|qa-secret|HASHLEAK|REPLYHASHLEAK|HISTHASHLEAK|HISTREPLYHASHLEAK|CRONSECRET|sk-SOCIALLEAK|SHOULDCATCH|SHOULDNOTCOOKIE|TOKHASHLEAK|SHOULDNOTEXPORT/', $run['out'] ) );
+dx_check( 'Secrets and forbidden fields absent from file', ! preg_match( '/sk-LEAK|supersecret|abcdef123456|sk-TOKENLEAK|sk-AUDITLEAK|QAHASHLEAK|qa-secret|HASHLEAK|REPLYHASHLEAK|HISTHASHLEAK|HISTREPLYHASHLEAK|CRONSECRET|ORPHANSECRET123|sk-CONTLEAK123456789|sk-SOCIALLEAK|SHOULDCATCH|SHOULDNOTCOOKIE|TOKHASHLEAK|SHOULDNOTEXPORT/', $run['out'] ) );
 dx_check( 'Export audited as logs_exported without secrets', count( array_filter( $wpdb->tables['wp_presshub_ai_audit_logs'], static function ( $r ) { return ( $r['event_type'] ?? '' ) === 'logs_exported'; } ) ) >= 1 && false === strpos( json_encode( $wpdb->tables['wp_presshub_ai_audit_logs'] ), 'sk-LEAK' ) && false === strpos( json_encode( $wpdb->tables['wp_presshub_ai_audit_logs'] ), 'supersecret' ) );
 dx_check( 'Last export transient recorded', is_array( get_transient( 'presshub_ai_export_last_1' ) ) && ( get_transient( 'presshub_ai_export_last_1' )['status'] ?? '' ) === 'complete' );
 
-// Appends an unparsed line to check the cut is recorded, then restores the active file.
+// A trailing timestamp-less line belongs to the out-of-range entry before it and is not exported.
 $app_before = file_get_contents( $GLOBALS['DX_APP_FILE'] );
-file_put_contents( $GLOBALS['DX_APP_FILE'], $app_before . "no timestamp line here\n" );
-$run_unp = dx_run( $GLOBALS['DX_COMMON'] );
+file_put_contents( $GLOBALS['DX_APP_FILE'], $app_before . "trailing continuation of out-of-range note\n" );
+$run_trail = dx_run( $GLOBALS['DX_COMMON'] );
 file_put_contents( $GLOBALS['DX_APP_FILE'], $app_before );
-dx_check( 'App log records unparsed line cut', ! empty( array_filter( $run_unp['data']['parts']['app_log']['cuts'] ?? [], static function ( $c ) { return ( $c['reason'] ?? '' ) === 'unparsed_lines' && (int) ( $c['count'] ?? 0 ) === 1; } ) ) );
+dx_check( 'Continuations of excluded entries stay excluded without an unparsed cut', false === strpos( (string) $run_trail['out'], 'trailing continuation of out-of-range note' ) && empty( array_filter( $run_trail['data']['parts']['app_log']['cuts'] ?? [], static function ( $c ) { return ( $c['reason'] ?? '' ) === 'unparsed_lines'; } ) ) );
 
 // Post ID filter + final article text + post details.
 $raw = $GLOBALS['DX_COMMON'];
@@ -299,10 +329,12 @@ $run2 = dx_run( $raw );
 $d2 = $run2['data'] ?? [];
 dx_check( 'Post ID export valid', is_array( $d2 ) );
 dx_check( 'Post filter narrows generation records to linked/trace (3 of 4)', count( $d2['parts']['generation_records']['records'] ?? [] ) === 3 && ! in_array( 104, array_column( $d2['parts']['generation_records']['records'] ?? [], 'id' ), true ) );
-dx_check( 'Post filter narrows token, audit, QA, app, social', count( $d2['parts']['token_log']['rows'] ?? [] ) === 1 && count( $d2['parts']['audit_log']['rows'] ?? [] ) === 1 && count( $d2['parts']['qa_reviews']['rows'] ?? [] ) === 1 && count( $d2['parts']['app_log']['entries'] ?? [] ) === 2 && count( array_filter( $d2['parts']['social_state']['items'] ?? [], static function ( $i ) { return ! isset( $i['kind'] ); } ) ) === 1 );
+dx_check( 'Post filter narrows token, audit, QA, app, social', count( $d2['parts']['token_log']['rows'] ?? [] ) === 1 && count( $d2['parts']['audit_log']['rows'] ?? [] ) === 1 && count( $d2['parts']['qa_reviews']['rows'] ?? [] ) === 1 && count( $d2['parts']['app_log']['entries'] ?? [] ) === 3 && count( array_filter( $d2['parts']['social_state']['items'] ?? [], static function ( $i ) { return ! isset( $i['kind'] ); } ) ) === 1 );
+dx_check( 'Post filter excludes continuations of filtered entries and omits unparsed_samples', false === strpos( (string) ( $run2['out'] ?? '' ), 'Filtered other continuation should stay out' ) && empty( $d2['parts']['app_log']['unparsed_samples'] ?? [] ) && ! empty( array_filter( (array) ( $d2['parts']['app_log']['notes'] ?? [] ), static function ( $n ) { return false !== stripos( (string) $n, 'filter' ) && false !== stripos( (string) $n, 'timestamp' ); } ) ) );
 $pd = $d2['parts']['post_details']['posts'][0] ?? [];
 dx_check( 'Post details include final saved article text', ( $pd['final_article']['post_content'] ?? '' ) === '<p>Τελικό κείμενο άρθρου.</p>' && ( $pd['final_article']['post_excerpt'] ?? '' ) === 'Τελική σύνοψη.' );
 dx_check( 'Post details include allowlisted meta, approval summary and history only', isset( $pd['presshub_meta']['_presshub_research_article_date'], $pd['presshub_meta']['_approval_state_summary'] ) && ! isset( $pd['presshub_meta']['_presshub_journalist_team_approval'] ) && ! isset( $pd['presshub_meta']['_secret_not_presshub'] ) && count( $pd['history'] ?? [] ) === 1 );
+dx_check( 'Post details history rows are normalized with status, summary and ISO-8601 UTC timestamp_utc', ( $pd['history'][0]['status'] ?? '' ) === 'draft' && ( $pd['history'][0]['summary'] ?? '' ) === 'Draft title' && ( $pd['history'][0]['timestamp_utc'] ?? '' ) === '2026-12-22T18:32:00Z' && ! isset( $pd['history'][0]['data_json'] ) );
 dx_check( 'Post details do not leak approval/history hashes or meta secrets', false === strpos( json_encode( $pd ), 'HASHLEAK' ) && false === strpos( json_encode( $pd ), 'REPLYHASHLEAK' ) && false === strpos( json_encode( $pd ), 'SHOULDNOTEXPORT' ) && false === strpos( json_encode( $pd ), 'HISTHASHLEAK' ) );
 
 // Research date whole-day run.
@@ -355,6 +387,19 @@ $GLOBALS['DX_TABLES'][] = 'wp_presshub_ai_qa_reviews';
 // Max size cut produces valid JSON with status partial and cuts.
 $run6 = dx_run( $GLOBALS['DX_COMMON'], 3000 );
 dx_check( 'Max size cut yields valid partial JSON with cuts', is_array( $run6['data'] ?? null ) && ( $run6['data']['status'] ?? '' ) === 'partial' && ! empty( $run6['data']['cuts'] ?? [] ) && ! empty( array_filter( $run6['data']['cuts'] ?? [], static function ( $c ) { return ( $c['reason'] ?? '' ) === 'max_size'; } ) ) );
+// Max-size cut on a multiline entry: mid-file flush (break 2) and EOF flush (break).
+$app_saved_cut = file_get_contents( $GLOBALS['DX_APP_FILE'] );
+$rot_saved_cut = file_get_contents( $GLOBALS['DX_ROT_FILE'] );
+$app_only = $GLOBALS['DX_COMMON'];
+$app_only['parts'] = [ 'app_log' => '1' ];
+file_put_contents( $GLOBALS['DX_APP_FILE'], "[2026-12-22 16:30:00 UTC] [ERROR] [tr_455] First multiline\ncontinuation A\n[2026-12-22 16:31:00 UTC] [INFO] [tr_455] Second entry\n" );
+file_put_contents( $GLOBALS['DX_ROT_FILE'], '' );
+$run_cut_mid = dx_run( $app_only, 1200 );
+file_put_contents( $GLOBALS['DX_APP_FILE'], "[2026-12-22 16:30:00 UTC] [ERROR] [tr_455] Lone multiline\ncontinuation B\n" );
+$run_cut_eof = dx_run( $app_only, 1200 );
+file_put_contents( $GLOBALS['DX_APP_FILE'], $app_saved_cut );
+file_put_contents( $GLOBALS['DX_ROT_FILE'], $rot_saved_cut );
+dx_check( 'Max-size cut on multiline entry mid-file and at EOF yields valid partial JSON without leaking continuations', is_array( $run_cut_mid['data'] ?? null ) && ( $run_cut_mid['data']['status'] ?? '' ) === 'partial' && ( $run_cut_mid['data']['parts']['app_log']['count'] ?? -1 ) === 0 && is_array( $run_cut_eof['data'] ?? null ) && ( $run_cut_eof['data']['status'] ?? '' ) === 'partial' && ( $run_cut_eof['data']['parts']['app_log']['count'] ?? -1 ) === 0 && false === strpos( (string) $run_cut_mid['out'], 'continuation A' ) && false === strpos( (string) $run_cut_eof['out'], 'continuation B' ) );
 
 // Post password excluded.
 $GLOBALS['POSTS_STORE'][3303]['post_password'] = 'POSTPASSLEAK';
@@ -447,6 +492,13 @@ $wpdb->queries = [];
 $bounded = dx_run( $GLOBALS['DX_COMMON'] );
 $batch_queries = array_filter( $wpdb->queries, static function ( $q ) { return is_string( $q ) && false !== strpos( $q, 'LIMIT 200 OFFSET' ); } );
 dx_check( 'DB export reads use bounded LIMIT/OFFSET batches', count( $batch_queries ) >= 1 );
+
+// Timestamp helper edge cases (empty/invalid input -> empty string).
+$iso_local_rm = new ReflectionMethod( 'PressHub_AI_Diagnostics_Export', 'iso_utc_from_local' );
+$iso_local_rm->setAccessible( true );
+$iso_utc_rm = new ReflectionMethod( 'PressHub_AI_Diagnostics_Export', 'iso_utc_from_utc' );
+$iso_utc_rm->setAccessible( true );
+dx_check( 'Timestamp helpers return empty string for empty or invalid input', '' === $iso_local_rm->invoke( null, '' ) && '' === $iso_local_rm->invoke( null, '   ' ) && '' === $iso_local_rm->invoke( null, 'not-a-date' ) && '' === $iso_utc_rm->invoke( null, '' ) && '' === $iso_utc_rm->invoke( null, 'not-a-date' ) && '2026-12-22T16:30:00Z' === $iso_utc_rm->invoke( null, '2026-12-22 16:30:00' ) );
 
 // Clean temp dir.
 @unlink( $GLOBALS['DX_APP_FILE'] );
