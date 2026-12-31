@@ -59,6 +59,8 @@ __( 'Log Export Maximum Time Span (days)', 'presshub-ai-editor' );
 __( 'How many days one Export logs & diagnostics download may cover. 1-366 days, default 31. A request wider than this is refused on screen.', 'presshub-ai-editor' );
 __( 'Log Export Maximum Size (MB)', 'presshub-ai-editor' );
 __( 'Maximum size of one Export logs & diagnostics download. 1-200 MB, default 25. When the file reaches this size the export stops at a whole line or record, marks itself partial and lists every cut in the file.', 'presshub-ai-editor' );
+__( 'Collapse identical repeated export rows', 'presshub-ai-editor' );
+__( 'Identical repeated app log, debug.log and audit log rows are collapsed into one row with a repeat count and first/last times. Default: on. Turn it off to export every row. Token log rows are never collapsed.', 'presshub-ai-editor' );
 __( 'Export pull rate limit', 'presshub-ai-editor' );
 __( 'How many export pull requests (preflight and export together) the worker token may make per hour. 1-240 requests per hour, default 20. Requests over the limit get 429 with Retry-After.', 'presshub-ai-editor' );
 __( 'Backups to keep', 'presshub-ai-editor' );

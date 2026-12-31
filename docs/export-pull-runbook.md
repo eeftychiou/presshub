@@ -128,15 +128,34 @@ and `editorial`/`legal`/`seo` verdict blocks without overwriting the stored flat
 
 `minimal` includes `app_log`, `token_log`, `audit_log`, `journalist_questions` and
 `research_costs`. `standard` adds `generation_records`, `qa_reviews`, `post_details`,
-`settings`, `environment`, `research_tool_results`, `research_approval_rounds`,
-`research_comment_reports` and `journalist_history` (so `journalist_questions` and
-`research_costs` are already included from minimal). Six research parts exist in
-total; `full` includes all parts and
+`settings`, `environment`, `pipeline_state`, `research_tool_results`,
+`research_approval_rounds`, `research_comment_reports` and `journalist_history` (so
+`journalist_questions` and `research_costs` are already included from minimal). Six
+research parts exist in total; `full` includes all parts and
 `--research-date YYYY-MM-DD` expands to the day's research parts. Use `--parts p1,p2`
 (which selects `custom` automatically when no `--preset` is given) for a custom list,
 `--post ID[,ID]` / `--posts-in-range` / `--post-type` / `--meta-key` for post
 selection, `--include-content` for prompt/response text, and `--max-mb N` to lower the
 size cap. Add `--fail-on-partial` when a script must fail on a partial export.
+
+### Pipeline state and repeated rows (#601)
+
+`pipeline_state` is a read-only snapshot: today's and yesterday's research run states
+(status, step, mode, attempts, post_id, topic_key, last_error and timestamps; topic
+summaries without `evidence_pack` or other heavy blobs), option locks
+(`presshub_ai_research_articles_lock`, `presshub_ai_journalist_team_lock_*`,
+`presshub_ai_dossier_lock_*`, `presshub_ai_approval_mailbox_poll_lock`) with type,
+masked owner, expiry/TTL and active flag, active `presshub_ai_ra_sf_*` circuit-breaker
+transients with expiry, and next PressHub WP-Cron times with masked args. Secrets are
+masked like every other part.
+
+When Logging & retention's **Collapse identical repeated export rows** switch
+(`presshub_ai_log_export_collapse_repeats`, default on) is enabled, identical repeated
+`app_log`, `wp_debug_log` and `audit_log` rows collapse into one row carrying
+`repeat_count`, `first_timestamp_utc` and `last_timestamp_utc`; identity ignores the row
+id, timestamps and the log-line timestamp prefix. The part notes report how many rows
+were collapsed. Turn the switch off to export every row. Token log rows are never
+collapsed.
 
 ### 4. Delete the copy on ct109 after copying
 
@@ -318,6 +337,9 @@ The local sweep uses the same `expires_at` / folder-mtime rule and reports `remo
   `presshub_ai_log_export_max_size_mb` (default 25, or a lower `--max-mb`) bound each
   response. A size cut stops at a whole record, sets `status: partial` and lists every
   cut; use `--fail-on-partial` to make scripts fail on it.
+- **Repeat collapse:** `presshub_ai_log_export_collapse_repeats` (default on) controls
+  whether identical repeated `app_log`/`wp_debug_log`/`audit_log` rows are collapsed;
+  it is not a size cap, and turning it off exports every row.
 
 ## What may be reported or committed
 

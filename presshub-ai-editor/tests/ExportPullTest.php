@@ -686,7 +686,7 @@ $min = $pre( array_merge( $EP_BODY_COMMON ) );
 ep_check( 'Default preset minimal selects the five minimal parts only', is_array( $min ) && ( $min['parts'] ?? [] ) === [ 'app_log', 'token_log', 'audit_log', 'journalist_questions', 'research_costs' ] && false === ( $min['include_content'] ?? null ) );
 $std = $pre( array_merge( $EP_BODY_COMMON, [ 'preset' => 'standard' ] ) );
 $std_parts = is_array( $std ) ? ( $std['parts'] ?? [] ) : [];
-ep_check( 'Standard preset selects the standard parts including the four heavier research parts', is_array( $std ) && ! array_diff( [ 'app_log', 'token_log', 'audit_log', 'journalist_questions', 'research_costs', 'generation_records', 'qa_reviews', 'post_details', 'settings', 'environment', 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history' ], $std_parts ) && ! in_array( 'prompt_templates', $std_parts, true ) && ! in_array( 'wp_debug_log', $std_parts, true ) && false === ( $std['include_content'] ?? null ) );
+ep_check( 'Standard preset selects the standard parts including pipeline_state and the four heavier research parts', is_array( $std ) && ! array_diff( [ 'app_log', 'token_log', 'audit_log', 'journalist_questions', 'research_costs', 'pipeline_state', 'generation_records', 'qa_reviews', 'post_details', 'settings', 'environment', 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history' ], $std_parts ) && ! in_array( 'prompt_templates', $std_parts, true ) && ! in_array( 'wp_debug_log', $std_parts, true ) && false === ( $std['include_content'] ?? null ) && array_key_exists( 'pipeline_state', (array) ( $std['counts'] ?? [] ) ) && 'ok' === ( $std['part_status']['pipeline_state'] ?? '' ) );
 $full = $pre( array_merge( $EP_BODY_COMMON, [ 'preset' => 'full' ] ) );
 $full_parts = is_array( $full ) ? ( $full['parts'] ?? [] ) : [];
 ep_check( 'Full preset selects every part including the six research parts and include_content true', is_array( $full ) && ! array_diff( [ 'app_log', 'token_log', 'audit_log', 'generation_records', 'qa_reviews', 'wp_debug_log', 'prompt_templates', 'settings', 'environment', 'cron', 'social_state', 'post_details', 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history', 'journalist_questions', 'research_costs', 'research_day' ], $full_parts ) && true === ( $full['include_content'] ?? null ) );
@@ -1205,6 +1205,7 @@ $control_checks = [
     'meta_keys' => false !== strpos( $card_ep, 'name="meta_keys"' ),
     'max_mb' => false !== strpos( $card_ep, 'name="max_mb"' ),
     'six research part checkboxes' => false !== strpos( $card_ep, 'name="parts[research_tool_results]"' ) && false !== strpos( $card_ep, 'name="parts[research_approval_rounds]"' ) && false !== strpos( $card_ep, 'name="parts[research_comment_reports]"' ) && false !== strpos( $card_ep, 'name="parts[journalist_history]"' ) && false !== strpos( $card_ep, 'name="parts[journalist_questions]"' ) && false !== strpos( $card_ep, 'name="parts[research_costs]"' ),
+    'pipeline_state checkbox' => false !== strpos( $card_ep, 'name="parts[pipeline_state]"' ),
     'no inline style' => false === strpos( $card_ep, 'style=' ),
 ];
 foreach ( $control_checks as $label => $ok ) {

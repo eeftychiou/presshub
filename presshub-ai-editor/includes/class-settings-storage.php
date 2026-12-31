@@ -193,6 +193,12 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 25,
         ] );
+        // #601 S2: collapse identical repeated app_log/debug.log/audit_log rows.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_log_export_collapse_repeats', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_log_export_collapse_repeats' ],
+            'type'              => 'integer',
+            'default'           => 1,
+        ] );
         // #513: rate limit for the on-demand export pull API.
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_export_pull_rate_limit_per_hour', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_export_pull_rate_limit_per_hour' ],
@@ -1501,6 +1507,26 @@ class PressHub_AI_Settings_Storage {
      */
     public static function get_log_export_max_size_mb(): int {
         return self::sanitize_log_export_max_size_mb( get_option( 'presshub_ai_log_export_max_size_mb', 25 ) );
+    }
+
+    /**
+     * Sanitize the repeat-collapse toggle for log exports (#601 S2).
+     *
+     * @param mixed $value Raw value.
+     * @return int 1 when on, 0 when off.
+     */
+    public static function sanitize_log_export_collapse_repeats( $value ): int {
+        return self::sanitize_checkbox( $value );
+    }
+
+    /**
+     * Whether identical repeated app_log/debug.log/audit_log export rows are
+     * collapsed, default on (#601 S2).
+     *
+     * @return bool
+     */
+    public static function get_log_export_collapse_repeats(): bool {
+        return 1 === self::sanitize_log_export_collapse_repeats( get_option( 'presshub_ai_log_export_collapse_repeats', 1 ) );
     }
 
     /**
