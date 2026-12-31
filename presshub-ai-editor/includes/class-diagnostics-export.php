@@ -1975,7 +1975,25 @@ class PressHub_AI_Diagnostics_Export {
             $buffered_bytes   = 0;
             $buffered_groups_count = 0;
 
-            $emit_clean = static function ( $clean ) use ( &$part_count, &$part_cut, &$cut_all, &$cuts, &$bytes, $limit, $soft_limit, $write, $part, $plan ): bool {
+            $record_size_cut = static function () use ( &$part_count, &$part_cut, &$cut_all, &$cuts, &$bytes, $limit, $part, $plan ): void {
+                if ( $part_cut ) {
+                    return;
+                }
+                $part_cut = true;
+                $cut_all  = true;
+                $total    = $plan['counts'][ $part ] ?? null;
+                $cuts[]   = [
+                    'part'          => $part,
+                    'reason'        => 'max_size',
+                    'limit_bytes'   => $limit,
+                    'bytes_at_cut'  => $bytes,
+                    'exported_count' => $part_count,
+                    'total_count'   => is_int( $total ) ? $total : null,
+                    'note'          => __( 'Stopped at a whole line/record before the maximum file size; remaining content was not exported.', 'presshub-ai-editor' ),
+                ];
+            };
+
+            $emit_clean = static function ( $clean ) use ( &$part_count, &$part_cut, &$cut_all, &$bytes, $soft_limit, $write, $record_size_cut ): bool {
                 if ( $cut_all || $part_cut ) {
                     return false;
                 }
@@ -1985,18 +2003,7 @@ class PressHub_AI_Diagnostics_Export {
                 }
                 $chunk = ( $part_count > 0 ? ',' : '' ) . $encoded;
                 if ( $bytes + strlen( $chunk ) > $soft_limit ) {
-                    $part_cut = true;
-                    $cut_all  = true;
-                    $total    = $plan['counts'][ $part ] ?? null;
-                    $cuts[]   = [
-                        'part'          => $part,
-                        'reason'        => 'max_size',
-                        'limit_bytes'   => $limit,
-                        'bytes_at_cut'  => $bytes,
-                        'exported_count' => $part_count,
-                        'total_count'   => is_int( $total ) ? $total : null,
-                        'note'          => __( 'Stopped at a whole line/record before the maximum file size; remaining content was not exported.', 'presshub-ai-editor' ),
-                    ];
+                    $record_size_cut();
                     return false;
                 }
                 $write( $chunk );
@@ -2029,7 +2036,7 @@ class PressHub_AI_Diagnostics_Export {
                 return $ok;
             };
 
-            $add = static function ( $item ) use ( &$collapse_groups, &$buffered_bytes, &$buffered_groups_count, $collapse_enabled, $emit_clean, $flush_collapse_groups, &$part_cut, &$cut_all, &$cuts, &$bytes, $soft_limit, $limit, $part, $plan, &$part_count ): bool {
+            $add = static function ( $item ) use ( &$collapse_groups, &$buffered_bytes, &$buffered_groups_count, $collapse_enabled, $emit_clean, $flush_collapse_groups, &$part_cut, &$cut_all, &$bytes, $soft_limit, $part, &$part_count, $record_size_cut ): bool {
                 if ( $cut_all || $part_cut ) {
                     return false;
                 }
@@ -2053,6 +2060,11 @@ class PressHub_AI_Diagnostics_Export {
                     $new_overhead = self::collapse_repeat_overhead( (int) $collapse_groups[ $key ]['count'], (string) $collapse_groups[ $key ]['first_ts'], (string) $collapse_groups[ $key ]['last_ts'] );
                     $collapse_groups[ $key ]['overhead'] = $new_overhead;
                     $buffered_bytes += max( 0, $new_overhead - $old_overhead );
+                    if ( $bytes + $buffered_bytes > $soft_limit ) {
+                        $flush_collapse_groups();
+                        $record_size_cut();
+                        return false;
+                    }
                     return true;
                 }
                 $encoded     = wp_json_encode( $clean, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
@@ -2061,20 +2073,7 @@ class PressHub_AI_Diagnostics_Export {
                 if ( $bytes + $prospective > $soft_limit ) {
                     // The unique buffered rows would pass the limit: flush what fits, record the cut and stop the producer reading.
                     $flush_collapse_groups();
-                    if ( ! $part_cut ) {
-                        $part_cut = true;
-                        $cut_all  = true;
-                        $total    = $plan['counts'][ $part ] ?? null;
-                        $cuts[]   = [
-                            'part'          => $part,
-                            'reason'        => 'max_size',
-                            'limit_bytes'   => $limit,
-                            'bytes_at_cut'  => $bytes,
-                            'exported_count' => $part_count,
-                            'total_count'   => is_int( $total ) ? $total : null,
-                            'note'          => __( 'Stopped at a whole line/record before the maximum file size; remaining content was not exported.', 'presshub-ai-editor' ),
-                        ];
-                    }
+                    $record_size_cut();
                     return false;
                 }
                 $collapse_groups[ $key ] = [ 'row' => $clean, 'count' => 1, 'first_ts' => $ts, 'last_ts' => $ts, 'overhead' => 0 ];
@@ -2477,17 +2476,22 @@ class PressHub_AI_Diagnostics_Export {
             $line_no = 0;
             $current = null;
             $after_timestamped = false;
+            $pending_blanks = 0;
             while ( ( $line = fgets( $fh ) ) !== false ) {
                 $line_no++;
                 $line = rtrim( $line, "\r\n" );
                 if ( '' === trim( $line ) ) {
                     if ( null !== $current ) {
-                        $current['continuation_lines'][] = '';
+                        $pending_blanks++;
                     }
                     continue;
                 }
                 if ( ! preg_match( '/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC\]\s+\[([A-Z]+)\]/', $line, $m ) ) {
                     if ( null !== $current ) {
+                        for ( $b = 0; $b < $pending_blanks; $b++ ) {
+                            $current['continuation_lines'][] = '';
+                        }
+                        $pending_blanks = 0;
                         $current['continuation_lines'][] = $line;
                     } elseif ( ! $after_timestamped ) {
                         // A timestamp-less line before any entry in this file has no parent to attach to.
@@ -2507,6 +2511,7 @@ class PressHub_AI_Diagnostics_Export {
                     $current = null;
                 }
                 $after_timestamped = true;
+                $pending_blanks = 0;
                 $ts = $m[1];
                 if ( $ts < $req['from_utc'] || $ts > $req['to_utc'] ) {
                     continue;
@@ -2576,16 +2581,21 @@ class PressHub_AI_Diagnostics_Export {
         $matched  = 0;
         $current  = null;
         $after_timestamped = false;
+        $pending_blanks = 0;
         while ( ( $line = fgets( $fh ) ) !== false ) {
             $line = rtrim( $line, "\r\n" );
             if ( '' === trim( $line ) ) {
                 if ( null !== $current ) {
-                    $current['continuation_lines'][] = '';
+                    $pending_blanks++;
                 }
                 continue;
             }
             if ( ! preg_match( '/^\[(\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2}) UTC\]/', $line, $m ) ) {
                 if ( null !== $current ) {
+                    for ( $b = 0; $b < $pending_blanks; $b++ ) {
+                        $current['continuation_lines'][] = '';
+                    }
+                    $pending_blanks = 0;
                     $current['continuation_lines'][] = $line;
                 } elseif ( ! $after_timestamped ) {
                     $unparsed++;
@@ -2600,6 +2610,7 @@ class PressHub_AI_Diagnostics_Export {
                 $current = null;
             }
             $after_timestamped = true;
+            $pending_blanks = 0;
             try {
                 $dt = new DateTimeImmutable( $m[1], new DateTimeZone( 'UTC' ) );
             } catch ( Exception $e ) {
@@ -3186,14 +3197,6 @@ class PressHub_AI_Diagnostics_Export {
             $option_map[ (string) ( $row['option_name'] ?? '' ) ] = $row['option_value'] ?? '';
         }
 
-        $history_lock_options = [];
-        if ( class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'run_lock_option' ) && defined( 'PressHub_AI_Journalist_History::RUN_INDEX' ) ) {
-            foreach ( (array) get_option( PressHub_AI_Journalist_History::RUN_INDEX, [] ) as $history_work_key ) {
-                if ( '' !== (string) $history_work_key ) {
-                    $history_lock_options[ PressHub_AI_Journalist_History::run_lock_option( (string) $history_work_key ) ] = true;
-                }
-            }
-        }
         $locks = [];
         foreach ( $option_map as $option => $value ) {
             if ( ! self::pipeline_option_has_prefix( (string) $option, self::PIPELINE_LOCK_PREFIXES ) ) {
@@ -3202,7 +3205,7 @@ class PressHub_AI_Diagnostics_Export {
             if ( '' === trim( (string) $value ) ) {
                 continue;
             }
-            $locks[] = self::pipeline_lock_item( (string) $option, $value, $now, $lock_labels, $history_lock_options );
+            $locks[] = self::pipeline_lock_item( (string) $option, $value, $now, $lock_labels );
         }
         usort( $locks, static function ( $a, $b ) {
             return strcmp( (string) ( $a['option'] ?? '' ), (string) ( $b['option'] ?? '' ) );
@@ -3447,7 +3450,7 @@ class PressHub_AI_Diagnostics_Export {
     }
 
     /** Build one normalized lock snapshot item (#601 S2). */
-    private static function pipeline_lock_item( string $option, $raw_value, int $now, array $lock_labels, array $history_lock_options = [] ): array {
+    private static function pipeline_lock_item( string $option, $raw_value, int $now, array $lock_labels ): array {
         $value = self::pipeline_decode_value( $raw_value );
         $expires_at = 0;
         $owner      = '';
@@ -3490,7 +3493,9 @@ class PressHub_AI_Diagnostics_Export {
                 $item['date'] = $m[1];
             }
         } elseif ( 0 === strpos( $option, 'presshub_ai_journalist_team_lock_' ) ) {
-            $item['type'] = isset( $history_lock_options[ $option ] ) ? 'journalist_team' : 'research_post';
+            // Same option row for Research post locks and Journalist History run locks; History only deletes it,
+            // so the live lock is always a research post lock (#607 review).
+            $item['type'] = 'research_post';
             if ( isset( $lock_labels[ $option ] ) ) {
                 $item['date']      = (string) ( $lock_labels[ $option ]['date'] ?? '' );
                 $item['topic_key'] = (string) ( $lock_labels[ $option ]['topic_key'] ?? '' );

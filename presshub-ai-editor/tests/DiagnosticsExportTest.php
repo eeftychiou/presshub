@@ -169,6 +169,7 @@ function dx_seed(): string {
         'PHP Warning: Division by zero in /srv/file.php on line 12 sk-CONTLEAK123456789',
         '',
         '#0 /srv/app.php(44): handler()',
+        '',
         '[2026-12-22 18:00:00 UTC] [INFO] [tr_late] Out of range later',
     ] ) . "\n" );
     $rot_orphans = "Orphan rotated line before any timestamp password=ORPHANSECRET123\n";
@@ -387,13 +388,26 @@ dx_check( 'Mismatched Post ID and Research date refused', is_wp_error( $bad ) &&
 // Debug log disabled then enabled (opt-in) and masked.
 $data_dbg = dx_run( $GLOBALS['DX_COMMON'] );
 $dbgfile = $upload . '/debug.log';
-file_put_contents( $dbgfile, "[22-Dec-2026 16:30:00 UTC] PHP Warning: password=DEBUGPASS key sk-DEBUGLEAK\n#0 stack frame debug\n\n[22-Dec-2026 18:00:00 UTC] PHP Warning: later\n" );
+file_put_contents( $dbgfile, "[22-Dec-2026 16:30:00 UTC] PHP Warning: password=DEBUGPASS key sk-DEBUGLEAK\n#0 stack frame debug\n\n#1 next frame\n\n[22-Dec-2026 18:00:00 UTC] PHP Warning: later\n" );
 PressHub_AI_Diagnostics_Export::set_debug_log_path_override( $dbgfile );
 $raw = $GLOBALS['DX_COMMON'];
 $raw['parts']['wp_debug_log'] = '1';
 $run_dbg = dx_run( $raw );
 $dbgl = $run_dbg['data']['parts']['wp_debug_log']['lines'] ?? [];
-dx_check( 'Debug log enabled includes masked line in range only with multiline continuations kept', count( $dbgl ) === 1 && false !== strpos( $dbgl[0]['line'] ?? '', 'PHP Warning' ) && false === strpos( $run_dbg['out'], 'DEBUGPASS' ) && false === strpos( $run_dbg['out'], 'sk-DEBUGLEAK' ) && ( $dbgl[0]['continuation_lines'] ?? [] ) === [ '#0 stack frame debug', '' ] && ( $run_dbg['data']['parts']['wp_debug_log']['status'] ?? '' ) === 'ok' );
+dx_check( 'Debug log enabled includes masked line in range only with multiline continuations kept', count( $dbgl ) === 1 && false !== strpos( $dbgl[0]['line'] ?? '', 'PHP Warning' ) && false === strpos( $run_dbg['out'], 'DEBUGPASS' ) && false === strpos( $run_dbg['out'], 'sk-DEBUGLEAK' ) && ( $dbgl[0]['continuation_lines'] ?? [] ) === [ '#0 stack frame debug', '', '#1 next frame' ] && ( $run_dbg['data']['parts']['wp_debug_log']['status'] ?? '' ) === 'ok' );
+// debug.log edge cases: leading orphan is a cut; continuations of filtered/out-of-range entries are dropped and not counted.
+$dbg_edges = $upload . '/debug-edges.log';
+file_put_contents( $dbg_edges, "orphan leading debug line\n[22-Dec-2026 16:30:00 UTC] PHP Warning: in range {\"post_id\":3303}\nstack frame in range\n[22-Dec-2026 16:31:00 UTC] PHP Warning: other {\"post_id\":9999}\nfiltered stack frame\n[22-Dec-2026 18:00:00 UTC] PHP Warning: later\nlate stack frame\n" );
+PressHub_AI_Diagnostics_Export::set_debug_log_path_override( $dbg_edges );
+$raw_dbg_edges = $GLOBALS['DX_COMMON'];
+$raw_dbg_edges['parts'] = [ 'wp_debug_log' => '1' ];
+$raw_dbg_edges['post_id'] = '3303';
+$run_dbg_edges = dx_run( $raw_dbg_edges );
+$dbg_edge_lines = $run_dbg_edges['data']['parts']['wp_debug_log']['lines'] ?? [];
+$dbg_edge_cuts = array_values( array_filter( (array) ( $run_dbg_edges['data']['cuts'] ?? [] ), static function ( $c ) { return ( $c['part'] ?? '' ) === 'wp_debug_log' && ( $c['reason'] ?? '' ) === 'unparsed_lines'; } ) );
+dx_check( 'Debug log keeps leading orphan as unparsed_lines cut and drops excluded continuations uncounted', 1 === count( $dbg_edge_lines ) && ( $dbg_edge_lines[0]['continuation_lines'] ?? [] ) === [ 'stack frame in range' ] && 1 === count( $dbg_edge_cuts ) && (int) ( $dbg_edge_cuts[0]['count'] ?? 0 ) === 1 && ( $run_dbg_edges['data']['parts']['wp_debug_log']['status'] ?? '' ) === 'partial' && false === strpos( (string) $run_dbg_edges['out'], 'filtered stack frame' ) && false === strpos( (string) $run_dbg_edges['out'], 'late stack frame' ) && false === strpos( (string) $run_dbg_edges['out'], 'orphan leading debug line' ) );
+PressHub_AI_Diagnostics_Export::set_debug_log_path_override( null );
+@unlink( $dbg_edges );
 PressHub_AI_Diagnostics_Export::set_debug_log_path_override( null );
 
 // Missing optional table: unreadable part, not a fatal/SQL error.
@@ -428,12 +442,11 @@ $dossier_start_ps = time() - 100;
 $dossier_bare_ps  = time() - 50;
 $post_lock_ps     = PressHub_AI_Research_Articles::post_lock_option( $today_ps, 'topic-a' );
 $breaker_key_ps   = 'presshub_ai_ra_sf_' . md5( $today_ps . ':topic-a' );
-$history_lock_ps  = PressHub_AI_Journalist_History::run_lock_option( '2026-12-22:topic-one' );
-$GLOBALS['OPTIONS_STORE'][ PressHub_AI_Journalist_History::RUN_INDEX ] = [ '2026-12-22:topic-one' ];
+$history_collision_ps = PressHub_AI_Journalist_History::run_lock_option( $today_ps . ':topic-a' );
+$GLOBALS['OPTIONS_STORE'][ PressHub_AI_Journalist_History::RUN_INDEX ] = [ $today_ps . ':topic-a' ];
 $GLOBALS['DX_OPTION_ROWS'] = [
     [ 'option_name' => 'presshub_ai_research_articles_lock', 'option_value' => '2000000000|run_' . $today_ps . '_LOCKTOKENLEAK1234567890' ],
     [ 'option_name' => $post_lock_ps, 'option_value' => '2000000000|POSTLOCKTOKENLEAK123456' ],
-    [ 'option_name' => $history_lock_ps, 'option_value' => '2000000000|HISTLOCKTOKENLEAK12345' ],
     [ 'option_name' => 'presshub_ai_dossier_lock_' . $today_ps, 'option_value' => $dossier_start_ps . ':DOSSECRETTOKEN123456' ],
     [ 'option_name' => 'presshub_ai_dossier_lock_' . $yesterday_ps, 'option_value' => (string) $dossier_bare_ps ],
     [ 'option_name' => 'presshub_ai_approval_mailbox_poll_lock', 'option_value' => '1000000000|EXPIREDLOCKTOKEN1234567' ],
@@ -477,12 +490,11 @@ $ps_locks_by_opt = [];
 foreach ( $ps_locks as $l ) { $ps_locks_by_opt[ (string) ( $l['option'] ?? '' ) ] = $l; }
 $rl  = $ps_locks_by_opt['presshub_ai_research_articles_lock'] ?? [];
 $jl  = $ps_locks_by_opt[ $post_lock_ps ] ?? [];
-$hl  = $ps_locks_by_opt[ $history_lock_ps ] ?? [];
 $dl  = $ps_locks_by_opt[ 'presshub_ai_dossier_lock_' . $today_ps ] ?? [];
 $dlb = $ps_locks_by_opt[ 'presshub_ai_dossier_lock_' . $yesterday_ps ] ?? [];
 $ml  = $ps_locks_by_opt['presshub_ai_approval_mailbox_poll_lock'] ?? [];
-dx_check( 'pipeline_state includes active locks with masked owner, type, expiry/TTL and hashed post lock mapped to date/topic', 6 === count( $ps_locks ) && ( $rl['type'] ?? '' ) === 'research_date' && ( $rl['date'] ?? '' ) === $today_ps && true === ( $rl['active'] ?? null ) && ( $rl['expires_at'] ?? 0 ) === 2000000000 && ( $rl['expires_at_utc'] ?? '' ) === gmdate( 'Y-m-d\TH:i:s\Z', 2000000000 ) && is_string( $rl['owner'] ?? null ) && false !== strpos( (string) $rl['owner'], '••••' ) && false === strpos( (string) $rl['owner'], 'LOCKTOKENLEAK1234567890' ) && ( $jl['type'] ?? '' ) === 'research_post' && true === ( $jl['active'] ?? null ) && ( $jl['date'] ?? '' ) === $today_ps && ( $jl['topic_key'] ?? '' ) === 'topic-a' && ( $hl['type'] ?? '' ) === 'journalist_team' && true === ( $hl['active'] ?? null ) && false !== strpos( (string) ( $hl['owner'] ?? '' ), '••••' ) && false === strpos( (string) ( $hl['owner'] ?? '' ), 'HISTLOCKTOKENLEAK12345' ) && ( $dl['type'] ?? '' ) === 'dossier' && ( $dl['expires_at'] ?? 0 ) === $dossier_start_ps + 5400 && true === ( $dl['active'] ?? null ) && ( $dlb['type'] ?? '' ) === 'dossier' && ( $dlb['expires_at'] ?? 0 ) === $dossier_bare_ps + 5400 && ( $ml['type'] ?? '' ) === 'approval_mailbox' && false === ( $ml['active'] ?? null ) );
-dx_check( 'pipeline_state masks raw lock tokens and ignores unrelated options', false === strpos( (string) $run_ps['out'], 'LOCKTOKENLEAK1234567890' ) && false === strpos( (string) $run_ps['out'], 'POSTLOCKTOKENLEAK123456' ) && false === strpos( (string) $run_ps['out'], 'HISTLOCKTOKENLEAK12345' ) && false === strpos( (string) $run_ps['out'], 'DOSSECRETTOKEN123456' ) && false === strpos( (string) $run_ps['out'], 'EXPIREDLOCKTOKEN1234567' ) && false === strpos( (string) $run_ps['out'], 'UNRELATED' ) );
+dx_check( 'pipeline_state includes active locks with masked owner, type, expiry/TTL and hashed post lock mapped to date/topic', 5 === count( $ps_locks ) && $history_collision_ps === $post_lock_ps && ( $rl['type'] ?? '' ) === 'research_date' && ( $rl['date'] ?? '' ) === $today_ps && true === ( $rl['active'] ?? null ) && ( $rl['expires_at'] ?? 0 ) === 2000000000 && ( $rl['expires_at_utc'] ?? '' ) === gmdate( 'Y-m-d\TH:i:s\Z', 2000000000 ) && is_string( $rl['owner'] ?? null ) && false !== strpos( (string) $rl['owner'], '••••' ) && false === strpos( (string) $rl['owner'], 'LOCKTOKENLEAK1234567890' ) && ( $jl['type'] ?? '' ) === 'research_post' && true === ( $jl['active'] ?? null ) && ( $jl['date'] ?? '' ) === $today_ps && ( $jl['topic_key'] ?? '' ) === 'topic-a' && empty( array_filter( $ps_locks, static function ( $l ) { return ( $l['type'] ?? '' ) === 'journalist_team'; } ) ) && ( $dl['type'] ?? '' ) === 'dossier' && ( $dl['expires_at'] ?? 0 ) === $dossier_start_ps + 5400 && true === ( $dl['active'] ?? null ) && ( $dlb['type'] ?? '' ) === 'dossier' && ( $dlb['expires_at'] ?? 0 ) === $dossier_bare_ps + 5400 && ( $ml['type'] ?? '' ) === 'approval_mailbox' && false === ( $ml['active'] ?? null ) );
+dx_check( 'pipeline_state masks raw lock tokens and ignores unrelated options', false === strpos( (string) $run_ps['out'], 'LOCKTOKENLEAK1234567890' ) && false === strpos( (string) $run_ps['out'], 'POSTLOCKTOKENLEAK123456' ) && false === strpos( (string) $run_ps['out'], 'DOSSECRETTOKEN123456' ) && false === strpos( (string) $run_ps['out'], 'EXPIREDLOCKTOKEN1234567' ) && false === strpos( (string) $run_ps['out'], 'UNRELATED' ) );
 $ps_breakers = array_values( array_filter( $ps_items, static function ( $i ) { return ( $i['kind'] ?? '' ) === 'circuit_breaker'; } ) );
 dx_check( 'pipeline_state includes active hashed presshub_ai_ra_sf breakers with date/topic and expiry/TTL', 1 === count( $ps_breakers ) && ( $ps_breakers[0]['key'] ?? '' ) === $breaker_key_ps && true === ( $ps_breakers[0]['active'] ?? null ) && ( $ps_breakers[0]['expires_at'] ?? 0 ) === 2000000000 && ( $ps_breakers[0]['expires_at_utc'] ?? '' ) === gmdate( 'Y-m-d\TH:i:s\Z', 2000000000 ) && ( $ps_breakers[0]['date'] ?? '' ) === $today_ps && ( $ps_breakers[0]['topic_key'] ?? '' ) === 'topic-a' && ( $ps_breakers[0]['source'] ?? '' ) === 'wp_options' );
 // Without an external object cache, expired transients in wp_options are never touched via get_transient().
@@ -588,6 +600,50 @@ $many_marker_pos  = strpos( (string) ( $run_many['out'] ?? '' ), $many_part_mark
 $many_meta_pos    = false !== $many_marker_pos ? strpos( (string) ( $run_many['out'] ?? '' ), '],"status":"partial"', $many_marker_pos + strlen( $many_part_marker ) ) : false;
 dx_check( 'bytes_at_cut records the bytes actually written before the cut', false !== $many_meta_pos && (int) ( $many_cuts[0]['bytes_at_cut'] ?? -1 ) === $many_meta_pos );
 $wpdb->tables['wp_presshub_ai_audit_logs'] = $audit_saved_many;
+
+// Repeat growth over the soft limit must stop reading early (uses real collapsed output for the estimate).
+$audit_saved_grow = $wpdb->tables['wp_presshub_ai_audit_logs'];
+$grow_rows = [];
+for ( $gi = 1; $gi <= 250; $gi++ ) {
+    $grow_rows[] = [
+        'id' => $gi, 'created_at' => sprintf( '2026-12-22 18:%02d:%02d', intdiv( $gi, 60 ), $gi % 60 ),
+        'user_id' => 0, 'user_login' => '', 'event_type' => 'grow_event', 'entity_type' => 'post', 'entity_id' => '4063',
+        'details' => '{"same":true}', 'ip_address' => '',
+    ];
+}
+$wpdb->tables['wp_presshub_ai_audit_logs'] = $grow_rows;
+$raw_grow = $GLOBALS['DX_COMMON'];
+$raw_grow['parts'] = [ 'audit_log' => '1' ];
+$run_grow_full = dx_run( $raw_grow, 200000 );
+$grow_full_row = $run_grow_full['data']['parts']['audit_log']['rows'][0] ?? [];
+$ro_rm = new ReflectionMethod( 'PressHub_AI_Diagnostics_Export', 'collapse_repeat_overhead' );
+$ro_rm->setAccessible( true );
+$grow_row_base = $grow_full_row;
+unset( $grow_row_base['repeat_count'], $grow_row_base['first_timestamp_utc'], $grow_row_base['last_timestamp_utc'] );
+$grow_encoded_base = (string) wp_json_encode( $grow_row_base, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+$grow_encoded_full = (string) wp_json_encode( $grow_full_row, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+$grow_overhead = (int) $ro_rm->invoke( null, (int) ( $grow_full_row['repeat_count'] ?? 0 ), (string) ( $grow_full_row['first_timestamp_utc'] ?? '' ), (string) ( $grow_full_row['last_timestamp_utc'] ?? '' ) );
+$grow_marker = '"audit_log":{"rows":[';
+$grow_prefix_len = strpos( (string) ( $run_grow_full['out'] ?? '' ), $grow_marker ) + strlen( $grow_marker );
+$grow_base_bytes = $grow_prefix_len + strlen( $grow_encoded_base );
+$grow_overhead_two = (int) $ro_rm->invoke( null, 2, (string) ( $grow_full_row['first_timestamp_utc'] ?? '' ), (string) ( $grow_full_row['last_timestamp_utc'] ?? '' ) );
+$grow_desired_soft = $grow_base_bytes + max( 1, $grow_overhead_two - 1 );
+$grow_limit = null;
+for ( $gl = 1024; $gl <= 50000; $gl++ ) {
+    $gl_tail = min( 8192, max( 1024, (int) ( $gl / 3 ) ) );
+    if ( max( 1, $gl - $gl_tail ) === $grow_desired_soft ) {
+        $grow_limit = $gl;
+        break;
+    }
+}
+$wpdb->queries = [];
+$run_grow = null !== $grow_limit ? dx_run( $raw_grow, $grow_limit ) : [ 'data' => [], 'out' => '' ];
+$grow_queries = array_values( array_filter( $wpdb->queries, static function ( $q ) { return is_string( $q ) && false !== strpos( $q, 'wp_presshub_ai_audit_logs' ) && false !== strpos( $q, 'LIMIT 200' ); } ) );
+$grow_offset200 = array_values( array_filter( $grow_queries, static function ( $q ) { return false !== strpos( $q, 'OFFSET 200' ); } ) );
+$grow_cuts = array_values( array_filter( (array) ( $run_grow['data']['cuts'] ?? [] ), static function ( $c ) { return ( $c['part'] ?? '' ) === 'audit_log' && ( $c['reason'] ?? '' ) === 'max_size'; } ) );
+dx_check( 'Repeat fields estimate matches real collapsed row JSON size', (int) ( $grow_full_row['repeat_count'] ?? 0 ) === 250 && strlen( $grow_encoded_full ) - strlen( $grow_encoded_base ) === $grow_overhead && $grow_overhead_two > 0 );
+dx_check( 'Repeat growth past the estimate limit stops reading early with a max_size cut', null !== $grow_limit && is_array( $run_grow['data'] ?? null ) && ( $run_grow['data']['status'] ?? '' ) === 'partial' && 1 === count( $grow_cuts ) && (int) ( $grow_cuts[0]['total_count'] ?? 0 ) === 250 && 0 === (int) ( $run_grow['data']['parts']['audit_log']['count'] ?? -1 ) && empty( $grow_offset200 ) && count( $grow_queries ) >= 1 );
+$wpdb->tables['wp_presshub_ai_audit_logs'] = $audit_saved_grow;
 
 // Max size cut produces valid JSON with status partial and cuts.
 $run6 = dx_run( $GLOBALS['DX_COMMON'], 3000 );

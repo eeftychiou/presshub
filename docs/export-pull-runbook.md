@@ -146,8 +146,8 @@ size cap. Add `--fail-on-partial` when a script must fail on a partial export.
 else the first topic), last_error and timestamps; topic summaries without
 `evidence_pack` or other heavy blobs), option locks
 (`presshub_ai_research_articles_lock`, `presshub_ai_journalist_team_lock_*` (typed
-`research_post` or `journalist_team` from the run index), `presshub_ai_dossier_lock_*`,
-`presshub_ai_approval_mailbox_poll_lock`) with type,
+`research_post`; Journalist History shares the same option row and only deletes it),
+`presshub_ai_dossier_lock_*`, `presshub_ai_approval_mailbox_poll_lock`) with type,
 masked owner, expiry/TTL and active flag, active `presshub_ai_ra_sf_*` circuit-breaker
 transients with expiry, and next PressHub WP-Cron times with masked args. Secrets are
 masked like every other part.
