@@ -1598,18 +1598,18 @@ class PressHub_AI_Journalist_Approval {
         return null;
     }
 
-    /**
-     * Validate a mailbox reply code: it must match a current, unexpired,
-     * unused approval round for the current version and valid Approval Editor.
-     *
-     * @return array|WP_Error
-     */
     /** Whether a comment revision is queued for WP-Cron or already running in an open comments round. */
     public static function is_comment_revision_running( array $state ): bool {
         return 'comments_open' === (string) ( $state['approval_state'] ?? '' )
             && ( ! empty( $state['comments_queued'] ) || (int) ( $state['comments_started_at'] ?? 0 ) > 0 );
     }
 
+    /**
+     * Validate a mailbox reply code: it must match a current, unexpired,
+     * unused approval round for the current version and valid Approval Editor.
+     *
+     * @return array|WP_Error
+     */
     public static function validate_reply_code( string $raw_code, int $post_id = 0 ) {
         $raw_code = trim( $raw_code );
         if ( '' === $raw_code ) {
@@ -3323,7 +3323,11 @@ class PressHub_AI_Journalist_Approval {
         } elseif ( '' === $token && 'awaiting_approval' === (string) $state['approval_state'] ) {
             $html .= '<p class="description">' . esc_html__( 'Open the latest link from the approval email to act. Closing and reopening a link never changes anything.', 'presshub-ai-editor' ) . '</p>';
         }
-        if ( $token_ok ) {
+        $revision_running = self::is_comment_revision_running( $state );
+        if ( $revision_running ) {
+            $html .= '<p class="description presshub-approval-revision-running">' . esc_html__( 'A comment revision is queued or running. Approve and corrected versions are available after the new version is ready.', 'presshub-ai-editor' ) . '</p>';
+        }
+        if ( $token_ok && ! $revision_running ) {
             $html .= '<h3 id="presshub-approval-approve">' . esc_html__( 'Approve', 'presshub-ai-editor' ) . '</h3>';
             $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-approval-form">';
             $html .= '<input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '" />';

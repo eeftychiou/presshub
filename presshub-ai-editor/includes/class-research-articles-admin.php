@@ -1213,7 +1213,7 @@ class PressHub_AI_Research_Articles_Admin {
             $html .= '<p class="presshub-ra-error-line">' . esc_html( (string) $state['error'] ) . '</p>';
         }
 
-        $revision_running = method_exists( $AP, 'is_comment_revision_running' ) && $AP::is_comment_revision_running( $state );
+        $revision_running = $AP::is_comment_revision_running( $state );
         if ( $revision_running ) {
             $html .= '<p class="description presshub-ra-revision-running">' . esc_html__( 'A comment revision is queued or running. Approve and corrected versions are available after the new version is ready.', 'presshub-ai-editor' ) . '</p>';
         } elseif ( in_array( $ap_state, [ 'awaiting_approval', 'comments_open' ], true ) ) {

@@ -1593,13 +1593,22 @@ class PressHub_AI_Approval_Mailbox {
             'empty_comments' => __( 'the COMMENTS: marker has no comments', 'presshub-ai-editor' ),
             'empty_corrected' => __( 'the CORRECTED VERSION: marker has no corrected text', 'presshub-ai-editor' ),
             'empty_body' => __( 'the reply body is empty', 'presshub-ai-editor' ),
+            'approval_revision_running' => __( 'a comment revision is queued or running; wait for the new version\'s approval email before approving, sending comments or submitting a corrected version', 'presshub-ai-editor' ),
         ];
         $why = $reasons[ $reason ] ?? $reason;
-        $body = sprintf(
-            /* translators: %s: plain rejection reason */
-            __( "Your reply to the approval email could not be accepted: %s.\n\nNo state was changed. Please use the secure link in the approval email (or the Approval box in WordPress) to approve, send comments or submit a corrected version.", 'presshub-ai-editor' ),
-            $why
-        );
+        if ( 'approval_revision_running' === $reason ) {
+            $body = sprintf(
+                /* translators: %s: plain rejection reason */
+                __( "Your reply to the approval email could not be accepted: %s.\n\nNo state was changed. Wait for the new version's approval email before approving or sending a corrected version.", 'presshub-ai-editor' ),
+                $why
+            );
+        } else {
+            $body = sprintf(
+                /* translators: %s: plain rejection reason */
+                __( "Your reply to the approval email could not be accepted: %s.\n\nNo state was changed. Please use the secure link in the approval email (or the Approval box in WordPress) to approve, send comments or submit a corrected version.", 'presshub-ai-editor' ),
+                $why
+            );
+        }
         if ( $post_id > 0 ) {
             $body .= "\n\n" . __( 'Article:', 'presshub-ai-editor' ) . ' ' . (string) ( get_post( $post_id )->post_title ?? '' );
         }

@@ -1050,6 +1050,54 @@ raa_check(
         && false === strpos( $lock_html, 'name="approval_action" value="corrected"' )
         && false !== strpos( $lock_html, 'A comment revision is queued or running.' )
 );
+$box_lock = $AP::render_box( get_post( $pid_lock ), $lock_token );
+raa_check(
+    'post-editor approval box hides Approve/Corrected forms and shows the revision note while a comment revision is queued',
+    false === strpos( $box_lock, 'name="approval_action" value="approve"' )
+        && false === strpos( $box_lock, 'name="approval_action" value="corrected"' )
+        && false !== strpos( $box_lock, 'A comment revision is queued or running.' )
+);
+raa_check(
+    'is_comment_revision_running requires comments_open and either queued or started half, ignoring leftover queued outside comments_open',
+    true === $AP::is_comment_revision_running( [ 'approval_state' => 'comments_open', 'comments_queued' => [ 1, 2, 3 ] ] )
+        && true === $AP::is_comment_revision_running( [ 'approval_state' => 'comments_open', 'comments_started_at' => time() ] )
+        && false === $AP::is_comment_revision_running( [ 'approval_state' => 'awaiting_approval', 'comments_queued' => [ 1, 2, 3 ] ] )
+);
+$pid_queued_only  = 621;
+raa_seed_approval_post( $pid_queued_only, 'queued-only-story', '<p>Queued only body.</p>', [], [ 9, 11 ] );
+$state_qo = $AP::get_state( $pid_queued_only );
+$state_qo['approval_state'] = 'comments_open';
+$state_qo['comments_queued'] = [ $pid_queued_only, 9, 1 ];
+unset( $state_qo['comments_started_at'] );
+$AP::save_state( $pid_queued_only, $state_qo );
+update_post_meta( $pid_queued_only, '_presshub_journalist_team_state', 'comments_open' );
+$qo_res = $AP::approve( $pid_queued_only, 'tok_' . $pid_queued_only . '_11', 11 );
+raa_check( 'queued-only comment revision (no comments_started_at) still refuses token approve', is_wp_error( $qo_res ) && 'approval_revision_running' === $qo_res->get_error_code() );
+
+$pid_started_only  = 622;
+$hash_started_only = raa_seed_approval_post( $pid_started_only, 'started-only-story', '<p>Started only body.</p>', [], [ 9, 11 ] );
+$state_so = $AP::get_state( $pid_started_only );
+$state_so['approval_state'] = 'comments_open';
+$state_so['comments_started_at'] = time();
+unset( $state_so['comments_queued'] );
+$AP::save_state( $pid_started_only, $state_so );
+update_post_meta( $pid_started_only, '_presshub_journalist_team_state', 'comments_open' );
+$so_res = $AP::approve_from_screen( $pid_started_only, 11, $hash_started_only );
+raa_check( 'started-only comment revision (no comments_queued) still refuses screen approve', is_wp_error( $so_res ) && 'approval_revision_running' === $so_res->get_error_code() );
+
+$pid_leftover  = 623;
+$hash_leftover = raa_seed_approval_post( $pid_leftover, 'leftover-queue-story', '<p>Leftover queue body.</p>', [], [ 9, 11 ] );
+$state_lo = $AP::get_state( $pid_leftover );
+$state_lo['approval_state'] = 'awaiting_approval';
+$state_lo['comments_queued'] = [ $pid_leftover, 9, 1 ];
+$AP::save_state( $pid_leftover, $state_lo );
+update_post_meta( $pid_leftover, '_presshub_journalist_team_state', 'awaiting_approval' );
+$lo_res = $AP::approve_from_screen( $pid_leftover, 9, $hash_leftover );
+raa_check(
+    'awaiting_approval with leftover comments_queued still allows approval',
+    ! is_wp_error( $lo_res ) && 'publish' === ( $GLOBALS['POSTS_STORE'][ $pid_leftover ]['post_status'] ?? '' )
+);
+
 $_GET = [];
 $GLOBALS['CURRENT_USER_ID'] = 9;
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_approvers'] = [ 9 ];
