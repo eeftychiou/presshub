@@ -2588,7 +2588,7 @@ class PressHub_AI_Diagnostics_Export {
             return [ 'status' => 'unreadable', 'notes' => [ __( 'WordPress debug.log cannot be opened.', 'presshub-ai-editor' ) ], 'problems' => [ [ 'part' => 'wp_debug_log', 'code' => 'debug_log_unreadable', 'message' => __( 'WordPress debug.log cannot be opened.', 'presshub-ai-editor' ) ] ] ];
         }
         $unparsed = 0;
-        $filtered_orphans = 0;
+        $filtered_unparsed = 0;
         $matched  = 0;
         $filter_active = self::filters_active( $req );
         $current  = null;
@@ -2611,7 +2611,7 @@ class PressHub_AI_Diagnostics_Export {
                     $current['continuation_lines'][] = $line;
                 } elseif ( ! $after_timestamped ) {
                     if ( $filter_active ) {
-                        $filtered_orphans++;
+                        $filtered_unparsed++;
                     } else {
                         $unparsed++;
                     }
@@ -2630,7 +2630,12 @@ class PressHub_AI_Diagnostics_Export {
             try {
                 $dt = new DateTimeImmutable( $m[1], new DateTimeZone( 'UTC' ) );
             } catch ( Exception $e ) {
-                $unparsed++;
+                // A malformed timestamp is unparseable like a leading orphan: under a filter leave it out with the count note instead of cutting (#612).
+                if ( $filter_active ) {
+                    $filtered_unparsed++;
+                } else {
+                    $unparsed++;
+                }
                 continue;
             }
             $ts = $dt->format( 'Y-m-d H:i:s' );
@@ -2655,7 +2660,7 @@ class PressHub_AI_Diagnostics_Export {
             'status' => 'ok',
             'notes'  => array_filter( [
                 $matched > 0 ? '' : __( 'WordPress debug.log has no lines in the chosen range.', 'presshub-ai-editor' ),
-                $filtered_orphans > 0 ? sprintf( /* translators: %d: lines. */ __( '%d log lines had no timestamp and were left out because a post or research filter is active.', 'presshub-ai-editor' ), $filtered_orphans ) : '',
+                $filtered_unparsed > 0 ? sprintf( /* translators: %d: lines. */ __( '%d debug.log lines had no parseable timestamp and were left out because a post or research filter is active.', 'presshub-ai-editor' ), $filtered_unparsed ) : '',
                 $unparsed > 0 ? sprintf( /* translators: %d: lines. */ __( '%d debug.log lines had no parseable timestamp and were not included.', 'presshub-ai-editor' ), $unparsed ) : '',
             ] ),
             'cuts'   => $unparsed > 0 ? [ [ 'part' => 'wp_debug_log', 'reason' => 'unparsed_lines', 'count' => $unparsed, 'note' => __( 'debug.log lines without a timestamp were left out.', 'presshub-ai-editor' ) ] ] : [],
