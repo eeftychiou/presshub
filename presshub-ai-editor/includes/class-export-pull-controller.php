@@ -250,15 +250,19 @@ class PressHub_AI_Export_Pull_Controller {
 
     private static function preflight_error( Throwable $t, array $req ): WP_Error {
         if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            $exception_message = class_exists( 'PressHub_AI_Secret_Masker' )
+                ? PressHub_AI_Secret_Masker::mask_text( (string) $t->getMessage() )
+                : '••••';
             PressHub_AI_Logger::error(
-                'Export preflight failed: ' . $t->getMessage(),
+                'Export preflight failed',
                 [
-                    'via'         => (string) ( $req['via'] ?? 'export_pull' ),
-                    'preset'      => (string) ( $req['preset'] ?? '' ),
-                    'from_utc'    => (string) ( $req['from_utc'] ?? '' ),
-                    'to_utc'      => (string) ( $req['to_utc'] ?? '' ),
-                    'export_id'   => (string) ( $req['export_id'] ?? '' ),
-                    'exception'   => get_class( $t ),
+                    'via'               => (string) ( $req['via'] ?? 'export_pull' ),
+                    'preset'            => (string) ( $req['preset'] ?? '' ),
+                    'from_utc'          => (string) ( $req['from_utc'] ?? '' ),
+                    'to_utc'            => (string) ( $req['to_utc'] ?? '' ),
+                    'export_id'         => (string) ( $req['export_id'] ?? '' ),
+                    'exception'         => get_class( $t ),
+                    'exception_message' => $exception_message,
                 ]
             );
         }

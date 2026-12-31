@@ -1409,15 +1409,41 @@ $hist_offset_200 = array_filter( $pre_48h_queries, static function ( $q ) {
 } );
 ep_check( '48h standard preflight succeeds with multi-batch research counts', is_array( $pre_48h ) && 206 === (int) ( $pre_48h['counts']['research_tool_results'] ?? -1 ) && 209 === (int) ( $pre_48h['counts']['journalist_history'] ?? -1 ) && 1 === (int) ( $pre_48h['counts']['research_approval_rounds'] ?? -1 ) && 1 === (int) ( $pre_48h['counts']['research_comment_reports'] ?? -1 ) && 1 === (int) ( $pre_48h['counts']['journalist_questions'] ?? -1 ) && 4 === (int) ( $pre_48h['counts']['research_costs'] ?? -1 ) );
 ep_check( '48h standard preflight streams minimal research columns in batches (no full rows, no payload/content columns)', empty( $heavy_preflight_queries ) && ! empty( $tool_offset_200 ) && ! empty( $hist_offset_200 ) );
+// #610 item 4: preflight counts equal streamed counts on the unfiltered multi-batch/dedupe fixture.
+$out_48h = '';
+ep_post( '/worker/export', ep_req( '/worker/export', $body_48h, $H ), static function ( $chunk ) use ( &$out_48h ) { $out_48h .= $chunk; } );
+$data_48h = json_decode( $out_48h, true );
+$stream_48h_counts = [];
+foreach ( [ 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history', 'journalist_questions', 'research_costs' ] as $rp48 ) {
+    $stream_48h_counts[ $rp48 ] = 'journalist_history' === $rp48 || 'journalist_questions' === $rp48
+        ? count( $data_48h['parts'][ $rp48 ]['rows'] ?? [] )
+        : count( $data_48h['parts'][ $rp48 ]['items'] ?? [] );
+}
+$parity_48h = is_array( $pre_48h ) && is_array( $data_48h );
+if ( $parity_48h ) {
+    foreach ( $stream_48h_counts as $rp48 => $count48 ) {
+        if ( (int) ( $pre_48h['counts'][ $rp48 ] ?? -1 ) !== $count48 ) {
+            $parity_48h = false;
+        }
+    }
+}
+ep_check( 'Preflight research counts match streamed counts on the unfiltered 48h fixture (filter/dedupe parity)', $parity_48h && 206 === (int) ( $stream_48h_counts['research_tool_results'] ?? -1 ) && 209 === (int) ( $stream_48h_counts['journalist_history'] ?? -1 ) && 1 === (int) ( $stream_48h_counts['research_comment_reports'] ?? -1 ) && 1 === (int) ( $stream_48h_counts['journalist_questions'] ?? -1 ) && 4 === (int) ( $stream_48h_counts['research_costs'] ?? -1 ) );
+$log_path_before = (string) ( $GLOBALS['EP_APP_FILE'] ?? '' );
+$log_before = '' !== $log_path_before && is_file( $log_path_before ) ? (string) file_get_contents( $log_path_before ) : '';
 PressHub_AI_Diagnostics_Export::set_table_exists_override( static function ( $table ) {
     if ( false !== strpos( (string) $table, 'token_logs' ) ) {
-        throw new RuntimeException( 'simulated preflight failure' );
+        throw new RuntimeException( 'simulated preflight failure SELECT * FROM wp_secret sk-PREFLIGHTLEAK' );
     }
     return true;
 } );
 $GLOBALS['EP_HEADERS'] = [];
 $bad_preflight = ep_post( '/worker/export/preflight', ep_req( '/worker/export/preflight', array_merge( $EP_BODY_COMMON, [ 'preset' => 'standard' ] ), $H ) );
+$log_after = '' !== $log_path_before && is_file( $log_path_before ) ? (string) file_get_contents( $log_path_before ) : '';
+$log_added = 0 === strpos( $log_after, $log_before ) ? substr( $log_after, strlen( $log_before ) ) : $log_after;
+$preflight_log_lines = array_values( array_filter( explode( "\n", $log_added ), static function ( $line ) { return false !== strpos( $line, 'Export preflight failed' ); } ) );
+$preflight_log_line = $preflight_log_lines[0] ?? '';
 ep_check( 'Unexpected preflight failure returns a structured JSON WP_Error instead of an uncaught 500', ep_err( $bad_preflight, 'export_preflight_failed', 500 ) && false !== strpos( (string) $bad_preflight->get_error_message(), 'Try a shorter time range' ) );
+ep_check( 'Preflight failure logs a generic message with masked exception message in structured context, not the raw line', '' !== $preflight_log_line && false !== strpos( $preflight_log_line, '[ERROR] Export preflight failed {' ) && false === strpos( $preflight_log_line, 'Export preflight failed:' ) && false === strpos( $preflight_log_line, 'sk-PREFLIGHTLEAK' ) && false !== strpos( $preflight_log_line, '"exception":"RuntimeException"' ) && false !== strpos( $preflight_log_line, '"exception_message"' ) );
 PressHub_AI_Diagnostics_Export::set_table_exists_override( null );
 PressHub_AI_Diagnostics_Export::set_debug_log_path_override( null );
 ep_cleanup( $upload );

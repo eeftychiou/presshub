@@ -2047,8 +2047,11 @@ class PressHub_AI_Diagnostics_Export {
                 $ts  = (string) ( $clean['timestamp_utc'] ?? '' );
                 $key = self::repeat_identity_key( $part, $clean );
                 if ( isset( $collapse_groups[ $key ] ) ) {
+                    $old_count    = (int) $collapse_groups[ $key ]['count'];
                     $old_overhead = (int) $collapse_groups[ $key ]['overhead'];
-                    $collapse_groups[ $key ]['count']++;
+                    $old_first_ts = (string) $collapse_groups[ $key ]['first_ts'];
+                    $old_last_ts  = (string) $collapse_groups[ $key ]['last_ts'];
+                    $collapse_groups[ $key ]['count'] = $old_count + 1;
                     if ( '' !== $ts ) {
                         if ( '' === $collapse_groups[ $key ]['first_ts'] || $ts < $collapse_groups[ $key ]['first_ts'] ) {
                             $collapse_groups[ $key ]['first_ts'] = $ts;
@@ -2059,8 +2062,15 @@ class PressHub_AI_Diagnostics_Export {
                     }
                     $new_overhead = self::collapse_repeat_overhead( (int) $collapse_groups[ $key ]['count'], (string) $collapse_groups[ $key ]['first_ts'], (string) $collapse_groups[ $key ]['last_ts'] );
                     $collapse_groups[ $key ]['overhead'] = $new_overhead;
-                    $buffered_bytes += max( 0, $new_overhead - $old_overhead );
+                    $buffered_delta = max( 0, $new_overhead - $old_overhead );
+                    $buffered_bytes += $buffered_delta;
                     if ( $bytes + $buffered_bytes > $soft_limit ) {
+                        // Back off the grown group to its last count that fits before cutting (#610), instead of flushing a row that may no longer fit and dropping the whole group.
+                        $collapse_groups[ $key ]['count']     = $old_count;
+                        $collapse_groups[ $key ]['first_ts']  = $old_first_ts;
+                        $collapse_groups[ $key ]['last_ts']   = $old_last_ts;
+                        $collapse_groups[ $key ]['overhead']  = $old_overhead;
+                        $buffered_bytes -= $buffered_delta;
                         $flush_collapse_groups();
                         $record_size_cut();
                         return false;
@@ -2578,7 +2588,9 @@ class PressHub_AI_Diagnostics_Export {
             return [ 'status' => 'unreadable', 'notes' => [ __( 'WordPress debug.log cannot be opened.', 'presshub-ai-editor' ) ], 'problems' => [ [ 'part' => 'wp_debug_log', 'code' => 'debug_log_unreadable', 'message' => __( 'WordPress debug.log cannot be opened.', 'presshub-ai-editor' ) ] ] ];
         }
         $unparsed = 0;
+        $filtered_orphans = 0;
         $matched  = 0;
+        $filter_active = self::filters_active( $req );
         $current  = null;
         $after_timestamped = false;
         $pending_blanks = 0;
@@ -2598,7 +2610,11 @@ class PressHub_AI_Diagnostics_Export {
                     $pending_blanks = 0;
                     $current['continuation_lines'][] = $line;
                 } elseif ( ! $after_timestamped ) {
-                    $unparsed++;
+                    if ( $filter_active ) {
+                        $filtered_orphans++;
+                    } else {
+                        $unparsed++;
+                    }
                 }
                 continue;
             }
@@ -2639,6 +2655,7 @@ class PressHub_AI_Diagnostics_Export {
             'status' => 'ok',
             'notes'  => array_filter( [
                 $matched > 0 ? '' : __( 'WordPress debug.log has no lines in the chosen range.', 'presshub-ai-editor' ),
+                $filtered_orphans > 0 ? sprintf( /* translators: %d: lines. */ __( '%d log lines had no timestamp and were left out because a post or research filter is active.', 'presshub-ai-editor' ), $filtered_orphans ) : '',
                 $unparsed > 0 ? sprintf( /* translators: %d: lines. */ __( '%d debug.log lines had no parseable timestamp and were not included.', 'presshub-ai-editor' ), $unparsed ) : '',
             ] ),
             'cuts'   => $unparsed > 0 ? [ [ 'part' => 'wp_debug_log', 'reason' => 'unparsed_lines', 'count' => $unparsed, 'note' => __( 'debug.log lines without a timestamp were left out.', 'presshub-ai-editor' ) ] ] : [],
