@@ -16,6 +16,11 @@ require_once dirname( __DIR__ ) . '/presshub-ai-editor.php';
 
 $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_post', 'edit_others_posts', 'publish_posts', 'upload_files', 'manage_options' ];
 $GLOBALS['CURRENT_USER_ID']   = 1;
+if ( ! function_exists( 'wp_using_ext_object_cache' ) ) {
+    function wp_using_ext_object_cache() {
+        return ! empty( $GLOBALS['USING_EXT_OBJECT_CACHE'] );
+    }
+}
 ( new PressHub_AI_Settings() )->register_settings();
 PressHub_Settings_Registry::reset();
 PressHub_Settings_Registry::ensure_registered();
@@ -41,6 +46,10 @@ dx_check( 'Max span setting is registered in Logging & retention', is_array( $re
 $reg2 = PressHub_Settings_Registry::get( 'presshub_ai_log_export_max_size_mb' );
 dx_check( 'Max size setting is registered in Logging & retention', is_array( $reg2 ) && 'ai' === ( $reg2['page'] ?? '' ) && 'advanced' === ( $reg2['tab'] ?? '' ) && 'presshub_ai_logging' === ( $reg2['section'] ?? '' ) && 'MB' === ( $reg2['unit'] ?? '' ) );
 dx_check( 'Settings render exposes both export limit fields', method_exists( 'PressHub_AI_Settings_Render', 'render_log_export_max_span_days_field' ) && method_exists( 'PressHub_AI_Settings_Render', 'render_log_export_max_size_mb_field' ) );
+dx_check( 'Settings storage has collapse repeats getter/sanitizer with default on', $settings && method_exists( 'PressHub_AI_Settings_Storage', 'get_log_export_collapse_repeats' ) && method_exists( 'PressHub_AI_Settings_Storage', 'sanitize_log_export_collapse_repeats' ) && true === PressHub_AI_Settings_Storage::get_log_export_collapse_repeats() );
+$reg_col = PressHub_Settings_Registry::get( 'presshub_ai_log_export_collapse_repeats' );
+dx_check( 'Collapse repeated rows setting is registered in Logging & retention', is_array( $reg_col ) && 'ai' === ( $reg_col['page'] ?? '' ) && 'advanced' === ( $reg_col['tab'] ?? '' ) && 'presshub_ai_logging' === ( $reg_col['section'] ?? '' ) && ! empty( $reg_col['checkbox'] ) && 1 === (int) ( $reg_col['default'] ?? 0 ) );
+dx_check( 'Settings render exposes collapse repeats field', method_exists( 'PressHub_AI_Settings_Render', 'render_log_export_collapse_repeats_field' ) );
 
 $export_class = 'PressHub_AI_Diagnostics_Export';
 dx_check( 'Diagnostics export class exists', class_exists( $export_class ) );
@@ -48,7 +57,7 @@ dx_check( 'Export hooks register the admin-post action', class_exists( $export_c
 dx_check( 'Export class exposes parse_request/preflight/stream_export/render_card', class_exists( $export_class ) && method_exists( $export_class, 'parse_request' ) && method_exists( $export_class, 'preflight' ) && method_exists( $export_class, 'stream_export' ) && method_exists( $export_class, 'render_card' ) );
 
 $uninstall = (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' );
-dx_check( 'Uninstall lists the two export limit options', false !== strpos( $uninstall, 'presshub_ai_log_export_max_span_days' ) && false !== strpos( $uninstall, 'presshub_ai_log_export_max_size_mb' ) );
+dx_check( 'Uninstall lists the export options', false !== strpos( $uninstall, 'presshub_ai_log_export_max_span_days' ) && false !== strpos( $uninstall, 'presshub_ai_log_export_max_size_mb' ) && false !== strpos( $uninstall, 'presshub_ai_log_export_collapse_repeats' ) );
 $help = (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-help-admin.php' );
 dx_check( 'Help page mentions the diagnostics export card', false !== strpos( $help, 'Export logs & diagnostics' ) );
 $render = (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-settings-render.php' );
@@ -110,6 +119,9 @@ function dx_reset(): void {
     $GLOBALS['GET_POSTS_RESULT'] = [];
     $GLOBALS['DX_CRON'] = [];
     $GLOBALS['DX_TABLES'] = [];
+    $GLOBALS['DX_OPTION_ROWS'] = [];
+    $GLOBALS['USING_EXT_OBJECT_CACHE'] = false;
+    $GLOBALS['OPTIONS_STORE']['presshub_ai_log_export_collapse_repeats'] = 1;
     $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_post', 'edit_others_posts', 'publish_posts', 'upload_files', 'manage_options' ];
     $GLOBALS['CURRENT_USER_ID'] = 1;
     $GLOBALS['NONCE_VALID'] = true;
@@ -133,6 +145,11 @@ function dx_reset(): void {
     PressHub_AI_Diagnostics_Export::set_table_exists_override( static function ( $table ) {
         return in_array( $table, $GLOBALS['DX_TABLES'] ?? [], true );
     } );
+    if ( method_exists( 'PressHub_AI_Diagnostics_Export', 'set_pipeline_options_override' ) ) {
+        PressHub_AI_Diagnostics_Export::set_pipeline_options_override( static function ( array $prefixes ): array {
+            return $GLOBALS['DX_OPTION_ROWS'] ?? [];
+        } );
+    }
 }
 
 function dx_seed(): string {
@@ -384,6 +401,176 @@ $run5 = dx_run( $GLOBALS['DX_COMMON'] );
 dx_check( 'Missing QA table marks part unreadable and status partial', ( $run5['data']['parts']['qa_reviews']['status'] ?? '' ) === 'unreadable' && ( $run5['data']['status'] ?? '' ) === 'partial' && ! empty( $run5['plan']['problems'] ) );
 $GLOBALS['DX_TABLES'][] = 'wp_presshub_ai_qa_reviews';
 
+// pipeline_state snapshot part (read-only research runs, locks, breakers, next cron).
+$options_saved_ps = $GLOBALS['OPTIONS_STORE'];
+$cron_saved_ps    = $GLOBALS['DX_CRON'];
+$today_ps     = function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', time() ) : gmdate( 'Y-m-d', time() );
+$yesterday_ps = function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', time() - ( defined( 'DAY_IN_SECONDS' ) ? DAY_IN_SECONDS : 86400 ) ) : gmdate( 'Y-m-d', time() - 86400 );
+$GLOBALS['OPTIONS_STORE'][ 'presshub_ai_research_articles_run_' . $today_ps ] = [
+    'date' => $today_ps, 'status' => 'running', 'step' => 'draft', 'mode' => 'topics', 'attempts' => 1,
+    'started_at' => 1700000000, 'next_at' => 1700000060,
+    'error' => 'Run failed with key sk-RUNLEAK123456789',
+    'topics' => [
+        [ 'slug' => 'topic-a', 'topic_key' => 'topic-a', 'story_key' => 'story-a', 'title' => 'Topic A', 'status' => 'done', 'post_id' => 3303, 'attempts' => 2, 'next_at' => 0, 'error' => '', 'path' => 'orchestrator', 'fallback' => false, 'evidence_pack' => [ 'blob' => 'SHOULDNOTEXPORT' ] ],
+        [ 'slug' => 'topic-b', 'topic_key' => 'topic-b', 'story_key' => 'story-b', 'title' => 'Topic B', 'status' => 'pending', 'post_id' => 0, 'attempts' => 0, 'next_at' => 1700000060, 'error' => '', 'path' => 'orchestrator', 'fallback' => false ],
+    ],
+    'evidence_pack' => [ 'blob' => 'SHOULDNOTEXPORT' ],
+];
+$GLOBALS['OPTIONS_STORE'][ 'presshub_ai_research_articles_run_' . $yesterday_ps ] = [
+    'date' => $yesterday_ps, 'status' => 'done', 'step' => 'published', 'mode' => 'topics', 'attempts' => 1,
+    'started_at' => 1699900000, 'next_at' => 0, 'error' => '',
+    'topics' => [
+        [ 'slug' => 'topic-one', 'topic_key' => 'topic-one', 'story_key' => 'un-story', 'title' => 'Topic One', 'status' => 'done', 'post_id' => 3303, 'attempts' => 1, 'next_at' => 0, 'error' => '', 'path' => 'orchestrator', 'fallback' => false ],
+    ],
+];
+$dossier_start_ps = time() - 100;
+$dossier_bare_ps  = time() - 50;
+$post_lock_ps     = PressHub_AI_Research_Articles::post_lock_option( $today_ps, 'topic-a' );
+$breaker_key_ps   = 'presshub_ai_ra_sf_' . md5( $today_ps . ':topic-a' );
+$GLOBALS['DX_OPTION_ROWS'] = [
+    [ 'option_name' => 'presshub_ai_research_articles_lock', 'option_value' => '2000000000|run_' . $today_ps . '_LOCKTOKENLEAK1234567890' ],
+    [ 'option_name' => $post_lock_ps, 'option_value' => '2000000000|POSTLOCKTOKENLEAK123456' ],
+    [ 'option_name' => 'presshub_ai_dossier_lock_' . $today_ps, 'option_value' => $dossier_start_ps . ':DOSSECRETTOKEN123456' ],
+    [ 'option_name' => 'presshub_ai_dossier_lock_' . $yesterday_ps, 'option_value' => (string) $dossier_bare_ps ],
+    [ 'option_name' => 'presshub_ai_approval_mailbox_poll_lock', 'option_value' => '1000000000|EXPIREDLOCKTOKEN1234567' ],
+    [ 'option_name' => '_transient_' . $breaker_key_ps, 'option_value' => '1' ],
+    [ 'option_name' => '_transient_timeout_' . $breaker_key_ps, 'option_value' => '2000000000' ],
+    [ 'option_name' => '_transient_presshub_ai_ra_sf_old', 'option_value' => '1' ],
+    [ 'option_name' => '_transient_timeout_presshub_ai_ra_sf_old', 'option_value' => '1000000000' ],
+    [ 'option_name' => 'unrelated_option', 'option_value' => 'UNRELATED' ],
+];
+$GLOBALS['DX_CRON'] = [
+    2000000000 => [
+        'presshub_ai_research_articles_tick' => [ [ 'schedule' => 'hourly', 'args' => [], 'interval' => 3600 ] ],
+        'presshub_ai_research_articles_step' => [ [ 'schedule' => 'single', 'args' => [ $today_ps ], 'interval' => 0 ] ],
+        'presshub_ai_approval_mailbox_poll' => [ [ 'schedule' => 'presshub_ai_approval_mailbox_interval', 'args' => [ 'password' => 'CRONSECRET' ], 'interval' => 300 ] ],
+    ],
+    1900000000 => [
+        'presshub_ai_dossier_refresh' => [ [ 'schedule' => 'single', 'args' => [ $today_ps ], 'interval' => 0 ] ],
+        'presshub_daily_news_generate' => [ [ 'schedule' => 'daily', 'args' => [], 'interval' => 86400 ] ],
+        'other_plugin_hook' => [ [ 'schedule' => 'daily', 'args' => [], 'interval' => 86400 ] ],
+    ],
+];
+$raw_ps = $GLOBALS['DX_COMMON'];
+$raw_ps['parts'] = [ 'pipeline_state' => '1' ];
+$ps_options_before = $GLOBALS['OPTIONS_STORE'];
+$run_ps = dx_run( $raw_ps );
+$ps_items = $run_ps['data']['parts']['pipeline_state']['items'] ?? [];
+dx_check( 'pipeline_state part is produced and marks the snapshot read-only', is_array( $run_ps['data'] ?? null ) && ( $run_ps['data']['parts']['pipeline_state']['status'] ?? '' ) === 'ok' && $GLOBALS['OPTIONS_STORE'] === $ps_options_before );
+$ps_runs = array_values( array_filter( $ps_items, static function ( $i ) { return ( $i['kind'] ?? '' ) === 'research_run'; } ) );
+$ps_today = $ps_runs[0] ?? [];
+$ps_yest  = $ps_runs[1] ?? [];
+dx_check( 'pipeline_state includes today and yesterday research runs without evidence blobs', 2 === count( $ps_runs ) && ( $ps_today['date'] ?? '' ) === $today_ps && true === ( $ps_today['present'] ?? null ) && ( $ps_today['status'] ?? '' ) === 'running' && ( $ps_today['step'] ?? '' ) === 'draft' && 2 === count( $ps_today['topics'] ?? [] ) && ( $ps_today['topics'][0]['topic_key'] ?? '' ) === 'topic-a' && ! isset( $ps_today['topics'][0]['evidence_pack'] ) && ( $ps_today['topics'][1]['topic_key'] ?? '' ) === 'topic-b' && ( $ps_yest['date'] ?? '' ) === $yesterday_ps && ( $ps_yest['status'] ?? '' ) === 'done' && ( $ps_yest['post_id'] ?? 0 ) === 3303 && ( $ps_yest['topic_key'] ?? '' ) === 'topic-one' && ( $ps_yest['last_error'] ?? '' ) === '' && false === strpos( (string) $run_ps['out'], 'SHOULDNOTEXPORT' ) );
+dx_check( 'pipeline_state top-level run post_id/topic_key point at the first non-terminal topic', ( $ps_today['topic_key'] ?? '' ) === 'topic-b' && ( $ps_today['post_id'] ?? -1 ) === 0 && ( $ps_today['topics'][0]['post_id'] ?? 0 ) === 3303 );
+dx_check( 'pipeline_state masks secrets in run errors', false === strpos( (string) $run_ps['out'], 'sk-RUNLEAK123456789' ) && false !== strpos( (string) ( $ps_today['last_error'] ?? '' ), 'Run failed' ) );
+// Missing yesterday run is reported as not present.
+unset( $GLOBALS['OPTIONS_STORE'][ 'presshub_ai_research_articles_run_' . $yesterday_ps ] );
+$run_ps_missing = dx_run( $raw_ps );
+$ps_runs_missing = array_values( array_filter( $run_ps_missing['data']['parts']['pipeline_state']['items'] ?? [], static function ( $i ) { return ( $i['kind'] ?? '' ) === 'research_run'; } ) );
+dx_check( 'pipeline_state reports a missing yesterday research run', 2 === count( $ps_runs_missing ) && true === ( $ps_runs_missing[0]['present'] ?? null ) && false === ( $ps_runs_missing[1]['present'] ?? null ) );
+$ps_locks = array_values( array_filter( $ps_items, static function ( $i ) { return ( $i['kind'] ?? '' ) === 'lock'; } ) );
+$ps_locks_by_opt = [];
+foreach ( $ps_locks as $l ) { $ps_locks_by_opt[ (string) ( $l['option'] ?? '' ) ] = $l; }
+$rl  = $ps_locks_by_opt['presshub_ai_research_articles_lock'] ?? [];
+$jl  = $ps_locks_by_opt[ $post_lock_ps ] ?? [];
+$dl  = $ps_locks_by_opt[ 'presshub_ai_dossier_lock_' . $today_ps ] ?? [];
+$dlb = $ps_locks_by_opt[ 'presshub_ai_dossier_lock_' . $yesterday_ps ] ?? [];
+$ml  = $ps_locks_by_opt['presshub_ai_approval_mailbox_poll_lock'] ?? [];
+dx_check( 'pipeline_state includes active locks with masked owner, type, expiry/TTL and hashed post lock mapped to date/topic', 5 === count( $ps_locks ) && ( $rl['type'] ?? '' ) === 'research_date' && ( $rl['date'] ?? '' ) === $today_ps && true === ( $rl['active'] ?? null ) && ( $rl['expires_at'] ?? 0 ) === 2000000000 && ( $rl['expires_at_utc'] ?? '' ) === gmdate( 'Y-m-d\TH:i:s\Z', 2000000000 ) && is_string( $rl['owner'] ?? null ) && false !== strpos( (string) $rl['owner'], '••••' ) && false === strpos( (string) $rl['owner'], 'LOCKTOKENLEAK1234567890' ) && ( $jl['type'] ?? '' ) === 'research_post' && true === ( $jl['active'] ?? null ) && ( $jl['date'] ?? '' ) === $today_ps && ( $jl['topic_key'] ?? '' ) === 'topic-a' && ( $dl['type'] ?? '' ) === 'dossier' && ( $dl['expires_at'] ?? 0 ) === $dossier_start_ps + 5400 && true === ( $dl['active'] ?? null ) && ( $dlb['type'] ?? '' ) === 'dossier' && ( $dlb['expires_at'] ?? 0 ) === $dossier_bare_ps + 5400 && ( $ml['type'] ?? '' ) === 'approval_mailbox' && false === ( $ml['active'] ?? null ) );
+dx_check( 'pipeline_state masks raw lock tokens and ignores unrelated options', false === strpos( (string) $run_ps['out'], 'LOCKTOKENLEAK1234567890' ) && false === strpos( (string) $run_ps['out'], 'POSTLOCKTOKENLEAK123456' ) && false === strpos( (string) $run_ps['out'], 'DOSSECRETTOKEN123456' ) && false === strpos( (string) $run_ps['out'], 'EXPIREDLOCKTOKEN1234567' ) && false === strpos( (string) $run_ps['out'], 'UNRELATED' ) );
+$ps_breakers = array_values( array_filter( $ps_items, static function ( $i ) { return ( $i['kind'] ?? '' ) === 'circuit_breaker'; } ) );
+dx_check( 'pipeline_state includes active hashed presshub_ai_ra_sf breakers with date/topic and expiry/TTL', 1 === count( $ps_breakers ) && ( $ps_breakers[0]['key'] ?? '' ) === $breaker_key_ps && true === ( $ps_breakers[0]['active'] ?? null ) && ( $ps_breakers[0]['expires_at'] ?? 0 ) === 2000000000 && ( $ps_breakers[0]['expires_at_utc'] ?? '' ) === gmdate( 'Y-m-d\TH:i:s\Z', 2000000000 ) && ( $ps_breakers[0]['date'] ?? '' ) === $today_ps && ( $ps_breakers[0]['topic_key'] ?? '' ) === 'topic-a' && ( $ps_breakers[0]['source'] ?? '' ) === 'wp_options' );
+// External object cache: breaker is read through get_transient() for known run topic keys.
+$rows_saved_obj = $GLOBALS['DX_OPTION_ROWS'];
+$transients_saved_obj = $GLOBALS['TRANSIENT_STORE'] ?? [];
+$GLOBALS['DX_OPTION_ROWS'] = [];
+$GLOBALS['TRANSIENT_STORE'][ $breaker_key_ps ] = [ 'value' => '1', 'expires_at' => time() + 1000 ];
+$GLOBALS['USING_EXT_OBJECT_CACHE'] = true;
+$run_ps_obj = dx_run( $raw_ps );
+$ps_obj_items = $run_ps_obj['data']['parts']['pipeline_state']['items'] ?? [];
+$ps_obj_breakers = array_values( array_filter( $ps_obj_items, static function ( $i ) { return ( $i['kind'] ?? '' ) === 'circuit_breaker'; } ) );
+dx_check( 'pipeline_state reads breakers through get_transient under an external object cache', 1 === count( $ps_obj_breakers ) && ( $ps_obj_breakers[0]['key'] ?? '' ) === $breaker_key_ps && ( $ps_obj_breakers[0]['source'] ?? '' ) === 'object_cache' && ( $ps_obj_breakers[0]['date'] ?? '' ) === $today_ps && ( $ps_obj_breakers[0]['topic_key'] ?? '' ) === 'topic-a' && ! empty( array_filter( (array) ( $run_ps_obj['data']['parts']['pipeline_state']['notes'] ?? [] ), static function ( $n ) { return false !== stripos( (string) $n, 'object cache' ); } ) ) );
+$GLOBALS['USING_EXT_OBJECT_CACHE'] = false;
+$GLOBALS['DX_OPTION_ROWS'] = $rows_saved_obj;
+$GLOBALS['TRANSIENT_STORE'] = $transients_saved_obj;
+$ps_cron = array_values( array_filter( $ps_items, static function ( $i ) { return ( $i['kind'] ?? '' ) === 'next_cron'; } ) );
+$ps_cron_hooks = array_column( $ps_cron, 'next_run_utc', 'hook' );
+dx_check( 'pipeline_state lists next PressHub cron times and skips other hooks', count( $ps_cron ) === 5 && isset( $ps_cron_hooks['presshub_ai_research_articles_tick'], $ps_cron_hooks['presshub_ai_research_articles_step'], $ps_cron_hooks['presshub_ai_approval_mailbox_poll'], $ps_cron_hooks['presshub_ai_dossier_refresh'], $ps_cron_hooks['presshub_daily_news_generate'] ) && ( $ps_cron_hooks['presshub_ai_research_articles_tick'] ?? '' ) === gmdate( 'Y-m-d\TH:i:s\Z', 2000000000 ) && ( $ps_cron_hooks['presshub_ai_dossier_refresh'] ?? '' ) === gmdate( 'Y-m-d\TH:i:s\Z', 1900000000 ) && false === strpos( (string) $run_ps['out'], 'CRONSECRET' ) && false === strpos( (string) $run_ps['out'], 'other_plugin_hook' ) );
+$GLOBALS['OPTIONS_STORE'] = $options_saved_ps;
+$GLOBALS['DX_CRON'] = $cron_saved_ps;
+$GLOBALS['DX_OPTION_ROWS'] = [];
+
+// Repeat collapse: identical audit rows become one row with count and first/last times.
+$audit_saved = $wpdb->tables['wp_presshub_ai_audit_logs'];
+$dup_details = json_encode( [ 'reason' => 'max_turns', 'turns' => 8 ] );
+$wpdb->tables['wp_presshub_ai_audit_logs'] = [
+    [ 'id' => 10, 'created_at' => '2026-12-22 18:10:00', 'user_id' => 0, 'user_login' => '', 'event_type' => 'research_orchestrator_escalated', 'entity_type' => 'post', 'entity_id' => '4063', 'details' => $dup_details, 'ip_address' => '' ],
+    [ 'id' => 11, 'created_at' => '2026-12-22 18:20:00', 'user_id' => 0, 'user_login' => '', 'event_type' => 'research_orchestrator_escalated', 'entity_type' => 'post', 'entity_id' => '4063', 'details' => $dup_details, 'ip_address' => '' ],
+    [ 'id' => 12, 'created_at' => '2026-12-22 18:30:00', 'user_id' => 0, 'user_login' => '', 'event_type' => 'research_orchestrator_escalated', 'entity_type' => 'post', 'entity_id' => '4063', 'details' => $dup_details, 'ip_address' => '' ],
+    [ 'id' => 13, 'created_at' => '2026-12-22 18:35:00', 'user_id' => 0, 'user_login' => '', 'event_type' => 'settings_saved', 'entity_type' => 'post', 'entity_id' => '4063', 'details' => '{}', 'ip_address' => '' ],
+];
+$raw_col = $GLOBALS['DX_COMMON'];
+$raw_col['parts'] = [ 'audit_log' => '1' ];
+$run_col = dx_run( $raw_col );
+$col_rows = $run_col['data']['parts']['audit_log']['rows'] ?? [];
+$col_group = array_values( array_filter( $col_rows, static function ( $r ) { return ( $r['event_type'] ?? '' ) === 'research_orchestrator_escalated'; } ) );
+$col_single = array_values( array_filter( $col_rows, static function ( $r ) { return ( $r['event_type'] ?? '' ) === 'settings_saved'; } ) );
+dx_check( 'Identical audit rows collapse into one row with count and first/last UTC times', 2 === count( $col_rows ) && 1 === count( $col_group ) && ( $col_group[0]['repeat_count'] ?? 0 ) === 3 && ( $col_group[0]['first_timestamp_utc'] ?? '' ) === '2026-12-22T16:10:00Z' && ( $col_group[0]['last_timestamp_utc'] ?? '' ) === '2026-12-22T16:30:00Z' && 1 === count( $col_single ) && ! isset( $col_single[0]['repeat_count'] ) && ! empty( array_filter( (array) ( $run_col['data']['parts']['audit_log']['notes'] ?? [] ), static function ( $n ) { return false !== stripos( (string) $n, 'collapsed' ); } ) ) );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_log_export_collapse_repeats'] = 0;
+$run_col_off = dx_run( $raw_col );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_log_export_collapse_repeats'] = 1;
+dx_check( 'Turning collapse off exports every repeated audit row', 4 === count( $run_col_off['data']['parts']['audit_log']['rows'] ?? [] ) && ! isset( $run_col_off['data']['parts']['audit_log']['rows'][0]['repeat_count'] ) );
+$wpdb->tables['wp_presshub_ai_audit_logs'] = $audit_saved;
+
+// Repeat collapse for app_log and wp_debug_log (timestamp prefix excluded from identity).
+$app_saved_col = file_get_contents( $GLOBALS['DX_APP_FILE'] );
+$rot_saved_col = file_get_contents( $GLOBALS['DX_ROT_FILE'] );
+file_put_contents( $GLOBALS['DX_APP_FILE'], "[2026-12-22 16:10:00 UTC] [INFO] [tr_455] Memory recall cache {\"post_id\":3303}\n[2026-12-22 16:20:00 UTC] [INFO] [tr_455] Memory recall cache {\"post_id\":3303}\n[2026-12-22 16:30:00 UTC] [INFO] [tr_455] Context limit cut {\"post_id\":3303}\n" );
+file_put_contents( $GLOBALS['DX_ROT_FILE'], '' );
+$raw_app_col = $GLOBALS['DX_COMMON'];
+$raw_app_col['parts'] = [ 'app_log' => '1' ];
+$run_app_col = dx_run( $raw_app_col );
+$app_col_entries = $run_app_col['data']['parts']['app_log']['entries'] ?? [];
+$app_col_group = array_values( array_filter( $app_col_entries, static function ( $e ) { return false !== strpos( (string) ( $e['line'] ?? '' ), 'Memory recall cache' ); } ) );
+dx_check( 'Identical app_log lines collapse with count and first/last times', 2 === count( $app_col_entries ) && 1 === count( $app_col_group ) && ( $app_col_group[0]['repeat_count'] ?? 0 ) === 2 && ( $app_col_group[0]['first_timestamp_utc'] ?? '' ) === '2026-12-22T16:10:00Z' && ( $app_col_group[0]['last_timestamp_utc'] ?? '' ) === '2026-12-22T16:20:00Z' && ( $app_col_group[0]['continuation_lines'] ?? null ) === [] );
+file_put_contents( $GLOBALS['DX_APP_FILE'], $app_saved_col );
+file_put_contents( $GLOBALS['DX_ROT_FILE'], $rot_saved_col );
+$dbg_saved_col = $upload . '/debug-collapse.log';
+file_put_contents( $dbg_saved_col, "[22-Dec-2026 16:10:00 UTC] PHP Warning: repeated notice\n[22-Dec-2026 16:20:00 UTC] PHP Warning: repeated notice\n[22-Dec-2026 16:30:00 UTC] PHP Warning: other notice\n" );
+PressHub_AI_Diagnostics_Export::set_debug_log_path_override( $dbg_saved_col );
+$raw_dbg_col = $GLOBALS['DX_COMMON'];
+$raw_dbg_col['parts'] = [ 'wp_debug_log' => '1' ];
+$run_dbg_col = dx_run( $raw_dbg_col );
+PressHub_AI_Diagnostics_Export::set_debug_log_path_override( null );
+$dbg_col_rows = $run_dbg_col['data']['parts']['wp_debug_log']['lines'] ?? [];
+$dbg_col_group = array_values( array_filter( $dbg_col_rows, static function ( $l ) { return false !== strpos( (string) ( $l['line'] ?? '' ), 'repeated notice' ); } ) );
+dx_check( 'Identical debug.log lines collapse with count and first/last times', 2 === count( $dbg_col_rows ) && 1 === count( $dbg_col_group ) && ( $dbg_col_group[0]['repeat_count'] ?? 0 ) === 2 && ( $dbg_col_group[0]['first_timestamp_utc'] ?? '' ) === '2026-12-22T16:10:00Z' && ( $dbg_col_group[0]['last_timestamp_utc'] ?? '' ) === '2026-12-22T16:20:00Z' );
+@unlink( $dbg_saved_col );
+
+// Collapse on: the size cap stops reading audit batches instead of buffering the whole window.
+$audit_saved_many = $wpdb->tables['wp_presshub_ai_audit_logs'];
+$many_rows = [];
+for ( $mi = 1; $mi <= 250; $mi++ ) {
+    $many_rows[] = [
+        'id' => $mi,
+        'created_at' => sprintf( '2026-12-22 18:%02d:%02d', intdiv( $mi, 60 ), $mi % 60 ),
+        'user_id' => 0, 'user_login' => '', 'event_type' => 'many_event', 'entity_type' => 'post', 'entity_id' => '4063',
+        'details' => json_encode( [ 'seq' => $mi, 'pad' => str_repeat( 'x', 180 ) ] ), 'ip_address' => '',
+    ];
+}
+$wpdb->tables['wp_presshub_ai_audit_logs'] = $many_rows;
+$wpdb->queries = [];
+$raw_many = $GLOBALS['DX_COMMON'];
+$raw_many['parts'] = [ 'audit_log' => '1' ];
+$run_many = dx_run( $raw_many, 3000 );
+$many_data = $run_many['data'] ?? [];
+$many_rows_out = $many_data['parts']['audit_log']['rows'] ?? [];
+$many_audit_queries = array_values( array_filter( $wpdb->queries, static function ( $q ) { return is_string( $q ) && false !== strpos( $q, 'wp_presshub_ai_audit_logs' ) && false !== strpos( $q, 'LIMIT 200' ); } ) );
+$many_offset200 = array_values( array_filter( $many_audit_queries, static function ( $q ) { return false !== strpos( $q, 'OFFSET 200' ); } ) );
+$many_cuts = array_values( array_filter( (array) ( $many_data['cuts'] ?? [] ), static function ( $c ) { return ( $c['part'] ?? '' ) === 'audit_log' && ( $c['reason'] ?? '' ) === 'max_size'; } ) );
+dx_check( 'Collapse stops reading at the size cap and records a max_size cut', is_array( $many_data ) && ( $many_data['status'] ?? '' ) === 'partial' && 1 === count( $many_cuts ) && (int) ( $many_cuts[0]['total_count'] ?? 0 ) === 250 && count( $many_rows_out ) > 0 && count( $many_rows_out ) < 250 && empty( $many_offset200 ) && count( $many_audit_queries ) >= 1 );
+$wpdb->tables['wp_presshub_ai_audit_logs'] = $audit_saved_many;
+
 // Max size cut produces valid JSON with status partial and cuts.
 $run6 = dx_run( $GLOBALS['DX_COMMON'], 3000 );
 dx_check( 'Max size cut yields valid partial JSON with cuts', is_array( $run6['data'] ?? null ) && ( $run6['data']['status'] ?? '' ) === 'partial' && ! empty( $run6['data']['cuts'] ?? [] ) && ! empty( array_filter( $run6['data']['cuts'] ?? [], static function ( $c ) { return ( $c['reason'] ?? '' ) === 'max_size'; } ) ) );
@@ -434,7 +621,7 @@ dx_check( 'Over-span refusal audited', count( array_filter( $wpdb->tables['wp_pr
 ob_start();
 PressHub_AI_Diagnostics_Export::render_card();
 $card = (string) ob_get_clean();
-dx_check( 'Card renders fields and part checkboxes', false !== strpos( $card, 'name="from_local"' ) && false !== strpos( $card, 'name="to_local"' ) && false !== strpos( $card, 'name="post_id"' ) && false !== strpos( $card, 'name="research_date"' ) && false !== strpos( $card, 'parts[app_log]' ) && false !== strpos( $card, 'parts[generation_records]' ) && false !== strpos( $card, 'parts[prompt_templates]' ) && false !== strpos( $card, 'parts[wp_debug_log]' ) );
+dx_check( 'Card renders fields and part checkboxes', false !== strpos( $card, 'name="from_local"' ) && false !== strpos( $card, 'name="to_local"' ) && false !== strpos( $card, 'name="post_id"' ) && false !== strpos( $card, 'name="research_date"' ) && false !== strpos( $card, 'parts[app_log]' ) && false !== strpos( $card, 'parts[generation_records]' ) && false !== strpos( $card, 'parts[prompt_templates]' ) && false !== strpos( $card, 'parts[pipeline_state]' ) && false !== strpos( $card, 'parts[wp_debug_log]' ) );
 dx_check( 'Card debug.log checkbox is off by default', (bool) preg_match( '#id="presshub-export-part-wp_debug_log"[^>]*value="1"\s*/>#', $card ) && false === strpos( $card, 'id="presshub-export-part-wp_debug_log" name="parts[wp_debug_log]" value="1" checked' ) );
 dx_check( 'Card has limits/help link and no inline style', false !== strpos( $card, 'maximum 31 days' ) && false !== strpos( $card, 'logging-retention' ) && false === strpos( $card, 'style=' ) );
 dx_check( 'Card mentions WP_DEBUG_LOG behavior', false !== strpos( $card, 'WP_DEBUG_LOG' ) );
@@ -460,6 +647,7 @@ $GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_post', 'edit_other
 
 // Sanitizers clamp the export limits.
 dx_check( 'Export limit sanitizers clamp/fallback', 1 === PressHub_AI_Settings_Storage::sanitize_log_export_max_span_days( 0 ) && 366 === PressHub_AI_Settings_Storage::sanitize_log_export_max_span_days( 9999 ) && 31 === PressHub_AI_Settings_Storage::sanitize_log_export_max_span_days( 'abc' ) && 1 === PressHub_AI_Settings_Storage::sanitize_log_export_max_size_mb( -5 ) && 200 === PressHub_AI_Settings_Storage::sanitize_log_export_max_size_mb( 500 ) && 25 === PressHub_AI_Settings_Storage::sanitize_log_export_max_size_mb( 'x' ) );
+dx_check( 'Collapse repeats sanitizer accepts on/off only', method_exists( 'PressHub_AI_Settings_Storage', 'sanitize_log_export_collapse_repeats' ) && 1 === PressHub_AI_Settings_Storage::sanitize_log_export_collapse_repeats( '1' ) && 0 === PressHub_AI_Settings_Storage::sanitize_log_export_collapse_repeats( '0' ) && 1 === PressHub_AI_Settings_Storage::sanitize_log_export_collapse_repeats( true ) && 0 === PressHub_AI_Settings_Storage::sanitize_log_export_collapse_repeats( '' ) && 0 === PressHub_AI_Settings_Storage::sanitize_log_export_collapse_repeats( 'bogus' ) );
 
 
 // Preflight warning and on-screen confirmation for disabled WP debug.log.

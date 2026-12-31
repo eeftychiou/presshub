@@ -35,6 +35,18 @@ class PressHub_AI_Diagnostics_Export {
      */
     const UNPARSED_SAMPLE_LIMIT = 50;
 
+    /** Log-like parts whose identical repeated rows are collapsed when the setting is on (#601 S2). */
+    const REPEAT_COLLAPSE_PARTS = [ 'app_log', 'wp_debug_log', 'audit_log' ];
+
+    /** Option prefixes snapshotted by the pipeline_state part (#601 S2). */
+    const PIPELINE_LOCK_PREFIXES = [
+        'presshub_ai_research_articles_lock',
+        'presshub_ai_journalist_team_lock_',
+        'presshub_ai_dossier_lock_',
+        'presshub_ai_approval_mailbox_poll_lock',
+    ];
+    const PIPELINE_BREAKER_PREFIX = 'presshub_ai_ra_sf_';
+
     const PARTS = [
         'app_log',
         'token_log',
@@ -46,6 +58,7 @@ class PressHub_AI_Diagnostics_Export {
         'settings',
         'environment',
         'cron',
+        'pipeline_state',
         'social_state',
         'post_details',
         'research_tool_results',
@@ -77,6 +90,7 @@ class PressHub_AI_Diagnostics_Export {
         'settings'         => true,
         'environment'      => true,
         'cron'             => true,
+        'pipeline_state'   => true,
         'social_state'     => true,
         'post_details'     => true,
         'research_tool_results'    => true,
@@ -98,6 +112,7 @@ class PressHub_AI_Diagnostics_Export {
         'settings'           => 'options',
         'environment'        => 'items',
         'cron'               => 'events',
+        'pipeline_state'     => 'items',
         'social_state'       => 'items',
         'post_details'       => 'posts',
         'research_tool_results'    => 'items',
@@ -112,7 +127,7 @@ class PressHub_AI_Diagnostics_Export {
     /** Shared preset map for the browser card and the export pull API (#513). */
     const PULL_PRESETS = [
         'minimal'  => [ 'app_log', 'token_log', 'audit_log', 'journalist_questions', 'research_costs' ],
-        'standard' => [ 'app_log', 'token_log', 'audit_log', 'journalist_questions', 'research_costs', 'generation_records', 'qa_reviews', 'post_details', 'settings', 'environment', 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history' ],
+        'standard' => [ 'app_log', 'token_log', 'audit_log', 'journalist_questions', 'research_costs', 'generation_records', 'qa_reviews', 'post_details', 'settings', 'environment', 'pipeline_state', 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history' ],
     ];
 
     const PULL_ALLOWED_KEYS = [
@@ -125,6 +140,7 @@ class PressHub_AI_Diagnostics_Export {
     private static ?string $debug_log_override = null;
     private static $table_exists_override = null;
     private static $emit_override = null;
+    private static $pipeline_options_override = null;
 
     public static function register_hooks(): void {
         if ( function_exists( 'add_action' ) ) {
@@ -148,11 +164,17 @@ class PressHub_AI_Diagnostics_Export {
         self::$emit_override = $emit;
     }
 
+    /** Test seam: return raw wp_options rows (option_name/option_value) for pipeline_state. */
+    public static function set_pipeline_options_override( ?callable $resolver ): void {
+        self::$pipeline_options_override = $resolver;
+    }
+
     public static function reset_test_seams(): void {
-        self::$max_bytes_override     = null;
-        self::$debug_log_override     = null;
-        self::$table_exists_override = null;
-        self::$emit_override          = null;
+        self::$max_bytes_override        = null;
+        self::$debug_log_override        = null;
+        self::$table_exists_override     = null;
+        self::$emit_override             = null;
+        self::$pipeline_options_override = null;
     }
 
     /** Shared export id generator (#513); the CLI validates ^[a-z0-9-]+$. */
@@ -237,7 +259,7 @@ class PressHub_AI_Diagnostics_Export {
             ? PressHub_Settings_Sections::url( 'connections', 'automation-worker' )
             : admin_url( 'admin.php?page=presshub-ai&section=connections#automation-worker' );
         $logs  = [ 'app_log', 'token_log', 'audit_log', 'generation_records', 'qa_reviews' ];
-        $infos = [ 'prompt_templates', 'settings', 'environment', 'cron', 'social_state', 'wp_debug_log', 'post_details' ];
+        $infos = [ 'prompt_templates', 'settings', 'environment', 'cron', 'pipeline_state', 'social_state', 'wp_debug_log', 'post_details' ];
         $research = self::RESEARCH_PARTS;
         $labels = self::part_labels();
         $part_preset_map = [];
@@ -381,6 +403,7 @@ class PressHub_AI_Diagnostics_Export {
             'settings'           => __( 'Settings snapshot (no keys)', 'presshub-ai-editor' ),
             'environment'        => __( 'Environment & setup', 'presshub-ai-editor' ),
             'cron'               => __( 'Scheduled jobs (cron)', 'presshub-ai-editor' ),
+            'pipeline_state'     => __( 'Pipeline state (research runs, locks, breakers, next cron)', 'presshub-ai-editor' ),
             'social_state'       => __( 'Social queue & worker state', 'presshub-ai-editor' ),
             'post_details'       => __( 'Selected post details (final text, meta, history)', 'presshub-ai-editor' ),
             'research_tool_results'    => __( 'Research Orchestrator stored tool results (full payloads)', 'presshub-ai-editor' ),
@@ -1028,7 +1051,7 @@ class PressHub_AI_Diagnostics_Export {
             }
         }
 
-        foreach ( [ 'settings', 'environment' ] as $part ) {
+        foreach ( [ 'settings', 'environment', 'pipeline_state' ] as $part ) {
             if ( ! empty( $parts[ $part ] ) ) {
                 $counts[ $part ] = null;
                 $part_status[ $part ] = 'ok';
@@ -1509,6 +1532,10 @@ class PressHub_AI_Diagnostics_Export {
             ];
         }
 
+        $collapse_repeats = class_exists( 'PressHub_AI_Settings_Storage' ) && method_exists( 'PressHub_AI_Settings_Storage', 'get_log_export_collapse_repeats' )
+            ? PressHub_AI_Settings_Storage::get_log_export_collapse_repeats()
+            : true;
+
         $prefix = [
             'format'          => self::FORMAT,
             'format_version'  => self::FORMAT_VER,
@@ -1526,6 +1553,7 @@ class PressHub_AI_Diagnostics_Export {
                 'max_span_days' => (int) $req['max_span_days'],
                 'max_size_mb'   => (int) $req['max_size_mb'],
                 'max_bytes'     => $limit,
+                'collapse_repeats' => (bool) $collapse_repeats,
             ],
             'selected'        => $ordered,
             'skipped'         => $skipped,
@@ -1560,12 +1588,17 @@ class PressHub_AI_Diagnostics_Export {
             $part_availability = [];
             $part_extra = [];
             $part_cut = false;
+            $collapse_enabled = $collapse_repeats && in_array( $part, self::REPEAT_COLLAPSE_PARTS, true );
+            $collapse_groups  = [];
+            $collapsed_rows   = 0;
+            $collapsed_groups_count = 0;
+            $buffered_bytes   = 0;
+            $buffered_groups_count = 0;
 
-            $add = static function ( $item ) use ( &$part_count, &$part_cut, &$cut_all, &$cuts, &$bytes, $limit, $soft_limit, $write, $part, $plan ): bool {
+            $emit_clean = static function ( $clean ) use ( &$part_count, &$part_cut, &$cut_all, &$cuts, &$bytes, $limit, $soft_limit, $write, $part, $plan ): bool {
                 if ( $cut_all || $part_cut ) {
                     return false;
                 }
-                $clean = self::deep_mask_strip( $item );
                 $encoded = wp_json_encode( $clean, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
                 if ( false === $encoded ) {
                     return true;
@@ -1591,6 +1624,81 @@ class PressHub_AI_Diagnostics_Export {
                 return true;
             };
 
+            $flush_collapse_groups = static function () use ( &$collapse_groups, &$collapsed_rows, &$collapsed_groups_count, &$buffered_bytes, &$buffered_groups_count, $emit_clean ): bool {
+                $ok = true;
+                foreach ( $collapse_groups as $group ) {
+                    $row     = $group['row'];
+                    $grouped = (int) $group['count'] > 1;
+                    if ( $grouped ) {
+                        $row['repeat_count']         = (int) $group['count'];
+                        $row['first_timestamp_utc']  = (string) $group['first_ts'];
+                        $row['last_timestamp_utc']   = (string) $group['last_ts'];
+                    }
+                    if ( ! $emit_clean( $row ) ) {
+                        $ok = false;
+                        break;
+                    }
+                    if ( $grouped ) {
+                        $collapsed_rows += (int) $group['count'] - 1;
+                        $collapsed_groups_count++;
+                    }
+                }
+                $collapse_groups        = [];
+                $buffered_bytes         = 0;
+                $buffered_groups_count  = 0;
+                return $ok;
+            };
+
+            $add = static function ( $item ) use ( &$collapse_groups, &$buffered_bytes, &$buffered_groups_count, $collapse_enabled, $emit_clean, $flush_collapse_groups, &$part_cut, &$cut_all, &$cuts, $bytes, $soft_limit, $limit, $part, $plan, &$part_count ): bool {
+                if ( $cut_all || $part_cut ) {
+                    return false;
+                }
+                $clean = self::deep_mask_strip( $item );
+                if ( ! $collapse_enabled || ! is_array( $clean ) ) {
+                    return $emit_clean( $clean );
+                }
+                $ts  = (string) ( $clean['timestamp_utc'] ?? '' );
+                $key = self::repeat_identity_key( $part, $clean );
+                if ( isset( $collapse_groups[ $key ] ) ) {
+                    $collapse_groups[ $key ]['count']++;
+                    if ( '' !== $ts ) {
+                        if ( '' === $collapse_groups[ $key ]['first_ts'] || $ts < $collapse_groups[ $key ]['first_ts'] ) {
+                            $collapse_groups[ $key ]['first_ts'] = $ts;
+                        }
+                        if ( '' === $collapse_groups[ $key ]['last_ts'] || $ts > $collapse_groups[ $key ]['last_ts'] ) {
+                            $collapse_groups[ $key ]['last_ts'] = $ts;
+                        }
+                    }
+                    return true;
+                }
+                $encoded     = wp_json_encode( $clean, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+                $encoded_len = is_string( $encoded ) ? strlen( $encoded ) : 0;
+                $prospective = $buffered_bytes + ( $buffered_groups_count > 0 ? 1 : 0 ) + $encoded_len;
+                if ( $bytes + $prospective > $soft_limit ) {
+                    // The unique buffered rows would pass the limit: flush what fits, record the cut and stop the producer reading.
+                    $flush_collapse_groups();
+                    if ( ! $part_cut ) {
+                        $part_cut = true;
+                        $cut_all  = true;
+                        $total    = $plan['counts'][ $part ] ?? null;
+                        $cuts[]   = [
+                            'part'          => $part,
+                            'reason'        => 'max_size',
+                            'limit_bytes'   => $limit,
+                            'bytes_at_cut'  => $bytes,
+                            'exported_count' => $part_count,
+                            'total_count'   => is_int( $total ) ? $total : null,
+                            'note'          => __( 'Stopped at a whole line/record before the maximum file size; remaining content was not exported.', 'presshub-ai-editor' ),
+                        ];
+                    }
+                    return false;
+                }
+                $collapse_groups[ $key ] = [ 'row' => $clean, 'count' => 1, 'first_ts' => $ts, 'last_ts' => $ts ];
+                $buffered_bytes         = $prospective;
+                $buffered_groups_count++;
+                return true;
+            };
+
             $producer_method = 'produce_' . $part;
             if ( is_callable( [ __CLASS__, $producer_method ] ) ) {
                 try {
@@ -1609,6 +1717,13 @@ class PressHub_AI_Diagnostics_Export {
             } else {
                 $part_status = 'unavailable';
                 $part_notes[] = __( 'No exporter is registered for this part.', 'presshub-ai-editor' );
+            }
+
+            if ( $collapse_enabled && ! empty( $collapse_groups ) ) {
+                $flush_collapse_groups();
+            }
+            if ( $collapse_enabled && $collapsed_rows > 0 ) {
+                $part_notes[] = sprintf( /* translators: 1: collapsed rows, 2: collapsed groups. */ __( 'Collapsed %1$d identical repeated rows into %2$d rows.', 'presshub-ai-editor' ), $collapsed_rows, $collapsed_groups_count );
             }
 
             if ( $part_cut ) {
@@ -2595,6 +2710,490 @@ class PressHub_AI_Diagnostics_Export {
             }
         }
         return [ 'status' => 'ok', 'notes' => $rows > 0 ? [] : [ __( 'No PressHub cron events are scheduled.', 'presshub-ai-editor' ) ] ];
+    }
+
+    /**
+     * Read-only pipeline snapshot (#601 S2): today's and yesterday's research
+     * run states (without evidence_pack blobs), active locks with expiry/TTL,
+     * active presshub_ai_ra_sf_* circuit-breaker transients and next PressHub
+     * WP-Cron times. Secrets are masked by the exporter.
+     */
+    private static function produce_pipeline_state( array $req, array $ctx, callable $add, array $plan ): array {
+        $now       = time();
+        $notes     = [];
+        $today     = function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', $now ) : gmdate( 'Y-m-d', $now );
+        $yesterday = function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d', $now - ( defined( 'DAY_IN_SECONDS' ) ? DAY_IN_SECONDS : 86400 ) ) : gmdate( 'Y-m-d', $now - 86400 );
+        $raw_states = [];
+        foreach ( [ $today, $yesterday ] as $date ) {
+            $state = get_option( 'presshub_ai_research_articles_run_' . $date, null );
+            $state = is_array( $state ) ? $state : null;
+            $raw_states[ $date ] = $state;
+            if ( ! $add( self::pipeline_run_summary( $date, $state ) ) ) {
+                return [ 'status' => 'ok', 'notes' => $notes ];
+            }
+        }
+
+        // Map hashed lock/breaker option names back to dates and topics from the run states.
+        $lock_labels    = [];
+        $breaker_labels = [];
+        foreach ( $raw_states as $date => $state ) {
+            if ( null === $state ) {
+                continue;
+            }
+            foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
+                if ( ! is_array( $topic ) ) {
+                    continue;
+                }
+                $key = (string) ( $topic['topic_key'] ?? $topic['slug'] ?? '' );
+                if ( '' === $key ) {
+                    continue;
+                }
+                if ( class_exists( 'PressHub_AI_Research_Articles' ) && method_exists( 'PressHub_AI_Research_Articles', 'post_lock_option' ) ) {
+                    $lock_labels[ PressHub_AI_Research_Articles::post_lock_option( $date, $key ) ] = [ 'date' => $date, 'topic_key' => $key ];
+                }
+                $slug = (string) ( $topic['slug'] ?? $key );
+                $slug = function_exists( 'sanitize_title' ) ? sanitize_title( $slug ) : $slug;
+                $slug = function_exists( 'sanitize_key' ) ? sanitize_key( (string) $slug ) : (string) $slug;
+                if ( '' !== $slug ) {
+                    $breaker_labels[ 'presshub_ai_ra_sf_' . md5( $date . ':' . $slug ) ] = [ 'date' => $date, 'topic_key' => $key ];
+                }
+            }
+        }
+
+        $prefixes = array_merge(
+            self::PIPELINE_LOCK_PREFIXES,
+            [
+                '_transient_' . self::PIPELINE_BREAKER_PREFIX,
+                '_transient_timeout_' . self::PIPELINE_BREAKER_PREFIX,
+            ]
+        );
+        $readable = true;
+        $option_rows = self::read_pipeline_option_rows( $prefixes, $readable );
+        if ( ! $readable ) {
+            $notes[] = __( 'Lock and circuit-breaker state could not be read from the options table in this request.', 'presshub-ai-editor' );
+        }
+        $option_map = [];
+        foreach ( $option_rows as $row ) {
+            $option_map[ (string) ( $row['option_name'] ?? '' ) ] = $row['option_value'] ?? '';
+        }
+
+        $locks = [];
+        foreach ( $option_map as $option => $value ) {
+            if ( ! self::pipeline_option_has_prefix( (string) $option, self::PIPELINE_LOCK_PREFIXES ) ) {
+                continue;
+            }
+            if ( '' === trim( (string) $value ) ) {
+                continue;
+            }
+            $locks[] = self::pipeline_lock_item( (string) $option, $value, $now, $lock_labels );
+        }
+        usort( $locks, static function ( $a, $b ) {
+            return strcmp( (string) ( $a['option'] ?? '' ), (string) ( $b['option'] ?? '' ) );
+        } );
+        foreach ( $locks as $lock ) {
+            if ( ! $add( $lock ) ) {
+                return [ 'status' => 'ok', 'notes' => $notes ];
+            }
+        }
+
+        $breakers = [];
+        $seen_breakers = [];
+        foreach ( $option_map as $option => $value ) {
+            $option = (string) $option;
+            if ( 0 !== strpos( $option, '_transient_' ) || 0 === strpos( $option, '_transient_timeout_' ) ) {
+                continue;
+            }
+            $key = substr( $option, strlen( '_transient_' ) );
+            if ( 0 !== strpos( $key, self::PIPELINE_BREAKER_PREFIX ) ) {
+                continue;
+            }
+            $timeout_name = '_transient_timeout_' . $key;
+            $expires_at   = isset( $option_map[ $timeout_name ] ) && is_numeric( $option_map[ $timeout_name ] ) ? (int) $option_map[ $timeout_name ] : 0;
+            if ( $expires_at > 0 && $expires_at <= $now ) {
+                continue;
+            }
+            $item = [
+                'kind'           => 'circuit_breaker',
+                'key'            => $key,
+                'value'          => self::pipeline_decode_value( $value ),
+                'expires_at'     => $expires_at,
+                'expires_at_utc' => self::iso_utc_from_ts( $expires_at ),
+                'ttl_seconds'    => $expires_at > 0 ? max( 0, $expires_at - $now ) : 0,
+                'active'         => true,
+                'source'         => 'wp_options',
+            ];
+            if ( isset( $breaker_labels[ $key ] ) ) {
+                $item['date']      = (string) ( $breaker_labels[ $key ]['date'] ?? '' );
+                $item['topic_key'] = (string) ( $breaker_labels[ $key ]['topic_key'] ?? '' );
+            }
+            $breakers[] = $item;
+            $seen_breakers[ $key ] = true;
+        }
+        // With a persistent object cache transients live outside wp_options; read the known
+        // date/topic breaker keys through get_transient() so halted topics still show up.
+        $external_cache = function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache();
+        if ( function_exists( 'get_transient' ) ) {
+            foreach ( $breaker_labels as $key => $label ) {
+                if ( isset( $seen_breakers[ $key ] ) ) {
+                    continue;
+                }
+                $transient = get_transient( $key );
+                if ( false === $transient ) {
+                    continue;
+                }
+                $breakers[] = [
+                    'kind'           => 'circuit_breaker',
+                    'key'            => $key,
+                    'value'          => self::pipeline_decode_value( $transient ),
+                    'expires_at'     => 0,
+                    'expires_at_utc' => '',
+                    'ttl_seconds'    => 0,
+                    'active'         => true,
+                    'source'         => 'object_cache',
+                    'date'           => (string) ( $label['date'] ?? '' ),
+                    'topic_key'      => (string) ( $label['topic_key'] ?? '' ),
+                ];
+            }
+        }
+        if ( $external_cache ) {
+            $notes[] = __( 'A persistent object cache is active; circuit breakers are read from the object cache for today’s and yesterday’s run topics.', 'presshub-ai-editor' );
+        }
+        usort( $breakers, static function ( $a, $b ) {
+            return strcmp( (string) ( $a['key'] ?? '' ), (string) ( $b['key'] ?? '' ) );
+        } );
+        foreach ( $breakers as $breaker ) {
+            if ( ! $add( $breaker ) ) {
+                return [ 'status' => 'ok', 'notes' => $notes ];
+            }
+        }
+
+        if ( function_exists( '_get_cron_array' ) ) {
+            $crons = _get_cron_array();
+            $hooks = [];
+            if ( is_array( $crons ) ) {
+                foreach ( $crons as $timestamp => $entries ) {
+                    if ( ! is_array( $entries ) ) {
+                        continue;
+                    }
+                    $timestamp = (int) $timestamp;
+                    foreach ( $entries as $hook => $events ) {
+                        $hook = (string) $hook;
+                        if ( 0 !== strpos( $hook, 'presshub_' ) ) {
+                            continue;
+                        }
+                        $events = is_array( $events ) ? $events : [];
+                        if ( ! isset( $hooks[ $hook ] ) ) {
+                            $first_event = [];
+                            foreach ( $events as $event ) {
+                                if ( is_array( $event ) ) {
+                                    $first_event = $event;
+                                    break;
+                                }
+                            }
+                            $hooks[ $hook ] = [
+                                'ts'           => $timestamp,
+                                'schedule'     => (string) ( $first_event['schedule'] ?? 'single' ),
+                                'args'         => (array) ( $first_event['args'] ?? [] ),
+                                'event_count'  => count( $events ),
+                            ];
+                        } else {
+                            if ( $timestamp < $hooks[ $hook ]['ts'] ) {
+                                $first_event = [];
+                                foreach ( $events as $event ) {
+                                    if ( is_array( $event ) ) {
+                                        $first_event = $event;
+                                        break;
+                                    }
+                                }
+                                $hooks[ $hook ]['ts']       = $timestamp;
+                                $hooks[ $hook ]['schedule'] = (string) ( $first_event['schedule'] ?? $hooks[ $hook ]['schedule'] );
+                                $hooks[ $hook ]['args']     = (array) ( $first_event['args'] ?? $hooks[ $hook ]['args'] );
+                            }
+                            $hooks[ $hook ]['event_count'] += count( $events );
+                        }
+                    }
+                }
+            }
+            uasort( $hooks, static function ( $a, $b ) {
+                if ( $a['ts'] === $b['ts'] ) {
+                    return 0;
+                }
+                return $a['ts'] <=> $b['ts'];
+            } );
+            foreach ( $hooks as $hook => $info ) {
+                $item = [
+                    'kind'          => 'next_cron',
+                    'hook'          => (string) $hook,
+                    'next_run_utc'  => self::iso_utc_from_ts( (int) $info['ts'] ),
+                    'next_run_local' => function_exists( 'wp_date' ) ? (string) wp_date( 'Y-m-d H:i:s', (int) $info['ts'] ) : gmdate( 'Y-m-d H:i:s', (int) $info['ts'] ),
+                    'schedule'      => (string) $info['schedule'],
+                    'event_count'   => (int) $info['event_count'],
+                    'overdue'       => (int) $info['ts'] < $now,
+                    'args'          => (array) $info['args'],
+                ];
+                if ( ! $add( $item ) ) {
+                    return [ 'status' => 'ok', 'notes' => $notes ];
+                }
+            }
+        } else {
+            $notes[] = __( 'WordPress cron functions are not available in this request.', 'presshub-ai-editor' );
+        }
+
+        return [ 'status' => 'ok', 'notes' => $notes ];
+    }
+
+    /** Summarize one research run state without evidence_pack or other heavy blobs (#601 S2). */
+    private static function pipeline_run_summary( string $date, ?array $state ): array {
+        $item = [
+            'kind'            => 'research_run',
+            'date'            => $date,
+            'present'         => null !== $state,
+            'status'          => '',
+            'step'            => '',
+            'mode'            => '',
+            'attempts'        => 0,
+            'post_id'         => 0,
+            'topic_key'       => '',
+            'last_error'      => '',
+            'started_at'      => 0,
+            'started_at_utc'  => '',
+            'updated_at'      => 0,
+            'updated_at_utc'  => '',
+            'next_at'         => 0,
+            'next_at_utc'     => '',
+            'topics'          => [],
+        ];
+        if ( null === $state ) {
+            return $item;
+        }
+        $item['status']     = (string) ( $state['status'] ?? '' );
+        $item['step']       = (string) ( $state['step'] ?? '' );
+        $item['mode']       = (string) ( $state['mode'] ?? '' );
+        $item['attempts']   = (int) ( $state['attempts'] ?? 0 );
+        $item['last_error'] = (string) ( $state['error'] ?? '' );
+        foreach ( [ 'started_at', 'updated_at', 'next_at' ] as $key ) {
+            $item[ $key ]           = (int) ( $state[ $key ] ?? 0 );
+            $item[ $key . '_utc' ]  = self::iso_utc_from_ts( (int) $item[ $key ] );
+        }
+        $topics = [];
+        $first_topic_key = '';
+        $first_post_id = 0;
+        $active_topic_key = '';
+        $active_post_id = 0;
+        $last_topic_error = '';
+        foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
+            if ( ! is_array( $topic ) ) {
+                continue;
+            }
+            $key      = (string) ( $topic['topic_key'] ?? $topic['slug'] ?? '' );
+            $post_id  = (int) ( $topic['post_id'] ?? 0 );
+            $status   = (string) ( $topic['status'] ?? '' );
+            $error    = (string) ( $topic['error'] ?? '' );
+            $next_at  = (int) ( $topic['next_at'] ?? 0 );
+            $topics[] = [
+                'topic_key'   => $key,
+                'slug'        => (string) ( $topic['slug'] ?? $key ),
+                'story_key'   => (string) ( $topic['story_key'] ?? '' ),
+                'title'       => (string) ( $topic['title'] ?? '' ),
+                'status'      => $status,
+                'post_id'     => $post_id,
+                'attempts'    => (int) ( $topic['attempts'] ?? 0 ),
+                'last_error'  => $error,
+                'next_at'     => $next_at,
+                'next_at_utc' => self::iso_utc_from_ts( $next_at ),
+                'path'        => (string) ( $topic['path'] ?? '' ),
+                'fallback'    => ! empty( $topic['fallback'] ),
+            ];
+            if ( '' === $first_topic_key ) {
+                $first_topic_key = $key;
+            }
+            if ( 0 === $first_post_id && $post_id > 0 ) {
+                $first_post_id = $post_id;
+            }
+            if ( '' === $active_topic_key && ! in_array( $status, [ 'done', 'failed', 'held', 'dropped' ], true ) ) {
+                $active_topic_key = $key;
+                $active_post_id   = $post_id;
+            }
+            if ( '' !== $error ) {
+                $last_topic_error = $error;
+            }
+        }
+        $item['topics']    = $topics;
+        // Top-level fields point at the first non-terminal (queued/running) topic, else the first topic.
+        $item['topic_key'] = '' !== $active_topic_key ? $active_topic_key : $first_topic_key;
+        $item['post_id']   = '' !== $active_topic_key ? $active_post_id : $first_post_id;
+        if ( '' === $item['last_error'] ) {
+            $item['last_error'] = $last_topic_error;
+        }
+        return $item;
+    }
+
+    /** Build one normalized lock snapshot item (#601 S2). */
+    private static function pipeline_lock_item( string $option, $raw_value, int $now, array $lock_labels ): array {
+        $value = self::pipeline_decode_value( $raw_value );
+        $expires_at = 0;
+        $owner      = '';
+        if ( is_array( $value ) ) {
+            $expires_at = (int) ( $value['expires_at'] ?? 0 );
+            $owner      = (string) ( $value['token'] ?? '' );
+        } else {
+            $text = is_scalar( $value ) ? (string) $value : '';
+            if ( false !== strpos( $text, '|' ) ) {
+                list( $exp, $tok ) = explode( '|', $text, 2 );
+                $expires_at = (int) $exp;
+                $owner      = (string) $tok;
+            } elseif ( 0 === strpos( $option, 'presshub_ai_dossier_lock_' ) && false !== strpos( $text, ':' ) ) {
+                list( $start, $tok ) = explode( ':', $text, 2 );
+                $ttl = class_exists( 'PressHub_AI_Daily_Dossier' ) ? (int) PressHub_AI_Daily_Dossier::LOCK_TTL : 5400;
+                $expires_at = (int) $start + $ttl;
+                $owner      = (string) $tok;
+            } elseif ( 0 === strpos( $option, 'presshub_ai_dossier_lock_' ) && is_numeric( $text ) ) {
+                $ttl = class_exists( 'PressHub_AI_Daily_Dossier' ) ? (int) PressHub_AI_Daily_Dossier::LOCK_TTL : 5400;
+                $expires_at = (int) $text + $ttl;
+            } elseif ( is_numeric( $text ) ) {
+                $expires_at = (int) $text;
+            } else {
+                $owner = $text;
+            }
+        }
+        $item = [
+            'kind'           => 'lock',
+            'type'           => 'lock',
+            'option'         => $option,
+            'owner'          => self::mask_pipeline_value( $owner ),
+            'expires_at'     => $expires_at,
+            'expires_at_utc' => self::iso_utc_from_ts( $expires_at ),
+            'ttl_seconds'    => $expires_at > 0 ? max( 0, $expires_at - $now ) : 0,
+            'active'         => $expires_at > $now,
+        ];
+        if ( 'presshub_ai_research_articles_lock' === $option ) {
+            $item['type'] = 'research_date';
+            if ( preg_match( '/^run_(\d{4}-\d{2}-\d{2})_/', $owner, $m ) ) {
+                $item['date'] = $m[1];
+            }
+        } elseif ( 0 === strpos( $option, 'presshub_ai_journalist_team_lock_' ) ) {
+            $item['type'] = 'research_post';
+            if ( isset( $lock_labels[ $option ] ) ) {
+                $item['date']      = (string) ( $lock_labels[ $option ]['date'] ?? '' );
+                $item['topic_key'] = (string) ( $lock_labels[ $option ]['topic_key'] ?? '' );
+            }
+        } elseif ( 0 === strpos( $option, 'presshub_ai_dossier_lock_' ) ) {
+            $item['type'] = 'dossier';
+            $item['date'] = substr( $option, strlen( 'presshub_ai_dossier_lock_' ) );
+        } elseif ( 'presshub_ai_approval_mailbox_poll_lock' === $option ) {
+            $item['type'] = 'approval_mailbox';
+        }
+        return $item;
+    }
+
+    /** Read raw option rows for pipeline_state (production wp_options or test seam). */
+    private static function read_pipeline_option_rows( array $prefixes, bool &$readable ): array {
+        $readable = true;
+        if ( null !== self::$pipeline_options_override ) {
+            $rows = call_user_func( self::$pipeline_options_override, $prefixes );
+            $rows = is_array( $rows ) ? $rows : [];
+        } else {
+            global $wpdb;
+            if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! isset( $wpdb->options ) || '' === (string) $wpdb->options || ! method_exists( $wpdb, 'get_results' ) ) {
+                $readable = false;
+                return [];
+            }
+            $where = [];
+            $args  = [];
+            foreach ( $prefixes as $prefix ) {
+                $where[] = 'option_name LIKE %s';
+                $escaped = method_exists( $wpdb, 'esc_like' ) ? $wpdb->esc_like( $prefix ) : addcslashes( (string) $prefix, '_%\\' );
+                $args[]  = $escaped . '%';
+            }
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- internal options table name; LIKE placeholders prepared below.
+            $sql = $wpdb->prepare( "SELECT option_name, option_value FROM `{$wpdb->options}` WHERE " . implode( ' OR ', $where ), ...$args );
+            $rows = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above.
+            $rows = is_array( $rows ) ? $rows : [];
+        }
+        $out = [];
+        foreach ( $rows as $row ) {
+            if ( ! is_array( $row ) ) {
+                continue;
+            }
+            $name = (string) ( $row['option_name'] ?? '' );
+            if ( self::pipeline_option_has_prefix( $name, $prefixes ) ) {
+                $out[] = [ 'option_name' => $name, 'option_value' => $row['option_value'] ?? '' ];
+            }
+        }
+        return $out;
+    }
+
+    private static function pipeline_option_has_prefix( string $name, array $prefixes ): bool {
+        foreach ( $prefixes as $prefix ) {
+            if ( 0 === strpos( $name, (string) $prefix ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function pipeline_decode_value( $value ) {
+        if ( ! is_string( $value ) ) {
+            return $value;
+        }
+        if ( function_exists( 'maybe_unserialize' ) ) {
+            return maybe_unserialize( $value );
+        }
+        if ( 0 === strpos( $value, 'a:' ) || 0 === strpos( $value, 'O:' ) ) {
+            $un = @unserialize( $value, [ 'allowed_classes' => false ] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- plain option values only.
+            if ( false !== $un ) {
+                return $un;
+            }
+        }
+        return $value;
+    }
+
+    private static function mask_pipeline_value( string $value ): string {
+        if ( '' === $value ) {
+            return '';
+        }
+        if ( class_exists( 'PressHub_AI_Secret_Masker' ) ) {
+            return PressHub_AI_Secret_Masker::mask_value( $value );
+        }
+        return '••••';
+    }
+
+    private static function iso_utc_from_ts( int $ts ): string {
+        return $ts > 0 ? gmdate( 'Y-m-d\TH:i:s\Z', $ts ) : '';
+    }
+
+    /** Canonical identity for repeat collapse: ignore id/created_at/timestamp and log-line timestamp prefix. */
+    private static function repeat_identity_key( string $part, array $row ): string {
+        $copy = $row;
+        unset( $copy['id'], $copy['created_at'], $copy['timestamp_utc'], $copy['first_timestamp_utc'], $copy['last_timestamp_utc'], $copy['repeat_count'] );
+        if ( 'app_log' === $part ) {
+            unset( $copy['source'] );
+            if ( isset( $copy['line'] ) && is_string( $copy['line'] ) ) {
+                $copy['line'] = (string) preg_replace( '/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\]\s*/', '', $copy['line'] );
+            }
+        } elseif ( 'wp_debug_log' === $part ) {
+            if ( isset( $copy['line'] ) && is_string( $copy['line'] ) ) {
+                $copy['line'] = (string) preg_replace( '/^\[[^\]]+\]\s*/', '', $copy['line'] );
+            }
+        }
+        $canonical = self::canonicalize_repeat_value( $copy );
+        $encoded   = wp_json_encode( $canonical, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+        return md5( is_string( $encoded ) ? $encoded : serialize( $canonical ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- fallback only when JSON encoding fails.
+    }
+
+    private static function canonicalize_repeat_value( $value ) {
+        if ( ! is_array( $value ) ) {
+            return $value;
+        }
+        $out = [];
+        foreach ( $value as $k => $v ) {
+            $out[ $k ] = self::canonicalize_repeat_value( $v );
+        }
+        $is_list = [] === $value || array_keys( $value ) === range( 0, count( $value ) - 1 );
+        if ( ! $is_list ) {
+            ksort( $out );
+        }
+        return $out;
     }
 
     private static function produce_social_state( array $req, array $ctx, callable $add, array $plan ): array {
