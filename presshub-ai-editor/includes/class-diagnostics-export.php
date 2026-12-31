@@ -1139,25 +1139,23 @@ class PressHub_AI_Diagnostics_Export {
         if ( ! empty( $research_selected ) ) {
             $research_ctx = self::build_context( $req );
             foreach ( $research_selected as $rpart ) {
-                $collector = 'collect_' . $rpart;
-                if ( ! is_callable( [ __CLASS__, $collector ] ) ) {
-                    $part_status[ $rpart ] = 'unavailable';
+                $info = self::preflight_research_part( $rpart, $req, $research_ctx );
+                $part_status[ $rpart ] = (string) ( $info['status'] ?? 'ok' );
+                if ( 'unavailable' === $part_status[ $rpart ] ) {
                     continue;
                 }
-                $collected = self::$collector( $req, $research_ctx );
-                $counts[ $rpart ] = count( (array) ( $collected['items'] ?? [] ) );
-                $part_status[ $rpart ] = (string) ( $collected['status'] ?? 'ok' );
-                if ( ! empty( $collected['problems'] ) ) {
-                    $problems = array_merge( $problems, (array) $collected['problems'] );
+                $counts[ $rpart ] = (int) ( $info['count'] ?? 0 );
+                if ( ! empty( $info['problems'] ) ) {
+                    $problems = array_merge( $problems, (array) $info['problems'] );
                 }
-                if ( ! empty( $collected['warnings'] ) ) {
-                    $warnings = array_merge( $warnings, (array) $collected['warnings'] );
+                if ( ! empty( $info['warnings'] ) ) {
+                    $warnings = array_merge( $warnings, (array) $info['warnings'] );
                 }
                 if ( 'unreadable' !== $part_status[ $rpart ] ) {
                     $downloadable[] = $rpart;
                 }
-                if ( ! empty( $collected['availability'] ) ) {
-                    $research_availability[ $rpart ] = (array) $collected['availability'];
+                if ( ! empty( $info['availability'] ) ) {
+                    $research_availability[ $rpart ] = (array) $info['availability'];
                 }
             }
         }
@@ -1213,6 +1211,388 @@ class PressHub_AI_Diagnostics_Export {
             'downloadable_parts' => array_values( array_unique( $downloadable ) ),
             'needs_confirmation' => ! empty( $problems ) || ! empty( $warnings ),
         ];
+    }
+
+    // ------------------------------------------------------------------
+    // Lightweight preflight for research parts (#600).
+    //
+    // Preflight must never load full rows or payloads: it streams minimal
+    // columns in bounded batches to report counts/status/availability only.
+    // ------------------------------------------------------------------
+
+    private static function preflight_research_part( string $part, array $req, array $ctx ): array {
+        $method = 'preflight_' . $part;
+        if ( ! is_callable( [ __CLASS__, $method ] ) ) {
+            return [ 'status' => 'unavailable', 'count' => 0, 'problems' => [], 'warnings' => [], 'availability' => [] ];
+        }
+        return self::$method( $req, $ctx );
+    }
+
+    private static function preflight_missing_table( string $part, string $message ): array {
+        return [
+            'status'       => 'unreadable',
+            'count'        => 0,
+            'problems'     => [ [ 'part' => $part, 'code' => 'table_missing', 'message' => $message ] ],
+            'warnings'     => [],
+            'availability' => [],
+        ];
+    }
+
+    /** Stream rows of an internal table selecting only the listed columns (created_at UTC range). */
+    private static function each_utc_row( string $table, array $columns, string $from_utc, string $to_utc, callable $callback, string $extra_where = '', array $extra_args = [] ): void {
+        global $wpdb;
+        if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_results' ) ) {
+            return;
+        }
+        $cols = implode( ', ', $columns );
+        $where = 'created_at >= %s AND created_at <= %s' . ( '' !== $extra_where ? ' AND ' . $extra_where : '' );
+        $offset = 0;
+        while ( true ) {
+            $args = array_merge( [ $from_utc, $to_utc ], $extra_args, [ self::BATCH_SIZE, $offset ] );
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- internal table and column allowlists; placeholders prepared below.
+            $sql = $wpdb->prepare( "SELECT {$cols} FROM {$table} WHERE {$where} ORDER BY id ASC LIMIT %d OFFSET %d", ...$args );
+            $batch = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above.
+            if ( ! is_array( $batch ) || empty( $batch ) ) {
+                break;
+            }
+            foreach ( $batch as $row ) {
+                if ( is_array( $row ) ) {
+                    $callback( $row );
+                }
+            }
+            if ( count( $batch ) < self::BATCH_SIZE ) {
+                break;
+            }
+            $offset += self::BATCH_SIZE;
+        }
+    }
+
+    /** Stream rows of an internal table selecting only the listed columns (no time window). */
+    private static function each_all_row( string $table, array $columns, callable $callback ): void {
+        global $wpdb;
+        if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_results' ) ) {
+            return;
+        }
+        $cols = implode( ', ', $columns );
+        $offset = 0;
+        while ( true ) {
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- internal table and column allowlists; placeholders prepared below.
+            $sql = $wpdb->prepare( "SELECT {$cols} FROM {$table} ORDER BY id ASC LIMIT %d OFFSET %d", self::BATCH_SIZE, $offset );
+            $batch = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above.
+            if ( ! is_array( $batch ) || empty( $batch ) ) {
+                break;
+            }
+            foreach ( $batch as $row ) {
+                if ( is_array( $row ) ) {
+                    $callback( $row );
+                }
+            }
+            if ( count( $batch ) < self::BATCH_SIZE ) {
+                break;
+            }
+            $offset += self::BATCH_SIZE;
+        }
+    }
+
+    private static function preflight_research_tool_results( array $req, array $ctx ): array {
+        $table = class_exists( 'PressHub_AI_Research_Orchestrator' ) ? PressHub_AI_Research_Orchestrator::table() : '';
+        if ( '' === $table || ! self::table_exists( $table ) ) {
+            return self::preflight_missing_table( 'research_tool_results', __( 'The Research Orchestrator tool results table is missing or not installed.', 'presshub-ai-editor' ) );
+        }
+        $count = 0;
+        $omitted = [];
+        $pw_cache = [];
+        self::each_utc_row( $table, [ 'id', 'post_id', 'created_at' ], (string) $req['from_utc'], (string) $req['to_utc'], static function ( $row ) use ( $req, $ctx, &$count, &$omitted, &$pw_cache ) {
+            $pid = (int) ( $row['post_id'] ?? 0 );
+            if ( self::filters_active( $req ) && ! self::research_filters_match_post( $pid, $req, $ctx ) ) {
+                return;
+            }
+            $count++;
+            if ( ! isset( $pw_cache[ $pid ] ) ) {
+                $pw_cache[ $pid ] = self::post_is_password_protected( $pid );
+            }
+            if ( $pw_cache[ $pid ] ) {
+                $omitted[ $pid ] = true;
+            }
+        } );
+        $problems = [];
+        foreach ( array_keys( $omitted ) as $pid ) {
+            $problems[] = [ 'part' => 'research_tool_results', 'code' => 'post_password_protected', 'message' => sprintf( /* translators: %d: post ID. */ __( 'Post #%d is password protected; its stored tool payloads were omitted.', 'presshub-ai-editor' ), (int) $pid ) ];
+        }
+        $days  = self::research_retention_days( 'tool_results' );
+        $avail = self::availability_table( 'research_tool_results', $table );
+        $avail['retention_days'] = $days;
+        if ( $days > 0 && (int) $req['from_ts'] < ( time() - $days * 86400 ) ) {
+            $avail['range_before_retention'] = true;
+            $avail['note'] = sprintf( /* translators: %d: days. */ __( 'Stored tool results are pruned after %d days; older data may be missing.', 'presshub-ai-editor' ), $days );
+        }
+        return [ 'status' => empty( $problems ) ? 'ok' : 'partial', 'count' => $count, 'problems' => $problems, 'warnings' => [], 'availability' => $avail ];
+    }
+
+    private static function preflight_journalist_history( array $req, array $ctx ): array {
+        $table = class_exists( 'PressHub_AI_Journalist_History' ) ? PressHub_AI_Journalist_History::table() : '';
+        if ( '' === $table || ! self::table_exists( $table ) ) {
+            return self::preflight_missing_table( 'journalist_history', __( 'The journalist history table is missing or not installed.', 'presshub-ai-editor' ) );
+        }
+        $count = 0;
+        $omitted = [];
+        $pw_cache = [];
+        self::each_utc_row( $table, [ 'id', 'post_id', 'date', 'kind', 'approval_state', 'created_at' ], (string) $req['from_utc'], (string) $req['to_utc'], static function ( $row ) use ( $req, $ctx, &$count, &$omitted, &$pw_cache ) {
+            $pid = (int) ( $row['post_id'] ?? 0 );
+            if ( ! self::research_filters_match_post( $pid, $req, $ctx, $row ) ) {
+                return;
+            }
+            $count++;
+            if ( ! isset( $pw_cache[ $pid ] ) ) {
+                $pw_cache[ $pid ] = self::post_is_password_protected( $pid );
+            }
+            if ( $pw_cache[ $pid ] ) {
+                $omitted[ $pid ] = true;
+            }
+        } );
+        $problems = [];
+        foreach ( array_keys( $omitted ) as $pid ) {
+            $problems[] = [ 'part' => 'journalist_history', 'code' => 'post_password_protected', 'message' => sprintf( /* translators: %d: post ID. */ __( 'Post #%d is password protected; its draft content was omitted from journalist history.', 'presshub-ai-editor' ), (int) $pid ) ];
+        }
+        $days  = self::research_retention_days( 'history' );
+        $avail = self::availability_table( 'journalist_history', $table );
+        $avail['retention_days'] = $days;
+        if ( $days > 0 && (int) $req['from_ts'] < ( time() - $days * 86400 ) ) {
+            $avail['range_before_retention'] = true;
+            $avail['note'] = sprintf( /* translators: %d: days. */ __( 'Journalist history is kept for %d days; older rows may be missing.', 'presshub-ai-editor' ), $days );
+        }
+        return [ 'status' => empty( $problems ) ? 'ok' : 'partial', 'count' => $count, 'problems' => $problems, 'warnings' => [], 'availability' => $avail ];
+    }
+
+    private static function preflight_journalist_questions( array $req, array $ctx ): array {
+        $table = class_exists( 'PressHub_AI_Journalist_Questions' ) ? PressHub_AI_Journalist_Questions::table() : '';
+        if ( '' === $table || ! self::table_exists( $table ) ) {
+            return self::preflight_missing_table( 'journalist_questions', __( 'The journalist questions table is missing or not installed.', 'presshub-ai-editor' ) );
+        }
+        $count   = 0;
+        $from_ts = (int) $req['from_ts'];
+        $to_ts   = (int) $req['to_ts'];
+        self::each_all_row( $table, [ 'id', 'post_id', 'date', 'created_at', 'updated_at' ], static function ( $row ) use ( $req, $ctx, $from_ts, $to_ts, &$count ) {
+            $created = (int) ( $row['created_at'] ?? 0 );
+            $updated = (int) ( $row['updated_at'] ?? 0 );
+            if ( ! ( ( $created >= $from_ts && $created <= $to_ts ) || ( $updated >= $from_ts && $updated <= $to_ts ) ) ) {
+                return;
+            }
+            $pid = (int) ( $row['post_id'] ?? 0 );
+            if ( ! self::research_filters_match_post( $pid, $req, $ctx, $row ) ) {
+                return;
+            }
+            $count++;
+        } );
+        return [ 'status' => 'ok', 'count' => $count, 'problems' => [], 'warnings' => [], 'availability' => [] ];
+    }
+
+    private static function preflight_research_approval_rounds( array $req, array $ctx ): array {
+        $table = class_exists( 'PressHub_AI_Journalist_History' ) ? PressHub_AI_Journalist_History::table() : '';
+        $available = '' !== $table && self::table_exists( $table );
+        $history_pids = [];
+        if ( $available ) {
+            self::each_utc_row( $table, [ 'id', 'post_id', 'date', 'kind', 'created_at' ], (string) $req['from_utc'], (string) $req['to_utc'], static function ( $row ) use ( $req, $ctx, &$history_pids ) {
+                $kind = (string) ( $row['kind'] ?? '' );
+                if ( ! in_array( $kind, [ 'approval_email', 'approval_answer' ], true ) ) {
+                    return;
+                }
+                $pid = (int) ( $row['post_id'] ?? 0 );
+                if ( ! self::research_filters_match_post( $pid, $req, $ctx, $row ) ) {
+                    return;
+                }
+                $history_pids[ $pid ] = true;
+            } );
+        }
+        $candidates = self::approval_candidate_post_ids_for_pids( $req, $ctx, array_keys( $history_pids ) );
+        $count   = 0;
+        $from_ts = (int) $req['from_ts'];
+        $to_ts   = (int) $req['to_ts'];
+        foreach ( $candidates as $pid ) {
+            $state       = self::approval_state_meta( $pid );
+            $has_history = isset( $history_pids[ $pid ] );
+            if ( null === $state && ! $has_history ) {
+                continue;
+            }
+            if ( ! self::filters_active( $req ) ) {
+                $updated  = is_array( $state ) ? (int) ( $state['updated_at'] ?? 0 ) : 0;
+                $in_range = ( $updated >= $from_ts && $updated <= $to_ts ) || $updated === 0 || $has_history;
+                if ( ! $in_range ) {
+                    continue;
+                }
+            }
+            $count++;
+        }
+        $problems = [];
+        if ( ! $available ) {
+            $problems[] = [ 'part' => 'research_approval_rounds', 'code' => 'table_missing', 'message' => __( 'The journalist history table is missing; approval rounds are exported without approval email/answer history.', 'presshub-ai-editor' ) ];
+        }
+        return [ 'status' => empty( $problems ) ? 'ok' : 'partial', 'count' => $count, 'problems' => $problems, 'warnings' => [], 'availability' => [] ];
+    }
+
+    private static function preflight_research_comment_reports( array $req, array $ctx ): array {
+        $table = class_exists( 'PressHub_AI_Journalist_History' ) ? PressHub_AI_Journalist_History::table() : '';
+        $available = '' !== $table && self::table_exists( $table );
+        $seen = [];
+        $count = 0;
+        $history_pids = [];
+        $add_seen = static function ( int $pid, int $round, array $rep ) use ( &$seen, &$count ): void {
+            $comment_id = (string) ( $rep['comment_id'] ?? '' );
+            $status     = (string) ( $rep['status'] ?? '' );
+            $reason     = (string) ( $rep['reason'] ?? '' );
+            $text       = (string) ( $rep['text'] ?? '' );
+            $hash       = md5( implode( '|', [ $pid, $round, $comment_id, $status, $reason, $text ] ) );
+            if ( isset( $seen[ $hash ] ) ) {
+                return;
+            }
+            $seen[ $hash ] = true;
+            $count++;
+        };
+        if ( $available ) {
+            self::each_utc_row( $table, [ 'id', 'post_id', 'date', 'round', 'kind', 'created_at', 'data' ], (string) $req['from_utc'], (string) $req['to_utc'], static function ( $row ) use ( $req, $ctx, &$history_pids, $add_seen ) {
+                if ( 'comment_report' !== (string) ( $row['kind'] ?? '' ) ) {
+                    return;
+                }
+                $pid = (int) ( $row['post_id'] ?? 0 );
+                if ( ! self::research_filters_match_post( $pid, $req, $ctx, $row ) ) {
+                    return;
+                }
+                $history_pids[ $pid ] = true;
+                $data   = self::decode_json_or_raw( $row['data'] ?? '' );
+                $data   = is_array( $data ) ? $data : [];
+                $reports = isset( $data['comment_report'] ) && is_array( $data['comment_report'] ) ? $data['comment_report'] : [];
+                $round  = (int) ( $data['round'] ?? ( $row['round'] ?? 0 ) );
+                foreach ( $reports as $rep ) {
+                    if ( is_array( $rep ) ) {
+                        $add_seen( $pid, $round, $rep );
+                    }
+                }
+            }, 'kind = %s', [ 'comment_report' ] );
+        }
+        $candidates = self::approval_candidate_post_ids_for_pids( $req, $ctx, array_keys( $history_pids ) );
+        $from_ts = (int) $req['from_ts'];
+        $to_ts   = (int) $req['to_ts'];
+        foreach ( $candidates as $pid ) {
+            $state = self::approval_state_meta( $pid );
+            if ( ! is_array( $state ) || empty( $state['comment_report'] ) || ! is_array( $state['comment_report'] ) ) {
+                continue;
+            }
+            if ( ! self::filters_active( $req ) ) {
+                $updated  = (int) ( $state['updated_at'] ?? 0 );
+                $in_range = $updated === 0 || ( $updated >= $from_ts && $updated <= $to_ts );
+                if ( ! $in_range ) {
+                    continue;
+                }
+            }
+            $round = (int) ( $state['round'] ?? 0 );
+            foreach ( $state['comment_report'] as $rep ) {
+                if ( is_array( $rep ) ) {
+                    $add_seen( $pid, $round, $rep );
+                }
+            }
+        }
+        $problems = [];
+        if ( ! $available ) {
+            $problems[] = [ 'part' => 'research_comment_reports', 'code' => 'table_missing', 'message' => __( 'The journalist history table is missing; comment reports are exported from the current approval state only.', 'presshub-ai-editor' ) ];
+        }
+        return [ 'status' => empty( $problems ) ? 'ok' : 'partial', 'count' => $count, 'problems' => $problems, 'warnings' => [], 'availability' => [] ];
+    }
+
+    private static function preflight_research_costs( array $req, array $ctx ): array {
+        $from_date = substr( (string) $req['from_local_sql'], 0, 10 );
+        $to_date   = substr( (string) $req['to_local_sql'], 0, 10 );
+        $post_ids  = [];
+        if ( self::filters_active( $req ) ) {
+            $post_ids = self::current_filter_post_ids( $req, $ctx );
+        } elseif ( function_exists( 'get_posts' ) ) {
+            $found = get_posts( [
+                'post_type'        => 'any',
+                'post_status'      => 'any',
+                'numberposts'      => -1,
+                'fields'           => 'ids',
+                'suppress_filters' => true,
+                'meta_key'         => '_presshub_research_article_date',
+                'meta_query'       => [ [
+                    'key'     => '_presshub_research_article_date',
+                    'value'   => [ $from_date, $to_date ],
+                    'compare' => 'BETWEEN',
+                    'type'    => 'CHAR',
+                ] ],
+            ] );
+            foreach ( (array) $found as $id ) {
+                $id = (int) $id;
+                if ( $id <= 0 ) {
+                    continue;
+                }
+                $date = (string) get_post_meta( $id, '_presshub_research_article_date', true );
+                if ( '' !== $date && $date >= $from_date && $date <= $to_date ) {
+                    $post_ids[] = $id;
+                }
+            }
+        }
+        $post_ids   = array_values( array_unique( array_map( 'intval', array_filter( $post_ids ) ) ) );
+        $usage_key  = class_exists( 'PressHub_AI_Research_Orchestrator' ) ? PressHub_AI_Research_Orchestrator::USAGE_META : '_presshub_research_orchestrator_usage';
+        $usage_count = 0;
+        foreach ( $post_ids as $pid ) {
+            $usage = get_post_meta( $pid, $usage_key, true );
+            if ( is_array( $usage ) && ! empty( $usage ) ) {
+                $usage_count++;
+            }
+        }
+        $ledger_key = class_exists( 'PressHub_AI_Research_Orchestrator' ) ? PressHub_AI_Research_Orchestrator::DAY_COST_OPTION : 'presshub_ai_research_orchestrator_day_costs';
+        $ledger = get_option( $ledger_key, [] );
+        $ledger_count = 0;
+        if ( is_array( $ledger ) ) {
+            foreach ( $ledger as $date => $usd ) {
+                $date = (string) $date;
+                if ( $date >= $from_date && $date <= $to_date ) {
+                    $ledger_count++;
+                }
+            }
+        }
+        $limits_count = class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'limits' ) ? 1 : 0;
+        return [ 'status' => 'ok', 'count' => $usage_count + $ledger_count + $limits_count, 'problems' => [], 'warnings' => [], 'availability' => [ 'ledger_days' => 30 ] ];
+    }
+
+    /** Approval candidate post IDs from explicit history post IDs (lightweight preflight, #600). */
+    private static function approval_candidate_post_ids_for_pids( array $req, array $ctx, array $history_pids ): array {
+        $ids = [];
+        if ( self::filters_active( $req ) ) {
+            foreach ( self::current_filter_post_ids( $req, $ctx ) as $id ) {
+                $ids[] = (int) $id;
+            }
+        } else {
+            $index_key = class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::INDEX_OPTION : 'presshub_ai_journalist_team_approval_posts';
+            foreach ( (array) get_option( $index_key, [] ) as $id ) {
+                if ( (int) $id > 0 ) {
+                    $ids[] = (int) $id;
+                }
+            }
+            if ( function_exists( 'get_posts' ) ) {
+                $found = get_posts( [
+                    'post_type'        => 'any',
+                    'post_status'      => 'any',
+                    'numberposts'      => -1,
+                    'fields'           => 'ids',
+                    'suppress_filters' => true,
+                    'meta_key'         => class_exists( 'PressHub_AI_Journalist_Approval' ) ? PressHub_AI_Journalist_Approval::META_APPROVAL : '_presshub_journalist_team_approval',
+                ] );
+                foreach ( (array) $found as $id ) {
+                    if ( (int) $id > 0 ) {
+                        $ids[] = (int) $id;
+                    }
+                }
+            }
+        }
+        foreach ( $history_pids as $pid ) {
+            $pid = (int) $pid;
+            if ( $pid > 0 ) {
+                $ids[] = $pid;
+            }
+        }
+        $ids = array_values( array_unique( $ids ) );
+        sort( $ids );
+        return $ids;
     }
 
     private static function context_post_ids( array $req ): array {

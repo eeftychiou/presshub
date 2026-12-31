@@ -219,11 +219,54 @@ class PressHub_AI_Export_Pull_Controller {
             return self::refuse( $req->get_error_code(), $req->get_error_message(), 400 );
         }
         $req['export_id'] = self::generate_export_id();
-        $plan = PressHub_AI_Diagnostics_Export::preflight( $req, true );
+        $plan = self::run_preflight( $req );
+        if ( is_wp_error( $plan ) ) {
+            return $plan;
+        }
         if ( empty( $plan['downloadable_parts'] ) ) {
             return self::refuse( 'no_readable_parts', __( 'None of the selected parts can be read, so no export can be made.', 'presshub-ai-editor' ), 400 );
         }
-        return PressHub_AI_Diagnostics_Export::preflight_summary( $req, $plan );
+        try {
+            return PressHub_AI_Diagnostics_Export::preflight_summary( $req, $plan );
+        } catch ( Throwable $t ) {
+            return self::preflight_error( $t, $req );
+        }
+    }
+
+    /**
+     * Run preflight, turning an unexpected failure into a structured JSON error
+     * instead of an uncaught HTTP 500 (#600).
+     *
+     * @param array $req Normalised request.
+     * @return array|WP_Error
+     */
+    private static function run_preflight( array $req ) {
+        try {
+            return PressHub_AI_Diagnostics_Export::preflight( $req, true );
+        } catch ( Throwable $t ) {
+            return self::preflight_error( $t, $req );
+        }
+    }
+
+    private static function preflight_error( Throwable $t, array $req ): WP_Error {
+        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            PressHub_AI_Logger::error(
+                'Export preflight failed: ' . $t->getMessage(),
+                [
+                    'via'         => (string) ( $req['via'] ?? 'export_pull' ),
+                    'preset'      => (string) ( $req['preset'] ?? '' ),
+                    'from_utc'    => (string) ( $req['from_utc'] ?? '' ),
+                    'to_utc'      => (string) ( $req['to_utc'] ?? '' ),
+                    'export_id'   => (string) ( $req['export_id'] ?? '' ),
+                    'exception'   => get_class( $t ),
+                ]
+            );
+        }
+        return self::refuse(
+            'export_preflight_failed',
+            __( 'The export preflight could not be completed. Try a shorter time range or fewer parts.', 'presshub-ai-editor' ),
+            500
+        );
     }
 
     /**
@@ -250,7 +293,10 @@ class PressHub_AI_Export_Pull_Controller {
             return self::refuse( $req->get_error_code(), $req->get_error_message(), 400 );
         }
         $req['export_id'] = self::generate_export_id();
-        $plan = PressHub_AI_Diagnostics_Export::preflight( $req, true );
+        $plan = self::run_preflight( $req );
+        if ( is_wp_error( $plan ) ) {
+            return $plan;
+        }
         if ( empty( $plan['downloadable_parts'] ) ) {
             return self::refuse( 'no_readable_parts', __( 'None of the selected parts can be read, so no export can be made.', 'presshub-ai-editor' ), 400 );
         }
