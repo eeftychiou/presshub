@@ -1975,7 +1975,25 @@ class PressHub_AI_Diagnostics_Export {
             $buffered_bytes   = 0;
             $buffered_groups_count = 0;
 
-            $emit_clean = static function ( $clean ) use ( &$part_count, &$part_cut, &$cut_all, &$cuts, &$bytes, $limit, $soft_limit, $write, $part, $plan ): bool {
+            $record_size_cut = static function () use ( &$part_count, &$part_cut, &$cut_all, &$cuts, &$bytes, $limit, $part, $plan ): void {
+                if ( $part_cut ) {
+                    return;
+                }
+                $part_cut = true;
+                $cut_all  = true;
+                $total    = $plan['counts'][ $part ] ?? null;
+                $cuts[]   = [
+                    'part'          => $part,
+                    'reason'        => 'max_size',
+                    'limit_bytes'   => $limit,
+                    'bytes_at_cut'  => $bytes,
+                    'exported_count' => $part_count,
+                    'total_count'   => is_int( $total ) ? $total : null,
+                    'note'          => __( 'Stopped at a whole line/record before the maximum file size; remaining content was not exported.', 'presshub-ai-editor' ),
+                ];
+            };
+
+            $emit_clean = static function ( $clean ) use ( &$part_count, &$part_cut, &$cut_all, &$bytes, $soft_limit, $write, $record_size_cut ): bool {
                 if ( $cut_all || $part_cut ) {
                     return false;
                 }
@@ -1985,18 +2003,7 @@ class PressHub_AI_Diagnostics_Export {
                 }
                 $chunk = ( $part_count > 0 ? ',' : '' ) . $encoded;
                 if ( $bytes + strlen( $chunk ) > $soft_limit ) {
-                    $part_cut = true;
-                    $cut_all  = true;
-                    $total    = $plan['counts'][ $part ] ?? null;
-                    $cuts[]   = [
-                        'part'          => $part,
-                        'reason'        => 'max_size',
-                        'limit_bytes'   => $limit,
-                        'bytes_at_cut'  => $bytes,
-                        'exported_count' => $part_count,
-                        'total_count'   => is_int( $total ) ? $total : null,
-                        'note'          => __( 'Stopped at a whole line/record before the maximum file size; remaining content was not exported.', 'presshub-ai-editor' ),
-                    ];
+                    $record_size_cut();
                     return false;
                 }
                 $write( $chunk );
@@ -2029,7 +2036,7 @@ class PressHub_AI_Diagnostics_Export {
                 return $ok;
             };
 
-            $add = static function ( $item ) use ( &$collapse_groups, &$buffered_bytes, &$buffered_groups_count, $collapse_enabled, $emit_clean, $flush_collapse_groups, &$part_cut, &$cut_all, &$cuts, $bytes, $soft_limit, $limit, $part, $plan, &$part_count ): bool {
+            $add = static function ( $item ) use ( &$collapse_groups, &$buffered_bytes, &$buffered_groups_count, $collapse_enabled, $emit_clean, $flush_collapse_groups, &$part_cut, &$cut_all, &$bytes, $soft_limit, $part, &$part_count, $record_size_cut ): bool {
                 if ( $cut_all || $part_cut ) {
                     return false;
                 }
@@ -2040,6 +2047,7 @@ class PressHub_AI_Diagnostics_Export {
                 $ts  = (string) ( $clean['timestamp_utc'] ?? '' );
                 $key = self::repeat_identity_key( $part, $clean );
                 if ( isset( $collapse_groups[ $key ] ) ) {
+                    $old_overhead = (int) $collapse_groups[ $key ]['overhead'];
                     $collapse_groups[ $key ]['count']++;
                     if ( '' !== $ts ) {
                         if ( '' === $collapse_groups[ $key ]['first_ts'] || $ts < $collapse_groups[ $key ]['first_ts'] ) {
@@ -2049,6 +2057,14 @@ class PressHub_AI_Diagnostics_Export {
                             $collapse_groups[ $key ]['last_ts'] = $ts;
                         }
                     }
+                    $new_overhead = self::collapse_repeat_overhead( (int) $collapse_groups[ $key ]['count'], (string) $collapse_groups[ $key ]['first_ts'], (string) $collapse_groups[ $key ]['last_ts'] );
+                    $collapse_groups[ $key ]['overhead'] = $new_overhead;
+                    $buffered_bytes += max( 0, $new_overhead - $old_overhead );
+                    if ( $bytes + $buffered_bytes > $soft_limit ) {
+                        $flush_collapse_groups();
+                        $record_size_cut();
+                        return false;
+                    }
                     return true;
                 }
                 $encoded     = wp_json_encode( $clean, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
@@ -2057,23 +2073,10 @@ class PressHub_AI_Diagnostics_Export {
                 if ( $bytes + $prospective > $soft_limit ) {
                     // The unique buffered rows would pass the limit: flush what fits, record the cut and stop the producer reading.
                     $flush_collapse_groups();
-                    if ( ! $part_cut ) {
-                        $part_cut = true;
-                        $cut_all  = true;
-                        $total    = $plan['counts'][ $part ] ?? null;
-                        $cuts[]   = [
-                            'part'          => $part,
-                            'reason'        => 'max_size',
-                            'limit_bytes'   => $limit,
-                            'bytes_at_cut'  => $bytes,
-                            'exported_count' => $part_count,
-                            'total_count'   => is_int( $total ) ? $total : null,
-                            'note'          => __( 'Stopped at a whole line/record before the maximum file size; remaining content was not exported.', 'presshub-ai-editor' ),
-                        ];
-                    }
+                    $record_size_cut();
                     return false;
                 }
-                $collapse_groups[ $key ] = [ 'row' => $clean, 'count' => 1, 'first_ts' => $ts, 'last_ts' => $ts ];
+                $collapse_groups[ $key ] = [ 'row' => $clean, 'count' => 1, 'first_ts' => $ts, 'last_ts' => $ts, 'overhead' => 0 ];
                 $buffered_bytes         = $prospective;
                 $buffered_groups_count++;
                 return true;
@@ -2473,14 +2476,22 @@ class PressHub_AI_Diagnostics_Export {
             $line_no = 0;
             $current = null;
             $after_timestamped = false;
+            $pending_blanks = 0;
             while ( ( $line = fgets( $fh ) ) !== false ) {
                 $line_no++;
                 $line = rtrim( $line, "\r\n" );
                 if ( '' === trim( $line ) ) {
+                    if ( null !== $current ) {
+                        $pending_blanks++;
+                    }
                     continue;
                 }
                 if ( ! preg_match( '/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC\]\s+\[([A-Z]+)\]/', $line, $m ) ) {
                     if ( null !== $current ) {
+                        for ( $b = 0; $b < $pending_blanks; $b++ ) {
+                            $current['continuation_lines'][] = '';
+                        }
+                        $pending_blanks = 0;
                         $current['continuation_lines'][] = $line;
                     } elseif ( ! $after_timestamped ) {
                         // A timestamp-less line before any entry in this file has no parent to attach to.
@@ -2500,6 +2511,7 @@ class PressHub_AI_Diagnostics_Export {
                     $current = null;
                 }
                 $after_timestamped = true;
+                $pending_blanks = 0;
                 $ts = $m[1];
                 if ( $ts < $req['from_utc'] || $ts > $req['to_utc'] ) {
                     continue;
@@ -2533,9 +2545,9 @@ class PressHub_AI_Diagnostics_Export {
             if ( ! $sampling ) {
                 $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines had no timestamp and were left out because a post or research filter is active.', 'presshub-ai-editor' ), $orphans );
             } elseif ( $orphans > count( $orphan_samples ) ) {
-                $notes[] = sprintf( /* translators: 1: total lines, 2: kept samples. */ __( '%1$d log lines had no timestamp; the first %2$d were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans, count( $orphan_samples ) );
+                $notes[] = sprintf( /* translators: 1: total lines, 2: kept samples. */ __( '%1$d log lines had no timestamp (not limited to the time window); the first %2$d were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans, count( $orphan_samples ) );
             } else {
-                $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines had no timestamp and were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans );
+                $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines had no timestamp (not limited to the time window) and were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans );
             }
         }
         if ( $filtered_out > 0 ) {
@@ -2567,15 +2579,38 @@ class PressHub_AI_Diagnostics_Export {
         }
         $unparsed = 0;
         $matched  = 0;
+        $current  = null;
+        $after_timestamped = false;
+        $pending_blanks = 0;
         while ( ( $line = fgets( $fh ) ) !== false ) {
             $line = rtrim( $line, "\r\n" );
             if ( '' === trim( $line ) ) {
+                if ( null !== $current ) {
+                    $pending_blanks++;
+                }
                 continue;
             }
             if ( ! preg_match( '/^\[(\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2}) UTC\]/', $line, $m ) ) {
-                $unparsed++;
+                if ( null !== $current ) {
+                    for ( $b = 0; $b < $pending_blanks; $b++ ) {
+                        $current['continuation_lines'][] = '';
+                    }
+                    $pending_blanks = 0;
+                    $current['continuation_lines'][] = $line;
+                } elseif ( ! $after_timestamped ) {
+                    $unparsed++;
+                }
                 continue;
             }
+            if ( null !== $current ) {
+                if ( ! $add( $current ) ) {
+                    $current = null;
+                    break;
+                }
+                $current = null;
+            }
+            $after_timestamped = true;
+            $pending_blanks = 0;
             try {
                 $dt = new DateTimeImmutable( $m[1], new DateTimeZone( 'UTC' ) );
             } catch ( Exception $e ) {
@@ -2590,9 +2625,14 @@ class PressHub_AI_Diagnostics_Export {
                 continue;
             }
             $matched++;
-            if ( ! $add( [ 'timestamp_utc' => self::iso_utc_from_utc( $ts ), 'line' => $line ] ) ) {
-                break;
-            }
+            $current = [
+                'timestamp_utc'      => self::iso_utc_from_utc( $ts ),
+                'line'               => $line,
+                'continuation_lines' => [],
+            ];
+        }
+        if ( null !== $current ) {
+            $add( $current );
         }
         fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- read-only stream.
         return [
@@ -3210,9 +3250,10 @@ class PressHub_AI_Diagnostics_Export {
             $seen_breakers[ $key ] = true;
         }
         // With a persistent object cache transients live outside wp_options; read the known
-        // date/topic breaker keys through get_transient() so halted topics still show up.
+        // date/topic breaker keys through get_transient() only then, so an ordinary WP DB
+        // export never touches (or deletes) wp_options transient rows (read-only snapshot #607).
         $external_cache = function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache();
-        if ( function_exists( 'get_transient' ) ) {
+        if ( $external_cache && function_exists( 'get_transient' ) ) {
             foreach ( $breaker_labels as $key => $label ) {
                 if ( isset( $seen_breakers[ $key ] ) ) {
                     continue;
@@ -3452,6 +3493,8 @@ class PressHub_AI_Diagnostics_Export {
                 $item['date'] = $m[1];
             }
         } elseif ( 0 === strpos( $option, 'presshub_ai_journalist_team_lock_' ) ) {
+            // Same option row for Research post locks and Journalist History run locks; History only deletes it,
+            // so the live lock is always a research post lock (#607 review).
             $item['type'] = 'research_post';
             if ( isset( $lock_labels[ $option ] ) ) {
                 $item['date']      = (string) ( $lock_labels[ $option ]['date'] ?? '' );
@@ -3540,6 +3583,17 @@ class PressHub_AI_Diagnostics_Export {
 
     private static function iso_utc_from_ts( int $ts ): string {
         return $ts > 0 ? gmdate( 'Y-m-d\TH:i:s\Z', $ts ) : '';
+    }
+
+    /** Exact JSON byte overhead added when a repeated group is flushed with count/first/last fields. */
+    private static function collapse_repeat_overhead( int $count, string $first_ts, string $last_ts ): int {
+        if ( $count < 2 ) {
+            return 0;
+        }
+        $first = wp_json_encode( $first_ts, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+        $last  = wp_json_encode( $last_ts, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+        $suffix = ',"repeat_count":' . $count . ',"first_timestamp_utc":' . ( is_string( $first ) ? $first : '""' ) . ',"last_timestamp_utc":' . ( is_string( $last ) ? $last : '""' );
+        return strlen( $suffix );
     }
 
     /** Canonical identity for repeat collapse: ignore id/created_at/timestamp and log-line timestamp prefix. */
