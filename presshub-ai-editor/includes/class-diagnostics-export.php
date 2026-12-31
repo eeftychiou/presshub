@@ -1592,6 +1592,8 @@ class PressHub_AI_Diagnostics_Export {
             $collapse_groups  = [];
             $collapsed_rows   = 0;
             $collapsed_groups_count = 0;
+            $buffered_bytes   = 0;
+            $buffered_groups_count = 0;
 
             $emit_clean = static function ( $clean ) use ( &$part_count, &$part_cut, &$cut_all, &$cuts, &$bytes, $limit, $soft_limit, $write, $part, $plan ): bool {
                 if ( $cut_all || $part_cut ) {
@@ -1622,26 +1624,78 @@ class PressHub_AI_Diagnostics_Export {
                 return true;
             };
 
-            $add = static function ( $item ) use ( &$collapse_groups, $collapse_enabled, $emit_clean, $part ): bool {
+            $flush_collapse_groups = static function () use ( &$collapse_groups, &$collapsed_rows, &$collapsed_groups_count, &$buffered_bytes, &$buffered_groups_count, $emit_clean ): bool {
+                $ok = true;
+                foreach ( $collapse_groups as $group ) {
+                    $row     = $group['row'];
+                    $grouped = (int) $group['count'] > 1;
+                    if ( $grouped ) {
+                        $row['repeat_count']         = (int) $group['count'];
+                        $row['first_timestamp_utc']  = (string) $group['first_ts'];
+                        $row['last_timestamp_utc']   = (string) $group['last_ts'];
+                    }
+                    if ( ! $emit_clean( $row ) ) {
+                        $ok = false;
+                        break;
+                    }
+                    if ( $grouped ) {
+                        $collapsed_rows += (int) $group['count'] - 1;
+                        $collapsed_groups_count++;
+                    }
+                }
+                $collapse_groups        = [];
+                $buffered_bytes         = 0;
+                $buffered_groups_count  = 0;
+                return $ok;
+            };
+
+            $add = static function ( $item ) use ( &$collapse_groups, &$buffered_bytes, &$buffered_groups_count, $collapse_enabled, $emit_clean, $flush_collapse_groups, &$part_cut, &$cut_all, &$cuts, $bytes, $soft_limit, $limit, $part, $plan, &$part_count ): bool {
+                if ( $cut_all || $part_cut ) {
+                    return false;
+                }
                 $clean = self::deep_mask_strip( $item );
                 if ( ! $collapse_enabled || ! is_array( $clean ) ) {
                     return $emit_clean( $clean );
                 }
                 $ts  = (string) ( $clean['timestamp_utc'] ?? '' );
                 $key = self::repeat_identity_key( $part, $clean );
-                if ( ! isset( $collapse_groups[ $key ] ) ) {
-                    $collapse_groups[ $key ] = [ 'row' => $clean, 'count' => 1, 'first_ts' => $ts, 'last_ts' => $ts ];
+                if ( isset( $collapse_groups[ $key ] ) ) {
+                    $collapse_groups[ $key ]['count']++;
+                    if ( '' !== $ts ) {
+                        if ( '' === $collapse_groups[ $key ]['first_ts'] || $ts < $collapse_groups[ $key ]['first_ts'] ) {
+                            $collapse_groups[ $key ]['first_ts'] = $ts;
+                        }
+                        if ( '' === $collapse_groups[ $key ]['last_ts'] || $ts > $collapse_groups[ $key ]['last_ts'] ) {
+                            $collapse_groups[ $key ]['last_ts'] = $ts;
+                        }
+                    }
                     return true;
                 }
-                $collapse_groups[ $key ]['count']++;
-                if ( '' !== $ts ) {
-                    if ( '' === $collapse_groups[ $key ]['first_ts'] || $ts < $collapse_groups[ $key ]['first_ts'] ) {
-                        $collapse_groups[ $key ]['first_ts'] = $ts;
+                $encoded     = wp_json_encode( $clean, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+                $encoded_len = is_string( $encoded ) ? strlen( $encoded ) : 0;
+                $prospective = $buffered_bytes + ( $buffered_groups_count > 0 ? 1 : 0 ) + $encoded_len;
+                if ( $bytes + $prospective > $soft_limit ) {
+                    // The unique buffered rows would pass the limit: flush what fits, record the cut and stop the producer reading.
+                    $flush_collapse_groups();
+                    if ( ! $part_cut ) {
+                        $part_cut = true;
+                        $cut_all  = true;
+                        $total    = $plan['counts'][ $part ] ?? null;
+                        $cuts[]   = [
+                            'part'          => $part,
+                            'reason'        => 'max_size',
+                            'limit_bytes'   => $limit,
+                            'bytes_at_cut'  => $bytes,
+                            'exported_count' => $part_count,
+                            'total_count'   => is_int( $total ) ? $total : null,
+                            'note'          => __( 'Stopped at a whole line/record before the maximum file size; remaining content was not exported.', 'presshub-ai-editor' ),
+                        ];
                     }
-                    if ( '' === $collapse_groups[ $key ]['last_ts'] || $ts > $collapse_groups[ $key ]['last_ts'] ) {
-                        $collapse_groups[ $key ]['last_ts'] = $ts;
-                    }
+                    return false;
                 }
+                $collapse_groups[ $key ] = [ 'row' => $clean, 'count' => 1, 'first_ts' => $ts, 'last_ts' => $ts ];
+                $buffered_bytes         = $prospective;
+                $buffered_groups_count++;
                 return true;
             };
 
@@ -1666,22 +1720,10 @@ class PressHub_AI_Diagnostics_Export {
             }
 
             if ( $collapse_enabled && ! empty( $collapse_groups ) ) {
-                foreach ( $collapse_groups as $group ) {
-                    $row = $group['row'];
-                    if ( (int) $group['count'] > 1 ) {
-                        $row['repeat_count']         = (int) $group['count'];
-                        $row['first_timestamp_utc']  = (string) $group['first_ts'];
-                        $row['last_timestamp_utc']   = (string) $group['last_ts'];
-                        $collapsed_rows             += (int) $group['count'] - 1;
-                        $collapsed_groups_count++;
-                    }
-                    if ( ! $emit_clean( $row ) ) {
-                        break;
-                    }
-                }
-                if ( $collapsed_rows > 0 ) {
-                    $part_notes[] = sprintf( /* translators: 1: collapsed rows, 2: collapsed groups. */ __( 'Collapsed %1$d identical repeated rows into %2$d rows.', 'presshub-ai-editor' ), $collapsed_rows, $collapsed_groups_count );
-                }
+                $flush_collapse_groups();
+            }
+            if ( $collapse_enabled && $collapsed_rows > 0 ) {
+                $part_notes[] = sprintf( /* translators: 1: collapsed rows, 2: collapsed groups. */ __( 'Collapsed %1$d identical repeated rows into %2$d rows.', 'presshub-ai-editor' ), $collapsed_rows, $collapsed_groups_count );
             }
 
             if ( $part_cut ) {
@@ -2755,6 +2797,7 @@ class PressHub_AI_Diagnostics_Export {
         }
 
         $breakers = [];
+        $seen_breakers = [];
         foreach ( $option_map as $option => $value ) {
             $option = (string) $option;
             if ( 0 !== strpos( $option, '_transient_' ) || 0 === strpos( $option, '_transient_timeout_' ) ) {
@@ -2777,12 +2820,43 @@ class PressHub_AI_Diagnostics_Export {
                 'expires_at_utc' => self::iso_utc_from_ts( $expires_at ),
                 'ttl_seconds'    => $expires_at > 0 ? max( 0, $expires_at - $now ) : 0,
                 'active'         => true,
+                'source'         => 'wp_options',
             ];
             if ( isset( $breaker_labels[ $key ] ) ) {
                 $item['date']      = (string) ( $breaker_labels[ $key ]['date'] ?? '' );
                 $item['topic_key'] = (string) ( $breaker_labels[ $key ]['topic_key'] ?? '' );
             }
             $breakers[] = $item;
+            $seen_breakers[ $key ] = true;
+        }
+        // With a persistent object cache transients live outside wp_options; read the known
+        // date/topic breaker keys through get_transient() so halted topics still show up.
+        $external_cache = function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache();
+        if ( function_exists( 'get_transient' ) ) {
+            foreach ( $breaker_labels as $key => $label ) {
+                if ( isset( $seen_breakers[ $key ] ) ) {
+                    continue;
+                }
+                $transient = get_transient( $key );
+                if ( false === $transient ) {
+                    continue;
+                }
+                $breakers[] = [
+                    'kind'           => 'circuit_breaker',
+                    'key'            => $key,
+                    'value'          => self::pipeline_decode_value( $transient ),
+                    'expires_at'     => 0,
+                    'expires_at_utc' => '',
+                    'ttl_seconds'    => 0,
+                    'active'         => true,
+                    'source'         => 'object_cache',
+                    'date'           => (string) ( $label['date'] ?? '' ),
+                    'topic_key'      => (string) ( $label['topic_key'] ?? '' ),
+                ];
+            }
+        }
+        if ( $external_cache ) {
+            $notes[] = __( 'A persistent object cache is active; circuit breakers are read from the object cache for today’s and yesterday’s run topics.', 'presshub-ai-editor' );
         }
         usort( $breakers, static function ( $a, $b ) {
             return strcmp( (string) ( $a['key'] ?? '' ), (string) ( $b['key'] ?? '' ) );
@@ -2902,8 +2976,10 @@ class PressHub_AI_Diagnostics_Export {
             $item[ $key . '_utc' ]  = self::iso_utc_from_ts( (int) $item[ $key ] );
         }
         $topics = [];
-        $first_post_id = 0;
         $first_topic_key = '';
+        $first_post_id = 0;
+        $active_topic_key = '';
+        $active_post_id = 0;
         $last_topic_error = '';
         foreach ( (array) ( $state['topics'] ?? [] ) as $topic ) {
             if ( ! is_array( $topic ) ) {
@@ -2911,6 +2987,7 @@ class PressHub_AI_Diagnostics_Export {
             }
             $key      = (string) ( $topic['topic_key'] ?? $topic['slug'] ?? '' );
             $post_id  = (int) ( $topic['post_id'] ?? 0 );
+            $status   = (string) ( $topic['status'] ?? '' );
             $error    = (string) ( $topic['error'] ?? '' );
             $next_at  = (int) ( $topic['next_at'] ?? 0 );
             $topics[] = [
@@ -2918,7 +2995,7 @@ class PressHub_AI_Diagnostics_Export {
                 'slug'        => (string) ( $topic['slug'] ?? $key ),
                 'story_key'   => (string) ( $topic['story_key'] ?? '' ),
                 'title'       => (string) ( $topic['title'] ?? '' ),
-                'status'      => (string) ( $topic['status'] ?? '' ),
+                'status'      => $status,
                 'post_id'     => $post_id,
                 'attempts'    => (int) ( $topic['attempts'] ?? 0 ),
                 'last_error'  => $error,
@@ -2933,13 +3010,18 @@ class PressHub_AI_Diagnostics_Export {
             if ( 0 === $first_post_id && $post_id > 0 ) {
                 $first_post_id = $post_id;
             }
+            if ( '' === $active_topic_key && ! in_array( $status, [ 'done', 'failed', 'held', 'dropped' ], true ) ) {
+                $active_topic_key = $key;
+                $active_post_id   = $post_id;
+            }
             if ( '' !== $error ) {
                 $last_topic_error = $error;
             }
         }
         $item['topics']    = $topics;
-        $item['topic_key'] = $first_topic_key;
-        $item['post_id']   = $first_post_id;
+        // Top-level fields point at the first non-terminal (queued/running) topic, else the first topic.
+        $item['topic_key'] = '' !== $active_topic_key ? $active_topic_key : $first_topic_key;
+        $item['post_id']   = '' !== $active_topic_key ? $active_post_id : $first_post_id;
         if ( '' === $item['last_error'] ) {
             $item['last_error'] = $last_topic_error;
         }
@@ -2965,6 +3047,9 @@ class PressHub_AI_Diagnostics_Export {
                 $ttl = class_exists( 'PressHub_AI_Daily_Dossier' ) ? (int) PressHub_AI_Daily_Dossier::LOCK_TTL : 5400;
                 $expires_at = (int) $start + $ttl;
                 $owner      = (string) $tok;
+            } elseif ( 0 === strpos( $option, 'presshub_ai_dossier_lock_' ) && is_numeric( $text ) ) {
+                $ttl = class_exists( 'PressHub_AI_Daily_Dossier' ) ? (int) PressHub_AI_Daily_Dossier::LOCK_TTL : 5400;
+                $expires_at = (int) $text + $ttl;
             } elseif ( is_numeric( $text ) ) {
                 $expires_at = (int) $text;
             } else {

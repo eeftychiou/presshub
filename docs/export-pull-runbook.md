@@ -141,8 +141,9 @@ size cap. Add `--fail-on-partial` when a script must fail on a partial export.
 ### Pipeline state and repeated rows (#601)
 
 `pipeline_state` is a read-only snapshot: today's and yesterday's research run states
-(status, step, mode, attempts, post_id, topic_key, last_error and timestamps; topic
-summaries without `evidence_pack` or other heavy blobs), option locks
+(status, step, mode, attempts, post_id, topic_key (the first non-terminal topic,
+else the first topic), last_error and timestamps; topic summaries without
+`evidence_pack` or other heavy blobs), option locks
 (`presshub_ai_research_articles_lock`, `presshub_ai_journalist_team_lock_*`,
 `presshub_ai_dossier_lock_*`, `presshub_ai_approval_mailbox_poll_lock`) with type,
 masked owner, expiry/TTL and active flag, active `presshub_ai_ra_sf_*` circuit-breaker
@@ -153,9 +154,12 @@ When Logging & retention's **Collapse identical repeated export rows** switch
 (`presshub_ai_log_export_collapse_repeats`, default on) is enabled, identical repeated
 `app_log`, `wp_debug_log` and `audit_log` rows collapse into one row carrying
 `repeat_count`, `first_timestamp_utc` and `last_timestamp_utc`; identity ignores the row
-id, timestamps and the log-line timestamp prefix. The part notes report how many rows
-were collapsed. Turn the switch off to export every row. Token log rows are never
-collapsed.
+id, timestamps and the log-line timestamp prefix, but keeps `trace_id` (and the line's
+`[tr_…]` tag), so app-log repeats collapse only within one trace. The part notes report
+how many rows were collapsed. Turn the switch off to export every row. Token log rows
+are never collapsed. With collapse on, the size cap is enforced on the buffered unique
+rows: once buffered plus written bytes would pass the limit the export flushes what
+fits, records a `max_size` cut and stops reading the producer.
 
 ### 4. Delete the copy on ct109 after copying
 
