@@ -1604,6 +1604,12 @@ class PressHub_AI_Journalist_Approval {
      *
      * @return array|WP_Error
      */
+    /** Whether a comment revision is queued for WP-Cron or already running in an open comments round. */
+    public static function is_comment_revision_running( array $state ): bool {
+        return 'comments_open' === (string) ( $state['approval_state'] ?? '' )
+            && ( ! empty( $state['comments_queued'] ) || (int) ( $state['comments_started_at'] ?? 0 ) > 0 );
+    }
+
     public static function validate_reply_code( string $raw_code, int $post_id = 0 ) {
         $raw_code = trim( $raw_code );
         if ( '' === $raw_code ) {
@@ -1628,6 +1634,9 @@ class PressHub_AI_Journalist_Approval {
             return new WP_Error( 'approval_reply_code_expired', __( 'This approval reply code has expired.', 'presshub-ai-editor' ) );
         }
         $state = self::get_state( $token_post );
+        if ( self::is_comment_revision_running( $state ) ) {
+            return new WP_Error( 'approval_revision_running', __( 'A comment revision is queued or running; wait for it to finish before answering the approval email.', 'presshub-ai-editor' ) );
+        }
         if ( 'awaiting_approval' !== (string) $state['approval_state'] ) {
             return new WP_Error( 'approval_state_not_open', __( 'This article is not waiting for approval.', 'presshub-ai-editor' ) );
         }
@@ -1956,6 +1965,9 @@ class PressHub_AI_Journalist_Approval {
         if ( is_wp_error( $info ) ) {
             return $info;
         }
+        if ( self::is_comment_revision_running( $state ) ) {
+            return new WP_Error( 'approval_revision_running', __( 'A comment revision is queued or running; wait for it to finish before approving the article.', 'presshub-ai-editor' ) );
+        }
         if ( ! self::latest_qa_passes( $post_id, (string) $info['version_hash'] ) ) {
             return new WP_Error( 'approval_gate_not_passing', __( 'The current version does not have a matching passing QA gate.', 'presshub-ai-editor' ) );
         }
@@ -2014,7 +2026,7 @@ class PressHub_AI_Journalist_Approval {
                 return new WP_Error( 'approval_comments_duplicate', __( 'You already sent comments for this approval round.', 'presshub-ai-editor' ) );
             }
         }
-        if ( 'comments_open' === (string) ( $state['approval_state'] ?? '' ) && ( ! empty( $state['comments_queued'] ) || (int) ( $state['comments_started_at'] ?? 0 ) > 0 ) ) {
+        if ( self::is_comment_revision_running( $state ) ) {
             return new WP_Error( 'approval_revision_running', __( 'A comment revision is already queued or running; wait for it to finish before sending more comments.', 'presshub-ai-editor' ) );
         }
         if ( null !== $token ) {
@@ -2468,6 +2480,9 @@ class PressHub_AI_Journalist_Approval {
         $info = self::verify_current_version( $post_id, $state );
         if ( is_wp_error( $info ) ) {
             return $info;
+        }
+        if ( self::is_comment_revision_running( $state ) ) {
+            return new WP_Error( 'approval_revision_running', __( 'A comment revision is queued or running; wait for it to finish before submitting a corrected version.', 'presshub-ai-editor' ) );
         }
         if ( null !== $token ) {
             self::consume_token( $token, 'corrected', false );
