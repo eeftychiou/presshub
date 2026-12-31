@@ -250,6 +250,9 @@ class PressHub_AI_Export_Pull_Controller {
 
     private static function preflight_error( Throwable $t, array $req ): WP_Error {
         if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            // Both maskings stay on purpose: Logger::log() runs mask_text() on the message and mask_array() on
+            // context, but for a free-text value under a non-sensitive key mask_array() only calls mask_if_secret()
+            // (whole-value secrets), not mask_text(), so embedded key prefixes in the exception message need this explicit mask.
             $exception_message = class_exists( 'PressHub_AI_Secret_Masker' )
                 ? PressHub_AI_Secret_Masker::mask_text( (string) $t->getMessage() )
                 : '••••';

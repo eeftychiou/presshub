@@ -123,9 +123,10 @@ jobs, `post_details` history, `research_tool_results` and `research_comment_repo
 inside an entry) are attached to their parent entry as `continuation_lines`. Leading
 orphans in `app_log` go to the masked `unparsed_samples` (capped at 50 samples, full
 count in the part notes, which note they are not limited to the time window); leading
-orphans in `wp_debug_log` are recorded as an `unparsed_lines` cut. With a post or
-research filter active both parts leave leading orphans out with a note, because they
-have no timestamp. `token_log` rows add `action`,
+orphans and malformed timestamps in `wp_debug_log` are recorded as an `unparsed_lines`
+cut. With a post or research filter active both parts leave leading orphans, and
+debug.log malformed timestamps, out with a note, because they have no parseable
+timestamp. `token_log` rows add `action`,
 `journalist_history` rows add `status` and `summary`, and `qa_reviews` rows add `trigger`
 and `editorial`/`legal`/`seo` verdict blocks without overwriting the stored flat columns.
 
