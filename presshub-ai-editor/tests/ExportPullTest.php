@@ -1147,6 +1147,16 @@ $rd_hist_ids = array_map( 'intval', array_column( $p_rd['journalist_history']['r
 $rd_q_ids = array_map( 'intval', array_column( $p_rd['journalist_questions']['rows'] ?? [], 'id' ) );
 $rd_cost_posts = array_map( 'intval', array_column( array_filter( $p_rd['research_costs']['items'] ?? [], static function ( $i ) { return ( $i['kind'] ?? '' ) === 'article_usage'; } ), 'post_id' ) );
 $rd_days = array_column( array_filter( $p_rd['research_costs']['items'] ?? [], static function ( $i ) { return ( $i['kind'] ?? '' ) === 'day_ledger'; } ), 'date' );
+$pre_rd_counts_match = is_array( $pre_rd ) && is_array( $p_rd );
+if ( $pre_rd_counts_match ) {
+    foreach ( [ 'research_tool_results', 'research_approval_rounds', 'research_comment_reports', 'journalist_history', 'journalist_questions', 'research_costs' ] as $rp ) {
+        $stream_count = 'journalist_history' === $rp || 'journalist_questions' === $rp ? count( $p_rd[ $rp ]['rows'] ?? [] ) : count( $p_rd[ $rp ]['items'] ?? [] );
+        if ( (int) ( $pre_rd['counts'][ $rp ] ?? -1 ) !== $stream_count ) {
+            $pre_rd_counts_match = false;
+        }
+    }
+}
+ep_check( 'Preflight research counts match streamed items/rows with research_date and post filters', $pre_rd_counts_match );
 ep_check( 'research_date narrows all six research parts to that day and posts', is_array( $data_rd ) && [] === array_diff( $rd_tool_ids, [ 3303 ] ) && ! in_array( 3400, $rd_tool_ids, true ) && [ 3303 ] === $rd_round_ids && ! in_array( 3400, $rd_round_ids, true ) && ! in_array( 206, $rd_hist_ids, true ) && ! in_array( 302, $rd_q_ids, true ) && [ 3303 ] === $rd_cost_posts && [ '2026-12-22' ] === array_values( $rd_days ) && false === strpos( $out_rd, 'OTHERDAYHISTORY' ) && false === strpos( $out_rd, 'OTHERDAYQUESTION' ) && false === strpos( $out_rd, 'OTHERDAYTOOL' ) && false === strpos( $out_rd, 'OTHERDAYAPPROVAL' ) );
 ep_cleanup( $upload );
 
@@ -1179,6 +1189,9 @@ $pw_tool = is_array( $data_pw2 ) ? ( $data_pw2['parts']['research_tool_results']
 $pw_problems = is_array( $data_pw2 ) ? array_column( $data_pw2['problems'] ?? [], 'code' ) : [];
 ep_check( 'post_password omits journalist_history draft content and summary with a recorded problem', false === strpos( $out_pw2, 'Draft content' ) && false === strpos( $out_pw2, 'HISTORYPASSWORD' ) && array_key_exists( 'content', $pw_hist ) && null === $pw_hist['content'] && array_key_exists( 'summary', $pw_hist ) && null === $pw_hist['summary'] && 'post_password' === ( $pw_hist['content_omitted'] ?? '' ) && in_array( 'post_password_protected', $pw_problems, true ) );
 ep_check( 'post_password omits research_tool_results payload too', false === strpos( $out_pw2, 'sk-EPTOOLPAYLOADLEAK' ) && ! is_array( $pw_tool['payload'] ?? null ) && '' !== (string) ( $pw_tool['payload_omitted'] ?? '' ) );
+$pre_pw = ep_post( '/worker/export/preflight', ep_req( '/worker/export/preflight', array_merge( $EP_BODY_COMMON, [ 'preset' => 'custom', 'parts' => [ 'journalist_history', 'research_tool_results' ], 'post_ids' => [ 3303 ] ] ), $H ) );
+$pre_pw_problem_codes = is_array( $pre_pw ) ? array_column( $pre_pw['problems'] ?? [], 'code' ) : [];
+ep_check( 'Preflight marks password-protected research parts partial with recorded problems', is_array( $pre_pw ) && 'partial' === ( $pre_pw['part_status']['journalist_history'] ?? '' ) && 'partial' === ( $pre_pw['part_status']['research_tool_results'] ?? '' ) && in_array( 'post_password_protected', $pre_pw_problem_codes, true ) );
 $GLOBALS['POSTS_STORE'][3303]['post_password'] = '';
 $GLOBALS['POSTS_STORE'][3303]['post_content'] = '<p>Body sk-EPPOSTLEAK</p>';
 $out_nopw = '';
@@ -1335,6 +1348,79 @@ foreach ( $parity_cases as $case_label => $case ) {
         ep_check( 'Browser explicit post/meta/max controls reach the normalised request', is_array( $par['req'] ) && ( $par['req']['post_ids'] ?? [] ) === [ 3303 ] && ( $par['req']['meta_keys'] ?? [] ) === [ '_ep_extra', '_secret_not_presshub' ] && ( $par['req']['max_size_mb'] ?? 0 ) === 5 && ( $par['req']['via'] ?? '' ) === 'browser' );
     }
 }
+
+// =====================================================================
+// 12. #600: multi-day standard preflight stays lightweight and fails structured.
+// =====================================================================
+$upload = ep_seed_full();
+ep_set_token( $EP_TOKEN );
+$GLOBALS['EP_HEADERS'] = [];
+$wpdb->tables['wp_presshub_ai_audit_logs'] = [];
+for ( $i = 0; $i < 205; $i++ ) {
+    $created = gmdate( 'Y-m-d H:i:s', strtotime( '2026-12-20 17:00:00 UTC' ) + $i * 300 );
+    $wpdb->tables['wp_presshub_research_orchestrator_results'][] = [
+        'id' => 1000 + $i, 'result_id' => 'result:3303:2:' . $i . ':1', 'post_id' => 3303, 'round' => 2, 'turn' => $i,
+        'tool' => 'web_search', 'summary' => 'Multi-day tool ' . $i,
+        'payload' => json_encode( [ 'query' => 'q' . $i, 'body' => str_repeat( 'P', 4096 ) ] ),
+        'created_at' => $created,
+    ];
+    $wpdb->tables['wp_presshub_journalist_team_history'][] = [
+        'id' => 1000 + $i, 'output_type' => 'research_article', 'work_key' => '2026-12-22:topic-one', 'post_id' => 3303,
+        'date' => '2026-12-22', 'edition' => 'morning', 'topic_key' => 'topic-one', 'story_key' => 'un',
+        'round' => 1, 'kind' => 'version', 'version_no' => 10 + $i, 'approval_state' => 'draft', 'author_type' => 'ai_role',
+        'user_id' => 0, 'role' => 'writer', 'provider' => 'gemini', 'model' => 'gemini-flash', 'prompt_version' => 'v1',
+        'generation_record_id' => 101, 'title' => 'Multi-day draft ' . $i,
+        'content' => 'CONTENT-' . $i . '-' . str_repeat( 'C', 4096 ),
+        'data' => json_encode( [ 'summary' => 'multi', 'blob' => str_repeat( 'D', 4096 ) ] ),
+        'created_at' => $created,
+    ];
+}
+$wpdb->queries = [];
+$body_48h = [
+    'from' => '2026-12-20T16:00:00Z',
+    'to' => '2026-12-22T17:00:00Z',
+    'preset' => 'standard',
+];
+$pre_48h = ep_post( '/worker/export/preflight', ep_req( '/worker/export/preflight', $body_48h, $H ) );
+$pre_48h_queries = (array) $wpdb->queries;
+$heavy_preflight_queries = array_filter( $pre_48h_queries, static function ( $q ) {
+    if ( ! is_string( $q ) ) {
+        return false;
+    }
+    if ( ! preg_match( '/wp_presshub_(research_orchestrator_results|journalist_team_history|journalist_team_questions)/', $q ) ) {
+        return false;
+    }
+    if ( preg_match( '/SELECT\s+\*/i', $q ) ) {
+        return true;
+    }
+    if ( preg_match( '/\bpayload\b/i', $q ) ) {
+        return true;
+    }
+    if ( preg_match( '/\bcontent\b/i', $q ) ) {
+        return true;
+    }
+    return false;
+} );
+$tool_offset_200 = array_filter( $pre_48h_queries, static function ( $q ) {
+    return is_string( $q ) && false !== strpos( $q, 'wp_presshub_research_orchestrator_results' ) && false !== strpos( $q, 'OFFSET 200' );
+} );
+$hist_offset_200 = array_filter( $pre_48h_queries, static function ( $q ) {
+    return is_string( $q ) && false !== strpos( $q, 'wp_presshub_journalist_team_history' ) && false !== strpos( $q, 'OFFSET 200' );
+} );
+ep_check( '48h standard preflight succeeds with multi-batch research counts', is_array( $pre_48h ) && 206 === (int) ( $pre_48h['counts']['research_tool_results'] ?? -1 ) && 209 === (int) ( $pre_48h['counts']['journalist_history'] ?? -1 ) && 1 === (int) ( $pre_48h['counts']['research_approval_rounds'] ?? -1 ) && 1 === (int) ( $pre_48h['counts']['research_comment_reports'] ?? -1 ) && 1 === (int) ( $pre_48h['counts']['journalist_questions'] ?? -1 ) && 4 === (int) ( $pre_48h['counts']['research_costs'] ?? -1 ) );
+ep_check( '48h standard preflight streams minimal research columns in batches (no full rows, no payload/content columns)', empty( $heavy_preflight_queries ) && ! empty( $tool_offset_200 ) && ! empty( $hist_offset_200 ) );
+PressHub_AI_Diagnostics_Export::set_table_exists_override( static function ( $table ) {
+    if ( false !== strpos( (string) $table, 'token_logs' ) ) {
+        throw new RuntimeException( 'simulated preflight failure' );
+    }
+    return true;
+} );
+$GLOBALS['EP_HEADERS'] = [];
+$bad_preflight = ep_post( '/worker/export/preflight', ep_req( '/worker/export/preflight', array_merge( $EP_BODY_COMMON, [ 'preset' => 'standard' ] ), $H ) );
+ep_check( 'Unexpected preflight failure returns a structured JSON WP_Error instead of an uncaught 500', ep_err( $bad_preflight, 'export_preflight_failed', 500 ) && false !== strpos( (string) $bad_preflight->get_error_message(), 'Try a shorter time range' ) );
+PressHub_AI_Diagnostics_Export::set_table_exists_override( null );
+PressHub_AI_Diagnostics_Export::set_debug_log_path_override( null );
+ep_cleanup( $upload );
 
 echo "\nExportPullTest: " . ( 0 === $ep_failures ? "OK ({$ep_checks} checks)" : "FAIL ({$ep_failures} of {$ep_checks} checks failed)" ) . "\n";
 exit( 0 === $ep_failures ? 0 : 1 );
