@@ -115,6 +115,13 @@ scp -r presshub@192.168.77.199:/home/presshub/presshub-exports/EXPORT_ID exports
 chmod -R go-rwx exports/EXPORT_ID
 ```
 
+Exported timestamps are ISO-8601 UTC (`timestamp_utc` on `app_log` entries and
+`token_log`, `audit_log`, `qa_reviews`, `generation_records` and `journalist_history`
+rows; `app_log` timestamp-less continuation lines are attached to their parent entry as
+`continuation_lines`, with leading orphans in `unparsed_samples`). `token_log` rows add
+`action`, `journalist_history` rows add `status` and `summary`, and `qa_reviews` rows add
+`trigger` and `editorial`/`legal`/`seo` verdict blocks.
+
 `minimal` includes `app_log`, `token_log`, `audit_log`, `journalist_questions` and
 `research_costs`. `standard` adds `generation_records`, `qa_reviews`, `post_details`,
 `settings`, `environment`, `research_tool_results`, `research_approval_rounds`,

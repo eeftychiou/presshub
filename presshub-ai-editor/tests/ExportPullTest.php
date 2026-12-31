@@ -244,7 +244,7 @@ function ep_seed_full(): string {
     $GLOBALS['UPLOAD_DIR'] = $upload;
     PressHub_AI_Log_Paths::set_base_dir_override( null );
     $app = PressHub_AI_Log_Paths::get_file( 'app' );
-    file_put_contents( $app, "[2026-12-22 16:30:00 UTC] [INFO] [tr_ep] Note sk-EPAPPLEAK {\"post_id\":3303}\n" );
+    file_put_contents( $app, "[2026-12-22 16:30:00 UTC] [INFO] [tr_ep] Note sk-EPAPPLEAK {\"post_id\":3303}\nstack frame continuation\n" );
     $GLOBALS['EP_APP_FILE'] = $app;
 
     $GLOBALS['POSTS_STORE'][3303] = [
@@ -1060,6 +1060,14 @@ ep_check( 'research_comment_reports exports per-comment reports with outcome/not
 $hist_items = $pff['journalist_history']['rows'] ?? [];
 $hist_ids = array_map( 'intval', array_column( $hist_items, 'id' ) );
 ep_check( 'journalist_history exports in-period rows with decoded data and no out-of-period row', [ 201, 202, 203, 204 ] === $hist_ids && ! in_array( 205, $hist_ids, true ) && is_array( $hist_items[0]['data'] ?? null ) && ! isset( $hist_items[0]['data_json'] ) && 7 === (int) ( $pff['journalist_history']['availability']['retention_days'] ?? 0 ) );
+$all_hist_have_status_summary = true;
+foreach ( $hist_items as $h ) {
+    if ( '' === (string) ( $h['status'] ?? '' ) || '' === (string) ( $h['summary'] ?? '' ) ) {
+        $all_hist_have_status_summary = false;
+    }
+}
+ep_check( 'journalist_history rows include ISO-8601 UTC timestamp_utc, non-empty status and concise summary', $all_hist_have_status_summary && ( $hist_items[0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:20:00Z' && ( $hist_items[0]['status'] ?? '' ) === 'draft' && ( $hist_items[1]['status'] ?? '' ) === 'comments_open' && ( $hist_items[1]['summary'] ?? '' ) === 'Approval round comment report' && ( $hist_items[3]['status'] ?? '' ) === 'approved' && ( $hist_items[3]['summary'] ?? '' ) === 'Approved' && ( $hist_items[1]['timestamp_utc'] ?? '' ) === '2026-12-22T16:25:00Z' );
+ep_check( 'app_log multiline continuation is attached in the pull export without an unparsed cut', ( $pff['app_log']['entries'][0]['continuation_lines'][0] ?? '' ) === 'stack frame continuation' && ( $pff['app_log']['entries'][0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:30:00Z' && empty( $pff['app_log']['cuts'] ?? [] ) );
 $q_items = $pff['journalist_questions']['rows'] ?? [];
 ep_check( 'journalist_questions exports decoded choices/state and hides reply_code_hash', 1 === count( $q_items ) && 301 === (int) ( $q_items[0]['id'] ?? 0 ) && is_array( $q_items[0]['choices'] ?? null ) && is_array( $q_items[0]['state'] ?? null ) && is_array( $q_items[0]['contributions'] ?? null ) && ! isset( $q_items[0]['reply_code_hash'] ) );
 $cost_items = $pff['research_costs']['items'] ?? [];
