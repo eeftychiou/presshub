@@ -28,6 +28,12 @@ class PressHub_AI_Diagnostics_Export {
     const FORMAT_VER   = 1;
     const BATCH_SIZE   = 200;
     const LAST_PREFIX  = 'presshub_ai_export_last_';
+    /**
+     * Internal safety cap on the app_log `unparsed_samples` list (metadata is not
+     * covered by the streaming size check). Not a settings knob: it only bounds a
+     * diagnostic sample; the full orphan count stays in the part notes.
+     */
+    const UNPARSED_SAMPLE_LIMIT = 50;
 
     const PARTS = [
         'app_log',
@@ -1629,7 +1635,7 @@ class PressHub_AI_Diagnostics_Export {
                     'notes'        => array_values( $part_notes ),
                     'availability' => $part_availability,
                 ],
-                $part_extra,
+                self::deep_mask_strip( $part_extra ),
                 [
                     'problems' => array_values( $part_problems ),
                     'cuts'     => array_values( $part_cuts ),
@@ -1983,13 +1989,16 @@ class PressHub_AI_Diagnostics_Export {
                     } elseif ( ! $after_timestamped ) {
                         // A timestamp-less line before any entry in this file has no parent to attach to.
                         $orphans++;
-                        $orphan_samples[] = [ 'source' => $label, 'line' => $line ];
+                        if ( count( $orphan_samples ) < self::UNPARSED_SAMPLE_LIMIT ) {
+                            $orphan_samples[] = [ 'source' => $label, 'line' => $line ];
+                        }
                     }
                     // Otherwise it is a continuation of an excluded (out of range / filtered) entry.
                     continue;
                 }
                 if ( null !== $current ) {
                     if ( ! $add( $current ) ) {
+                        fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- read-only stream.
                         break 2;
                     }
                     $current = null;
@@ -2025,7 +2034,11 @@ class PressHub_AI_Diagnostics_Export {
             fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- read-only stream.
         }
         if ( $orphans > 0 ) {
-            $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines had no parseable timestamp and were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans );
+            if ( $orphans > count( $orphan_samples ) ) {
+                $notes[] = sprintf( /* translators: 1: total lines, 2: kept samples. */ __( '%1$d log lines had no parseable timestamp; the first %2$d were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans, count( $orphan_samples ) );
+            } else {
+                $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines had no parseable timestamp and were kept in unparsed_samples.', 'presshub-ai-editor' ), $orphans );
+            }
         }
         if ( $filtered_out > 0 ) {
             $notes[] = sprintf( /* translators: %d: lines. */ __( '%d log lines were outside the filters and were not included.', 'presshub-ai-editor' ), $filtered_out );
@@ -2035,7 +2048,7 @@ class PressHub_AI_Diagnostics_Export {
             'notes'        => $notes,
             'problems'     => $problems,
             'availability' => self::availability( 'app' ),
-            'extra'        => [ 'unparsed_samples' => $orphan_samples ],
+            'extra'        => [ 'unparsed_samples' => self::deep_mask_strip( $orphan_samples ) ],
         ];
     }
 

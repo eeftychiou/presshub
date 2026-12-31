@@ -152,7 +152,11 @@ function dx_seed(): string {
         '#0 /srv/app.php(44): handler()',
         '[2026-12-22 18:00:00 UTC] [INFO] [tr_late] Out of range later',
     ] ) . "\n" );
-    file_put_contents( $rot, "Orphan rotated line before any timestamp\n[2026-12-22 16:45:00 UTC] [WARNING] [tr_455] Rotated note\nRotated continuation line\n[2026-12-22 10:00:00 UTC] [INFO] [tr_old] Old rotated note\n" );
+    $rot_orphans = "Orphan rotated line before any timestamp password=ORPHANSECRET123\n";
+    for ( $i = 1; $i <= 59; $i++ ) {
+        $rot_orphans .= "Orphan rotated extra line {$i}\n";
+    }
+    file_put_contents( $rot, $rot_orphans . "[2026-12-22 16:45:00 UTC] [WARNING] [tr_455] Rotated note\nRotated continuation line\n[2026-12-22 10:00:00 UTC] [INFO] [tr_old] Old rotated note\n" );
     $GLOBALS['DX_APP_FILE'] = $app;
     $GLOBALS['DX_ROT_FILE'] = $rot;
 
@@ -281,6 +285,8 @@ $rot_app = array_values( array_filter( $app_entries, static function ( $e ) { re
 $research_app = array_values( array_filter( $app_entries, static function ( $e ) { return false !== strpos( (string) ( $e['line'] ?? '' ), 'Research note' ); } ) );
 dx_check( 'App log attaches multiline continuation lines to their parent entry', 1 === count( $multi_app ) && ( $multi_app[0]['continuation_lines'] ?? [] ) === [ 'PHP Warning: Division by zero in /srv/file.php on line 12', '#0 /srv/app.php(44): handler()' ] );
 dx_check( 'App log attaches rotated continuation and keeps leading timestamp-less lines in unparsed_samples', 1 === count( $rot_app ) && ( $rot_app[0]['continuation_lines'] ?? [] ) === [ 'Rotated continuation line' ] && count( array_filter( (array) ( $parts['app_log']['unparsed_samples'] ?? [] ), static function ( $s ) { return is_array( $s ) && false !== strpos( (string) ( $s['line'] ?? '' ), 'Orphan rotated line before any timestamp' ); } ) ) === 1 );
+dx_check( 'App log caps unparsed_samples and reports the full orphan count in notes', 50 === count( (array) ( $parts['app_log']['unparsed_samples'] ?? [] ) ) && ! empty( array_filter( (array) ( $parts['app_log']['notes'] ?? [] ), static function ( $n ) { return false !== strpos( (string) $n, '60' ); } ) ) );
+dx_check( 'App log masks secrets in unparsed_samples', false === strpos( (string) json_encode( $parts['app_log']['unparsed_samples'] ?? [] ), 'ORPHANSECRET123' ) );
 dx_check( 'App log has no unparsed_lines cut or partial status when continuations attach', ( $parts['app_log']['status'] ?? '' ) === 'ok' && empty( array_filter( (array) ( $parts['app_log']['cuts'] ?? [] ), static function ( $c ) { return ( $c['reason'] ?? '' ) === 'unparsed_lines'; } ) ) );
 dx_check( 'App log timestamp_utc is ISO-8601 UTC', 1 === count( $research_app ) && ( $research_app[0]['timestamp_utc'] ?? '' ) === '2026-12-22T16:30:00Z' );
 $tok_rows = $parts['token_log']['rows'] ?? [];
@@ -299,7 +305,7 @@ $social_items = $parts['social_state']['items'] ?? [];
 $social_jobs = array_values( array_filter( $social_items, static function ( $i ) { return ! isset( $i['kind'] ); } ) );
 dx_check( 'Social state includes jobs in range without payload/copy/metadata', count( $social_jobs ) === 2 && ! isset( $social_jobs[0]['post_copy'] ) && ! isset( $social_jobs[0]['metadata'] ) && ! isset( $social_jobs[0]['media_url'] ) );
 dx_check( 'Social worker item present', count( array_filter( $social_items, static function ( $i ) { return ( $i['kind'] ?? '' ) === 'worker'; } ) ) === 1 );
-dx_check( 'Secrets and forbidden fields absent from file', ! preg_match( '/sk-LEAK|supersecret|abcdef123456|sk-TOKENLEAK|sk-AUDITLEAK|QAHASHLEAK|qa-secret|HASHLEAK|REPLYHASHLEAK|HISTHASHLEAK|HISTREPLYHASHLEAK|CRONSECRET|sk-SOCIALLEAK|SHOULDCATCH|SHOULDNOTCOOKIE|TOKHASHLEAK|SHOULDNOTEXPORT/', $run['out'] ) );
+dx_check( 'Secrets and forbidden fields absent from file', ! preg_match( '/sk-LEAK|supersecret|abcdef123456|sk-TOKENLEAK|sk-AUDITLEAK|QAHASHLEAK|qa-secret|HASHLEAK|REPLYHASHLEAK|HISTHASHLEAK|HISTREPLYHASHLEAK|CRONSECRET|ORPHANSECRET123|sk-SOCIALLEAK|SHOULDCATCH|SHOULDNOTCOOKIE|TOKHASHLEAK|SHOULDNOTEXPORT/', $run['out'] ) );
 dx_check( 'Export audited as logs_exported without secrets', count( array_filter( $wpdb->tables['wp_presshub_ai_audit_logs'], static function ( $r ) { return ( $r['event_type'] ?? '' ) === 'logs_exported'; } ) ) >= 1 && false === strpos( json_encode( $wpdb->tables['wp_presshub_ai_audit_logs'] ), 'sk-LEAK' ) && false === strpos( json_encode( $wpdb->tables['wp_presshub_ai_audit_logs'] ), 'supersecret' ) );
 dx_check( 'Last export transient recorded', is_array( get_transient( 'presshub_ai_export_last_1' ) ) && ( get_transient( 'presshub_ai_export_last_1' )['status'] ?? '' ) === 'complete' );
 
