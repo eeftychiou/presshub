@@ -2540,6 +2540,7 @@ $told_now = PressHub_Social_Story_Check::told( 0, [ 'tiktok' ], 24, [ 'published
 assert_equals( 0, count( array_filter( $told_now, fn( $t ) => (int) $t['job_id'] === (int) $en_jobs[1]['id'] ) ), 'The story ledger skips the English copy of a story' );
 // Platforms for Other Languages (2.143.67): a platform left out keeps only its Greek short.
 assert_equals( [ 'tiktok', 'instagram', 'youtube', 'facebook', 'twitter' ], PressHub_Social_Settings_Storage::get_shorts_language_platforms(), 'Every platform gets the other languages by default' );
+assert_equals( PressHub_Social_Dispatcher::SHORTS_PLATFORM_ORDER, PressHub_Social_Settings_Storage::SHORTS_LANGUAGE_PLATFORMS, 'The language platforms list matches the shorts platforms, so a new shorts platform is never left out' );
 assert_equals( [ 'tiktok', 'facebook' ], PressHub_Social_Settings_Storage::sanitize_shorts_language_platforms( [ 'facebook', 'xx', 'tiktok', 'tiktok', '' ] ), 'Only known platforms are kept, in their order, once' );
 assert_equals( [], PressHub_Social_Settings_Storage::sanitize_shorts_language_platforms( [ '' ] ), 'Unticking every platform stores none' );
 update_option( 'presshub_social_shorts_languages', [ 'en', 'tr' ] );

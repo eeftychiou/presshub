@@ -4342,7 +4342,7 @@ escort
     'group' => 'where',
     'section' => 'presshub_social_media_specs_sec',
     'label' => 'Platforms for Other Languages',
-    'help' => 'Which platforms get the shorts in the languages above. A platform you untick keeps only its Greek short; the others still get every language. Each platform still needs its own Shorts switch on. Default: all platforms.',
+    'help' => 'Which platforms get the shorts in the languages above. A platform you untick keeps only its Greek short; the others still get every language. Each platform still needs its own Shorts switch on. Applies to shorts queued after you save. Default: all platforms.',
     'aliases' => [ 'Facebook languages', 'English on Facebook', 'Turkish on Facebook', 'languages per platform' ],
     'checkbox' => false,
     'secret' => false,

@@ -1686,7 +1686,7 @@ class PressHub_Social_Settings_Storage {
         return array_values( array_intersect( self::short_language_codes(), $value ) );
     }
 
-    /** Platforms a short can be posted on in another language, in the shorts' platform order. */
+    /** Platforms a short can be posted on in another language: PressHub_Social_Dispatcher::SHORTS_PLATFORM_ORDER (a test keeps them equal). */
     public const SHORTS_LANGUAGE_PLATFORMS = [ 'tiktok', 'instagram', 'youtube', 'facebook', 'twitter' ];
 
     /**

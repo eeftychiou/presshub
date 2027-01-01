@@ -799,7 +799,7 @@ class PressHub_Social_Settings_Render {
                 </label><br />
             <?php endforeach; ?>
         </fieldset>
-        <p class="description"><?php echo esc_html__( 'Which platforms get the shorts in the languages above. A platform you untick keeps only its Greek short; the others still get every language. Each platform still needs its own Shorts switch on. Default: all platforms.', 'presshub-ai-editor' ); ?></p>
+        <p class="description"><?php echo esc_html__( 'Which platforms get the shorts in the languages above. A platform you untick keeps only its Greek short; the others still get every language. Each platform still needs its own Shorts switch on. Applies to shorts queued after you save. Default: all platforms.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

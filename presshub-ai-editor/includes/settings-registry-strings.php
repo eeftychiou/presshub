@@ -604,7 +604,7 @@ __( 'English shorts', 'presshub-ai-editor' );
 __( 'Turkish shorts', 'presshub-ai-editor' );
 __( 'translated shorts', 'presshub-ai-editor' );
 __( 'Platforms for Other Languages', 'presshub-ai-editor' );
-__( 'Which platforms get the shorts in the languages above. A platform you untick keeps only its Greek short; the others still get every language. Each platform still needs its own Shorts switch on. Default: all platforms.', 'presshub-ai-editor' );
+__( 'Which platforms get the shorts in the languages above. A platform you untick keeps only its Greek short; the others still get every language. Each platform still needs its own Shorts switch on. Applies to shorts queued after you save. Default: all platforms.', 'presshub-ai-editor' );
 __( 'Facebook languages', 'presshub-ai-editor' );
 __( 'English on Facebook', 'presshub-ai-editor' );
 __( 'Turkish on Facebook', 'presshub-ai-editor' );
