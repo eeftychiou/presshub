@@ -12,6 +12,12 @@ require_once __DIR__ . '/../includes/class-settings-storage.php';
 require_once __DIR__ . '/../includes/class-model-tasks.php';
 require_once __DIR__ . '/../includes/class-api-client.php';
 
+// Issue #621: pin the log clock to the 2026 promo price period so these fixed
+// cost expectations stay deterministic whatever the date is when the test runs
+// (#498: Gemini 3.5/3.6 Flash prices rise on 2027-01-01, and rows are priced
+// by their created_at date).
+$GLOBALS['CURRENT_TEST_TIME'] = '2026-12-31 23:59:59';
+
 function flex_check( bool $ok, string $what ): void {
     if ( ! $ok ) {
         throw new RuntimeException( 'FAILED: ' . $what );
@@ -105,7 +111,7 @@ $b = flex_bodies();
 flex_check( 1 === count( $b ) && 'flex' === ( $b[0][0]['serviceTier'] ?? '' ) && 240 === $b[0][1], 'Flex request with the Flex wait' );
 $stats = PressHub_AI_Token_Logger::get_summary_stats( 'all' );
 flex_check( 1 === $stats['flex_calls'] && 0 === $stats['flex_fallbacks'], 'one Flex call counted' );
-// 3.5 Flash routes to 3.6 Flash: 1M in at $0.75 + 100k out at $3.75 = $1.125 Standard, $0.5625 on Flex.
+// 3.5 Flash routes to 3.6 Flash: 1M in at $0.75 + 100k out at $3.75 = $1.125 Standard, $0.5625 on Flex (2026 rates pinned above).
 flex_check( abs( $stats['cost_total'] - 0.5625 ) < 0.0001, 'Flex call at half price (got ' . $stats['cost_total'] . ')' );
 flex_check( abs( $stats['flex_saved_usd'] - 0.5625 ) < 0.0001, 'saving shown' );
 // A task that is not ticked stays on Standard.
