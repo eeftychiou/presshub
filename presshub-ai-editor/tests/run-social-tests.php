@@ -2538,6 +2538,25 @@ PressHub_Social_Queue::update_job( (int) $en_jobs[1]['id'], [ 'status' => 'publi
 PressHub_Social_Queue::update_job( (int) $el_jobs[1]['id'], [ 'status' => 'published' ] );
 $told_now = PressHub_Social_Story_Check::told( 0, [ 'tiktok' ], 24, [ 'published' ] );
 assert_equals( 0, count( array_filter( $told_now, fn( $t ) => (int) $t['job_id'] === (int) $en_jobs[1]['id'] ) ), 'The story ledger skips the English copy of a story' );
+// Platforms for Other Languages (2.143.67): a platform left out keeps only its Greek short.
+assert_equals( [ 'tiktok', 'instagram', 'youtube', 'facebook', 'twitter' ], PressHub_Social_Settings_Storage::get_shorts_language_platforms(), 'Every platform gets the other languages by default' );
+assert_equals( PressHub_Social_Dispatcher::SHORTS_PLATFORM_ORDER, PressHub_Social_Settings_Storage::SHORTS_LANGUAGE_PLATFORMS, 'The language platforms list matches the shorts platforms, so a new shorts platform is never left out' );
+assert_equals( [ 'tiktok', 'facebook' ], PressHub_Social_Settings_Storage::sanitize_shorts_language_platforms( [ 'facebook', 'xx', 'tiktok', 'tiktok', '' ] ), 'Only known platforms are kept, in their order, once' );
+assert_equals( [], PressHub_Social_Settings_Storage::sanitize_shorts_language_platforms( [ '' ] ), 'Unticking every platform stores none' );
+update_option( 'presshub_social_shorts_languages', [ 'en', 'tr' ] );
+$plat_jobs = [];
+foreach ( [ 'tiktok', 'facebook', 'instagram' ] as $plat ) {
+    $plat_jobs[] = [ 'post_id' => 880, 'platform' => $plat, 'scheduled_at' => '2027-01-01 10:00:00', 'metadata' => [ PressHub_Social_TikTok_Shorts::JOB_META_KEY => [ 'index' => 0, 'count' => 1 ] ] ];
+}
+assert_equals( 6, count( PressHub_Social_TikTok_Shorts::language_jobs( $plat_jobs ) ), 'With every platform on, each platform gets each language' );
+update_option( 'presshub_social_shorts_language_platforms', [ 'tiktok', 'instagram', 'youtube', 'twitter' ] );
+$no_fb = PressHub_Social_TikTok_Shorts::language_jobs( $plat_jobs );
+assert_equals( 4, count( $no_fb ), 'With Facebook unticked, only the other platforms get language copies' );
+assert_equals( 0, count( array_filter( $no_fb, fn( $j ) => 'facebook' === $j['platform'] ) ), 'Facebook gets no English or Turkish short' );
+assert_equals( 6, count( PressHub_Social_TikTok_Shorts::language_jobs( $plat_jobs, true ) ), 'A test render is still made in every language' );
+update_option( 'presshub_social_shorts_language_platforms', [] );
+assert_equals( 0, count( PressHub_Social_TikTok_Shorts::language_jobs( $plat_jobs ) ), 'With no platform ticked, no language copies are made' );
+delete_option( 'presshub_social_shorts_language_platforms' );
 delete_option( 'presshub_social_shorts_languages' );
 PressHub_Social_TikTok_Shorts::set_ai_caller( function ( string $sys, string $user ) use ( &$shorts_ai_calls, $short_json ) {
     $shorts_ai_calls[] = $user;

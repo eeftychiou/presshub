@@ -864,6 +864,14 @@ class PressHub_Social_Settings {
         );
 
         add_settings_field(
+            'presshub_social_shorts_language_platforms',
+            __( 'Platforms for Other Languages', 'presshub-ai-editor' ),
+            [ $render, 'render_shorts_language_platforms_field' ],
+            'presshub_social_shorts',
+            'presshub_social_shorts_where_sec'
+        );
+
+        add_settings_field(
             'presshub_social_shorts_language_delay_minutes',
             __( 'Time Before Each Language Version', 'presshub-ai-editor' ),
             [ $render, 'render_number_field' ],

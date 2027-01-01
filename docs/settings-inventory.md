@@ -15,10 +15,10 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Writing & QA (`writing-qa`) | 32 | 0 | 0 |
 | Daily Briefing (`daily-briefing`) | 144 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
-| Social publishing (`social-publishing`) | 94 | 0 | 0 |
+| Social publishing (`social-publishing`) | 95 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 20 | 0 | 0 |
-| **Total** | **458** | | |
+| **Total** | **459** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 56 option(s); both lists are at the end.
 
@@ -359,7 +359,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_fact_checks_budgets` | Fact check context per AI task (characters) | array | characters | ai / knowledge |  |
 | `presshub_ai_corrections_budgets` | Corrections context per AI task (characters) | array | characters | ai / knowledge |  |
 
-## Social publishing (`social-publishing`, 94)
+## Social publishing (`social-publishing`, 95)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -409,6 +409,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_youtube_category_id` | YouTube Category | integer | category ID | social / shorts |  |
 | `presshub_social_tiktok_article_shorts_enabled` | Article Shorts | boolean |  | social / shorts | checkbox, needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` or `presshub_social_tiktok_slides_enabled` on |
 | `presshub_social_shorts_languages` | Shorts in Other Languages | array |  | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on, was: English shorts; Turkish shorts; translated shorts; Türkçe |
+| `presshub_social_shorts_language_platforms` | Platforms for Other Languages | array |  | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on, was: Facebook languages; English on Facebook; Turkish on Facebook; languages per platform |
 | `presshub_social_shorts_language_delay_minutes` | Time Before Each Language Version (min) | integer | min | social / shorts | needs `presshub_social_tiktok_shorts_enabled` or `presshub_social_instagram_shorts_enabled` or `presshub_social_facebook_shorts_enabled` or `presshub_social_twitter_shorts_enabled` or `presshub_social_youtube_shorts_enabled` on |
 | `presshub_social_light_story_enabled` | Daily Light Story | boolean |  | social / shorts | checkbox, was: light story; feel-good story; good news; ελαφριά ιστορία |
 | `presshub_social_light_story_hour` | Light Story Time (hour) | integer | hour | social / shorts | needs `presshub_social_light_story_enabled` on |

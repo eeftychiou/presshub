@@ -603,6 +603,12 @@ __( 'Also post every video short (the daily brief, story shorts and article shor
 __( 'English shorts', 'presshub-ai-editor' );
 __( 'Turkish shorts', 'presshub-ai-editor' );
 __( 'translated shorts', 'presshub-ai-editor' );
+__( 'Platforms for Other Languages', 'presshub-ai-editor' );
+__( 'Which platforms get the shorts in the languages above. A platform you untick keeps only its Greek short; the others still get every language. Each platform still needs its own Shorts switch on. Applies to shorts queued after you save. Default: all platforms.', 'presshub-ai-editor' );
+__( 'Facebook languages', 'presshub-ai-editor' );
+__( 'English on Facebook', 'presshub-ai-editor' );
+__( 'Turkish on Facebook', 'presshub-ai-editor' );
+__( 'languages per platform', 'presshub-ai-editor' );
 __( 'Time Before Each Language Version (min)', 'presshub-ai-editor' );
 __( 'Minutes between a short and its version in the next language, so the same account does not post them all at once. With English and Turkish on, the English short goes out this long after the Greek one and the Turkish one this long after the English.', 'presshub-ai-editor' );
 __( 'Daily Light Story', 'presshub-ai-editor' );

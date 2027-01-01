@@ -777,6 +777,32 @@ class PressHub_Social_Settings_Render {
         <?php
     }
 
+    public function render_shorts_language_platforms_field(): void {
+        $option  = 'presshub_social_shorts_language_platforms';
+        $enabled = PressHub_Social_Settings_Storage::get_shorts_language_platforms();
+        $labels  = [
+            'tiktok'    => __( 'TikTok', 'presshub-ai-editor' ),
+            'instagram' => __( 'Instagram', 'presshub-ai-editor' ),
+            'youtube'   => __( 'YouTube', 'presshub-ai-editor' ),
+            'facebook'  => __( 'Facebook', 'presshub-ai-editor' ),
+            'twitter'   => __( 'X', 'presshub-ai-editor' ),
+        ];
+        ?>
+        <input type="hidden" name="<?php echo esc_attr( $option ); ?>_present" value="1" />
+        <input type="hidden" name="<?php echo esc_attr( $option ); ?>[]" value="" />
+        <fieldset>
+            <legend class="screen-reader-text"><?php echo esc_html__( 'Platforms for Other Languages', 'presshub-ai-editor' ); ?></legend>
+            <?php foreach ( PressHub_Social_Settings_Storage::SHORTS_LANGUAGE_PLATFORMS as $platform ) : ?>
+                <label>
+                    <input type="checkbox" name="<?php echo esc_attr( $option ); ?>[]" id="<?php echo esc_attr( $option . '_' . $platform ); ?>" value="<?php echo esc_attr( $platform ); ?>" <?php checked( in_array( $platform, $enabled, true ) ); ?> />
+                    <?php echo esc_html( $labels[ $platform ] ); ?>
+                </label><br />
+            <?php endforeach; ?>
+        </fieldset>
+        <p class="description"><?php echo esc_html__( 'Which platforms get the shorts in the languages above. A platform you untick keeps only its Greek short; the others still get every language. Each platform still needs its own Shorts switch on. Applies to shorts queued after you save. Default: all platforms.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
     public function render_tiktok_slides_enabled_field(): void {
         $enabled = PressHub_Social_Settings_Storage::get_tiktok_slides_enabled();
         ?>
