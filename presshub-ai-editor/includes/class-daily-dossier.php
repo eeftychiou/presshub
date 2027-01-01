@@ -396,6 +396,7 @@ class PressHub_AI_Daily_Dossier {
             'stories_updated' => $merge['updated'],
             'quotes_dropped'  => (int) $parsed['quotes_dropped'],
             'stories_dropped' => (int) $parsed['stories_dropped'],
+            'merged_flagged'  => (array) $parsed['merged_flagged'],
             'record_id'       => $record_id,
         ];
         $dossier['history'] = array_slice( $dossier['history'], -self::HISTORY_MAX );
@@ -406,12 +407,21 @@ class PressHub_AI_Daily_Dossier {
         }
 
         if ( class_exists( 'PressHub_AI_Logger' ) ) {
+            if ( ! empty( $parsed['merged_flagged'] ) ) {
+                PressHub_AI_Logger::warning( sprintf( 'Daily dossier: flagged %d story(ies) possibly joining a second event for %s: %s', count( $parsed['merged_flagged'] ), $date, implode( ', ', array_column( $parsed['merged_flagged'], 'key' ) ) ), [
+                    'date'           => $date,
+                    'trigger'        => $trigger,
+                    'record_id'      => $record_id,
+                    'merged_flagged' => $parsed['merged_flagged'],
+                ] );
+            }
             PressHub_AI_Logger::info( sprintf( 'Daily dossier %s for %s: %d new item(s), %d new and %d updated stories (%d in all).', 'build' === $mode ? 'built' : 'updated', $date, count( $items ), $merge['new'], $merge['updated'], count( $dossier['stories'] ) ), [
                 'date'            => $date,
                 'trigger'         => $trigger,
                 'revision'        => $dossier['revision'],
                 'quotes_dropped'  => $parsed['quotes_dropped'],
                 'stories_dropped' => $parsed['stories_dropped'],
+                'merged_flagged'  => array_column( $parsed['merged_flagged'], 'key' ),
                 'left_out'        => $batch['left_out'],
                 'record_id'       => $record_id,
             ] );
@@ -818,10 +828,11 @@ class PressHub_AI_Daily_Dossier {
     /**
      * Check the AI's stories: keys, fields, sources and quotes. A quote that
      * is not word for word in the item it names is dropped; a story with no
-     * known source is dropped.
+     * known source is dropped; a story the one-event heuristic flags is kept
+     * and recorded as a warning in merged_flagged.
      *
      * @param array $items This call's items (ref => content for the checks).
-     * @return array{stories: array, quotes_dropped: int, stories_dropped: int}|WP_Error
+     * @return array{stories: array, quotes_dropped: int, stories_dropped: int, merged_flagged: array}|WP_Error
      */
     public static function parse_response( string $raw, array $items ) {
         $clean = trim( $raw );
@@ -845,6 +856,7 @@ class PressHub_AI_Daily_Dossier {
         $stories         = [];
         $quotes_dropped  = 0;
         $stories_dropped = 0;
+        $merged_flagged  = [];
         foreach ( $data['stories'] as $s ) {
             if ( ! is_array( $s ) ) {
                 $stories_dropped++;
@@ -904,7 +916,8 @@ class PressHub_AI_Daily_Dossier {
             $whats_new = self::text( $s['whats_new'] ?? '', 800 );
             // #455 slice 1 (#460): one event per story. A sentence that starts
             // with a separate-event phrase and names a new actor/body joins a
-            // second event; reject it so the existing retry asks for a split.
+            // second event. #598 option B: the heuristic is advisory only — keep
+            // the story and record a warning so no legitimate story is lost.
             if ( class_exists( 'PressHub_AI_Research_Story_Scope' ) ) {
                 $joined = PressHub_AI_Research_Story_Scope::separate_event_sentence( [
                     'title'   => $title,
@@ -912,14 +925,10 @@ class PressHub_AI_Daily_Dossier {
                     'facts'   => $facts,
                 ] );
                 if ( '' !== $joined ) {
-                    return new WP_Error(
-                        'dossier_merged_story',
-                        sprintf(
-                            'the story "%1$s" joins a second unrelated event ("%2$s"). Return one event per story: give the second event its own key, title, summary, facts, quotes and sources.',
-                            $key,
-                            mb_substr( $joined, 0, 200, 'UTF-8' )
-                        )
-                    );
+                    $merged_flagged[] = [
+                        'key'      => $key,
+                        'sentence' => mb_substr( $joined, 0, 200, 'UTF-8' ),
+                    ];
                 }
             }
             $status = (string) ( $s['status'] ?? 'new' );
@@ -939,7 +948,7 @@ class PressHub_AI_Daily_Dossier {
         if ( empty( $stories ) && ! empty( $data['stories'] ) ) {
             return new WP_Error( 'dossier_no_valid_stories', 'no story had a key, a title and a source code from the material.' );
         }
-        return [ 'stories' => $stories, 'quotes_dropped' => $quotes_dropped, 'stories_dropped' => $stories_dropped ];
+        return [ 'stories' => $stories, 'quotes_dropped' => $quotes_dropped, 'stories_dropped' => $stories_dropped, 'merged_flagged' => $merged_flagged ];
     }
 
     /**
