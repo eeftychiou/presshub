@@ -405,9 +405,9 @@ $merged_3303 = json_encode( [ 'stories' => [ [
     'quotes' => [ [ 'text' => 'Η διαδικασία συνεχίζεται κανονικά', 'speaker' => 'Γενικός Γραμματέας', 'ref' => 'I1' ] ],
     'sources' => [ 'I1' ],
 ] ] ], JSON_UNESCAPED_UNICODE );
-$parsed_3303 = $D::parse_response( (string) $merged_3303, $items_3303 );
-dd_check( 'post 3303 dossier story joining two events is rejected', is_wp_error( $parsed_3303 ) && 'dossier_merged_story' === $parsed_3303->get_error_code() );
-dd_check( 'merged-story rejection names the story', is_wp_error( $parsed_3303 ) && false !== strpos( $parsed_3303->get_error_message(), 'kyvernisi-kypriako-epafes' ) );
+$parsed_3303  = $D::parse_response( (string) $merged_3303, $items_3303 );
+$flagged_3303 = is_array( $parsed_3303 ) ? (array) ( $parsed_3303['merged_flagged'] ?? [] ) : [];
+dd_check( 'only flagged story is kept with warning', is_array( $parsed_3303 ) && 1 === count( $parsed_3303['stories'] ) && 'kyvernisi-kypriako-epafes' === $parsed_3303['stories'][0]['key'] && 1 === count( $flagged_3303 ) && 'kyvernisi-kypriako-epafes' === $flagged_3303[0]['key'] && 0 === (int) $parsed_3303['stories_dropped'] );
 $same_event = json_encode( [ 'stories' => [ [
     'key' => 'un-succession', 'title' => 'Ο ΓΓ του ΟΗΕ μίλησε για τη διαδικασία επιλογής', 'category' => 'Διεθνή', 'importance' => 4, 'status' => 'new',
     'summary' => 'Ο ΓΓ του ΟΗΕ περιέγραψε τα επόμενα βήματα. Παράλληλα, ο ΓΓ του ΟΗΕ είπε ότι η διαδικασία συνεχίζεται κανονικά.',
@@ -416,7 +416,7 @@ $same_event = json_encode( [ 'stories' => [ [
     'sources' => [ 'I1' ],
 ] ] ], JSON_UNESCAPED_UNICODE );
 $parsed_same = $D::parse_response( (string) $same_event, $items_3303 );
-dd_check( 'a consequence with the same actors is accepted, verbatim quote kept', is_array( $parsed_same ) && 1 === count( $parsed_same['stories'] ) && 1 === count( $parsed_same['stories'][0]['quotes'] ) );
+dd_check( 'a consequence with the same actors is accepted, verbatim quote kept', is_array( $parsed_same ) && 1 === count( $parsed_same['stories'] ) && 1 === count( $parsed_same['stories'][0]['quotes'] ) && empty( $parsed_same['merged_flagged'] ) );
 $split_3303 = json_encode( [ 'stories' => [
     [
         'key' => 'kyvernisi-kypriako-epafes', 'title' => 'Αδιέξοδο στη διαδοχή του ΓΓ του ΟΗΕ', 'category' => 'Κυπριακό', 'importance' => 4, 'status' => 'new',
@@ -434,6 +434,85 @@ $split_3303 = json_encode( [ 'stories' => [
 ] ], JSON_UNESCAPED_UNICODE );
 $parsed_split = $D::parse_response( (string) $split_3303, $items_3303 );
 dd_check( 'post 3303 split into two single-event stories is accepted', is_array( $parsed_split ) && 2 === count( $parsed_split['stories'] ) && [ 'kyvernisi-kypriako-epafes', 'kombos-israel' ] === array_column( $parsed_split['stories'], 'key' ) );
+
+// #598 option B: a flagged story in one answer is kept and never aborts the build.
+$mixed_3303 = json_encode( [ 'stories' => [
+    [
+        'key' => 'kyvernisi-kypriako-epafes', 'title' => 'Αδιέξοδο στη διαδοχή του ΓΓ του ΟΗΕ', 'category' => 'Κυπριακό', 'importance' => 4, 'status' => 'new',
+        'summary' => 'Η διαδικασία επιλογής του επόμενου ΓΓ του ΟΗΕ βρίσκεται σε αδιέξοδο. Παράλληλα, ο Κωνσταντίνος Κόμπος πραγματοποίησε διευρυμένες επαφές στο Ισραήλ για τον περιφερειακό ρόλο των ΗΠΑ.',
+        'facts' => [ 'Η διαδικασία συνεχίζεται κανονικά.' ],
+        'quotes' => [ [ 'text' => 'Η διαδικασία συνεχίζεται κανονικά', 'speaker' => 'Γενικός Γραμματέας', 'ref' => 'I1' ] ],
+        'sources' => [ 'I1' ],
+    ],
+    [
+        'key' => 'kombos-israel', 'title' => 'Ο Κωνσταντίνος Κόμπος στο Ισραήλ', 'category' => 'Διεθνή', 'importance' => 3, 'status' => 'new',
+        'summary' => 'Ο Κωνσταντίνος Κόμπος πραγματοποίησε επαφές στο Ισραήλ για τον ρόλο των ΗΠΑ.',
+        'facts' => [ 'Επαφές στο Ισραήλ.' ],
+        'quotes' => [], 'sources' => [ 'I1' ],
+    ],
+] ], JSON_UNESCAPED_UNICODE );
+$parsed_mixed  = $D::parse_response( (string) $mixed_3303, $items_3303 );
+$flagged_mixed = is_array( $parsed_mixed ) ? (array) ( $parsed_mixed['merged_flagged'] ?? [] ) : [];
+dd_check( 'flagged story is kept with the rest of the answer', is_array( $parsed_mixed ) && 2 === count( $parsed_mixed['stories'] ) && [ 'kyvernisi-kypriako-epafes', 'kombos-israel' ] === array_column( $parsed_mixed['stories'], 'key' ) && 0 === (int) $parsed_mixed['stories_dropped'] && 0 === (int) $parsed_mixed['quotes_dropped'] && 1 === count( $parsed_mixed['stories'][0]['quotes'] ) );
+dd_check( 'flag records the story key and the sentence', 1 === count( $flagged_mixed ) && 'kyvernisi-kypriako-epafes' === $flagged_mixed[0]['key'] && false !== strpos( $flagged_mixed[0]['sentence'], 'Κωνσταντίνος Κόμπος' ) );
+
+// #598 live evidence: Greek transition sentences (Παράλληλα / Στο μεταξύ) that
+// introduce another actor are kept; the warning is recorded only.
+$parallel_cases = [
+    [ 'key' => 'diethni-gegonota-usa-cuba', 'title' => 'ΗΠΑ και Κούβα: νέα ένταση', 'summary' => 'Παράλληλα, στην Κύπρο συνδικαλιστικές οργανώσεις καταδίκασαν την επίθεση.' ],
+    [ 'key' => 'kypros-trapeza-kybernoepithesi', 'title' => 'Κυβερνοεπίθεση σε κυπριακές τράπεζες', 'summary' => 'Στο μεταξύ, οι εποπτικές αρχές σε Ευρώπη, Ασία και Αμερική εντείνουν τα τεστ αντοχής.' ],
+    [ 'key' => 'syntaxi-metarrythmisi-kypros', 'title' => 'Μεταρρύθμιση στη σύνταξη', 'summary' => 'Παράλληλα, τα συνδικάτα επαναφέρουν τις διεκδικήσεις τους για το πέναλτι του 12%, όπως δήλωσε ο γενικός γραμματέας της ΠΑΣΥΔΥ.' ],
+    [ 'key' => 'diethni-gegonota-usa-cuba', 'title' => 'Κόντρα για την Κούβα', 'summary' => 'Παράλληλα, ο υπουργός Εξωτερικών Μάρκο Ρούμπιο διευκρίνισε ότι οι ΗΠΑ δεν επιδιώκουν να κυριαρχήσουν στην Κούβα.' ],
+    [ 'key' => 'diethni-gegonota-usa-cuba', 'title' => 'Διεθνής αντίδραση', 'summary' => 'Παράλληλα υπεγράφη κοινή δήλωση της ομάδας «Ασπίδα της Αμερικής».' ],
+    [ 'key' => 'ksypni-stathmefsi-lemesos', 'title' => 'Στάθμευση στη Λεμεσό', 'summary' => 'Παράλληλα, ο δήμαρχος Γιάννης Αρμεύτης συναντήθηκε με καταστηματάρχες της οδού Ανεξαρτησίας.' ],
+    [ 'key' => 'diethni-gegonota-us-ukraine', 'title' => 'Συμφωνία για αιχμαλώτους', 'summary' => 'Παράλληλα, ο Ντόναλντ Τραμπ ανακοίνωσε νέα συμφωνία για ανταλλαγή 1.404 αιχμαλώτων.' ],
+];
+$companion = [
+    'key' => 'companion-valid', 'title' => 'Ένα θέμα', 'summary' => 'Μια απλή εξέλιξη χωρίς άλλο γεγονός.', 'facts' => [], 'quotes' => [], 'sources' => [ 'I1' ],
+];
+foreach ( $parallel_cases as $case ) {
+    $raw = json_encode( [ 'stories' => [
+        [ 'key' => $case['key'], 'title' => $case['title'], 'summary' => $case['summary'], 'facts' => [], 'quotes' => [], 'sources' => [ 'I1' ] ],
+        $companion,
+    ] ], JSON_UNESCAPED_UNICODE );
+    $p = $D::parse_response( (string) $raw, $items_3303 );
+    $flag = is_array( $p ) ? (array) ( $p['merged_flagged'] ?? [] ) : [];
+    $ok = is_array( $p ) && 2 === count( $p['stories'] ) && [ $case['key'], 'companion-valid' ] === array_column( $p['stories'], 'key' ) && $case['summary'] === $p['stories'][0]['summary'] && 0 === (int) $p['stories_dropped'] && 1 === count( $flag ) && $case['key'] === $flag[0]['key'] && 1 === preg_match( '/^(Παράλληλα|Στο μεταξύ)/u', $flag[0]['sentence'] );
+    dd_check( 'Παράλληλα flag (' . $case['key'] . '): story kept, warning recorded', $ok );
+}
+// Refresh with a Greek flagged story next to a good one keeps both and logs one warning.
+$harvester->save_snapshot( $date, [ 'articles' => array_merge( $morning['articles'], $noon['articles'], [
+    [ 'id' => 'm598', 'url' => 'https://politis.com.cy/m598', 'title' => 'Ένα ακόμη θέμα', 'content' => 'Το τελευταίο υλικό της ημέρας.', 'source' => 'politis.com.cy' ],
+] ) ], 'noon' );
+$batch598 = $D::collect_items( $date, $D::load( $date ) );
+$ref598   = $batch598['items'][0]['ref'] ?? 'I1';
+$D::set_ai_caller( static function ( $sys, $user ) use ( $ref598 ) {
+    return json_encode( [ 'stories' => [
+        [
+            'key' => 'diethni-gegonota-us-ukraine', 'title' => 'Συμφωνία για αιχμαλώτους', 'importance' => 4, 'status' => 'new',
+            'summary' => 'Παράλληλα, ο Ντόναλντ Τραμπ ανακοίνωσε νέα συμφωνία για ανταλλαγή 1.404 αιχμαλώτων.',
+            'facts' => [], 'quotes' => [], 'sources' => [ $ref598 ],
+        ],
+        [
+            'key' => 'nea-egkrisi', 'title' => 'Νέα έγκριση', 'importance' => 3, 'status' => 'new',
+            'summary' => 'Η Βουλή ενέκρινε τον νέο κανονισμό.', 'facts' => [], 'quotes' => [], 'sources' => [ $ref598 ],
+        ],
+    ] ], JSON_UNESCAPED_UNICODE );
+} );
+$log598 = sys_get_temp_dir() . '/presshub-dossier-log598-' . getmypid() . '.log';
+@unlink( $log598 );
+PressHub_AI_Logger::set_log_file_path( $log598 );
+$res598 = $D::refresh( $date, 'test' );
+PressHub_AI_Logger::set_log_file_path( null );
+$log_text598 = (string) @file_get_contents( $log598 );
+@unlink( $log598 );
+$dos598 = $D::load( $date );
+$last598    = end( $dos598['history'] );
+$flagged598 = (array) ( $last598['merged_flagged'] ?? [] );
+dd_check( 'refresh: Greek flagged story is kept and does not abort the build', is_array( $res598 ) && in_array( $res598['status'], [ 'built', 'updated' ], true ) && isset( $dos598['stories']['nea-egkrisi'] ) && isset( $dos598['stories']['diethni-gegonota-us-ukraine'] ) && false !== mb_strpos( $dos598['stories']['diethni-gegonota-us-ukraine']['summary'], 'Παράλληλα' ) );
+dd_check( 'refresh: Greek merged flag recorded in history', 0 === (int) $last598['stories_dropped'] && 1 === count( $flagged598 ) && 'diethni-gegonota-us-ukraine' === $flagged598[0]['key'] && false !== mb_strpos( $flagged598[0]['sentence'], 'Παράλληλα' ) );
+dd_check( 'refresh: one WARNING log line records the flag', 1 === preg_match_all( '/\[WARNING\][^\n]*Daily dossier: flagged/', $log_text598 ) && false !== mb_strpos( $log_text598, 'diethni-gegonota-us-ukraine' ) && false !== mb_strpos( $log_text598, 'Παράλληλα' ) );
+$D::set_ai_caller( null );
 
 $D::set_ai_caller( null );
 $D::set_now( null );
