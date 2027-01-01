@@ -348,6 +348,11 @@ class PressHub_Social_Settings_Storage {
             'sanitize_callback' => [ __CLASS__, 'sanitize_shorts_languages' ],
             'default'           => [],
         ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_shorts_language_platforms', [
+            'type'              => 'array',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_shorts_language_platforms' ],
+            'default'           => self::SHORTS_LANGUAGE_PLATFORMS,
+        ] );
         PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_shorts_language_delay_minutes', [
             'type'              => 'integer',
             'sanitize_callback' => [ __CLASS__, 'sanitize_shorts_language_delay_minutes' ],
@@ -1679,6 +1684,30 @@ class PressHub_Social_Settings_Storage {
         }
         $value = is_array( $value ) ? array_map( 'strval', $value ) : [];
         return array_values( array_intersect( self::short_language_codes(), $value ) );
+    }
+
+    /** Platforms a short can be posted on in another language, in the shorts' platform order. */
+    public const SHORTS_LANGUAGE_PLATFORMS = [ 'tiktok', 'instagram', 'youtube', 'facebook', 'twitter' ];
+
+    /**
+     * Platforms that get the shorts in other languages (2.143.67): a platform left out keeps
+     * only its Greek short. Default: every platform, as before the setting existed.
+     *
+     * @return string[] Known platforms in SHORTS_LANGUAGE_PLATFORMS order.
+     */
+    public static function get_shorts_language_platforms(): array {
+        $value = get_option( 'presshub_social_shorts_language_platforms', self::SHORTS_LANGUAGE_PLATFORMS );
+        $value = is_array( $value ) ? array_map( 'strval', $value ) : self::SHORTS_LANGUAGE_PLATFORMS;
+        return array_values( array_intersect( self::SHORTS_LANGUAGE_PLATFORMS, $value ) );
+    }
+
+    /** Known platforms only, each once; not in this save (another form) keeps what is stored. */
+    public static function sanitize_shorts_language_platforms( $value ): array {
+        if ( null === $value && empty( $_POST['presshub_social_shorts_language_platforms_present'] ) && ! empty( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+            return self::get_shorts_language_platforms();
+        }
+        $value = is_array( $value ) ? array_map( 'strval', $value ) : [];
+        return array_values( array_intersect( self::SHORTS_LANGUAGE_PLATFORMS, $value ) );
     }
 
     /** Default minutes between a short and its version in the next language. */

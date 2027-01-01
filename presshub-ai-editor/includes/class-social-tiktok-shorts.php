@@ -108,7 +108,8 @@
  * Shorts in other languages (2.96.0, `presshub_social_shorts_languages`): every video short job
  * (build_jobs(): the daily brief, story shorts, article shorts, test renders) gets a copy per
  * language turned on, marked `metadata.tiktok_short.lang`, on the same platform and account,
- * `presshub_social_shorts_language_delay_minutes` after the version before it. A language job
+ * `presshub_social_shorts_language_delay_minutes` after the version before it, on the platforms
+ * in `presshub_social_shorts_language_platforms` (2.143.67, default all). A language job
  * shares the Greek job's plan and story images; at preparation translate_short() translates
  * the Greek short (one JSON call with the shorts' model, action `social_short_translation`, no
  * agenda or fiches: the translation says what the Greek says), line by line with the speaker
@@ -528,7 +529,8 @@ class PressHub_Social_TikTok_Shorts {
     /**
      * The copies of a post's short jobs in the other languages turned on (2.96.0): the same
      * platform, story and plan, marked `lang`, each language the language delay after the one
-     * before it (a test render at once). Their post text is the translated caption.
+     * before it (a test render at once). Their post text is the translated caption. Only the
+     * platforms in `presshub_social_shorts_language_platforms` get them (a test render always).
      *
      * @param array<int, array> $jobs The Greek jobs, as build_jobs() made them.
      * @return array<int, array>
@@ -536,8 +538,14 @@ class PressHub_Social_TikTok_Shorts {
     public static function language_jobs( array $jobs, bool $test = false ): array {
         $out   = [];
         $delay = $test ? 0 : PressHub_Social_Settings_Storage::get_shorts_language_delay_minutes() * 60;
+        // A test render is always made in every language; a platform left out of Platforms
+        // for Other Languages keeps only its Greek short (2.143.67).
+        $platforms = PressHub_Social_Settings_Storage::get_shorts_language_platforms();
         foreach ( PressHub_Social_Settings_Storage::get_shorts_languages() as $k => $lang ) {
             foreach ( $jobs as $job ) {
+                if ( ! $test && ! in_array( (string) ( $job['platform'] ?? '' ), $platforms, true ) ) {
+                    continue;
+                }
                 $meta                          = $job['metadata'][ self::JOB_META_KEY ];
                 $meta['lang']                  = $lang;
                 $job['metadata']               = [ self::JOB_META_KEY => $meta ];
