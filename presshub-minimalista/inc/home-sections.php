@@ -40,12 +40,12 @@ add_action( 'kadence_before_content', 'presshub_minimalista_home_sections', 5 );
  * Latest posts for the featured grid. The large centre card goes to the
  * newest post that has a featured image.
  *
- * @return WP_Post[] Five posts, centre post at index 2.
+ * @return WP_Post[] Posts for the grid (centre post at index 2), then the extra posts.
  */
 function presshub_minimalista_featured_posts() {
 	$posts = get_posts(
 		array(
-			'numberposts'         => 5,
+			'numberposts'         => presshub_minimalista_sanitize_featured_count( get_theme_mod( 'phm_featured_count', 5 ) ),
 			'post_status'         => 'publish',
 			'ignore_sticky_posts' => false,
 			'suppress_filters'    => false,
@@ -140,6 +140,7 @@ function presshub_minimalista_featured_grid() {
 	$left  = array_slice( $posts, 0, 2 );
 	$main  = $posts[2];
 	$right = array_slice( $posts, 3, 2 );
+	$more  = array_slice( $posts, 5 );
 	?>
 	<section class="phm-featured" aria-label="<?php esc_attr_e( 'Latest posts', 'presshub-minimalista' ); ?>">
 		<div class="site-container phm-featured-grid">
@@ -161,6 +162,15 @@ function presshub_minimalista_featured_grid() {
 				?>
 			</div>
 		</div>
+		<?php if ( $more ) : ?>
+			<div class="site-container phm-featured-more">
+				<?php
+				foreach ( $more as $post ) {
+					presshub_minimalista_card( $post, 'small' );
+				}
+				?>
+			</div>
+		<?php endif; ?>
 	</section>
 	<?php
 }

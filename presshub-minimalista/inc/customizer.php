@@ -39,6 +39,27 @@ function presshub_minimalista_customize_register( $wp_customize ) {
 	);
 
 	$wp_customize->add_setting(
+		'phm_featured_count',
+		array(
+			'default'           => 5,
+			'sanitize_callback' => 'presshub_minimalista_sanitize_featured_count',
+		)
+	);
+	$wp_customize->add_control(
+		'phm_featured_count',
+		array(
+			'type'        => 'select',
+			'section'     => 'phm_home',
+			'label'       => __( 'Number of featured posts', 'presshub-minimalista' ),
+			'description' => __( 'The first five fill the grid. More posts are shown in rows of four small cards under it.', 'presshub-minimalista' ),
+			'choices'     => array_combine(
+				presshub_minimalista_featured_count_choices(),
+				presshub_minimalista_featured_count_choices()
+			),
+		)
+	);
+
+	$wp_customize->add_setting(
 		'phm_trending_enabled',
 		array(
 			'default'           => true,
@@ -71,3 +92,23 @@ function presshub_minimalista_customize_register( $wp_customize ) {
 	);
 }
 add_action( 'customize_register', 'presshub_minimalista_customize_register' );
+
+/**
+ * Allowed numbers of featured posts: the grid of five plus whole rows of four.
+ *
+ * @return int[]
+ */
+function presshub_minimalista_featured_count_choices() {
+	return array( 5, 9, 13, 17 );
+}
+
+/**
+ * Keep the featured posts count to one of the allowed numbers.
+ *
+ * @param mixed $value Submitted value.
+ * @return int
+ */
+function presshub_minimalista_sanitize_featured_count( $value ) {
+	$value = absint( $value );
+	return in_array( $value, presshub_minimalista_featured_count_choices(), true ) ? $value : 5;
+}
