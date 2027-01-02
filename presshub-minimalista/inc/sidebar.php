@@ -37,3 +37,23 @@ function presshub_minimalista_default_sidebar( $content ) {
 	the_widget( 'WP_Widget_Categories', array( 'title' => __( 'Categories', 'presshub-minimalista' ) ), $args );
 	return ob_get_clean();
 }
+
+/**
+ * Prepend any social media strips configured for the sidebar slot.
+ *
+ * @param string $content Sidebar HTML.
+ * @return string
+ */
+function presshub_minimalista_sidebar_social_strips( $content ) {
+	if ( ! function_exists( 'presshub_minimalista_render_social_strips' ) ) {
+		return $content;
+	}
+	ob_start();
+	presshub_minimalista_render_social_strips( 'sidebar' );
+	$strips_html = ob_get_clean();
+	if ( '' === trim( (string) $strips_html ) ) {
+		return $content;
+	}
+	return $strips_html . (string) $content;
+}
+add_filter( 'kadence_dynamic_sidebar_content', 'presshub_minimalista_sidebar_social_strips', 20 );

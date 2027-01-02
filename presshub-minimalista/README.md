@@ -8,6 +8,7 @@ Gives the free Kadence theme the look of the Minimalista Base blog theme. Kadenc
 | Large centred site title (Work Sans 70px) | Header main row, logo centred, brand typography |
 | Centred uppercase menu between two thin rules | Header bottom row, navigation centred, rules in `assets/minimalista.css` |
 | Featured posts grid (2 small, 1 large, 2 small) and the Trending strip on the home page | `inc/home-sections.php`, switched on and off in Customize → PressHub home page |
+| Social Media Strips (Popular published posts & Trending in Cyprus) with horizontal/vertical scroll and aligned arrows | `inc/social-strips.php`, `assets/social-strips.js`, CSS in `assets/minimalista.css`; configured in **PressHub → Settings → Social publishing → Social media strips** |
 | Post list: image beside centred byline, title, categories and excerpt; sidebar on the right | Kadence blog archive options plus the loop order in `functions.php` |
 | Article: image, then centred byline, title, categories; "You may also like" | Kadence single post options |
 | Sidebar widgets in one bordered box, Roboto Slab titles | CSS |
@@ -49,3 +50,11 @@ From 1.0.2 the theme checks the repository's GitHub releases, like the PressHub 
 ## Empty sidebar
 
 When the sidebar has no widgets, the theme shows Archives, Calendar and Categories. Add any widget in Appearance → Widgets to replace them.
+
+## Social Media Strips
+
+Two independent strips can be displayed using `PressHub_Social_Strips` data:
+- **Popular strip** — our own published posts from the Social Queue (`PressHub_Social_Queue`).
+- **Trending strip** — collected high-engagement posts from **Trending in Cyprus** (`PressHub_AI_Social_Trending`).
+
+Placement slots (`after_header`, `after_featured`, `after_trending`, `before_footer`, `sidebar`), orientation (`horizontal` or `vertical` with aligned navigation arrows), included platforms, titles, and post counts (1–30) are configured in **PressHub → Settings → Social publishing → Social media strips**. The `[presshub_social_strip type="popular|trending" orientation="" count=""]` shortcode is also available.

@@ -746,6 +746,23 @@ class PressHub_AI_Settings_Storage {
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_memory_wait_min' ],
             'type'              => 'integer',
         ] );
+        // Ongoing developing research stories settings.
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_live_enabled', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_live_enabled' ],
+            'type'              => 'boolean',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_live_default_interval_hours', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_live_default_interval_hours' ],
+            'type'              => 'integer',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_live_max_active', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_live_max_active' ],
+            'type'              => 'integer',
+        ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_live_auto_pause_idle_checks', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_live_auto_pause_idle_checks' ],
+            'type'              => 'integer',
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_search_mode', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_search_mode' ],
             'type'              => 'string',
@@ -6135,6 +6152,48 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_research_memory_wait_min(): int {
         return self::sanitize_research_memory_wait_min( get_option( 'presshub_ai_research_memory_wait_min', 10 ) );
+    }
+
+    /** Ongoing developing research stories master switch (default off). */
+    public static function sanitize_research_live_enabled( $value ): bool {
+        return in_array( $value, [ 1, '1', true, 'on', 'yes', 'true' ], true );
+    }
+
+    public static function get_research_live_enabled(): bool {
+        return self::sanitize_research_live_enabled( get_option( 'presshub_ai_research_live_enabled', false ) );
+    }
+
+    /** Default update check interval for ongoing stories (1-48 hours, default 4). */
+    public static function sanitize_research_live_default_interval_hours( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 4;
+        return max( 1, min( 48, $n ) );
+    }
+
+    public static function get_research_live_default_interval_hours(): int {
+        return self::sanitize_research_live_default_interval_hours( get_option( 'presshub_ai_research_live_default_interval_hours', 4 ) );
+    }
+
+    /** Maximum simultaneously active ongoing stories (1-10 stories, default 3). */
+    public static function sanitize_research_live_max_active( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 3;
+        return max( 1, min( 10, $n ) );
+    }
+
+    public static function get_research_live_max_active(): int {
+        return self::sanitize_research_live_max_active( get_option( 'presshub_ai_research_live_max_active', 3 ) );
+    }
+
+    /** Auto-pause an ongoing story after N consecutive idle checks (0-50 checks, 0 disables, default 12). */
+    public static function sanitize_research_live_auto_pause_idle_checks( $value ): int {
+        $value = is_string( $value ) ? wp_unslash( $value ) : $value;
+        $n     = is_numeric( $value ) ? (int) $value : 12;
+        return max( 0, min( 50, $n ) );
+    }
+
+    public static function get_research_live_auto_pause_idle_checks(): int {
+        return self::sanitize_research_live_auto_pause_idle_checks( get_option( 'presshub_ai_research_live_auto_pause_idle_checks', 12 ) );
     }
     public static function default_corrections_budgets(): array {
         return self::context_budget_options()['presshub_ai_corrections_budgets'];

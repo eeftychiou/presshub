@@ -454,8 +454,9 @@ class PressHub_AI_Research_Web_Fetch {
     }
 
     /**
-     * Read a PDF with the PDF reader AI model row: the PDF bytes are sent to
-     * the model as an inline file (no PHP PDF library, no worker job).
+     * Read a PDF with the PDF reader AI model row: Gemini and Anthropic read
+     * the PDF bytes inline, while DeepSeek uploads the PDF via the Files API
+     * (no PHP PDF library, no worker job).
      *
      * @param string $bytes   PDF bytes.
      * @param string $url     Source URL (metadata only).

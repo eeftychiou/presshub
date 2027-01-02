@@ -339,13 +339,16 @@ class PressHub_Social_Queue {
      * Query jobs with flexible filters.
      *
      * @param array $filters Supported: status, statuses (a list of statuses), platform,
-     *                       post_id, since (a UTC 'Y-m-d H:i:s': jobs dispatched, or not yet
-     *                       dispatched and scheduled, at or after it), limit, offset.
+     *                       platforms (a list of platforms), post_id, since (a UTC
+     *                       'Y-m-d H:i:s': jobs dispatched, or not yet dispatched and
+     *                       scheduled, at or after it), orderby ('id' or 'dispatched'),
+     *                       limit, offset.
      * @return array<int, array>
      */
     public static function query_jobs( array $filters = [] ): array {
-        $limit  = isset( $filters['limit'] ) ? max( 1, (int) $filters['limit'] ) : 25;
-        $offset = isset( $filters['offset'] ) ? max( 0, (int) $filters['offset'] ) : 0;
+        $limit   = isset( $filters['limit'] ) ? max( 1, (int) $filters['limit'] ) : 25;
+        $offset  = isset( $filters['offset'] ) ? max( 0, (int) $filters['offset'] ) : 0;
+        $orderby = isset( $filters['orderby'] ) && 'dispatched' === $filters['orderby'] ? 'dispatched' : 'id';
 
         if ( self::is_db_ready() ) {
             global $wpdb;
@@ -371,6 +374,15 @@ class PressHub_Social_Queue {
                 $args[]  = $filters['platform'];
             }
 
+            if ( isset( $filters['platforms'] ) && is_array( $filters['platforms'] ) ) {
+                $platforms = array_values( array_intersect( $filters['platforms'], self::VALID_PLATFORMS ) );
+                if ( empty( $platforms ) ) {
+                    return [];
+                }
+                $where[] = 'platform IN (' . implode( ',', array_fill( 0, count( $platforms ), '%s' ) ) . ')';
+                $args    = array_merge( $args, $platforms );
+            }
+
             if ( ! empty( $filters['post_id'] ) ) {
                 $where[] = 'post_id = %d';
                 $args[]  = (int) $filters['post_id'];
@@ -382,11 +394,12 @@ class PressHub_Social_Queue {
             }
 
             $where_sql = implode( ' AND ', $where );
+            $order_sql = 'dispatched' === $orderby ? 'COALESCE(dispatched_at, created_at) DESC, id DESC' : 'id DESC';
             $args[]    = $limit;
             $args[]    = $offset;
 
             // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; placeholders are built alongside $args.
-            $sql  = $wpdb->prepare( "SELECT * FROM {$table} WHERE {$where_sql} ORDER BY id DESC LIMIT %d OFFSET %d", ...$args );
+            $sql  = $wpdb->prepare( "SELECT * FROM {$table} WHERE {$where_sql} ORDER BY {$order_sql} LIMIT %d OFFSET %d", ...$args );
             // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- SQL is built from internal table names and prepared placeholders upstream.
             $rows = $wpdb->get_results( $sql, ARRAY_A );
             return is_array( $rows ) ? $rows : [];
@@ -402,6 +415,13 @@ class PressHub_Social_Queue {
         if ( ! empty( $filters['platform'] ) ) {
             $items = array_filter( $items, fn( $j ) => $j['platform'] === $filters['platform'] );
         }
+        if ( isset( $filters['platforms'] ) && is_array( $filters['platforms'] ) ) {
+            $platforms = array_values( array_intersect( $filters['platforms'], self::VALID_PLATFORMS ) );
+            if ( empty( $platforms ) ) {
+                return [];
+            }
+            $items = array_filter( $items, fn( $j ) => in_array( $j['platform'] ?? '', $platforms, true ) );
+        }
         if ( ! empty( $filters['post_id'] ) ) {
             $items = array_filter( $items, fn( $j ) => (int) $j['post_id'] === (int) $filters['post_id'] );
         }
@@ -409,7 +429,18 @@ class PressHub_Social_Queue {
             $items = array_filter( $items, fn( $j ) => (string) ( ( $j['dispatched_at'] ?? '' ) ?: ( $j['scheduled_at'] ?? '' ) ) >= $filters['since'] );
         }
 
-        usort( $items, fn( $a, $b ) => $b['id'] <=> $a['id'] );
+        if ( 'dispatched' === $orderby ) {
+            usort( $items, static function ( $a, $b ) {
+                $ta = (string) ( ( $a['dispatched_at'] ?? '' ) ?: ( $a['created_at'] ?? '' ) );
+                $tb = (string) ( ( $b['dispatched_at'] ?? '' ) ?: ( $b['created_at'] ?? '' ) );
+                if ( $ta !== $tb ) {
+                    return strcmp( $tb, $ta );
+                }
+                return (int) ( $b['id'] ?? 0 ) <=> (int) ( $a['id'] ?? 0 );
+            } );
+        } else {
+            usort( $items, fn( $a, $b ) => $b['id'] <=> $a['id'] );
+        }
         return array_slice( array_values( $items ), $offset, $limit );
     }
 

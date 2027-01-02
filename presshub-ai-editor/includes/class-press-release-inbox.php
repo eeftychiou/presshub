@@ -477,10 +477,12 @@ class PressHub_AI_Press_Release_Inbox {
     }
 
     /**
-     * Default PDF/image reader: Gemini reads the file inline and returns its text.
+     * Default PDF/image reader: Gemini reads inline, Anthropic reads PDFs inline,
+     * and DeepSeek reads PDFs/images via the Files API (`deepseek-flash`).
      *
-     * Uses the Curator provider when it is Gemini, otherwise the first enabled
-     * Gemini provider; other providers cannot read inline files.
+     * Prefers the Curator provider when it supports the file MIME type,
+     * otherwise falls back to the first enabled Gemini provider (or DeepSeek
+     * for PDFs/images).
      *
      * @return string|WP_Error
      */
@@ -491,10 +493,10 @@ class PressHub_AI_Press_Release_Inbox {
     }
 
     /**
-     * Send one file inline to Gemini with the given prompts.
+     * Send one file to a file-capable provider with the given prompts.
      *
-     * Uses the Curator provider when it is Gemini, otherwise the first enabled
-     * Gemini provider; other providers cannot read inline files.
+     * Video/audio require Gemini. PDFs and images accept Gemini (inline),
+     * DeepSeek (`deepseek-flash` via the Files API), and Anthropic (PDFs only).
      *
      * @param string $data   File bytes.
      * @param string $mime   application/pdf, image/*, video/mp4, ...
@@ -507,23 +509,40 @@ class PressHub_AI_Press_Release_Inbox {
         if ( ! class_exists( 'PressHub_AI_API_Client' ) ) {
             return new WP_Error( 'no_api_client', 'AI client unavailable.' );
         }
-        $client = new PressHub_AI_API_Client( 'briefing_text' );
-        if ( 'gemini' !== $client->get_provider() ) {
+        $mime_l        = strtolower( trim( $mime ) );
+        $is_av         = 0 === strpos( $mime_l, 'video/' ) || 0 === strpos( $mime_l, 'audio/' );
+        $is_pdf        = 'application/pdf' === $mime_l;
+        $is_image      = 0 === strpos( $mime_l, 'image/' );
+        $client        = new PressHub_AI_API_Client( 'briefing_text' );
+        $prov          = strtolower( (string) $client->get_provider() );
+        $retired_ds    = [ 'deepseek-chat', 'deepseek-reasoner' ];
+        $allowed_prov  = $is_av ? [ 'gemini' ] : ( $is_pdf ? [ 'gemini', 'deepseek', 'anthropic' ] : ( $is_image ? [ 'gemini', 'deepseek' ] : [ 'gemini' ] ) );
+
+        if ( in_array( $prov, $allowed_prov, true ) ) {
+            if ( 'deepseek' === $prov && in_array( strtolower( (string) $client->get_model() ), $retired_ds, true ) ) {
+                $same = class_exists( 'PressHub_AI_Provider_Store' ) ? PressHub_AI_Provider_Store::get( $client->get_provider_id() ) : null;
+                $client = self::deepseek_files_client( is_array( $same ) ? $same : null );
+            }
+        } else {
             $client = null;
             if ( class_exists( 'PressHub_AI_Provider_Store' ) ) {
-                // Prefer a Gemini provider whose default model reads text and
-                // files; a TTS or image record gets the default text model.
-                $fallback = null;
+                $fallback    = null;
+                $ds_fallback = null;
                 foreach ( PressHub_AI_Provider_Store::get_all( true ) as $record ) {
-                    if ( 'gemini' !== ( $record['type'] ?? '' ) || empty( $record['api_key'] ) ) {
+                    $rtype = strtolower( (string) ( $record['type'] ?? '' ) );
+                    if ( empty( $record['api_key'] ) ) {
                         continue;
                     }
-                    if ( self::is_text_model( (string) ( $record['default_model'] ?? '' ) ) ) {
-                        $fallback = $record;
-                        break;
-                    }
-                    if ( null === $fallback ) {
-                        $fallback = $record;
+                    if ( 'gemini' === $rtype ) {
+                        if ( self::is_text_model( (string) ( $record['default_model'] ?? '' ) ) ) {
+                            $fallback = $record;
+                            break;
+                        }
+                        if ( null === $fallback ) {
+                            $fallback = $record;
+                        }
+                    } elseif ( ! $is_av && ( $is_pdf || $is_image ) && 'deepseek' === $rtype && null === $ds_fallback ) {
+                        $ds_fallback = $record;
                     }
                 }
                 if ( null !== $fallback ) {
@@ -531,16 +550,21 @@ class PressHub_AI_Press_Release_Inbox {
                         $fallback['model'] = PressHub_AI_Provider_Defaults::default_model( 'gemini' );
                     }
                     $client = new PressHub_AI_API_Client( $fallback );
+                } elseif ( null !== $ds_fallback ) {
+                    $client = self::deepseek_files_client( $ds_fallback );
                 }
             }
         }
-        if ( null === $client || 'gemini' !== $client->get_provider() ) {
-            return new WP_Error( 'no_gemini_provider', 'Reading attachments and videos needs a Gemini provider (Providers tab).' );
+        if ( null === $client || ! in_array( strtolower( (string) $client->get_provider() ), $allowed_prov, true ) ) {
+            $msg = $is_av
+                ? 'Reading videos and audio needs a Gemini provider (Providers tab).'
+                : 'Reading attachments needs a Gemini, DeepSeek (deepseek-flash), or Anthropic (PDF) provider (Providers tab).';
+            return new WP_Error( 'no_gemini_provider', $msg );
         }
         $client->set_action( $action );
 
-        $ext_map = [ 'application/pdf' => 'pdf', 'image/png' => 'png', 'image/webp' => 'webp', 'video/mp4' => 'mp4', 'video/webm' => 'webm', 'video/quicktime' => 'mov' ];
-        $ext     = $ext_map[ $mime ] ?? 'jpg';
+        $ext_map = [ 'application/pdf' => 'pdf', 'image/png' => 'png', 'image/webp' => 'webp', 'image/gif' => 'gif', 'video/mp4' => 'mp4', 'video/webm' => 'webm', 'video/quicktime' => 'mov' ];
+        $ext     = $ext_map[ $mime_l ] ?? 'jpg';
         $tmp  = trailingslashit( sys_get_temp_dir() ) . 'presshub-ai-file-' . wp_generate_password( 12, false ) . '.' . $ext;
         if ( false === @file_put_contents( $tmp, $data ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- failure is handled by the return value.
             return new WP_Error( 'tmp_write_failed', 'Could not write a temporary file for the attachment.' );
@@ -553,6 +577,25 @@ class PressHub_AI_Press_Release_Inbox {
         }
         @unlink( $tmp ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
         return $result;
+    }
+
+    /**
+     * Build a DeepSeek API client configured for the Files API (`deepseek-flash`).
+     */
+    private static function deepseek_files_client( ?array $record ): ?PressHub_AI_API_Client {
+        if ( null === $record && class_exists( 'PressHub_AI_Provider_Store' ) ) {
+            foreach ( PressHub_AI_Provider_Store::get_all( true ) as $candidate ) {
+                if ( 'deepseek' === strtolower( (string) ( $candidate['type'] ?? '' ) ) && ! empty( $candidate['api_key'] ) ) {
+                    $record = $candidate;
+                    break;
+                }
+            }
+        }
+        if ( ! is_array( $record ) ) {
+            return null;
+        }
+        $record['model'] = 'deepseek-flash';
+        return new PressHub_AI_API_Client( $record );
     }
 
     /**

@@ -1227,6 +1227,22 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_memory_wait_min_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><?php echo esc_html__( 'Ongoing developing stories', 'presshub-ai-editor' ); ?></th>
+                                <td><?php $this->render_research_live_enabled_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_live_default_interval_hours"><?php echo esc_html__( 'Default update check interval (hours)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_live_default_interval_hours_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_live_max_active"><?php echo esc_html__( 'Maximum active ongoing stories', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_live_max_active_field(); ?></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><label for="presshub_ai_research_live_auto_pause_idle_checks"><?php echo esc_html__( 'Auto-pause after idle checks', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_live_auto_pause_idle_checks_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><label for="presshub_ai_research_orchestrator_max_turns_per_article"><?php echo esc_html__( 'Orchestrator turns per article', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_orchestrator_max_turns_per_article_field(); ?></td>
                             </tr>
@@ -1752,6 +1768,10 @@ class PressHub_AI_Settings_Render {
         echo '<details class="presshub-settings-advanced presshub-shorts-prompts" id="presshub-shorts-prompts"><summary>' . esc_html__( 'Advanced: Shorts prompts (script, image, narration, music)', 'presshub-ai-editor' ) . '</summary>';
         $social->render_settings_sections( 'presshub_social_shorts_prompts' );
         echo '</details>';
+        $this->group_end();
+
+        $this->group_start( 'social-strips', $groups['social-strips'] );
+        $social->render_settings_sections( 'presshub_social_strips' );
         $this->group_end();
 
         $this->group_start( 'queue', $groups['queue'] );
@@ -5326,6 +5346,48 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="0" max="30" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'How long PressHub waits, within one shared bound, for cached long-term memory recall and the topic social search before using cached and local material (0 to 30 minutes). 0 uses whatever is cached now. Default: 10.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    public function render_research_live_enabled_field() {
+        $option = 'presshub_ai_research_live_enabled';
+        $value  = PressHub_AI_Settings_Storage::get_research_live_enabled();
+        ?>
+        <label>
+            <input type="checkbox" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="1" <?php checked( $value, true ); ?> />
+            <?php echo esc_html__( 'Allow ongoing developing current-events research stories to check for updates automatically.', 'presshub-ai-editor' ); ?>
+        </label>
+        <p class="description"><?php echo esc_html__( 'When on, active ongoing research stories periodically check web search, monitored social accounts, and Trending in Cyprus posts for new developments. Default: off.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    public function render_research_live_default_interval_hours_field() {
+        $option = 'presshub_ai_research_live_default_interval_hours';
+        $value  = PressHub_AI_Settings_Storage::get_research_live_default_interval_hours();
+        ?>
+        <input type="number" min="1" max="48" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <span class="description"><?php echo esc_html__( 'hours', 'presshub-ai-editor' ); ?></span>
+        <p class="description"><?php echo esc_html__( 'Default hours between automatic update checks for an ongoing developing story (1 to 48 hours). Default: 4.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    public function render_research_live_max_active_field() {
+        $option = 'presshub_ai_research_live_max_active';
+        $value  = PressHub_AI_Settings_Storage::get_research_live_max_active();
+        ?>
+        <input type="number" min="1" max="10" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <span class="description"><?php echo esc_html__( 'stories', 'presshub-ai-editor' ); ?></span>
+        <p class="description"><?php echo esc_html__( 'Maximum number of ongoing developing stories that can be active at the same time (1 to 10 stories). Default: 3.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    public function render_research_live_auto_pause_idle_checks_field() {
+        $option = 'presshub_ai_research_live_auto_pause_idle_checks';
+        $value  = PressHub_AI_Settings_Storage::get_research_live_auto_pause_idle_checks();
+        ?>
+        <input type="number" min="0" max="50" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <span class="description"><?php echo esc_html__( 'checks', 'presshub-ai-editor' ); ?></span>
+        <p class="description"><?php echo esc_html__( 'Pause an ongoing story automatically after this many consecutive checks with no new developments (0 to 50 checks; 0 disables auto-pause). Default: 12.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

@@ -344,6 +344,11 @@ class SettingsPageTest
             'presshub_ai_research_pdf_max_tokens',
             'presshub_ai_research_pdf_timeout',
             'presshub_ai_research_memory_wait_min',
+            // Ongoing developing research stories.
+            'presshub_ai_research_live_enabled',
+            'presshub_ai_research_live_default_interval_hours',
+            'presshub_ai_research_live_max_active',
+            'presshub_ai_research_live_auto_pause_idle_checks',
             // #473 — S2a research orchestrator limits and its own frontier model row.
             'presshub_ai_research_orchestrator_max_turns_per_article',
             'presshub_ai_research_orchestrator_max_turns_per_round',

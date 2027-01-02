@@ -922,6 +922,22 @@ class PressHub_AI_Research_Articles {
         update_post_meta( $post_id, '_presshub_research_editor_instructions', $instructions );
         update_post_meta( $post_id, '_presshub_research_commissioned_by', $approver_id );
 
+        if ( ! empty( $args['live_story'] ) && is_array( $args['live_story'] ) && ! empty( $args['live_story']['enabled'] ) && class_exists( 'PressHub_AI_Research_Live_Stories' ) ) {
+            $ls_args            = $args['live_story'];
+            $ls_args['post_id'] = $post_id;
+            $ls_args['user_id'] = $approver_id;
+            if ( empty( $ls_args['keywords'] ) ) {
+                $ls_args['keywords'] = $title;
+            }
+            $ls_res = PressHub_AI_Research_Live_Stories::create_for_topic( $ls_args );
+            if ( is_wp_error( $ls_res ) && class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Ongoing story tracking could not be attached to commissioned topic.', [
+                    'post_id' => $post_id,
+                    'error'   => $ls_res->get_error_message(),
+                ] );
+            }
+        }
+
         if ( ! is_array( $state ) ) {
             $state = [
                 'date'             => $date,
@@ -2358,6 +2374,9 @@ class PressHub_AI_Research_Articles {
         }
         if ( class_exists( 'PressHub_AI_Approval_Mailbox' ) && method_exists( 'PressHub_AI_Approval_Mailbox', 'poll_if_enabled' ) ) {
             PressHub_AI_Approval_Mailbox::poll_if_enabled();
+        }
+        if ( class_exists( 'PressHub_AI_Research_Live_Stories' ) ) {
+            PressHub_AI_Research_Live_Stories::tick();
         }
         $index = get_option( self::RUN_INDEX, [] );
         $dates = is_array( $index ) ? $index : [];

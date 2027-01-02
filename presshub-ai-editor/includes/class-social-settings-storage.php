@@ -34,6 +34,15 @@ class PressHub_Social_Settings_Storage {
     /** Platforms that can get AI post images (YouTube videos keep their own story images). */
     const IMAGE_PLATFORMS = [ 'twitter', 'facebook', 'instagram', 'tiktok' ];
 
+    /** Platforms available in the Trending in Cyprus social media strip. */
+    const STRIP_TRENDING_PLATFORMS = [ 'x', 'tiktok', 'instagram', 'facebook' ];
+
+    /** Allowed theme placement slots for Social Media Strips. */
+    const STRIP_PLACEMENTS = [ 'after_header', 'after_featured', 'after_trending', 'before_footer', 'sidebar' ];
+
+    /** Allowed scroll orientations for Social Media Strips. */
+    const STRIP_ORIENTATIONS = [ 'horizontal', 'vertical' ];
+
     /**
      * Platforms switched on until the list is saved. YouTube is opt-in: it needs its own
      * sign-in, and an enabled but unconnected platform logs a warning on every publish.
@@ -726,6 +735,69 @@ class PressHub_Social_Settings_Storage {
                 },
             ] );
         }
+
+        // Social media strips (Popular published posts & Trending in Cyprus posts).
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_popular_enabled', [
+            'type'              => 'boolean',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_popular_enabled' ],
+            'default'           => false,
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_popular_title', [
+            'type'              => 'string',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_popular_title' ],
+            'default'           => 'Popular on Social',
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_popular_platforms', [
+            'type'              => 'array',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_popular_platforms' ],
+            'default'           => self::PLATFORMS,
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_popular_placement', [
+            'type'              => 'string',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_popular_placement' ],
+            'default'           => 'after_header',
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_popular_orientation', [
+            'type'              => 'string',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_popular_orientation' ],
+            'default'           => 'horizontal',
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_popular_count', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_popular_count' ],
+            'default'           => 10,
+        ] );
+
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_trending_enabled', [
+            'type'              => 'boolean',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_trending_enabled' ],
+            'default'           => false,
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_trending_title', [
+            'type'              => 'string',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_trending_title' ],
+            'default'           => 'Trending on Social',
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_trending_platforms', [
+            'type'              => 'array',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_trending_platforms' ],
+            'default'           => self::STRIP_TRENDING_PLATFORMS,
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_trending_placement', [
+            'type'              => 'string',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_trending_placement' ],
+            'default'           => 'after_featured',
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_trending_orientation', [
+            'type'              => 'string',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_trending_orientation' ],
+            'default'           => 'horizontal',
+        ] );
+        PressHub_Settings_Registry::register( self::OPTION_GROUP, 'presshub_social_strip_trending_count', [
+            'type'              => 'integer',
+            'sanitize_callback' => [ __CLASS__, 'sanitize_social_strip_trending_count' ],
+            'default'           => 10,
+        ] );
     }
 
     // ------------------------------------------------------------------
@@ -2807,5 +2879,145 @@ class PressHub_Social_Settings_Storage {
         } finally {
             unset( self::$sanitizing_secrets[ $option_name ] );
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Social Media Strips (Popular published & Trending in Cyprus)
+    // ------------------------------------------------------------------
+
+    public static function sanitize_social_strip_popular_enabled( $value ): bool {
+        return self::sanitize_strip_bool( $value, 'presshub_social_strip_popular_enabled_present', self::get_social_strip_popular_enabled() );
+    }
+
+    public static function get_social_strip_popular_enabled(): bool {
+        return in_array( get_option( 'presshub_social_strip_popular_enabled', false ), [ 1, '1', true, 'on', 'yes', 'true' ], true );
+    }
+
+    public static function sanitize_social_strip_popular_title( $value ): string {
+        $text = is_scalar( $value ) ? trim( sanitize_text_field( (string) wp_unslash( $value ) ) ) : '';
+        return '' !== $text ? mb_substr( $text, 0, 120 ) : 'Popular on Social';
+    }
+
+    public static function get_social_strip_popular_title(): string {
+        $val = get_option( 'presshub_social_strip_popular_title', 'Popular on Social' );
+        return self::sanitize_social_strip_popular_title( $val );
+    }
+
+    public static function sanitize_social_strip_popular_platforms( $value ): array {
+        return self::sanitize_strip_platforms( $value, 'presshub_social_strip_popular_platforms_present', self::PLATFORMS, self::get_social_strip_popular_platforms() );
+    }
+
+    public static function get_social_strip_popular_platforms(): array {
+        $raw = get_option( 'presshub_social_strip_popular_platforms', self::PLATFORMS );
+        if ( ! is_array( $raw ) ) {
+            return self::PLATFORMS;
+        }
+        return array_values( array_intersect( self::PLATFORMS, array_map( 'sanitize_key', $raw ) ) );
+    }
+
+    public static function sanitize_social_strip_popular_placement( $value ): string {
+        $slug = is_scalar( $value ) ? sanitize_key( (string) wp_unslash( $value ) ) : '';
+        return in_array( $slug, self::STRIP_PLACEMENTS, true ) ? $slug : 'after_header';
+    }
+
+    public static function get_social_strip_popular_placement(): string {
+        return self::sanitize_social_strip_popular_placement( get_option( 'presshub_social_strip_popular_placement', 'after_header' ) );
+    }
+
+    public static function sanitize_social_strip_popular_orientation( $value ): string {
+        $slug = is_scalar( $value ) ? sanitize_key( (string) wp_unslash( $value ) ) : '';
+        return in_array( $slug, self::STRIP_ORIENTATIONS, true ) ? $slug : 'horizontal';
+    }
+
+    public static function get_social_strip_popular_orientation(): string {
+        return self::sanitize_social_strip_popular_orientation( get_option( 'presshub_social_strip_popular_orientation', 'horizontal' ) );
+    }
+
+    public static function sanitize_social_strip_popular_count( $value ): int {
+        return max( 1, min( 30, is_numeric( $value ) ? (int) $value : 10 ) );
+    }
+
+    public static function get_social_strip_popular_count(): int {
+        return self::sanitize_social_strip_popular_count( get_option( 'presshub_social_strip_popular_count', 10 ) );
+    }
+
+    public static function sanitize_social_strip_trending_enabled( $value ): bool {
+        return self::sanitize_strip_bool( $value, 'presshub_social_strip_trending_enabled_present', self::get_social_strip_trending_enabled() );
+    }
+
+    public static function get_social_strip_trending_enabled(): bool {
+        return in_array( get_option( 'presshub_social_strip_trending_enabled', false ), [ 1, '1', true, 'on', 'yes', 'true' ], true );
+    }
+
+    public static function sanitize_social_strip_trending_title( $value ): string {
+        $text = is_scalar( $value ) ? trim( sanitize_text_field( (string) wp_unslash( $value ) ) ) : '';
+        return '' !== $text ? mb_substr( $text, 0, 120 ) : 'Trending on Social';
+    }
+
+    public static function get_social_strip_trending_title(): string {
+        $val = get_option( 'presshub_social_strip_trending_title', 'Trending on Social' );
+        return self::sanitize_social_strip_trending_title( $val );
+    }
+
+    public static function sanitize_social_strip_trending_platforms( $value ): array {
+        return self::sanitize_strip_platforms( $value, 'presshub_social_strip_trending_platforms_present', self::STRIP_TRENDING_PLATFORMS, self::get_social_strip_trending_platforms() );
+    }
+
+    public static function get_social_strip_trending_platforms(): array {
+        $raw = get_option( 'presshub_social_strip_trending_platforms', self::STRIP_TRENDING_PLATFORMS );
+        if ( ! is_array( $raw ) ) {
+            return self::STRIP_TRENDING_PLATFORMS;
+        }
+        return array_values( array_intersect( self::STRIP_TRENDING_PLATFORMS, array_map( 'sanitize_key', $raw ) ) );
+    }
+
+    public static function sanitize_social_strip_trending_placement( $value ): string {
+        $slug = is_scalar( $value ) ? sanitize_key( (string) wp_unslash( $value ) ) : '';
+        return in_array( $slug, self::STRIP_PLACEMENTS, true ) ? $slug : 'after_featured';
+    }
+
+    public static function get_social_strip_trending_placement(): string {
+        return self::sanitize_social_strip_trending_placement( get_option( 'presshub_social_strip_trending_placement', 'after_featured' ) );
+    }
+
+    public static function sanitize_social_strip_trending_orientation( $value ): string {
+        $slug = is_scalar( $value ) ? sanitize_key( (string) wp_unslash( $value ) ) : '';
+        return in_array( $slug, self::STRIP_ORIENTATIONS, true ) ? $slug : 'horizontal';
+    }
+
+    public static function get_social_strip_trending_orientation(): string {
+        return self::sanitize_social_strip_trending_orientation( get_option( 'presshub_social_strip_trending_orientation', 'horizontal' ) );
+    }
+
+    public static function sanitize_social_strip_trending_count( $value ): int {
+        return max( 1, min( 30, is_numeric( $value ) ? (int) $value : 10 ) );
+    }
+
+    public static function get_social_strip_trending_count(): int {
+        return self::sanitize_social_strip_trending_count( get_option( 'presshub_social_strip_trending_count', 10 ) );
+    }
+
+    private static function sanitize_strip_bool( $value, string $present_key, bool $current ): bool {
+        if ( null === $value && empty( $_POST[ $present_key ] ) && ! empty( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+            return $current;
+        }
+        return in_array( $value, [ 1, '1', true, 'on', 'yes', 'true' ], true );
+    }
+
+    private static function sanitize_strip_platforms( $value, string $present_key, array $allowed, array $current ): array {
+        if ( null === $value && empty( $_POST[ $present_key ] ) && ! empty( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+            return $current;
+        }
+        if ( ! is_array( $value ) ) {
+            return [];
+        }
+        $clean = [];
+        foreach ( $value as $item ) {
+            $slug = sanitize_key( (string) $item );
+            if ( in_array( $slug, $allowed, true ) && ! in_array( $slug, $clean, true ) ) {
+                $clean[] = $slug;
+            }
+        }
+        return array_values( array_intersect( $allowed, $clean ) );
     }
 }

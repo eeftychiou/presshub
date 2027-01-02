@@ -335,7 +335,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
     // run records named by the run index (the prefix SQL below catches any
     // leftovers on a real WordPress install).
     $presshub_ai_research_run_index = get_option( 'presshub_ai_research_articles_runs', [] );
-    foreach ( [ 'presshub_ai_research_articles_lock', 'presshub_ai_research_articles_posts', 'presshub_ai_research_articles_runs', 'presshub_ai_research_articles_pipeline_fired', 'presshub_ai_research_notifications_sent', 'presshub_ai_research_approvers_migrated', 'presshub_ai_journalist_team_questions_db_version', 'presshub_ai_journalist_team_approval_db_version', 'presshub_ai_journalist_team_approval_slots', 'presshub_ai_journalist_team_approval_posts', 'presshub_ai_approval_mail_db_version', 'presshub_ai_research_orchestrator_db_version', 'presshub_ai_research_orchestrator_day_costs', 'presshub_ai_research_orchestrator_notices', 'presshub_ai_approval_mailbox_poll_lock' ] as $presshub_ai_research_option ) {
+    foreach ( [ 'presshub_ai_research_articles_lock', 'presshub_ai_research_articles_posts', 'presshub_ai_research_articles_runs', 'presshub_ai_research_articles_pipeline_fired', 'presshub_ai_research_notifications_sent', 'presshub_ai_research_approvers_migrated', 'presshub_ai_research_live_stories', 'presshub_ai_journalist_team_questions_db_version', 'presshub_ai_journalist_team_approval_db_version', 'presshub_ai_journalist_team_approval_slots', 'presshub_ai_journalist_team_approval_posts', 'presshub_ai_approval_mail_db_version', 'presshub_ai_research_orchestrator_db_version', 'presshub_ai_research_orchestrator_day_costs', 'presshub_ai_research_orchestrator_notices', 'presshub_ai_approval_mailbox_poll_lock' ] as $presshub_ai_research_option ) {
         delete_option( $presshub_ai_research_option );
     }
     foreach ( (array) ( is_array( $presshub_ai_research_run_index ) ? $presshub_ai_research_run_index : [] ) as $presshub_ai_research_date ) {
@@ -427,6 +427,8 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         delete_post_meta_by_key( '_presshub_research_corrections_html' );
         delete_post_meta_by_key( '_presshub_research_orchestrator_usage' );
         delete_post_meta_by_key( '_presshub_research_orchestrator_notice' );
+        delete_post_meta_by_key( '_presshub_research_live_story' );
+        delete_post_meta_by_key( '_presshub_research_live_pending_update' );
         delete_post_meta_by_key( '_presshub_light_story_source' );
         delete_post_meta_by_key( '_presshub_light_story_date' );
         delete_post_meta_by_key( '_presshub_ai_seo_review' );
@@ -476,6 +478,7 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         wp_unschedule_hook( 'presshub_ai_journalist_team_question_timeout' );
         wp_unschedule_hook( 'presshub_ai_journalist_team_approval_timeout' );
         wp_unschedule_hook( 'presshub_ai_journalist_team_approval_recheck' );
+        wp_unschedule_hook( 'presshub_ai_research_live_update_step' );
     }
 };
 

@@ -103,7 +103,7 @@ class PressHub_AI_Provider_Defaults {
             'name'             => 'DeepSeek',
             'base_url'         => 'https://api.deepseek.com/v1',
             'default_model'    => 'deepseek-chat',
-            'available_models' => [ 'deepseek-chat', 'deepseek-reasoner' ],
+            'available_models' => [ 'deepseek-flash', 'deepseek-chat', 'deepseek-reasoner' ],
             'timeout'          => 300,
             'temperature'      => 0.7,
             'max_tokens'       => 20000,

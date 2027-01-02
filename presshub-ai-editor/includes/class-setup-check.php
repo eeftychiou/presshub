@@ -127,6 +127,33 @@ class PressHub_Setup_Check {
             }
         }
 
+        // PDF reader provider check: supports Gemini, Anthropic, and DeepSeek (deepseek-flash via Files API).
+        if ( class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_enabled() && class_exists( 'PressHub_AI_API_Client' ) ) {
+            $pdf_cfg = PressHub_AI_API_Client::resolve_module_config( 'research_pdf', true );
+            if ( is_array( $pdf_cfg ) && ! empty( $pdf_cfg['type'] ) ) {
+                $pdf_type  = strtolower( (string) $pdf_cfg['type'] );
+                $pdf_model = strtolower( (string) ( $pdf_cfg['model'] ?? ( $pdf_cfg['default_model'] ?? '' ) ) );
+                if ( ! in_array( $pdf_type, [ 'gemini', 'anthropic', 'deepseek' ], true ) ) {
+                    $text = __( 'Daily research articles are switched on, but the PDF reader provider does not support PDF files. Choose Google Gemini, Anthropic, or DeepSeek (deepseek-flash via the Files API).', 'presshub-ai-editor' );
+                    $problems[ $text ] = [
+                        'text'  => $text,
+                        'url'   => PressHub_Settings_Sections::url( 'ai-models', 'model-research-pdf' ),
+                        'link'  => __( 'Fix the PDF reader model', 'presshub-ai-editor' ),
+                        'level' => 'warning',
+                    ];
+                } elseif ( 'deepseek' === $pdf_type && in_array( $pdf_model, [ 'deepseek-chat', 'deepseek-reasoner' ], true ) ) {
+                    /* translators: %s: configured DeepSeek model name */
+                    $text = sprintf( __( 'The PDF reader uses DeepSeek with %s, but DeepSeek Files API PDF reading requires deepseek-flash.', 'presshub-ai-editor' ), $pdf_model );
+                    $problems[ $text ] = [
+                        'text'  => $text,
+                        'url'   => PressHub_Settings_Sections::url( 'ai-models', 'model-research-pdf' ),
+                        'link'  => __( 'Switch PDF reader to deepseek-flash', 'presshub-ai-editor' ),
+                        'level' => 'warning',
+                    ];
+                }
+            }
+        }
+
         // #474: academic search on while research articles are on, but its connection is incomplete.
         if ( class_exists( 'PressHub_AI_Academic_Search' ) && class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_research_articles_enabled() && PressHub_AI_Settings_Storage::get_research_academic_search_enabled() ) {
             $academic_problem = PressHub_AI_Academic_Search::setup_problem();

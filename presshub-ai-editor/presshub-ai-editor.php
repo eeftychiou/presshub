@@ -215,6 +215,8 @@ require_once PRESSHUB_AI_DIR . 'includes/class-qa-reviews-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-qa-held-admin.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-workflow.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-research-cleanup.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-research-live-stories.php';
+PressHub_AI_Research_Live_Stories::register_hooks();
 if ( file_exists( PRESSHUB_AI_DIR . 'includes/class-log-exposure-check.php' ) ) {
     require_once PRESSHUB_AI_DIR . 'includes/class-log-exposure-check.php';
 }
@@ -333,6 +335,8 @@ require_once PRESSHUB_AI_DIR . 'includes/class-social-post-images.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-tiktok-shorts.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-story-check.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-trending-short.php';
+require_once PRESSHUB_AI_DIR . 'includes/class-social-strips.php';
+PressHub_Social_Strips::register_hooks();
 require_once PRESSHUB_AI_DIR . 'includes/class-social-light-story.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-post-gate.php';
 require_once PRESSHUB_AI_DIR . 'includes/class-social-tiktok-music.php';

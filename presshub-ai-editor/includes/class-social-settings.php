@@ -1560,5 +1560,63 @@ class PressHub_Social_Settings {
                 ]
             );
         }
+
+        // ------------------------------------------------------------------
+        // Social media strips (Popular published & Trending in Cyprus)
+        // ------------------------------------------------------------------
+        $placement_options = [
+            'after_header'   => __( 'Below header menu (above featured grid)', 'presshub-ai-editor' ),
+            'after_featured' => __( 'Below featured grid (above Trending Posts)', 'presshub-ai-editor' ),
+            'after_trending' => __( 'Below Trending Posts', 'presshub-ai-editor' ),
+            'before_footer'  => __( 'Above footer (after post list)', 'presshub-ai-editor' ),
+            'sidebar'        => __( 'Sidebar (top of sidebar)', 'presshub-ai-editor' ),
+        ];
+        $orientation_options = [
+            'horizontal' => __( 'Horizontal scrolling strip', 'presshub-ai-editor' ),
+            'vertical'   => __( 'Vertical scrolling strip', 'presshub-ai-editor' ),
+        ];
+        $popular_platform_labels = [
+            'twitter'   => __( 'X / Twitter', 'presshub-ai-editor' ),
+            'facebook'  => __( 'Facebook', 'presshub-ai-editor' ),
+            'instagram' => __( 'Instagram', 'presshub-ai-editor' ),
+            'tiktok'    => __( 'TikTok', 'presshub-ai-editor' ),
+            'youtube'   => __( 'YouTube', 'presshub-ai-editor' ),
+        ];
+        $trending_platform_labels = [
+            'x'         => __( 'X / Twitter', 'presshub-ai-editor' ),
+            'tiktok'    => __( 'TikTok', 'presshub-ai-editor' ),
+            'instagram' => __( 'Instagram', 'presshub-ai-editor' ),
+            'facebook'  => __( 'Facebook', 'presshub-ai-editor' ),
+        ];
+
+        add_settings_section(
+            'presshub_social_strip_popular_sec',
+            __( 'Popular Social Media Strip (Published Posts)', 'presshub-ai-editor' ),
+            static function () {
+                echo '<p class="description">' . esc_html__( 'Displays our own published social media posts from the Social Queue on the PressHub Minimalista theme.', 'presshub-ai-editor' ) . '</p>';
+            },
+            'presshub_social_strips'
+        );
+        add_settings_field( 'presshub_social_strip_popular_enabled', __( 'Show Popular social media strip', 'presshub-ai-editor' ), [ $render, 'render_social_strip_checkbox_field' ], 'presshub_social_strips', 'presshub_social_strip_popular_sec', [ 'option' => 'presshub_social_strip_popular_enabled', 'label' => __( 'Display the Popular social media strip in the theme.', 'presshub-ai-editor' ), 'default' => false ] );
+        add_settings_field( 'presshub_social_strip_popular_title', __( 'Popular social strip title', 'presshub-ai-editor' ), [ $render, 'render_text_field' ], 'presshub_social_strips', 'presshub_social_strip_popular_sec', [ 'option' => 'presshub_social_strip_popular_title', 'default' => 'Popular on Social', 'desc' => __( 'Heading shown above the Popular strip. Default: Popular on Social.', 'presshub-ai-editor' ) ] );
+        add_settings_field( 'presshub_social_strip_popular_platforms', __( 'Popular social strip platforms', 'presshub-ai-editor' ), [ $render, 'render_social_strip_platforms_field' ], 'presshub_social_strips', 'presshub_social_strip_popular_sec', [ 'option' => 'presshub_social_strip_popular_platforms', 'choices' => $popular_platform_labels, 'default' => PressHub_Social_Settings_Storage::PLATFORMS, 'desc' => __( 'Choose which published social platforms appear in the Popular strip.', 'presshub-ai-editor' ) ] );
+        add_settings_field( 'presshub_social_strip_popular_placement', __( 'Popular social strip placement', 'presshub-ai-editor' ), [ $render, 'render_social_strip_select_field' ], 'presshub_social_strips', 'presshub_social_strip_popular_sec', [ 'option' => 'presshub_social_strip_popular_placement', 'choices' => $placement_options, 'default' => 'after_header', 'desc' => __( 'Where on the page the Popular strip is rendered. Default: Below header menu.', 'presshub-ai-editor' ) ] );
+        add_settings_field( 'presshub_social_strip_popular_orientation', __( 'Popular social strip orientation', 'presshub-ai-editor' ), [ $render, 'render_social_strip_select_field' ], 'presshub_social_strips', 'presshub_social_strip_popular_sec', [ 'option' => 'presshub_social_strip_popular_orientation', 'choices' => $orientation_options, 'default' => 'horizontal', 'desc' => __( 'Scroll direction and arrow alignment for the Popular strip. Default: Horizontal.', 'presshub-ai-editor' ) ] );
+        add_settings_field( 'presshub_social_strip_popular_count', __( 'Popular social strip post count', 'presshub-ai-editor' ), [ $render, 'render_number_field' ], 'presshub_social_strips', 'presshub_social_strip_popular_sec', [ 'option' => 'presshub_social_strip_popular_count', 'min' => 1, 'max' => 30, 'default' => 10, 'unit' => __( 'posts', 'presshub-ai-editor' ), 'desc' => __( 'Number of published social posts to show in the Popular strip (1 to 30 posts). Default: 10.', 'presshub-ai-editor' ) ] );
+
+        add_settings_section(
+            'presshub_social_strip_trending_sec',
+            __( 'Trending Social Media Strip (Trending in Cyprus)', 'presshub-ai-editor' ),
+            static function () {
+                echo '<p class="description">' . esc_html__( 'Displays collected high-engagement posts from Trending in Cyprus on the PressHub Minimalista theme.', 'presshub-ai-editor' ) . '</p>';
+            },
+            'presshub_social_strips'
+        );
+        add_settings_field( 'presshub_social_strip_trending_enabled', __( 'Show Trending social media strip', 'presshub-ai-editor' ), [ $render, 'render_social_strip_checkbox_field' ], 'presshub_social_strips', 'presshub_social_strip_trending_sec', [ 'option' => 'presshub_social_strip_trending_enabled', 'label' => __( 'Display the Trending social media strip in the theme.', 'presshub-ai-editor' ), 'default' => false ] );
+        add_settings_field( 'presshub_social_strip_trending_title', __( 'Trending social strip title', 'presshub-ai-editor' ), [ $render, 'render_text_field' ], 'presshub_social_strips', 'presshub_social_strip_trending_sec', [ 'option' => 'presshub_social_strip_trending_title', 'default' => 'Trending on Social', 'desc' => __( 'Heading shown above the Trending strip. Default: Trending on Social.', 'presshub-ai-editor' ) ] );
+        add_settings_field( 'presshub_social_strip_trending_platforms', __( 'Trending social strip platforms', 'presshub-ai-editor' ), [ $render, 'render_social_strip_platforms_field' ], 'presshub_social_strips', 'presshub_social_strip_trending_sec', [ 'option' => 'presshub_social_strip_trending_platforms', 'choices' => $trending_platform_labels, 'default' => PressHub_Social_Settings_Storage::STRIP_TRENDING_PLATFORMS, 'desc' => __( 'Choose which Trending in Cyprus platforms appear in the Trending strip.', 'presshub-ai-editor' ) ] );
+        add_settings_field( 'presshub_social_strip_trending_placement', __( 'Trending social strip placement', 'presshub-ai-editor' ), [ $render, 'render_social_strip_select_field' ], 'presshub_social_strips', 'presshub_social_strip_trending_sec', [ 'option' => 'presshub_social_strip_trending_placement', 'choices' => $placement_options, 'default' => 'after_featured', 'desc' => __( 'Where on the page the Trending strip is rendered. Default: Below featured grid.', 'presshub-ai-editor' ) ] );
+        add_settings_field( 'presshub_social_strip_trending_orientation', __( 'Trending social strip orientation', 'presshub-ai-editor' ), [ $render, 'render_social_strip_select_field' ], 'presshub_social_strips', 'presshub_social_strip_trending_sec', [ 'option' => 'presshub_social_strip_trending_orientation', 'choices' => $orientation_options, 'default' => 'horizontal', 'desc' => __( 'Scroll direction and arrow alignment for the Trending strip. Default: Horizontal.', 'presshub-ai-editor' ) ] );
+        add_settings_field( 'presshub_social_strip_trending_count', __( 'Trending social strip post count', 'presshub-ai-editor' ), [ $render, 'render_number_field' ], 'presshub_social_strips', 'presshub_social_strip_trending_sec', [ 'option' => 'presshub_social_strip_trending_count', 'min' => 1, 'max' => 30, 'default' => 10, 'unit' => __( 'posts', 'presshub-ai-editor' ), 'desc' => __( 'Number of trending social posts to show in the Trending strip (1 to 30 posts). Default: 10.', 'presshub-ai-editor' ) ] );
     }
 }

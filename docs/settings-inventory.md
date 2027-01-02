@@ -13,12 +13,12 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Connections (`connections`) | 39 | 4 | 11 |
 | AI models (`ai-models`) | 79 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 32 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 144 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 148 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
-| Social publishing (`social-publishing`) | 95 | 0 | 0 |
+| Social publishing (`social-publishing`) | 107 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 20 | 0 | 0 |
-| **Total** | **459** | | |
+| **Total** | **475** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 56 option(s); both lists are at the end.
 
@@ -187,7 +187,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 144)
+## Daily Briefing (`daily-briefing`, 148)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -335,6 +335,10 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_lessons_max_count` | Accepted lessons sent to the Orchestrator | integer | lessons | ai / briefing |  |
 | `presshub_ai_research_lessons_max_chars` | Lesson characters sent to the Orchestrator | integer | characters | ai / briefing |  |
 | `presshub_ai_research_memory_wait_min` | Wait for memory and social search (minutes) | integer | minutes | ai / briefing |  |
+| `presshub_ai_research_live_enabled` | Enable ongoing developing research stories | boolean |  | ai / briefing | checkbox |
+| `presshub_ai_research_live_default_interval_hours` | Default update check interval (hours) | integer | hours | ai / briefing | needs `presshub_ai_research_live_enabled` on |
+| `presshub_ai_research_live_max_active` | Maximum active ongoing stories | integer | stories | ai / briefing | needs `presshub_ai_research_live_enabled` on |
+| `presshub_ai_research_live_auto_pause_idle_checks` | Auto-pause after idle checks | integer | checks | ai / briefing | needs `presshub_ai_research_live_enabled` on |
 
 ## Editorial knowledge (`editorial-knowledge`, 18)
 
@@ -359,7 +363,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_fact_checks_budgets` | Fact check context per AI task (characters) | array | characters | ai / knowledge |  |
 | `presshub_ai_corrections_budgets` | Corrections context per AI task (characters) | array | characters | ai / knowledge |  |
 
-## Social publishing (`social-publishing`, 95)
+## Social publishing (`social-publishing`, 107)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -458,6 +462,18 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_social_template_tiktok` | TikTok Static Fallback Template | string |  | social / prompts |  |
 | `presshub_social_prompt_youtube` | YouTube Caption Prompt | string |  | social / prompts |  |
 | `presshub_social_template_youtube` | YouTube Static Fallback Template | string |  | social / prompts |  |
+| `presshub_social_strip_popular_enabled` | Show Popular social media strip | boolean |  | social / strips | checkbox |
+| `presshub_social_strip_popular_title` | Popular social strip title | string |  | social / strips | needs `presshub_social_strip_popular_enabled` on |
+| `presshub_social_strip_popular_platforms` | Popular social strip platforms | array |  | social / strips | needs `presshub_social_strip_popular_enabled` on |
+| `presshub_social_strip_popular_placement` | Popular social strip placement | string |  | social / strips | needs `presshub_social_strip_popular_enabled` on |
+| `presshub_social_strip_popular_orientation` | Popular social strip orientation | string |  | social / strips | needs `presshub_social_strip_popular_enabled` on |
+| `presshub_social_strip_popular_count` | Popular social strip post count | integer | posts | social / strips | needs `presshub_social_strip_popular_enabled` on |
+| `presshub_social_strip_trending_enabled` | Show Trending social media strip | boolean |  | social / strips | checkbox |
+| `presshub_social_strip_trending_title` | Trending social strip title | string |  | social / strips | needs `presshub_social_strip_trending_enabled` on |
+| `presshub_social_strip_trending_platforms` | Trending social strip platforms | array |  | social / strips | needs `presshub_social_strip_trending_enabled` on |
+| `presshub_social_strip_trending_placement` | Trending social strip placement | string |  | social / strips | needs `presshub_social_strip_trending_enabled` on |
+| `presshub_social_strip_trending_orientation` | Trending social strip orientation | string |  | social / strips | needs `presshub_social_strip_trending_enabled` on |
+| `presshub_social_strip_trending_count` | Trending social strip post count | integer | posts | social / strips | needs `presshub_social_strip_trending_enabled` on |
 
 ## Social listening (`social-listening`, 32)
 

@@ -131,7 +131,9 @@ rap_check( 'spacing clamps 0..360', 0 === $S::sanitize_research_articles_stagger
 rap_check( 'getters return defaults', [] === $S::get_research_approvers() && 24 === $S::get_journalist_approval_wait_hours() && 2 === $S::get_research_round_max_searches() && 2 === $S::get_research_round_max_loops() && 90 === $S::get_research_articles_stagger_min() );
 $daily = presshub_test_render_section( 'daily-briefing' );
 rap_check( 'daily-briefing renders approvers, round limits, wait and spacing', false !== strpos( $daily, 'id="presshub_ai_research_approvers"' ) && false !== strpos( $daily, 'name="presshub_ai_research_round_max_searches"' ) && false !== strpos( $daily, 'name="presshub_ai_research_round_max_loops"' ) && false !== strpos( $daily, 'name="presshub_ai_journalist_team_approval_wait_hours"' ) && false !== strpos( $daily, 'name="presshub_ai_research_articles_stagger_min"' ) );
-rap_check( 'approvers checklist lists eligible editors only', false !== strpos( $daily, 'value="9"' ) && false === strpos( $daily, 'value="12"' ) && false !== strpos( $daily, 'Research approvers' ) );
+$approvers_pos  = strpos( $daily, 'id="presshub_ai_research_approvers"' );
+$approvers_html = false !== $approvers_pos ? substr( $daily, $approvers_pos, 1500 ) : '';
+rap_check( 'approvers checklist lists eligible editors only', false !== strpos( $approvers_html, 'value="9"' ) && false === strpos( $approvers_html, 'value="12"' ) && false !== strpos( $daily, 'Research approvers' ) );
 // Semantic validation of an invalid choice.
 $bad = $A::validate_settings( [ 'presshub_ai_research_approvers' => [ 12 ] ] );
 rap_check( 'invalid research approver choice refused with field error', isset( $bad['presshub_ai_research_approvers'] ) );

@@ -1072,6 +1072,60 @@ class PressHub_Social_Settings_Render {
         <?php
     }
 
+    public function render_social_strip_checkbox_field( array $args ): void {
+        $option = (string) ( $args['option'] ?? '' );
+        $val    = (bool) get_option( $option, (bool) ( $args['default'] ?? false ) );
+        $label  = (string) ( $args['label'] ?? '' );
+        ?>
+        <input type="hidden" name="<?php echo esc_attr( $option . '_present' ); ?>" value="1" />
+        <label>
+            <input type="checkbox" id="<?php echo esc_attr( $option ); ?>" name="<?php echo esc_attr( $option ); ?>" value="1" <?php checked( $val, true ); ?> />
+            <?php echo esc_html( $label ); ?>
+        </label>
+        <?php
+    }
+
+    public function render_social_strip_platforms_field( array $args ): void {
+        $option  = (string) ( $args['option'] ?? '' );
+        $choices = is_array( $args['choices'] ?? null ) ? $args['choices'] : [];
+        $default = is_array( $args['default'] ?? null ) ? $args['default'] : [];
+        $raw     = get_option( $option, $default );
+        $current = is_array( $raw ) ? array_map( 'sanitize_key', $raw ) : $default;
+        $desc    = (string) ( $args['desc'] ?? '' );
+        ?>
+        <input type="hidden" name="<?php echo esc_attr( $option . '_present' ); ?>" value="1" />
+        <div class="ph-display-flex ph-flex-direction-column ph-gap-8px">
+            <?php foreach ( $choices as $slug => $label ) : ?>
+                <label class="ph-cursor-pointer">
+                    <input type="checkbox" name="<?php echo esc_attr( $option . '[]' ); ?>" value="<?php echo esc_attr( (string) $slug ); ?>" <?php checked( in_array( (string) $slug, $current, true ), true ); ?> />
+                    <?php echo esc_html( (string) $label ); ?>
+                </label>
+            <?php endforeach; ?>
+        </div>
+        <?php if ( '' !== $desc ) : ?>
+            <p class="description"><?php echo esc_html( $desc ); ?></p>
+        <?php endif; ?>
+        <?php
+    }
+
+    public function render_social_strip_select_field( array $args ): void {
+        $option  = (string) ( $args['option'] ?? '' );
+        $choices = is_array( $args['choices'] ?? null ) ? $args['choices'] : [];
+        $default = (string) ( $args['default'] ?? '' );
+        $current = (string) get_option( $option, $default );
+        $desc    = (string) ( $args['desc'] ?? '' );
+        ?>
+        <select id="<?php echo esc_attr( $option ); ?>" name="<?php echo esc_attr( $option ); ?>">
+            <?php foreach ( $choices as $value => $label ) : ?>
+                <option value="<?php echo esc_attr( (string) $value ); ?>" <?php selected( $current, (string) $value ); ?>><?php echo esc_html( (string) $label ); ?></option>
+            <?php endforeach; ?>
+        </select>
+        <?php if ( '' !== $desc ) : ?>
+            <p class="description"><?php echo esc_html( $desc ); ?></p>
+        <?php endif; ?>
+        <?php
+    }
+
     public function render_alert_email_enabled_field(): void {
         $enabled = PressHub_Social_Settings_Storage::get_alert_email_enabled();
         ?>

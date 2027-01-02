@@ -27,14 +27,36 @@ function presshub_minimalista_home_sections() {
 	if ( ! presshub_minimalista_is_home_front() ) {
 		return;
 	}
+	if ( function_exists( 'presshub_minimalista_render_social_strips' ) ) {
+		presshub_minimalista_render_social_strips( 'after_header' );
+	}
 	if ( get_theme_mod( 'phm_featured_enabled', true ) ) {
 		presshub_minimalista_featured_grid();
+	}
+	if ( function_exists( 'presshub_minimalista_render_social_strips' ) ) {
+		presshub_minimalista_render_social_strips( 'after_featured' );
 	}
 	if ( get_theme_mod( 'phm_trending_enabled', true ) ) {
 		presshub_minimalista_trending();
 	}
+	if ( function_exists( 'presshub_minimalista_render_social_strips' ) ) {
+		presshub_minimalista_render_social_strips( 'after_trending' );
+	}
 }
 add_action( 'kadence_before_content', 'presshub_minimalista_home_sections', 5 );
+
+/**
+ * Print social strips placed above the footer on the blog home page.
+ */
+function presshub_minimalista_before_footer_strips() {
+	if ( ! presshub_minimalista_is_home_front() ) {
+		return;
+	}
+	if ( function_exists( 'presshub_minimalista_render_social_strips' ) ) {
+		presshub_minimalista_render_social_strips( 'before_footer' );
+	}
+}
+add_action( 'kadence_after_content', 'presshub_minimalista_before_footer_strips', 5 );
 
 /**
  * Latest posts for the featured grid. The large centre card goes to the

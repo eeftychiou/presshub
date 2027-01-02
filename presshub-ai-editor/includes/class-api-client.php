@@ -3206,22 +3206,262 @@ class PressHub_AI_API_Client {
     }
 
     /**
+     * Normalize a DeepSeek API base URL to the root used by /files endpoints.
+     */
+    private function deepseek_files_base_url( string $base_url ): string {
+        $base = trim( $base_url );
+        if ( '' === $base ) {
+            return 'https://api.deepseek.com';
+        }
+        $base = preg_replace( '#/chat/completions/?$#i', '', rtrim( $base, '/' ) );
+        $base = preg_replace( '#/v1/?$#i', '', rtrim( (string) $base, '/' ) );
+        $base = rtrim( (string) $base, '/' );
+        return '' !== $base ? $base : 'https://api.deepseek.com';
+    }
+
+    /**
+     * Map a local file path and MIME type to a DeepSeek Files API purpose.
+     *
+     * @return string|WP_Error Purpose string ('text_recognition' or 'user_data') or WP_Error for unsupported types.
+     */
+    private function deepseek_file_purpose( string $file_path, string $mime ) {
+        $mime_l = strtolower( trim( $mime ) );
+        $ext    = strtolower( pathinfo( $file_path, PATHINFO_EXTENSION ) );
+
+        $unsupported_exts = [ 'mp4', 'webm', 'mov', 'avi', 'mkv', 'mp3', 'wav', 'ogg', 'm4a', 'flac' ];
+        if ( 0 === strpos( $mime_l, 'video/' ) || 0 === strpos( $mime_l, 'audio/' ) || in_array( $ext, $unsupported_exts, true ) ) {
+            return new WP_Error(
+                'file_error',
+                __( 'DeepSeek Files API supports PDFs, documents (Word/PowerPoint), images, and text/spreadsheet files (audio/video are not supported).', 'presshub-ai-editor' )
+            );
+        }
+
+        $doc_mimes = [
+            'application/pdf',
+            'application/msword',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-powerpoint',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        ];
+        $doc_exts = [ 'pdf', 'doc', 'docx', 'ppt', 'pptx' ];
+        if ( in_array( $mime_l, $doc_mimes, true ) || in_array( $ext, $doc_exts, true ) ) {
+            return 'text_recognition';
+        }
+
+        $user_data_mimes = [
+            'image/jpeg',
+            'image/jpg',
+            'image/png',
+            'image/gif',
+            'image/webp',
+            'text/plain',
+            'text/markdown',
+            'text/csv',
+            'application/json',
+            'application/vnd.ms-excel',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ];
+        $user_data_exts = [ 'jpg', 'jpeg', 'png', 'gif', 'webp', 'txt', 'md', 'csv', 'json', 'xls', 'xlsx' ];
+        if ( in_array( $mime_l, $user_data_mimes, true ) || in_array( $ext, $user_data_exts, true ) ) {
+            return 'user_data';
+        }
+
+        return new WP_Error(
+            'file_error',
+            __( 'DeepSeek Files API supports PDFs, documents (Word/PowerPoint), images, and text/spreadsheet files (audio/video are not supported).', 'presshub-ai-editor' )
+        );
+    }
+
+    /**
+     * Detect a file's MIME type with extension fallback.
+     */
+    private function detect_file_mime( string $file_path ): string {
+        $mime = '';
+        if ( function_exists( 'mime_content_type' ) && is_readable( $file_path ) ) {
+            $detected = @mime_content_type( $file_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- fallback below handles failures.
+            if ( is_string( $detected ) && '' !== trim( $detected ) ) {
+                $mime = strtolower( trim( $detected ) );
+            }
+        }
+        $ext     = strtolower( pathinfo( $file_path, PATHINFO_EXTENSION ) );
+        $ext_map = [
+            'pdf'  => 'application/pdf',
+            'doc'  => 'application/msword',
+            'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'ppt'  => 'application/vnd.ms-powerpoint',
+            'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            'jpg'  => 'image/jpeg',
+            'jpeg' => 'image/jpeg',
+            'png'  => 'image/png',
+            'gif'  => 'image/gif',
+            'webp' => 'image/webp',
+            'txt'  => 'text/plain',
+            'md'   => 'text/markdown',
+            'csv'  => 'text/csv',
+            'json' => 'application/json',
+            'xls'  => 'application/vnd.ms-excel',
+            'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'mp4'  => 'video/mp4',
+            'webm' => 'video/webm',
+            'mov'  => 'video/quicktime',
+            'mp3'  => 'audio/mpeg',
+            'wav'  => 'audio/wav',
+        ];
+        if ( ( '' === $mime || 'application/octet-stream' === $mime ) && isset( $ext_map[ $ext ] ) ) {
+            return $ext_map[ $ext ];
+        }
+        return '' !== $mime ? $mime : 'application/octet-stream';
+    }
+
+    /**
+     * Upload a local file to the DeepSeek Files API (`POST /files`).
+     *
+     * Sends fields in the required order: `purpose`, `expires_after[anchor]`,
+     * `expires_after[seconds]`, and then `file`.
+     *
+     * @return string|WP_Error Uploaded file_id (e.g. `file-api-...`) or WP_Error.
+     */
+    private function upload_deepseek_file( string $file_path, string $api_key, string $base_url, array $extra_headers, int $timeout ) {
+        if ( '' === $file_path || ! is_readable( $file_path ) ) {
+            return new WP_Error( 'file_error', __( 'The file could not be read for DeepSeek upload.', 'presshub-ai-editor' ) );
+        }
+        $bytes = @file_get_contents( $file_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads local file to upload to DeepSeek Files API.
+        if ( false === $bytes || '' === $bytes ) {
+            return new WP_Error( 'file_error', __( 'The file is empty or unreadable for DeepSeek upload.', 'presshub-ai-editor' ) );
+        }
+
+        $mime    = $this->detect_file_mime( $file_path );
+        $purpose = $this->deepseek_file_purpose( $file_path, $mime );
+        if ( is_wp_error( $purpose ) ) {
+            return $purpose;
+        }
+
+        $filename = preg_replace( '/["\r\n\\\\]+/', '_', basename( $file_path ) );
+        if ( ! is_string( $filename ) || '' === $filename ) {
+            $filename = 'document.bin';
+        }
+
+        $boundary = '----PressHubDeepSeek' . bin2hex( random_bytes( 12 ) );
+        $eol      = "\r\n";
+        $body     = '';
+
+        // Required DeepSeek order: purpose MUST precede file.
+        foreach ( [
+            'purpose'                => $purpose,
+            'expires_after[anchor]'  => 'created_at',
+            'expires_after[seconds]' => '3600',
+        ] as $field_name => $field_value ) {
+            $body .= '--' . $boundary . $eol;
+            $body .= 'Content-Disposition: form-data; name="' . $field_name . '"' . $eol . $eol;
+            $body .= $field_value . $eol;
+        }
+
+        $body .= '--' . $boundary . $eol;
+        $body .= 'Content-Disposition: form-data; name="file"; filename="' . $filename . '"' . $eol;
+        $body .= 'Content-Type: ' . $mime . $eol . $eol;
+        $body .= $bytes . $eol;
+        $body .= '--' . $boundary . '--' . $eol;
+
+        $headers = [];
+        foreach ( $extra_headers as $hk => $hv ) {
+            $hk_trim = trim( (string) $hk );
+            if ( '' === $hk_trim || 0 === strcasecmp( $hk_trim, 'Content-Type' ) ) {
+                continue;
+            }
+            $headers[ $hk_trim ] = (string) $hv;
+        }
+        if ( '' !== $api_key ) {
+            $headers['Authorization'] = 'Bearer ' . $api_key;
+        }
+        $headers['Content-Type'] = 'multipart/form-data; boundary=' . $boundary;
+
+        $endpoint   = $this->deepseek_files_base_url( $base_url ) . '/files';
+        $start_time = microtime( true );
+        $response   = wp_remote_post( $endpoint, [
+            'headers' => $headers,
+            'body'    => $body,
+            'timeout' => max( 120, $timeout ),
+        ] );
+        $duration_ms = (int) round( ( microtime( true ) - $start_time ) * 1000 );
+
+        if ( is_wp_error( $response ) ) {
+            $this->log_provider_error( 'deepseek', $this->model, 'DeepSeek file upload failed: ' . $response->get_error_message(), $response, $duration_ms );
+            return new WP_Error( 'deepseek_file_upload_failed', $response->get_error_message() );
+        }
+
+        $code    = (int) wp_remote_retrieve_response_code( $response );
+        $decoded = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+        if ( $code >= 200 && $code < 300 && is_array( $decoded ) && ! empty( $decoded['id'] ) && is_string( $decoded['id'] ) ) {
+            return trim( $decoded['id'] );
+        }
+
+        $err_msg = is_array( $decoded ) && ! empty( $decoded['error']['message'] )
+            ? (string) $decoded['error']['message']
+            : sprintf( /* translators: %d: HTTP status code */ __( 'DeepSeek Files API returned HTTP %d during file upload.', 'presshub-ai-editor' ), $code );
+        $this->log_provider_error( 'deepseek', $this->model, $err_msg, $response, $duration_ms );
+        return new WP_Error( 'deepseek_file_upload_failed', $err_msg );
+    }
+
+    /**
+     * Best-effort delete of an uploaded DeepSeek file (`DELETE /files/:file_id`).
+     */
+    private function delete_deepseek_file( string $file_id, string $api_key, string $base_url, array $extra_headers ): void {
+        $file_id = trim( $file_id );
+        if ( '' === $file_id || ! function_exists( 'wp_remote_request' ) ) {
+            return;
+        }
+        $headers = [];
+        foreach ( $extra_headers as $hk => $hv ) {
+            $hk_trim = trim( (string) $hk );
+            if ( '' === $hk_trim || 0 === strcasecmp( $hk_trim, 'Content-Type' ) ) {
+                continue;
+            }
+            $headers[ $hk_trim ] = (string) $hv;
+        }
+        if ( '' !== $api_key ) {
+            $headers['Authorization'] = 'Bearer ' . $api_key;
+        }
+        $endpoint = $this->deepseek_files_base_url( $base_url ) . '/files/' . rawurlencode( $file_id );
+        $response = wp_remote_request( $endpoint, [
+            'method'  => 'DELETE',
+            'headers' => $headers,
+            'timeout' => 15,
+        ] );
+        if ( is_wp_error( $response ) ) {
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( 'Failed to delete temporary DeepSeek file.', [
+                    'provider' => 'deepseek',
+                    'file_id'  => $file_id,
+                    'error'    => $response->get_error_message(),
+                ] );
+            }
+            return;
+        }
+        $code = (int) wp_remote_retrieve_response_code( $response );
+        if ( $code < 200 || $code >= 300 ) {
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::debug( 'Temporary DeepSeek file deletion returned non-2xx status.', [
+                    'provider'  => 'deepseek',
+                    'file_id'   => $file_id,
+                    'http_code' => $code,
+                ] );
+            }
+        }
+    }
+
+    /**
      * Call a custom OpenAI-compatible chat completions endpoint.
      *
      * @param array|null  $provider_config Provider configuration record.
      * @param string      $sys_prompt      System prompt.
      * @param string      $user_prompt     User prompt.
      * @param bool        $json_mode       Whether to request JSON object response format.
-     * @param array       $files           Uploaded files (not supported in basic OpenAI format).
+     * @param array       $files           Uploaded files (supported for DeepSeek via the Files API).
      * @param float|null  $temperature     Explicit temperature override.
      * @param array       $metadata        Optional token-log metadata to attach on success.
      * @return string|WP_Error Response text or WP_Error on failure.
      */
     public function call_custom_openai( $provider_config, $sys_prompt, $user_prompt, $json_mode = false, $files = [], $temperature = null, array $metadata = [] ) {
-        if ( ! empty( $files ) ) {
-            return new WP_Error( 'file_error', __( 'Custom OpenAI endpoints do not support direct PDF/Audio uploads natively in this integration. Please select Google Gemini for multi-modal files.', 'presshub-ai-editor' ) );
-        }
-
         if ( ! is_array( $provider_config ) ) {
             $provider_config = is_array( $this->provider_config ) ? $this->provider_config : [
                 'base_url'    => $this->base_url,
@@ -3232,6 +3472,12 @@ class PressHub_AI_API_Client {
                 'timeout'     => $this->timeout,
                 'headers'     => $this->headers,
             ];
+        }
+
+        $provider_name = ! empty( $provider_config['type'] ) ? $provider_config['type'] : 'custom_openai';
+
+        if ( ! empty( $files ) && 'deepseek' !== $provider_name ) {
+            return new WP_Error( 'file_error', __( 'Custom OpenAI endpoints do not support direct PDF/Audio uploads natively in this integration. Please select Google Gemini, Anthropic (PDF), or DeepSeek (deepseek-flash) for files.', 'presshub-ai-editor' ) );
         }
 
         $base_url = trim( (string) ( $provider_config['base_url'] ?? '' ) );
@@ -3253,12 +3499,43 @@ class PressHub_AI_API_Client {
         $temp       = null !== $temperature ? (float) $temperature : ( isset( $provider_config['temperature'] ) ? (float) $provider_config['temperature'] : PressHub_AI_Provider_Defaults::default_temperature() );
         $timeout    = isset( $provider_config['timeout'] ) ? max( 1, (int) $provider_config['timeout'] ) : PressHub_AI_Provider_Defaults::DEFAULT_TIMEOUT;
 
+        $api_key       = trim( (string) ( $provider_config['api_key'] ?? '' ) );
+        $extra_headers = ( ! empty( $provider_config['headers'] ) && is_array( $provider_config['headers'] ) ) ? $provider_config['headers'] : [];
+
+        $uploaded_file_ids = [];
+        $user_content      = $user_prompt;
+        if ( ! empty( $files ) && 'deepseek' === $provider_name ) {
+            $content_parts = [];
+            foreach ( $files as $file_path ) {
+                $fid = $this->upload_deepseek_file( (string) $file_path, $api_key, $base_url, $extra_headers, $timeout );
+                if ( is_wp_error( $fid ) ) {
+                    foreach ( $uploaded_file_ids as $prev_id ) {
+                        $this->delete_deepseek_file( $prev_id, $api_key, $base_url, $extra_headers );
+                    }
+                    return $fid;
+                }
+                $uploaded_file_ids[] = $fid;
+                $content_parts[]     = [
+                    'type'    => 'file',
+                    'file_id' => $fid,
+                ];
+            }
+            $content_parts[] = [
+                'type' => 'text',
+                'text' => $user_prompt,
+            ];
+            $user_content = $content_parts;
+        }
+
+        $messages = [];
+        if ( '' !== (string) $sys_prompt ) {
+            $messages[] = [ 'role' => 'system', 'content' => $sys_prompt ];
+        }
+        $messages[] = [ 'role' => 'user', 'content' => $user_content ];
+
         $body = [
             'model'       => $model,
-            'messages'    => [
-                [ 'role' => 'system', 'content' => $sys_prompt ],
-                [ 'role' => 'user', 'content' => $user_prompt ],
-            ],
+            'messages'    => $messages,
             'max_tokens'  => $max_tokens,
             'temperature' => $temp,
         ];
@@ -3270,28 +3547,32 @@ class PressHub_AI_API_Client {
             'Content-Type' => 'application/json',
         ];
 
-        $api_key = trim( (string) ( $provider_config['api_key'] ?? '' ) );
         if ( '' !== $api_key ) {
             $headers['Authorization'] = 'Bearer ' . $api_key;
         }
 
-        if ( ! empty( $provider_config['headers'] ) && is_array( $provider_config['headers'] ) ) {
-            foreach ( $provider_config['headers'] as $hk => $hv ) {
+        if ( ! empty( $extra_headers ) ) {
+            foreach ( $extra_headers as $hk => $hv ) {
                 if ( '' !== trim( (string) $hk ) ) {
                     $headers[ trim( (string) $hk ) ] = (string) $hv;
                 }
             }
         }
 
-        $start_time    = microtime( true );
-        $action        = $this->get_action();
-        $provider_name = ! empty( $provider_config['type'] ) ? $provider_config['type'] : 'custom_openai';
+        $start_time = microtime( true );
+        $action     = $this->get_action();
 
-        $response = wp_remote_post( $endpoint_url, [
-            'headers' => $headers,
-            'body'    => wp_json_encode( $body ),
-            'timeout' => $timeout,
-        ] );
+        try {
+            $response = wp_remote_post( $endpoint_url, [
+                'headers' => $headers,
+                'body'    => wp_json_encode( $body ),
+                'timeout' => $timeout,
+            ] );
+        } finally {
+            foreach ( $uploaded_file_ids as $fid ) {
+                $this->delete_deepseek_file( $fid, $api_key, $base_url, $extra_headers );
+            }
+        }
 
         $duration_ms = (int) round( ( microtime( true ) - $start_time ) * 1000 );
 

@@ -101,6 +101,7 @@ class PressHub_Model_Catalog {
         ],
         'deepseek'      => [
             'deepseek-flash'    => self::TEXT,
+            'deepseek-v4-pro'   => self::TEXT,
             'deepseek-chat'     => self::TEXT,
             'deepseek-reasoner' => self::TEXT,
         ],

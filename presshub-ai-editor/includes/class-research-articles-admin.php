@@ -51,6 +51,10 @@ class PressHub_AI_Research_Articles_Admin {
         add_action( 'admin_menu', [ __CLASS__, 'add_admin_menu' ] );
         add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_assets' ] );
         add_action( 'admin_post_' . self::COMMISSION_ACTION, [ __CLASS__, 'handle_commission' ] );
+        add_action( 'admin_post_presshub_ra_live_configure', [ __CLASS__, 'handle_live_configure' ] );
+        add_action( 'admin_post_presshub_ra_live_check_now', [ __CLASS__, 'handle_live_check_now' ] );
+        add_action( 'admin_post_presshub_ra_live_approve_update', [ __CLASS__, 'handle_live_approve_update' ] );
+        add_action( 'admin_post_presshub_ra_live_discard_update', [ __CLASS__, 'handle_live_discard_update' ] );
     }
 
     public static function add_admin_menu(): void {
@@ -122,9 +126,9 @@ class PressHub_AI_Research_Articles_Admin {
 
     private static function settings_url(): string {
         if ( class_exists( 'PressHub_Settings_Sections' ) ) {
-            return PressHub_Settings_Sections::url( 'daily-briefing' ) . '#presshub-research-articles';
+            return PressHub_Settings_Sections::url( 'daily-briefing', 'briefing-research' );
         }
-        return admin_url( 'admin.php?page=presshub-ai&section=daily-briefing#presshub-research-articles' );
+        return admin_url( 'admin.php?page=presshub-ai&section=daily-briefing#briefing-research' );
     }
 
     private static function lessons_url(): string {
@@ -174,12 +178,24 @@ class PressHub_AI_Research_Articles_Admin {
                 }
             }
         }
-        $result = PressHub_AI_Research_Articles::enqueue_editor_topic( [
+        $commission_args = [
             'title'        => $title,
             'instructions' => $instructions,
             'approver_id'  => $user_id,
             'via'          => 'workbench',
-        ] );
+        ];
+        // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce verified above.
+        if ( ! empty( $_POST['live_enabled'] ) ) {
+            $commission_args['live_story'] = [
+                'enabled'        => true,
+                'format'         => isset( $_POST['live_format'] ) ? sanitize_key( wp_unslash( (string) $_POST['live_format'] ) ) : 'timeline',
+                'approval_mode'  => isset( $_POST['live_approval_mode'] ) ? sanitize_key( wp_unslash( (string) $_POST['live_approval_mode'] ) ) : 'approval',
+                'interval_hours' => isset( $_POST['live_interval_hours'] ) ? (int) $_POST['live_interval_hours'] : 4,
+                'keywords'       => isset( $_POST['live_keywords'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['live_keywords'] ) ) : '',
+            ];
+        }
+        // phpcs:enable WordPress.Security.NonceVerification.Missing
+        $result = PressHub_AI_Research_Articles::enqueue_editor_topic( $commission_args );
         if ( is_wp_error( $result ) ) {
             wp_safe_redirect( self::url( [ 'ph_ra_error' => rawurlencode( $result->get_error_message() ) ] ) );
             exit;
@@ -695,6 +711,10 @@ class PressHub_AI_Research_Articles_Admin {
                 'comments_started' => __( 'Pending comments started.', 'presshub-ai-editor' ),
                 'corrected_sent'   => __( 'Corrected version submitted for checks and QA gate.', 'presshub-ai-editor' ),
                 'resent'           => __( 'Fresh approval email sent to active Research approvers.', 'presshub-ai-editor' ),
+                'live_saved'       => __( 'Ongoing story settings saved.', 'presshub-ai-editor' ),
+                'live_checked'     => __( 'Checked for new developments on this ongoing story.', 'presshub-ai-editor' ),
+                'live_approved'    => __( 'Pending live update approved and published.', 'presshub-ai-editor' ),
+                'live_discarded'   => __( 'Pending live update discarded.', 'presshub-ai-editor' ),
                 'saved'            => __( 'Action completed.', 'presshub-ai-editor' ),
             ];
             $msg  = $messages[ $notice ] ?? $messages['saved'];
@@ -791,6 +811,20 @@ class PressHub_AI_Research_Articles_Admin {
             $html .= '<input type="text" id="presshub-ra-comm-title" name="title" class="large-text" required="required" placeholder="' . esc_attr__( 'e.g. Grid storage upgrades in Cyprus', 'presshub-ai-editor' ) . '" /></p>';
             $html .= '<p><label for="presshub-ra-comm-inst"><strong>' . esc_html__( 'Editorial instructions (guidance, not citable sources)', 'presshub-ai-editor' ) . '</strong></label>';
             $html .= '<textarea id="presshub-ra-comm-inst" name="instructions" rows="3" class="large-text" placeholder="' . esc_attr__( 'Angle, questions to answer, or URLs to verify…', 'presshub-ai-editor' ) . '"></textarea></p>';
+            $html .= '<details class="presshub-ra-live-details">';
+            $html .= '<summary>' . esc_html__( 'Ongoing developing story (optional)', 'presshub-ai-editor' ) . '</summary>';
+            $html .= '<p><label><input type="checkbox" name="live_enabled" value="1" /> ' . esc_html__( 'Keep tracking and updating this article with new web and social developments after publication', 'presshub-ai-editor' ) . '</label></p>';
+            $html .= '<div class="presshub-ra-live-fields">';
+            $html .= '<p><label for="presshub-ra-live-format">' . esc_html__( 'Update format', 'presshub-ai-editor' ) . '</label> ';
+            $html .= '<select id="presshub-ra-live-format" name="live_format"><option value="timeline">' . esc_html__( 'Live timeline (prepended timestamped updates)', 'presshub-ai-editor' ) . '</option><option value="explainer">' . esc_html__( 'Living explainer (integrated rewrite + update log)', 'presshub-ai-editor' ) . '</option></select></p>';
+            $html .= '<p><label for="presshub-ra-live-mode">' . esc_html__( 'Approval mode', 'presshub-ai-editor' ) . '</label> ';
+            $html .= '<select id="presshub-ra-live-mode" name="live_approval_mode"><option value="approval">' . esc_html__( 'Require Research Approver approval (default)', 'presshub-ai-editor' ) . '</option><option value="auto">' . esc_html__( 'Auto-update after QA gate passes + email editors', 'presshub-ai-editor' ) . '</option></select></p>';
+            $html .= '<p><label for="presshub-ra-live-interval">' . esc_html__( 'Check interval (hours)', 'presshub-ai-editor' ) . '</label> ';
+            $default_int = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_live_default_interval_hours() : 4;
+            $html .= '<input type="number" id="presshub-ra-live-interval" name="live_interval_hours" min="1" max="48" value="' . esc_attr( (string) $default_int ) . '" class="small-text" /></p>';
+            $html .= '<p><label for="presshub-ra-live-kw">' . esc_html__( 'Monitoring keywords', 'presshub-ai-editor' ) . '</label> ';
+            $html .= '<input type="text" id="presshub-ra-live-kw" name="live_keywords" class="regular-text" placeholder="' . esc_attr__( 'e.g. Iran conflict ceasefire Gulf', 'presshub-ai-editor' ) . '" /></p>';
+            $html .= '</div></details>';
             $html .= '<p><button type="submit" class="button button-primary">' . esc_html__( 'Queue research article', 'presshub-ai-editor' ) . '</button></p>';
             $html .= '</form></details>';
         } else {
@@ -913,6 +947,21 @@ class PressHub_AI_Research_Articles_Admin {
             }
             if ( (int) $it['departures_count'] > 0 ) {
                 $html .= '<span class="presshub-ra-chip presshub-ra-chip-warn">' . esc_html( sprintf( /* translators: %d: departure count */ __( '%d principle note(s)', 'presshub-ai-editor' ), (int) $it['departures_count'] ) ) . '</span>';
+            }
+            if ( $pid > 0 && class_exists( 'PressHub_AI_Research_Live_Stories' ) ) {
+                $ls = PressHub_AI_Research_Live_Stories::get_story( $pid );
+                if ( is_array( $ls ) && 'closed' !== (string) ( $ls['status'] ?? '' ) ) {
+                    $ls_pending = PressHub_AI_Research_Live_Stories::get_pending_update( $pid );
+                    if ( is_array( $ls_pending ) ) {
+                        $html .= '<span class="presshub-ra-chip presshub-ra-chip-warn">' . esc_html__( 'Live · Update pending', 'presshub-ai-editor' ) . '</span>';
+                    } elseif ( 'active' === (string) ( $ls['status'] ?? '' ) ) {
+                        $html .= '<span class="presshub-ra-chip presshub-ra-chip-live">' . esc_html__( 'Live · Active', 'presshub-ai-editor' ) . '</span>';
+                    } elseif ( 'paused' === (string) ( $ls['status'] ?? '' ) ) {
+                        $html .= '<span class="presshub-ra-chip">' . esc_html__( 'Live · Paused', 'presshub-ai-editor' ) . '</span>';
+                    } else {
+                        $html .= '<span class="presshub-ra-chip">' . esc_html__( 'Live · Pending publish', 'presshub-ai-editor' ) . '</span>';
+                    }
+                }
             }
             $html .= '</div>';
 
@@ -1158,6 +1207,10 @@ class PressHub_AI_Research_Articles_Admin {
 
         // Right column: Editor actions (retry / open questions / direct approval & feedback / corrections).
         $html .= '<aside class="presshub-ra-col-side">';
+
+        if ( $post_id > 0 && class_exists( 'PressHub_AI_Research_Live_Stories' ) ) {
+            $html .= self::render_live_story_card( $post_id, $post );
+        }
 
         if ( in_array( (string) $item['status_key'], [ 'failed', 'save_state_halted' ], true ) && '' !== (string) $item['slug'] ) {
             $html .= '<section class="presshub-ra-card presshub-ra-card-alert"><h3>' . esc_html( (string) $item['status_label'] ) . '</h3>';
@@ -1538,6 +1591,194 @@ class PressHub_AI_Research_Articles_Admin {
             $html .= PressHub_AI_Approval_Mail_Store::render_for_post( $post_id );
         } else {
             $html .= '<p class="description">' . esc_html__( 'No approval emails recorded yet.', 'presshub-ai-editor' ) . '</p>';
+        }
+        $html .= '</section>';
+        return $html;
+    }
+
+    // ------------------------------------------------------------------
+    // Ongoing developing stories: handlers & sidebar card
+    // ------------------------------------------------------------------
+
+    public static function handle_live_configure(): void {
+        if ( ! self::can_view() ) {
+            wp_die( esc_html__( 'Unauthorized', 'presshub-ai-editor' ), 403 );
+        }
+        check_admin_referer( 'presshub_ra_live_configure' );
+        $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        if ( ! self::is_active_approver( $user_id ) ) {
+            wp_die( esc_html__( 'Only an active Research approver can manage ongoing stories.', 'presshub-ai-editor' ), 403 );
+        }
+        // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce verified above.
+        $post_id  = isset( $_POST['post_id'] ) ? (int) $_POST['post_id'] : 0;
+        $status   = isset( $_POST['live_status'] ) ? sanitize_key( wp_unslash( (string) $_POST['live_status'] ) ) : '';
+        $format   = isset( $_POST['live_format'] ) ? sanitize_key( wp_unslash( (string) $_POST['live_format'] ) ) : 'timeline';
+        $mode     = isset( $_POST['live_approval_mode'] ) ? sanitize_key( wp_unslash( (string) $_POST['live_approval_mode'] ) ) : 'approval';
+        $interval = isset( $_POST['live_interval_hours'] ) ? (int) $_POST['live_interval_hours'] : 4;
+        $keywords = isset( $_POST['live_keywords'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['live_keywords'] ) ) : '';
+        // phpcs:enable WordPress.Security.NonceVerification.Missing
+
+        $args = [
+            'format'         => $format,
+            'approval_mode'  => $mode,
+            'interval_hours' => $interval,
+            'keywords'       => $keywords,
+            'user_id'        => $user_id,
+        ];
+        if ( '' !== $status ) {
+            $args['status'] = $status;
+        }
+        $res = class_exists( 'PressHub_AI_Research_Live_Stories' )
+            ? PressHub_AI_Research_Live_Stories::update_story_config( $post_id, $args )
+            : new WP_Error( 'missing', __( 'Ongoing stories module is unavailable.', 'presshub-ai-editor' ) );
+
+        if ( is_wp_error( $res ) ) {
+            wp_safe_redirect( self::article_url( $post_id, 'review', [ 'ph_ra_error' => rawurlencode( $res->get_error_message() ) ] ) );
+            exit;
+        }
+        wp_safe_redirect( self::article_url( $post_id, 'review', [ 'ph_ra_notice' => 'live_saved' ] ) );
+        exit;
+    }
+
+    public static function handle_live_check_now(): void {
+        if ( ! self::can_view() ) {
+            wp_die( esc_html__( 'Unauthorized', 'presshub-ai-editor' ), 403 );
+        }
+        check_admin_referer( 'presshub_ra_live_check_now' );
+        $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        if ( ! self::is_active_approver( $user_id ) ) {
+            wp_die( esc_html__( 'Only an active Research approver can trigger live checks.', 'presshub-ai-editor' ), 403 );
+        }
+        $post_id = isset( $_POST['post_id'] ) ? (int) $_POST['post_id'] : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above.
+        $res     = class_exists( 'PressHub_AI_Research_Live_Stories' )
+            ? PressHub_AI_Research_Live_Stories::check_and_update( $post_id, [ 'force' => true ] )
+            : new WP_Error( 'missing', __( 'Ongoing stories module is unavailable.', 'presshub-ai-editor' ) );
+        if ( is_wp_error( $res ) ) {
+            wp_safe_redirect( self::article_url( $post_id, 'review', [ 'ph_ra_error' => rawurlencode( $res->get_error_message() ) ] ) );
+            exit;
+        }
+        wp_safe_redirect( self::article_url( $post_id, 'review', [ 'ph_ra_notice' => 'live_checked' ] ) );
+        exit;
+    }
+
+    public static function handle_live_approve_update(): void {
+        if ( ! self::can_view() ) {
+            wp_die( esc_html__( 'Unauthorized', 'presshub-ai-editor' ), 403 );
+        }
+        check_admin_referer( 'presshub_ra_live_approve_update' );
+        $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        $post_id = isset( $_POST['post_id'] ) ? (int) $_POST['post_id'] : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above.
+        $res     = class_exists( 'PressHub_AI_Research_Live_Stories' )
+            ? PressHub_AI_Research_Live_Stories::approve_pending_update( $post_id, $user_id )
+            : new WP_Error( 'missing', __( 'Ongoing stories module is unavailable.', 'presshub-ai-editor' ) );
+        if ( is_wp_error( $res ) ) {
+            wp_safe_redirect( self::article_url( $post_id, 'review', [ 'ph_ra_error' => rawurlencode( $res->get_error_message() ) ] ) );
+            exit;
+        }
+        wp_safe_redirect( self::article_url( $post_id, 'review', [ 'ph_ra_notice' => 'live_approved' ] ) );
+        exit;
+    }
+
+    public static function handle_live_discard_update(): void {
+        if ( ! self::can_view() ) {
+            wp_die( esc_html__( 'Unauthorized', 'presshub-ai-editor' ), 403 );
+        }
+        check_admin_referer( 'presshub_ra_live_discard_update' );
+        $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        $post_id = isset( $_POST['post_id'] ) ? (int) $_POST['post_id'] : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above.
+        $res     = class_exists( 'PressHub_AI_Research_Live_Stories' )
+            ? PressHub_AI_Research_Live_Stories::discard_pending_update( $post_id, $user_id )
+            : new WP_Error( 'missing', __( 'Ongoing stories module is unavailable.', 'presshub-ai-editor' ) );
+        if ( is_wp_error( $res ) ) {
+            wp_safe_redirect( self::article_url( $post_id, 'review', [ 'ph_ra_error' => rawurlencode( $res->get_error_message() ) ] ) );
+            exit;
+        }
+        wp_safe_redirect( self::article_url( $post_id, 'review', [ 'ph_ra_notice' => 'live_discarded' ] ) );
+        exit;
+    }
+
+    private static function render_live_story_card( int $post_id, $post ): string {
+        $story       = PressHub_AI_Research_Live_Stories::get_story( $post_id );
+        $pending     = PressHub_AI_Research_Live_Stories::get_pending_update( $post_id );
+        $user_id     = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        $is_approver = self::is_active_approver( $user_id );
+        $status      = is_array( $story ) ? (string) ( $story['status'] ?? 'paused' ) : 'off';
+        $format      = is_array( $story ) ? (string) ( $story['format'] ?? 'timeline' ) : 'timeline';
+        $mode        = is_array( $story ) ? (string) ( $story['approval_mode'] ?? 'approval' ) : 'approval';
+        $default_int = class_exists( 'PressHub_AI_Settings_Storage' ) ? PressHub_AI_Settings_Storage::get_research_live_default_interval_hours() : 4;
+        $interval    = is_array( $story ) ? (int) ( $story['interval_hours'] ?? $default_int ) : $default_int;
+        $keywords    = is_array( $story ) ? (string) ( $story['keywords'] ?? '' ) : ( $post ? (string) ( $post->post_title ?? '' ) : '' );
+
+        $html = '<section class="presshub-ra-card"><h3>' . esc_html__( 'Live ongoing coverage', 'presshub-ai-editor' ) . '</h3>';
+        if ( is_array( $story ) ) {
+            $html .= '<p><strong>' . esc_html__( 'Status:', 'presshub-ai-editor' ) . '</strong> ' . esc_html( ucfirst( str_replace( '_', ' ', $status ) ) ) . ' &middot; ';
+            $html .= esc_html( sprintf( /* translators: %d: update count */ __( '%d update(s)', 'presshub-ai-editor' ), (int) ( $story['update_count'] ?? 0 ) ) ) . '</p>';
+            if ( ! empty( $story['last_checked_at'] ) ) {
+                $html .= '<p class="description">' . esc_html( sprintf( /* translators: %s: formatted timestamp */ __( 'Last checked: %s', 'presshub-ai-editor' ), gmdate( 'Y-m-d H:i', (int) $story['last_checked_at'] ) . ' UTC' ) ) . '</p>';
+            }
+            if ( ! empty( $story['last_error'] ) ) {
+                $html .= '<p class="presshub-ra-error-line">' . esc_html( (string) $story['last_error'] ) . '</p>';
+            }
+        } else {
+            $html .= '<p class="description">' . esc_html__( 'Turn this article into an ongoing developing story that regularly checks web search, monitored social accounts, and Trending in Cyprus for new developments.', 'presshub-ai-editor' ) . '</p>';
+        }
+
+        if ( is_array( $pending ) ) {
+            $html .= '<div class="presshub-ra-live-pending">';
+            $html .= '<p><strong>' . esc_html( ! empty( $pending['qa_passed'] ) ? __( 'Pending live update (QA passed)', 'presshub-ai-editor' ) : __( 'Proposed live update (held by QA)', 'presshub-ai-editor' ) ) . '</strong></p>';
+            if ( ! empty( $pending['change_summary'] ) ) {
+                $html .= '<p>' . esc_html( (string) $pending['change_summary'] ) . '</p>';
+            }
+            if ( ! empty( $pending['qa_summary'] ) && empty( $pending['qa_passed'] ) ) {
+                $html .= '<p class="presshub-ra-error-line">' . esc_html( (string) $pending['qa_summary'] ) . '</p>';
+            }
+            if ( $is_approver ) {
+                $html .= '<div class="presshub-ra-live-actions">';
+                $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-ra-inline-form">';
+                $html .= '<input type="hidden" name="action" value="presshub_ra_live_approve_update" /><input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
+                $html .= wp_nonce_field( 'presshub_ra_live_approve_update', '_wpnonce', false, false );
+                $html .= '<button type="submit" class="button button-primary">' . esc_html__( 'Approve & publish update', 'presshub-ai-editor' ) . '</button></form>';
+                $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-ra-inline-form">';
+                $html .= '<input type="hidden" name="action" value="presshub_ra_live_discard_update" /><input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
+                $html .= wp_nonce_field( 'presshub_ra_live_discard_update', '_wpnonce', false, false );
+                $html .= '<button type="submit" class="button">' . esc_html__( 'Discard update', 'presshub-ai-editor' ) . '</button></form>';
+                $html .= '</div>';
+            }
+            $html .= '</div>';
+        }
+
+        if ( $is_approver ) {
+            if ( is_array( $story ) && $post && 'publish' === (string) ( $post->post_status ?? '' ) ) {
+                $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" class="presshub-ra-inline-form">';
+                $html .= '<input type="hidden" name="action" value="presshub_ra_live_check_now" /><input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
+                $html .= wp_nonce_field( 'presshub_ra_live_check_now', '_wpnonce', false, false );
+                $html .= '<button type="submit" class="button">' . esc_html__( 'Check for developments now', 'presshub-ai-editor' ) . '</button></form>';
+            }
+
+            $html .= '<details class="presshub-ra-live-details">';
+            $html .= '<summary>' . esc_html( is_array( $story ) ? __( 'Configure ongoing tracking', 'presshub-ai-editor' ) : __( 'Enable ongoing tracking', 'presshub-ai-editor' ) ) . '</summary>';
+            $html .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+            $html .= '<input type="hidden" name="action" value="presshub_ra_live_configure" /><input type="hidden" name="post_id" value="' . esc_attr( (string) $post_id ) . '" />';
+            $html .= wp_nonce_field( 'presshub_ra_live_configure', '_wpnonce', false, false );
+            $html .= '<div class="presshub-ra-live-fields">';
+            $html .= '<p><label>' . esc_html__( 'Status', 'presshub-ai-editor' ) . ' <select name="live_status">';
+            foreach ( [ 'active' => __( 'Active', 'presshub-ai-editor' ), 'paused' => __( 'Paused', 'presshub-ai-editor' ), 'closed' => __( 'Closed', 'presshub-ai-editor' ) ] as $sv => $sl ) {
+                $sel = ( 'pending_initial' === $status ? 'active' : ( 'off' === $status ? 'active' : $status ) ) === $sv ? ' selected="selected"' : '';
+                $html .= '<option value="' . esc_attr( $sv ) . '"' . $sel . '>' . esc_html( $sl ) . '</option>';
+            }
+            $html .= '</select></label></p>';
+            $html .= '<p><label>' . esc_html__( 'Format', 'presshub-ai-editor' ) . ' <select name="live_format">';
+            $html .= '<option value="timeline"' . ( 'timeline' === $format ? ' selected="selected"' : '' ) . '>' . esc_html__( 'Live timeline', 'presshub-ai-editor' ) . '</option>';
+            $html .= '<option value="explainer"' . ( 'explainer' === $format ? ' selected="selected"' : '' ) . '>' . esc_html__( 'Living explainer', 'presshub-ai-editor' ) . '</option>';
+            $html .= '</select></label></p>';
+            $html .= '<p><label>' . esc_html__( 'Approval mode', 'presshub-ai-editor' ) . ' <select name="live_approval_mode">';
+            $html .= '<option value="approval"' . ( 'approval' === $mode ? ' selected="selected"' : '' ) . '>' . esc_html__( 'Require approval', 'presshub-ai-editor' ) . '</option>';
+            $html .= '<option value="auto"' . ( 'auto' === $mode ? ' selected="selected"' : '' ) . '>' . esc_html__( 'Auto-update after QA', 'presshub-ai-editor' ) . '</option>';
+            $html .= '</select></label></p>';
+            $html .= '<p><label>' . esc_html__( 'Interval (hours)', 'presshub-ai-editor' ) . ' <input type="number" name="live_interval_hours" min="1" max="48" value="' . esc_attr( (string) $interval ) . '" class="small-text" /></label></p>';
+            $html .= '<p><label>' . esc_html__( 'Keywords', 'presshub-ai-editor' ) . ' <input type="text" name="live_keywords" value="' . esc_attr( $keywords ) . '" class="widefat" /></label></p>';
+            $html .= '</div><p><button type="submit" class="button button-primary">' . esc_html__( 'Save ongoing settings', 'presshub-ai-editor' ) . '</button></p>';
+            $html .= '</form></details>';
         }
         $html .= '</section>';
         return $html;

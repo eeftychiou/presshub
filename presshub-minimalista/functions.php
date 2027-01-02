@@ -12,9 +12,10 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'PRESSHUB_MINIMALISTA_VERSION', '1.0.2' );
+define( 'PRESSHUB_MINIMALISTA_VERSION', '1.1.0' );
 
 require_once __DIR__ . '/inc/defaults.php';
+require_once __DIR__ . '/inc/social-strips.php';
 require_once __DIR__ . '/inc/home-sections.php';
 require_once __DIR__ . '/inc/customizer.php';
 require_once __DIR__ . '/inc/updates.php';
@@ -29,6 +30,13 @@ function presshub_minimalista_enqueue() {
 		get_stylesheet_directory_uri() . '/assets/minimalista.css',
 		array( 'kadence-global' ),
 		PRESSHUB_MINIMALISTA_VERSION
+	);
+	wp_enqueue_script(
+		'presshub-minimalista-social-strips',
+		get_stylesheet_directory_uri() . '/assets/social-strips.js',
+		array(),
+		PRESSHUB_MINIMALISTA_VERSION,
+		true
 	);
 }
 add_action( 'wp_enqueue_scripts', 'presshub_minimalista_enqueue', 20 );

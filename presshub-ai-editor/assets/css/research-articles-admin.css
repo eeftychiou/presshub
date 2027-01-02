@@ -551,3 +551,40 @@
         padding: 12px 14px;
     }
 }
+
+/* Ongoing developing stories */
+.presshub-ra-chip-live {
+    background: #d1fadf;
+    color: #065f46;
+    font-weight: 600;
+}
+
+.presshub-ra-live-details {
+    margin: 12px 0;
+    padding: 10px 12px;
+    border: 1px solid #dcdcde;
+    background: #f6f7f7;
+}
+
+.presshub-ra-live-details summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.presshub-ra-live-fields p {
+    margin: 8px 0;
+}
+
+.presshub-ra-live-pending {
+    border-left: 4px solid #dba617;
+    padding: 10px 12px;
+    margin: 10px 0;
+    background: #fcf9e8;
+}
+
+.presshub-ra-live-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
