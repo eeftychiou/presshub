@@ -1769,6 +1769,9 @@ class PressHub_AI_Research_Orchestrator {
                 'summary'   => $summary,
                 'opened'    => $is_open,
             ];
+            if ( '' !== (string) ( $assignment['comment_id'] ?? '' ) ) {
+                $summary_row['comment_id'] = (string) $assignment['comment_id'];
+            }
             if ( is_array( $merge_result ) ) {
                 $summary_row['verified_added']   = count( (array) ( $merge_result['added'] ?? [] ) );
                 $summary_row['verified_dropped'] = count( (array) ( $merge_result['dropped'] ?? [] ) );
@@ -3083,6 +3086,28 @@ class PressHub_AI_Research_Orchestrator {
     }
 
     /**
+     * Deterministic fingerprint of a draft's editorial content, used to detect
+     * whether an approval round actually produced a revised version.
+     *
+     * @param mixed $draft Draft array or null.
+     */
+    private static function draft_fingerprint( $draft ): string {
+        if ( ! is_array( $draft ) ) {
+            return '';
+        }
+        $source_ids = array_values( array_unique( array_filter( array_map( 'strval', (array) ( $draft['source_ids'] ?? [] ) ), 'strlen' ) ) );
+        sort( $source_ids );
+        $payload = [
+            'headline'   => trim( (string) ( $draft['headline'] ?? '' ) ),
+            'summary'    => trim( (string) ( $draft['summary'] ?? '' ) ),
+            'body'       => trim( (string) ( $draft['body'] ?? '' ) ),
+            'source_ids' => $source_ids,
+        ];
+        $encoded = function_exists( 'wp_json_encode' ) ? wp_json_encode( $payload ) : json_encode( $payload );
+        return md5( is_string( $encoded ) ? $encoded : '' );
+    }
+
+    /**
      * #475 (S2c) & #633: Normalize pooled approver comments without regex
      * classification or blocking. Interpreting editorial vs. research work,
      * rule-violating requests, and conflicts belongs in prompt space inside
@@ -3186,15 +3211,21 @@ class PressHub_AI_Research_Orchestrator {
             }
         }
 
-        $summaries      = is_array( $run_out ) ? (array) ( $run_out['summaries'] ?? [] ) : [];
-        $searches_tried = [];
-        $sources_added  = [];
-        $search_failures = 0;
-        $search_limited  = false;
+        $summaries           = is_array( $run_out ) ? (array) ( $run_out['summaries'] ?? [] ) : [];
+        $searches_tried      = [];
+        $searches_by_comment = [];
+        $sources_added       = [];
+        $search_failures     = 0;
+        $search_limited      = false;
         foreach ( $summaries as $sum ) {
             $tool = (string) ( $sum['tool'] ?? '' );
             if ( in_array( $tool, [ 'web_search', 'academic_search', 'fetch_source', 'memory_recall', 'archive_search' ], true ) ) {
-                $searches_tried[] = $tool . ( ! empty( $sum['ok'] ) ? ' (ok)' : ' (failed)' );
+                $search_label     = $tool . ( ! empty( $sum['ok'] ) ? ' (ok)' : ' (failed)' );
+                $searches_tried[] = $search_label;
+                $sum_cid          = trim( (string) ( $sum['comment_id'] ?? '' ) );
+                if ( '' !== $sum_cid ) {
+                    $searches_by_comment[ $sum_cid ][] = $search_label;
+                }
                 if ( empty( $sum['ok'] ) ) {
                     $search_failures++;
                     if ( false !== stripos( (string) ( $sum['error'] ?? '' ), 'limit' ) ) {
@@ -3209,10 +3240,13 @@ class PressHub_AI_Research_Orchestrator {
                 }
             }
         }
-        $draft_out     = is_array( $run_out ) && isset( $run_out['draft'] ) && is_array( $run_out['draft'] ) ? $run_out['draft'] : null;
-        $escalated     = is_array( $run_out ) && ( ! empty( $run_out['escalated'] ) || 'needs_editors' === (string) ( $run_out['status'] ?? '' ) );
-        $run_reason    = is_array( $run_out ) ? trim( (string) ( $run_out['reason'] ?? '' ) ) : '';
-        $outcomes_by_id = [];
+        $draft_out       = is_array( $run_out ) && isset( $run_out['draft'] ) && is_array( $run_out['draft'] ) ? $run_out['draft'] : null;
+        $before_draft_fp = self::draft_fingerprint( $context['draft'] ?? null );
+        $after_draft_fp  = self::draft_fingerprint( $draft_out );
+        $draft_revised   = ( null !== $draft_out ) && ( '' === $before_draft_fp || $after_draft_fp !== $before_draft_fp );
+        $escalated       = is_array( $run_out ) && ( ! empty( $run_out['escalated'] ) || 'needs_editors' === (string) ( $run_out['status'] ?? '' ) );
+        $run_reason      = is_array( $run_out ) ? trim( (string) ( $run_out['reason'] ?? '' ) ) : '';
+        $outcomes_by_id  = [];
         if ( is_array( $run_out ) && ! empty( $run_out['comment_outcomes'] ) && is_array( $run_out['comment_outcomes'] ) ) {
             foreach ( self::sanitize_comment_outcomes( $run_out['comment_outcomes'] ) as $oc ) {
                 $outcomes_by_id[ $oc['comment_id'] ] = $oc;
@@ -3230,37 +3264,56 @@ class PressHub_AI_Research_Orchestrator {
                 'status'         => 'done',
                 'reason'         => '',
                 'sources_used'   => [],
-                'searches_tried' => $searches_tried,
+                'searches_tried' => [],
             ];
             if ( isset( $outcomes_by_id[ $cid ] ) ) {
                 $entry['status'] = $outcomes_by_id[ $cid ]['status'];
                 $entry['reason'] = $outcomes_by_id[ $cid ]['reason'];
-                if ( 'not_done' !== $entry['status'] && ! empty( $sources_added ) ) {
-                    $entry['sources_used'] = $sources_added;
+                if ( ! empty( $searches_by_comment[ $cid ] ) ) {
+                    $entry['searches_tried'] = $searches_by_comment[ $cid ];
+                    if ( 'not_done' !== $entry['status'] && ! empty( $sources_added ) ) {
+                        $entry['sources_used'] = $sources_added;
+                    }
+                } elseif ( 'not_done' !== $entry['status'] && ! empty( $sources_added ) ) {
+                    $entry['searches_tried'] = $searches_tried;
+                    $entry['sources_used']   = $sources_added;
                 }
             } elseif ( $escalated ) {
                 $entry['status'] = 'not_done';
                 $entry['reason'] = '' !== $run_reason
                     ? $run_reason
                     : __( 'The Research Orchestrator stopped and asked editors to decide.', 'presshub-ai-editor' );
-            } elseif ( null === $draft_out ) {
-                $entry['status'] = 'not_done';
-                if ( ! empty( $searches_tried ) && empty( $sources_added ) ) {
+                if ( ! empty( $searches_tried ) ) {
+                    $entry['searches_tried'] = $searches_tried;
+                }
+            } elseif ( ! empty( $searches_tried ) && empty( $sources_added ) ) {
+                $entry['searches_tried'] = $searches_tried;
+                if ( ! $draft_revised ) {
+                    $entry['status'] = 'not_done';
                     $entry['reason'] = ( $search_failures > 0 || $search_limited )
                         ? __( 'No citable public sources were found (some searches failed or hit a cost/turn cap); no revised draft was produced.', 'presshub-ai-editor' )
                         : __( 'No citable public sources were found; no revised draft was produced.', 'presshub-ai-editor' );
                 } else {
-                    $entry['reason'] = __( 'No revised draft was produced; the article was sent without this change.', 'presshub-ai-editor' );
+                    $entry['status'] = 'done_in_part';
+                    $entry['reason'] = __( 'No citable public sources were found from the searches tried; the draft was revised with existing evidence only.', 'presshub-ai-editor' );
+                }
+            } elseif ( ! $draft_revised ) {
+                $entry['status'] = 'not_done';
+                $entry['reason'] = __( 'No revised draft was produced; the article was sent without this change.', 'presshub-ai-editor' );
+                if ( ! empty( $searches_tried ) ) {
+                    $entry['searches_tried'] = $searches_tried;
                 }
             } elseif ( ! empty( $searches_tried ) && ! empty( $sources_added ) && ( $search_failures > 0 || $search_limited ) ) {
-                $entry['status']       = 'done_in_part';
-                $entry['reason']       = __( 'Some searches failed or were skipped; the sources that were found were used.', 'presshub-ai-editor' );
-                $entry['sources_used'] = $sources_added;
+                $entry['status']         = 'done_in_part';
+                $entry['searches_tried'] = $searches_tried;
+                $entry['sources_used']   = $sources_added;
+                $entry['reason']         = __( 'Some searches failed or were skipped; the sources that were found were used.', 'presshub-ai-editor' );
             } else {
                 $entry['status'] = 'done';
                 $entry['reason'] = __( 'Handled in the new version.', 'presshub-ai-editor' );
                 if ( ! empty( $sources_added ) ) {
-                    $entry['sources_used'] = $sources_added;
+                    $entry['searches_tried'] = $searches_tried;
+                    $entry['sources_used']   = $sources_added;
                 }
             }
             $report[] = $entry;

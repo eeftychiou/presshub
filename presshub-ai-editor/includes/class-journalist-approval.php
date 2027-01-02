@@ -2040,27 +2040,6 @@ class PressHub_AI_Journalist_Approval {
             return [ 'outcome' => 'comments_limit', 'state' => $state ];
         }
         $combined = self::combine_comments( $round_comments );
-        if ( ! empty( $combined['conflicts'] ) ) {
-            $state['approval_state'] = 'awaiting_approval';
-            $state['conflicts']      = $combined['conflicts'];
-            $state['error']          = __( 'Approvers submitted conflicting requests; the orchestrator stopped without guessing. Decide between the conflicting positions before revising.', 'presshub-ai-editor' );
-            self::save_state( $post_id, $state );
-            self::set_marker( $post_id, 'awaiting_approval' );
-            self::audit( 'journalist_approval_conflict', $post_id, [ 'round' => (int) $state['round'], 'conflicts' => $combined['conflicts'] ] );
-            $conflict_positions = [];
-            foreach ( $combined['conflicts'] as $conf ) {
-                $conflict_positions[] = implode( ' vs ', array_map( 'strval', (array) ( $conf['positions'] ?? [] ) ) );
-            }
-            $conf_note = $state['error'] . ( $conflict_positions ? ' ' . implode( ' | ', $conflict_positions ) : '' );
-            if ( class_exists( 'PressHub_AI_Research_Lessons' ) ) {
-                PressHub_AI_Research_Lessons::capture_conflict( $post_id, $user_id, (int) $state['round'], $conf_note );
-            }
-            $conf_report = self::report_from_comments( $combined['pooled'], __( 'Conflicting requests; the article was not revised until the approvers decide.', 'presshub-ai-editor' ), 'conflict' );
-            self::record_comment_report( $post_id, $conf_report, [ 'outcome' => 'conflict', 'note' => $conf_note, 'round' => (int) $state['round'], 'comment_round' => (int) $state['comment_round'] ] );
-            self::send_comment_report_email( $post_id, $conf_report, 'conflict', $conf_note );
-            self::notify_editors( $post_id, __( 'Research article approvers disagreed', 'presshub-ai-editor' ), $state['error'] );
-            return [ 'outcome' => 'conflict', 'conflicts' => $combined['conflicts'], 'state' => $state ];
-        }
         $state['comment_round']  = $next_round;
         $state['approval_state'] = 'comments_open';
         $state['conflicts']      = [];
@@ -2760,19 +2739,6 @@ class PressHub_AI_Journalist_Approval {
             return new WP_Error( 'approval_comments_limit', __( 'The maximum number of approval revision loops has been reached; no automatic revision runs.', 'presshub-ai-editor' ) );
         }
         $combined = self::combine_comments( $round_comments );
-        if ( ! empty( $combined['conflicts'] ) ) {
-            $state['approval_state'] = 'awaiting_approval';
-            $state['conflicts']      = $combined['conflicts'];
-            $state['error']          = __( 'Approvers submitted conflicting requests; the orchestrator stopped without guessing. Decide between the conflicting positions before revising.', 'presshub-ai-editor' );
-            self::save_state( $post_id, $state );
-            self::set_marker( $post_id, 'awaiting_approval' );
-            self::audit( 'journalist_approval_conflict', $post_id, [ 'round' => (int) $state['round'], 'conflicts' => $combined['conflicts'] ] );
-            $conf_report = self::report_from_comments( $combined['pooled'], __( 'Conflicting requests; the article was not revised until the approvers decide.', 'presshub-ai-editor' ), 'conflict' );
-            self::record_comment_report( $post_id, $conf_report, [ 'outcome' => 'conflict', 'note' => (string) $state['error'], 'round' => (int) $state['round'], 'comment_round' => (int) $state['comment_round'] ] );
-            self::send_comment_report_email( $post_id, $conf_report, 'conflict', (string) $state['error'] );
-            self::notify_editors( $post_id, __( 'Research article approvers disagreed', 'presshub-ai-editor' ), (string) $state['error'] );
-            return [ 'outcome' => 'conflict', 'conflicts' => $combined['conflicts'], 'state' => $state ];
-        }
         $texts = [];
         foreach ( $round_comments as $rc ) {
             $t = trim( (string) ( $rc['text'] ?? '' ) );

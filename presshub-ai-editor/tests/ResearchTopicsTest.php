@@ -316,6 +316,18 @@ $GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'bad', 'bad', '', [ 'title' => '' ] 
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
 $rt_log_txt = (string) @file_get_contents( $rt_log );
 rt_check( 'schema errors twice returns no topics and logs WARNING', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && [] === ( $res['topics'] ?? null ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $rt_log_txt, '[WARNING]' ) && false !== stripos( $rt_log_txt, 'exhausting retries' ) );
+// All slots invalid in parse_topics: WP_Error joins every slot reason (nit #1).
+$all_bad_err = $TS::parse_topics( [ 'topics' => [
+    $topic( 'bad-a', 'bad-a', '', [ 'title' => '' ] ),
+    $topic( 'bad-b', 'bad-b', '', [ 'story_key' => '' ] ),
+] ] );
+$all_bad_msg = is_wp_error( $all_bad_err ) ? $all_bad_err->get_error_message() : '';
+rt_check( 'parse_topics joins all dropped slot reasons when zero topics survive', is_wp_error( $all_bad_err ) && false !== strpos( $all_bad_msg, 'topic 1' ) && false !== strpos( $all_bad_msg, 'topic 2' ) );
+// select() preserves rejected_slots in no_topics_result after exhausting retries when a prior attempt dropped a slot (nit #2).
+$reset_world();
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'bad-a', 'bad-a', '', [ 'title' => '' ] ), $topic( 'bad-b', 'bad-b', '', [ 'story_key' => '' ] ) ] ), 'not json' ];
+$no_top_slots = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'no_topics result carries rejected_slots after retries exhaust', is_array( $no_top_slots ) && 'no_topics' === ( $no_top_slots['status'] ?? '' ) && isset( $no_top_slots['rejected_slots'] ) && is_array( $no_top_slots['rejected_slots'] ) );
 // Per-topic validation: one invalid topic is dropped with WARNING while valid sibling is kept.
 $reset_world();
 @file_put_contents( $rt_log, '' );

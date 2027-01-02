@@ -484,7 +484,7 @@ class PressHub_AI_Research_Topic_Selector {
                         'prompt_versions' => $prompt_refs,
                     ] );
                 }
-                return self::no_topics_result( $date, $cfg, $records, $prompt_refs, $rejections, $attempt, $calls, $message );
+                return self::no_topics_result( $date, $cfg, $records, $prompt_refs, $rejections, $attempt, $calls, $message, $story_dropped );
             }
 
             $parsed = self::parse_topics( $decoded, $max_queries );
@@ -521,7 +521,7 @@ class PressHub_AI_Research_Topic_Selector {
                         'prompt_versions' => $prompt_refs,
                     ] );
                 }
-                return self::no_topics_result( $date, $cfg, $records, $prompt_refs, $rejections, $attempt, $calls, $message );
+                return self::no_topics_result( $date, $cfg, $records, $prompt_refs, $rejections, $attempt, $calls, $message, $story_dropped );
             }
 
             if ( ! empty( $parsed['dropped'] ) ) {
@@ -904,8 +904,12 @@ class PressHub_AI_Research_Topic_Selector {
             ];
         }
         if ( empty( $out ) ) {
-            $first = $dropped[0] ?? [ 'code' => 'topic_schema', 'reason' => __( 'No valid topics in the answer.', 'presshub-ai-editor' ) ];
-            return new WP_Error( (string) $first['code'], (string) $first['reason'] );
+            $first   = $dropped[0] ?? [ 'code' => 'topic_schema', 'reason' => __( 'No valid topics in the answer.', 'presshub-ai-editor' ) ];
+            $reasons = array_values( array_unique( array_filter( array_map( static function ( $d ) {
+                return trim( (string) ( $d['reason'] ?? '' ) );
+            }, $dropped ), 'strlen' ) ) );
+            $message = ! empty( $reasons ) ? implode( ' | ', $reasons ) : (string) $first['reason'];
+            return new WP_Error( (string) $first['code'], $message );
         }
         return [ 'topics' => $out, 'quiet_reason' => '', 'dropped' => $dropped ];
     }
