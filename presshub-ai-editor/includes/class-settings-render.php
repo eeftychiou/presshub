@@ -1235,6 +1235,10 @@ class PressHub_AI_Settings_Render {
                                 <td><?php $this->render_research_orchestrator_max_turns_per_round_field(); ?></td>
                             </tr>
                             <tr>
+                                <th scope="row"><label for="presshub_ai_research_orchestrator_time_budget_sec"><?php echo esc_html__( 'Orchestrator time budget per run (s)', 'presshub-ai-editor' ); ?></label></th>
+                                <td><?php $this->render_research_orchestrator_time_budget_sec_field(); ?></td>
+                            </tr>
+                            <tr>
                                 <th scope="row"><label for="presshub_ai_research_max_cost_per_article"><?php echo esc_html__( 'Orchestrator cost limit per article (USD)', 'presshub-ai-editor' ); ?></label></th>
                                 <td><?php $this->render_research_max_cost_per_article_field(); ?></td>
                             </tr>
@@ -5346,6 +5350,16 @@ class PressHub_AI_Settings_Render {
         ?>
         <input type="number" min="1" max="30" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
         <p class="description"><?php echo esc_html__( 'Maximum orchestrator turns for one approval round, kept apart from the per-article limit (1 to 30). Reaching it stops the run and tells the editors. Default: 8.', 'presshub-ai-editor' ); ?></p>
+        <?php
+    }
+
+    /** #636: Per-run wall-clock budget before checkpointing (60-900s, 0 = off). */
+    public function render_research_orchestrator_time_budget_sec_field() {
+        $option = 'presshub_ai_research_orchestrator_time_budget_sec';
+        $value  = PressHub_AI_Settings_Storage::get_research_orchestrator_time_budget_sec();
+        ?>
+        <input type="number" min="0" max="900" step="1" name="<?php echo esc_attr( $option ); ?>" id="<?php echo esc_attr( $option ); ?>" value="<?php echo esc_attr( (string) $value ); ?>" class="small-text" />
+        <p class="description"><?php echo esc_html__( 'Seconds one background run works before saving progress and continuing in a fresh turn (60 to 900; 0 turns splitting off). Default: 300.', 'presshub-ai-editor' ); ?></p>
         <?php
     }
 

@@ -936,6 +936,31 @@ if ( class_exists( 'PressHub_AI_Web_Search' ) && class_exists( 'PressHub_AI_Rese
 rws_check( 'generation kinds include the three research kinds', in_array( 'research_topic_selection', PressHub_AI_Generation_Recorder::KINDS, true ) && in_array( 'research_web_search', PressHub_AI_Generation_Recorder::KINDS, true ) && in_array( 'research_article', PressHub_AI_Generation_Recorder::KINDS, true ) );
 rws_check( 'generation kind labels exist for the research kinds', 'Research topic selection' === PressHub_AI_Generation_Inspector::kind_label( 'research_topic_selection' ) && 'Research web search' === PressHub_AI_Generation_Inspector::kind_label( 'research_web_search' ) && 'Research article' === PressHub_AI_Generation_Inspector::kind_label( 'research_article' ) );
 
+// BCP-47 / POSIX locale tags normalize to primary language subtag while keeping unsupported languages rejected.
+$bcp_norm = PressHub_AI_Web_Search::normalize_queries( [
+    [ 'query' => 'Cyprus air connectivity', 'language' => 'en-gb', 'reason' => '' ],
+    [ 'query' => 'Cyprus airport fares', 'language' => 'en_US', 'reason' => '', 'localization' => 'en-GB' ],
+    [ 'query' => 'αεροδρόμια Κύπρου', 'language' => 'el-CY', 'reason' => '' ],
+    [ 'query' => 'Kıbrıs havaalanı', 'language' => 'tr-TR', 'reason' => '' ],
+] );
+rws_check(
+    'normalize_queries normalizes BCP-47/POSIX language tags and fills blank localization without overwriting explicit values',
+    'en' === ( $bcp_norm[0]['language'] ?? '' ) && 'en-GB' === ( $bcp_norm[0]['localization'] ?? '' )
+    && 'en' === ( $bcp_norm[1]['language'] ?? '' ) && 'en-GB' === ( $bcp_norm[1]['localization'] ?? '' )
+    && 'el' === ( $bcp_norm[2]['language'] ?? '' ) && 'el-CY' === ( $bcp_norm[2]['localization'] ?? '' )
+    && 'tr' === ( $bcp_norm[3]['language'] ?? '' ) && 'tr-TR' === ( $bcp_norm[3]['localization'] ?? '' )
+);
+rws_check( 'validate_query_entries accepts normalized BCP-47 tags for supported languages', true === PressHub_AI_Web_Search::validate_query_entries( $bcp_norm ) );
+$bcp_bad_pt = PressHub_AI_Web_Search::validate_query_entries( [ [ 'query' => 'aeroporto Chipre', 'language' => 'pt-BR', 'reason' => '' ] ] );
+$bcp_bad_xx = PressHub_AI_Web_Search::validate_query_entries( [ [ 'query' => 'cyprus test query', 'language' => 'xx-YY', 'reason' => '' ] ] );
+$bcp_bad_jp = PressHub_AI_Web_Search::validate_query_entries( [ [ 'query' => 'cyprus test query', 'language' => 'jp', 'reason' => '' ] ] );
+rws_check(
+    'validate_query_entries still rejects unsupported primary languages (pt-BR, xx-YY, jp)',
+    is_wp_error( $bcp_bad_pt ) && 'research_invalid_query_language' === $bcp_bad_pt->get_error_code()
+    && is_wp_error( $bcp_bad_xx ) && 'research_invalid_query_language' === $bcp_bad_xx->get_error_code()
+    && is_wp_error( $bcp_bad_jp ) && 'research_invalid_query_language' === $bcp_bad_jp->get_error_code()
+);
+
 if ( $failures ) {
     echo "FAIL\n";
     foreach ( $failures as $f ) {

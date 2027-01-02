@@ -439,7 +439,7 @@ class PressHub_AI_API_Client {
             return;
         }
 
-        if ( is_string( $module_or_provider ) && in_array( $module_or_provider, [ 'coauthor', 'briefing_text', 'daily_dossier', 'briefing_podcast', 'briefing_memory', 'copilot', 'tts', 'podcast_tts', 'image_prompt', 'image_generation', 'qa', 'research_search', 'research_writer', 'journalist_editor', 'journalist_researcher', 'journalist_investigator', 'journalist_writer', 'journalist_fact_checker', 'journalist_copy_editor', 'journalist_legal_reviewer', 'journalist_seo_editor', 'research_orchestrator' ], true ) ) {
+        if ( is_string( $module_or_provider ) && in_array( $module_or_provider, [ 'coauthor', 'briefing_text', 'daily_dossier', 'briefing_podcast', 'briefing_memory', 'copilot', 'tts', 'podcast_tts', 'image_prompt', 'image_generation', 'qa', 'research_search', 'research_pdf', 'research_writer', 'journalist_editor', 'journalist_researcher', 'journalist_investigator', 'journalist_writer', 'journalist_fact_checker', 'journalist_copy_editor', 'journalist_legal_reviewer', 'journalist_seo_editor', 'research_orchestrator' ], true ) ) {
             $this->set_module( $module_or_provider );
             return;
         }
@@ -798,6 +798,40 @@ class PressHub_AI_API_Client {
     public function set_action( string $action ): self {
         $this->current_action = sanitize_key( $action ) ?: sanitize_text_field( $action );
         return $this;
+    }
+
+    /** True when the last call_provider() response hit the token limit and returned a kept prefix. */
+    private bool $last_response_truncated = false;
+
+    /**
+     * Set exact max_tokens value (clamped to 64..65536).
+     *
+     * @param int $max_tokens Maximum output tokens.
+     * @return self
+     */
+    public function set_max_tokens( int $max_tokens ): self {
+        $this->max_tokens = max( 64, min( 65536, $max_tokens ) );
+        return $this;
+    }
+
+    /**
+     * Set exact request timeout in seconds (clamped to 5..600).
+     *
+     * @param int $timeout Timeout in seconds.
+     * @return self
+     */
+    public function set_timeout( int $timeout ): self {
+        $this->timeout = max( 5, min( 600, $timeout ) );
+        return $this;
+    }
+
+    /**
+     * Whether the last provider call hit the token cap and kept its extracted prefix.
+     *
+     * @return bool
+     */
+    public function was_last_response_truncated(): bool {
+        return $this->last_response_truncated;
     }
 
     /**
@@ -2911,6 +2945,7 @@ class PressHub_AI_API_Client {
 
         // Material the caller cut to fit its limits (noted with
         // PressHub_AI_Knowledge_Cuts::clip_material()) belongs to this call.
+        $this->last_response_truncated = false;
         if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
             PressHub_AI_Knowledge_Cuts::start_call( $this->get_action() );
         }
@@ -3310,6 +3345,17 @@ class PressHub_AI_API_Client {
             $finish_reason     = (string) ( $res_body['choices'][0]['finish_reason'] ?? '' );
 
             if ( 'length' === $finish_reason ) {
+                $partial_text = (string) $res_body['choices'][0]['message']['content'];
+                if ( ! empty( $metadata['allow_truncated_text'] ) && '' !== trim( $partial_text ) ) {
+                    $this->last_response_truncated = true;
+                    if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                        PressHub_AI_Logger::info( sprintf( 'LLM output reached token cap with allow_truncated_text; keeping extracted prefix (provider "%s", model "%s", max_tokens %d).', $provider_name, $model, $max_tokens ) );
+                    }
+                    if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
+                        PressHub_AI_Token_Logger::log_llm_request( $action, $provider_name, $model, $prompt_tokens, $completion_tokens, $duration_ms, 'success', null, array_merge( $metadata, self::usage_extras( 'openai', $res_body ), [ 'truncated' => true, 'truncated_kept' => true, 'finish_reason' => 'length', 'max_tokens' => $max_tokens ] ) );
+                    }
+                    return $partial_text;
+                }
                 if ( class_exists( 'PressHub_AI_Logger' ) ) {
                     PressHub_AI_Logger::warning( sprintf( 'LLM output truncated: provider "%s", model "%s" reached maximum output tokens limit (%d tokens).', $provider_name, $model, $max_tokens ) );
                 }
@@ -3390,6 +3436,17 @@ class PressHub_AI_API_Client {
             $finish_reason     = (string) ( $body['choices'][0]['finish_reason'] ?? '' );
 
             if ( 'length' === $finish_reason ) {
+                $partial_text = (string) $body['choices'][0]['message']['content'];
+                if ( ! empty( $metadata['allow_truncated_text'] ) && '' !== trim( $partial_text ) ) {
+                    $this->last_response_truncated = true;
+                    if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                        PressHub_AI_Logger::info( sprintf( 'LLM output reached token cap with allow_truncated_text; keeping extracted prefix (provider "openai", model "%s", max_tokens %d).', $this->model, $this->max_tokens ) );
+                    }
+                    if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
+                        PressHub_AI_Token_Logger::log_llm_request( $action, 'openai', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'success', null, array_merge( $metadata, self::usage_extras( 'openai', $body ), [ 'truncated' => true, 'truncated_kept' => true, 'finish_reason' => 'length', 'max_tokens' => $this->max_tokens ] ) );
+                    }
+                    return $partial_text;
+                }
                 if ( class_exists( 'PressHub_AI_Logger' ) ) {
                     PressHub_AI_Logger::warning( sprintf( 'LLM output truncated: provider "openai", model "%s" reached maximum output tokens limit (%d tokens).', $this->model, $this->max_tokens ) );
                 }
@@ -3482,6 +3539,17 @@ class PressHub_AI_API_Client {
             $stop_reason       = (string) ( $body['stop_reason'] ?? '' );
 
             if ( in_array( $stop_reason, [ 'max_tokens', 'length' ], true ) ) {
+                $partial_text = (string) $body['content'][0]['text'];
+                if ( ! empty( $metadata['allow_truncated_text'] ) && '' !== trim( $partial_text ) ) {
+                    $this->last_response_truncated = true;
+                    if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                        PressHub_AI_Logger::info( sprintf( 'LLM output reached token cap with allow_truncated_text; keeping extracted prefix (provider "anthropic", model "%s", max_tokens %d).', $this->model, $this->max_tokens ) );
+                    }
+                    if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
+                        PressHub_AI_Token_Logger::log_llm_request( $action, 'anthropic', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'success', null, array_merge( $metadata, self::usage_extras( 'anthropic', $body ), [ 'truncated' => true, 'truncated_kept' => true, 'stop_reason' => $stop_reason, 'max_tokens' => $this->max_tokens ] ) );
+                    }
+                    return $partial_text;
+                }
                 if ( class_exists( 'PressHub_AI_Logger' ) ) {
                     PressHub_AI_Logger::warning( sprintf( 'LLM output truncated: provider "anthropic", model "%s" reached maximum output tokens limit (%d tokens).', $this->model, $this->max_tokens ) );
                 }
@@ -3636,16 +3704,6 @@ class PressHub_AI_API_Client {
         $finish_reason     = (string) ( $candidate['finishReason'] ?? ( $candidate['finish_reason'] ?? '' ) );
         $block_reason      = (string) ( $body['promptFeedback']['blockReason'] ?? '' );
 
-        if ( in_array( strtoupper( $finish_reason ), [ 'MAX_TOKENS', 'LENGTH' ], true ) ) {
-            if ( class_exists( 'PressHub_AI_Logger' ) ) {
-                PressHub_AI_Logger::warning( sprintf( 'LLM output truncated: provider "gemini", model "%s" reached maximum output tokens limit (%d tokens).', $this->model, $this->max_tokens ) );
-            }
-            if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
-                PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'error', 'LLM output truncated: maximum output tokens limit reached (finishReason: MAX_TOKENS).', array_merge( [ 'truncated' => true, 'finish_reason' => $finish_reason, 'max_tokens' => $this->max_tokens ], self::usage_extras( 'gemini', $body ), self::gemini_tier_meta( $body, $tier ) ) );
-            }
-            return new WP_Error( 'output_truncated', __( 'The AI response was truncated because it reached the maximum output tokens limit. Please increase Maximum Output Tokens in settings or request a shorter response.', 'presshub-ai-editor' ) );
-        }
-
         $parts        = ( isset( $candidate['content']['parts'] ) && is_array( $candidate['content']['parts'] ) ) ? $candidate['content']['parts'] : [];
         $answer_parts = [];
         $any_parts    = [];
@@ -3660,6 +3718,27 @@ class PressHub_AI_API_Client {
             }
         }
         $extracted_parts = ! empty( $answer_parts ) ? $answer_parts : $any_parts;
+
+        if ( in_array( strtoupper( $finish_reason ), [ 'MAX_TOKENS', 'LENGTH' ], true ) ) {
+            $partial_text = ! empty( $answer_parts ) ? implode( '', $answer_parts ) : '';
+            if ( ! empty( $metadata['allow_truncated_text'] ) && '' !== trim( $partial_text ) ) {
+                $this->last_response_truncated = true;
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::info( sprintf( 'LLM output reached token cap with allow_truncated_text; keeping extracted prefix (provider "gemini", model "%s", max_tokens %d).', $this->model, $this->max_tokens ) );
+                }
+                if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
+                    PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'success', null, array_merge( $metadata, [ 'truncated' => true, 'truncated_kept' => true, 'finish_reason' => $finish_reason, 'max_tokens' => $this->max_tokens ], self::usage_extras( 'gemini', $body ), self::gemini_tier_meta( $body, $tier ) ) );
+                }
+                return $partial_text;
+            }
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::warning( sprintf( 'LLM output truncated: provider "gemini", model "%s" reached maximum output tokens limit (%d tokens).', $this->model, $this->max_tokens ) );
+            }
+            if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
+                PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'error', 'LLM output truncated: maximum output tokens limit reached (finishReason: MAX_TOKENS).', array_merge( [ 'truncated' => true, 'finish_reason' => $finish_reason, 'max_tokens' => $this->max_tokens ], self::usage_extras( 'gemini', $body ), self::gemini_tier_meta( $body, $tier ) ) );
+            }
+            return new WP_Error( 'output_truncated', __( 'The AI response was truncated because it reached the maximum output tokens limit. Please increase Maximum Output Tokens in settings or request a shorter response.', 'presshub-ai-editor' ) );
+        }
         if ( ! empty( $extracted_parts ) ) {
             if ( class_exists( 'PressHub_AI_Token_Logger' ) ) {
                 PressHub_AI_Token_Logger::log_llm_request( $action, 'gemini', $this->model, $prompt_tokens, $completion_tokens, $duration_ms, 'success', null, array_merge( $metadata, self::usage_extras( 'gemini', $body ), self::gemini_tier_meta( $body, $tier ) ) );

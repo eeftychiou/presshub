@@ -805,6 +805,11 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'integer',
             'default'           => 8,
         ] );
+        PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_orchestrator_time_budget_sec', [
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_orchestrator_time_budget_sec' ],
+            'type'              => 'integer',
+            'default'           => 300,
+        ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_max_cost_per_article', [
             'sanitize_callback' => [ __CLASS__, 'sanitize_research_max_cost_per_article' ],
             'type'              => 'number',
@@ -901,12 +906,14 @@ class PressHub_AI_Settings_Storage {
             'type'              => 'number',
         ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_pdf_max_tokens', [
-            'sanitize_callback' => [ __CLASS__, 'sanitize_max_tokens' ],
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_pdf_max_tokens' ],
             'type'              => 'integer',
+            'default'           => 8192,
         ] );
         PressHub_Settings_Registry::register( 'presshub_ai_options', 'presshub_ai_research_pdf_timeout', [
-            'sanitize_callback' => [ __CLASS__, 'sanitize_optional_timeout' ],
+            'sanitize_callback' => [ __CLASS__, 'sanitize_research_pdf_timeout' ],
             'type'              => 'integer',
+            'default'           => 45,
         ] );
 
         // #434: Daily News Research Articles slice 2B: topic chooser settings,
@@ -5936,6 +5943,23 @@ class PressHub_AI_Settings_Storage {
         return self::sanitize_research_orchestrator_max_turns_per_round( get_option( 'presshub_ai_research_orchestrator_max_turns_per_round', 8 ) );
     }
 
+    /** Per-run wall-clock budget before checkpointing (60-900s, 0 = off, default 300). */
+    public static function sanitize_research_orchestrator_time_budget_sec( $value ): int {
+        $value = is_string( $value ) ? trim( wp_unslash( $value ) ) : $value;
+        if ( '' === $value || null === $value || ! is_numeric( $value ) ) {
+            return 300;
+        }
+        $n = (int) $value;
+        if ( $n <= 0 ) {
+            return 0;
+        }
+        return max( 60, min( 900, $n ) );
+    }
+
+    public static function get_research_orchestrator_time_budget_sec(): int {
+        return self::sanitize_research_orchestrator_time_budget_sec( get_option( 'presshub_ai_research_orchestrator_time_budget_sec', 300 ) );
+    }
+
     /** Estimated cost ceiling per article in USD (0-100, default 5.00; 0 = no ceiling). */
     public static function sanitize_research_max_cost_per_article( $value ): float {
         $value = is_string( $value ) ? wp_unslash( $value ) : $value;
@@ -6124,6 +6148,32 @@ class PressHub_AI_Settings_Storage {
 
     public static function get_research_pdf_max_pages(): int {
         return self::sanitize_research_pdf_max_pages( get_option( 'presshub_ai_research_pdf_max_pages', 20 ) );
+    }
+
+    /** Output token limit for the PDF reader model (64-65,536, default 8,192). */
+    public static function sanitize_research_pdf_max_tokens( $value ): int {
+        $value = is_string( $value ) ? trim( wp_unslash( $value ) ) : $value;
+        if ( '' === $value || null === $value || ! is_numeric( $value ) || (int) $value <= 0 ) {
+            return 8192;
+        }
+        return max( 64, min( 65536, (int) $value ) );
+    }
+
+    public static function get_research_pdf_max_tokens(): int {
+        return self::sanitize_research_pdf_max_tokens( get_option( 'presshub_ai_research_pdf_max_tokens', 8192 ) );
+    }
+
+    /** Timeout in seconds for the PDF reader model (10-600, default 45). */
+    public static function sanitize_research_pdf_timeout( $value ): int {
+        $value = is_string( $value ) ? trim( wp_unslash( $value ) ) : $value;
+        if ( '' === $value || null === $value || ! is_numeric( $value ) || (int) $value <= 0 ) {
+            return 45;
+        }
+        return max( 10, min( 600, (int) $value ) );
+    }
+
+    public static function get_research_pdf_timeout(): int {
+        return self::sanitize_research_pdf_timeout( get_option( 'presshub_ai_research_pdf_timeout', 45 ) );
     }
 
     /** Maximum wait for cached long-term memory recall (0-30 minutes, default 10). */

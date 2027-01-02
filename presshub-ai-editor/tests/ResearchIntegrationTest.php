@@ -1564,6 +1564,62 @@ $dc_days  = unserialize( (string) ( $fw->rows['presshub_ai_research_orchestrator
 ri_check( '#580 DB path: the day cost is a compare-and-swap that keeps a concurrent request\'s spend', is_array( $dc_days ) && abs( 4.0 - (float) ( $dc_days[ $lc_date ] ?? 0 ) ) < 0.0001 && abs( 4.0 - (float) ( $dc_usage['cost_day_usd'] ?? 0 ) ) < 0.0001 );
 $GLOBALS['wpdb'] = $saved_wpdb;
 
+// ---------------------------------------------------------------------
+// #636: multi-tick checkpointed initial topic via step() does not burn attempts.
+// ---------------------------------------------------------------------
+$reset_world( [
+    'presshub_ai_research_articles_enabled'                 => 1,
+    'presshub_ai_research_orchestrator_max_turns_per_round' => 8,
+    'presshub_ai_research_orchestrator_max_turns_per_article' => 20,
+] );
+$cp_date = '2026-12-30';
+$cp_topic = array_merge( $topic, [ 'slug' => 'cp-topic', 'topic_key' => 'cp-topic', 'status' => 'pending', 'attempts' => 0, 'evidence_pack' => $pack ] );
+$RA::save_run_state( $cp_date, [ 'date' => $cp_date, 'status' => 'running', 'step' => 'draft', 'topics' => [ $cp_topic ], 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
+$cp_pre_post = $RA::ensure_working_post( $cp_date, $cp_topic );
+$sync_posts();
+PressHub_AI_Journalist_History::record_work_request( (int) $cp_pre_post, PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $cp_date, $cp_topic, $pack, (int) $cp_pre_post, 'orchestrator' ), $pack );
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$cp_clock = 20000.0;
+PressHub_AI_Research_Orchestrator::set_clock( static function () use ( &$cp_clock ) {
+    return $cp_clock;
+} );
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) use ( &$cp_clock ) {
+    $tools['cp_wait'] = [
+        'label'       => 'Checkpoint wait',
+        'description' => 'Advances fake clock past 300s budget',
+        'cost_class'  => 'deterministic',
+        'required'    => [],
+        'call'        => static function () use ( &$cp_clock ) {
+            $cp_clock += 350.0;
+            return [ 'ok' => true ];
+        },
+    ];
+    return $tools;
+}, 'priority' => 10, 'accepted_args' => 1 ];
+$queue_openai( [ wp_json_encode( [ 'decision' => 'continue', 'reason' => 'wait once', 'assignment' => [ 'tool' => 'cp_wait', 'reason' => 'step', 'args' => [] ] ] ) ] );
+$step_cp1 = $RA::step( $cp_date );
+$cp_ev1   = array_values( array_filter( (array) $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) use ( $RA ) { return $RA::STEP_HOOK === ( $e['hook'] ?? '' ); } ) );
+$cp_pid   = (int) ( $step_cp1['topics'][0]['post_id'] ?? 0 );
+ri_check(
+    '#636 step() tick 1 keeps topic pending, restores attempts=0, saves checkpoint, and schedules prefer_slug retry',
+    is_array( $step_cp1 )
+    && 'pending' === ( $step_cp1['topics'][0]['status'] ?? '' )
+    && 0 === (int) ( $step_cp1['topics'][0]['attempts'] ?? -1 )
+    && $cp_pid > 0
+    && is_array( PressHub_AI_Research_Orchestrator::load_checkpoint( $cp_pid, 'topic:1' ) )
+    && ! empty( array_filter( $cp_ev1, static function ( $e ) use ( $cp_date ) { return [ $cp_date, 'cp-topic' ] === ( $e['args'] ?? [] ); } ) )
+);
+PressHub_AI_Research_Orchestrator::set_clock( null );
+$queue_openai( [ $orch_ready, $article_json( 'Μετά από checkpoint topic' ) ] );
+$step_cp2 = $RA::step( $cp_date, 'cp-topic' );
+unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );
+ri_check(
+    '#636 step() tick 2 resumes checkpointed topic, completes done, and clears checkpoint',
+    is_array( $step_cp2 )
+    && 'done' === ( $step_cp2['topics'][0]['status'] ?? '' )
+    && null === PressHub_AI_Research_Orchestrator::load_checkpoint( $cp_pid )
+);
+
 if ( $failures > 0 ) {
     echo "ResearchIntegrationTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

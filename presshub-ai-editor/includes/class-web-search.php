@@ -253,6 +253,27 @@ class PressHub_AI_Web_Search {
     }
 
     /**
+     * Normalize a raw query language tag (e.g. BCP-47 "en-gb" or POSIX "el_CY")
+     * to its primary subtag and populate localization when omitted.
+     *
+     * @return array{0:string,1:string} [ $lang, $loc_raw ]
+     */
+    private static function normalize_query_language( string $lang_raw, string $loc_raw ): array {
+        $lang_raw = trim( $lang_raw );
+        if ( preg_match( '/^([A-Za-z]{2,3})[-_]([A-Za-z0-9]{2,8}(?:[-_][A-Za-z0-9]{2,8})*)$/', $lang_raw, $m ) ) {
+            $primary = strtolower( $m[1] );
+            if ( '' === $loc_raw ) {
+                $candidate_loc = self::sanitize_localization( str_replace( '_', '-', $lang_raw ) );
+                if ( '' !== $candidate_loc ) {
+                    $loc_raw = $candidate_loc;
+                }
+            }
+            return [ sanitize_key( $primary ), $loc_raw ];
+        }
+        return [ sanitize_key( $lang_raw ), $loc_raw ];
+    }
+
+    /**
      * Normalize query inputs (strings or entries with query/language/reason)
      * to a uniform list of entries.
      *
@@ -262,10 +283,11 @@ class PressHub_AI_Web_Search {
         $out = [];
         foreach ( $queries as $item ) {
             if ( is_array( $item ) ) {
-                $query  = isset( $item['query'] ) && is_scalar( $item['query'] ) ? trim( (string) $item['query'] ) : ( isset( $item['q'] ) && is_scalar( $item['q'] ) ? trim( (string) $item['q'] ) : '' );
-                $lang   = isset( $item['language'] ) && is_scalar( $item['language'] ) ? sanitize_key( trim( (string) $item['language'] ) ) : '';
-                $reason = isset( $item['reason'] ) && is_scalar( $item['reason'] ) ? trim( (string) $item['reason'] ) : '';
-                $loc_raw = isset( $item['localization'] ) && is_scalar( $item['localization'] ) ? trim( (string) $item['localization'] ) : '';
+                $query    = isset( $item['query'] ) && is_scalar( $item['query'] ) ? trim( (string) $item['query'] ) : ( isset( $item['q'] ) && is_scalar( $item['q'] ) ? trim( (string) $item['q'] ) : '' );
+                $lang_raw = isset( $item['language'] ) && is_scalar( $item['language'] ) ? trim( (string) $item['language'] ) : '';
+                $reason   = isset( $item['reason'] ) && is_scalar( $item['reason'] ) ? trim( (string) $item['reason'] ) : '';
+                $loc_raw  = isset( $item['localization'] ) && is_scalar( $item['localization'] ) ? trim( (string) $item['localization'] ) : '';
+                list( $lang, $loc_raw ) = self::normalize_query_language( $lang_raw, $loc_raw );
             } elseif ( is_scalar( $item ) ) {
                 $query   = trim( (string) $item );
                 $lang    = '';

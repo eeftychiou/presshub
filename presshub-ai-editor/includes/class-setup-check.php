@@ -140,6 +140,19 @@ class PressHub_Setup_Check {
             }
         }
 
+        // #636: research articles on, but the PDF reader provider cannot read inline PDFs.
+        if ( class_exists( 'PressHub_AI_Research_Web_Fetch' ) && method_exists( 'PressHub_AI_Research_Web_Fetch', 'pdf_setup_problem' ) ) {
+            $pdf_problem = PressHub_AI_Research_Web_Fetch::pdf_setup_problem();
+            if ( '' !== $pdf_problem ) {
+                $problems[ $pdf_problem ] = [
+                    'text'  => $pdf_problem,
+                    'url'   => PressHub_Settings_Sections::url( 'ai-models', 'model-research-pdf' ),
+                    'link'  => __( 'Choose a PDF-capable provider', 'presshub-ai-editor' ),
+                    'level' => 'warning',
+                ];
+            }
+        }
+
         // Press inbox: switched on but the login is incomplete.
         $inbox_on = class_exists( 'PressHub_AI_Settings_Storage' ) && PressHub_AI_Settings_Storage::get_press_inbox_enabled();
         if ( $inbox_on && ( '' === PressHub_AI_Settings_Storage::get_press_inbox_host() || '' === PressHub_AI_Settings_Storage::get_press_inbox_username() || '' === PressHub_AI_Settings_Storage::get_press_inbox_password() ) ) {

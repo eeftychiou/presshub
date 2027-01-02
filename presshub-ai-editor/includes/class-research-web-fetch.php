@@ -41,6 +41,35 @@ class PressHub_AI_Research_Web_Fetch {
     /** Action and generation record kind of the PDF reader model call (#564). */
     const PDF_ACTION = 'research_pdf_extract';
 
+    /** Default output token limit for PDF extraction (matches settings default; includes thinking tokens). */
+    const PDF_DEFAULT_MAX_TOKENS = 8192;
+
+    /** Default timeout (seconds) for PDF extraction (matches settings default). */
+    const PDF_DEFAULT_TIMEOUT = 45;
+
+    /** Provider types that support native inline PDF uploads in PressHub_AI_API_Client. */
+    const PDF_SUPPORTED_PROVIDERS = [ 'gemini', 'anthropic' ];
+
+    /** Setup Check warning when research articles are on and the PDF reader cannot read inline PDFs. */
+    public static function pdf_setup_problem(): string {
+        if ( ! class_exists( 'PressHub_AI_Settings_Storage' ) || ! PressHub_AI_Settings_Storage::get_research_articles_enabled() ) {
+            return '';
+        }
+        if ( ! class_exists( 'PressHub_AI_API_Client' ) ) {
+            return '';
+        }
+        $config = PressHub_AI_API_Client::resolve_module_config( 'research_pdf', true );
+        $type   = strtolower( trim( (string) ( $config['type'] ?? '' ) ) );
+        if ( '' !== $type && ! in_array( $type, self::PDF_SUPPORTED_PROVIDERS, true ) ) {
+            return sprintf(
+                /* translators: %s: configured provider type */
+                __( 'Daily research articles are switched on, but the PDF reader uses a %s provider that cannot read inline PDF files. Pick a Gemini or Anthropic provider for PDF reader in AI models.', 'presshub-ai-editor' ),
+                $type
+            );
+        }
+        return '';
+    }
+
     /** Longest page text treated as a possible consent/paywall stub (#564). */
     const CONSENT_PAYWALL_MAX_CHARS = 2500;
 
@@ -328,7 +357,8 @@ class PressHub_AI_Research_Web_Fetch {
                     [ 'url' => $response['url'], 'pages' => $pages, 'max_pages' => $max_pages ]
                 );
             }
-            $text = self::extract_pdf_text( $body, (string) $response['url'], $pages, $context );
+            $truncated = false;
+            $text      = self::extract_pdf_text( $body, (string) $response['url'], $pages, $context, $truncated );
             if ( is_wp_error( $text ) ) {
                 return $text;
             }
@@ -336,7 +366,7 @@ class PressHub_AI_Research_Web_Fetch {
             if ( '' === $text ) {
                 return new WP_Error( 'pdf_extraction_failed', __( 'The PDF reader model returned no text for the PDF.', 'presshub-ai-editor' ), [ 'url' => $response['url'], 'pages' => $pages, 'reason' => 'empty_text' ] );
             }
-            return [
+            $out = [
                 'url'          => (string) $response['url'],
                 'status'       => $code,
                 'content_type' => $content_type,
@@ -345,6 +375,10 @@ class PressHub_AI_Research_Web_Fetch {
                 'pages'        => $pages,
                 'extraction'   => 'model',
             ];
+            if ( $truncated ) {
+                $out['truncated'] = true;
+            }
+            return $out;
         }
         if ( strlen( $body ) > self::MAX_BYTES ) {
             return new WP_Error( 'response_too_large', __( 'The page is larger than the allowed size.', 'presshub-ai-editor' ), [ 'url' => $response['url'] ] );
@@ -460,10 +494,11 @@ class PressHub_AI_Research_Web_Fetch {
      * @param string $bytes   PDF bytes.
      * @param string $url     Source URL (metadata only).
      * @param int    $pages   Page count already checked by the limit.
-     * @param array  $context Optional post_id/date.
+     * @param array  $context   Optional post_id/date.
+     * @param bool   $truncated Set true when a truncated prefix was kept at the token limit.
      * @return string|WP_Error Extracted plain text.
      */
-    private static function extract_pdf_text( string $bytes, string $url, int $pages, array $context = [] ) {
+    private static function extract_pdf_text( string $bytes, string $url, int $pages, array $context = [], bool &$truncated = false ) {
         if ( ! class_exists( 'PressHub_AI_API_Client' ) ) {
             return new WP_Error( 'pdf_extraction_failed', __( 'The AI client is unavailable; the PDF cannot be read.', 'presshub-ai-editor' ), [ 'url' => $url, 'reason' => 'no_api_client' ] );
         }
@@ -486,6 +521,13 @@ class PressHub_AI_Research_Web_Fetch {
         $client = new PressHub_AI_API_Client( 'research_pdf' );
         $client->set_action( self::PDF_ACTION );
         $client->suppress_provider_prompt_log = true;
+        $max_tokens = class_exists( 'PressHub_AI_Settings_Storage' )
+            ? PressHub_AI_Settings_Storage::get_research_pdf_max_tokens()
+            : self::PDF_DEFAULT_MAX_TOKENS;
+        $timeout = class_exists( 'PressHub_AI_Settings_Storage' )
+            ? PressHub_AI_Settings_Storage::get_research_pdf_timeout()
+            : self::PDF_DEFAULT_TIMEOUT;
+        $client->set_max_tokens( $max_tokens )->set_timeout( $timeout );
         $started   = class_exists( 'PressHub_AI_Generation_Recorder' ) ? PressHub_AI_Generation_Recorder::begin_call() : microtime( true );
         $post_id   = isset( $context['post_id'] ) && is_numeric( $context['post_id'] ) ? max( 0, (int) $context['post_id'] ) : 0;
         $date      = isset( $context['date'] ) && is_scalar( $context['date'] ) ? trim( (string) $context['date'] ) : '';
@@ -497,16 +539,18 @@ class PressHub_AI_Research_Web_Fetch {
                 [ $tmp ],
                 0.0,
                 [
-                    'action' => self::PDF_ACTION,
-                    'url'    => $url,
-                    'bytes'  => strlen( $bytes ),
-                    'pages'  => $pages,
-                    'date'   => $date,
+                    'action'               => self::PDF_ACTION,
+                    'url'                  => $url,
+                    'bytes'                => strlen( $bytes ),
+                    'pages'                => $pages,
+                    'date'                 => $date,
+                    'allow_truncated_text' => true,
                 ]
             );
         } catch ( \Throwable $t ) {
             $result = new WP_Error( 'pdf_extraction_failed', $t->getMessage() );
         }
+        $truncated = $client->was_last_response_truncated();
         @unlink( $tmp ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- failure is handled by the return value.
 
         if ( class_exists( 'PressHub_AI_Generation_Recorder' ) ) {
@@ -519,12 +563,13 @@ class PressHub_AI_Research_Web_Fetch {
                 $result,
                 [
                     'config'  => [
-                        'action' => self::PDF_ACTION,
-                        'module' => 'research_pdf',
-                        'url'    => $url,
-                        'bytes'  => strlen( $bytes ),
-                        'pages'  => $pages,
-                        'date'   => $date,
+                        'action'    => self::PDF_ACTION,
+                        'module'    => 'research_pdf',
+                        'url'       => $url,
+                        'bytes'     => strlen( $bytes ),
+                        'pages'     => $pages,
+                        'date'      => $date,
+                        'truncated' => $truncated,
                     ],
                     'inputs'  => [
                         'url'    => $url,

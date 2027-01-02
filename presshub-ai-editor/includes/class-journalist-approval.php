@@ -115,7 +115,7 @@ class PressHub_AI_Journalist_Approval {
         add_action( 'admin_post_' . self::ACTION, [ __CLASS__, 'handle_action' ] );
         add_action( self::TIMEOUT_HOOK, [ __CLASS__, 'handle_timeout' ], 10, 2 );
         add_action( self::RECHECK_HOOK, [ __CLASS__, 'handle_recheck' ] );
-        add_action( self::COMMENTS_HOOK, [ __CLASS__, 'handle_comments_revision' ], 10, 3 );
+        add_action( self::COMMENTS_HOOK, [ __CLASS__, 'handle_comments_revision' ], 10, 4 );
         add_action( 'add_meta_boxes', [ __CLASS__, 'add_meta_box' ], 10, 2 );
         add_action( 'transition_post_status', [ __CLASS__, 'on_post_status_transition' ], 20, 3 );
         add_action( 'update_option_presshub_ai_research_approvers', [ __CLASS__, 'on_approvers_changed' ], 10, 2 );
@@ -2045,6 +2045,9 @@ class PressHub_AI_Journalist_Approval {
         $state['conflicts']      = [];
         $state['error']          = '';
         $state['comments_started_at'] = self::now();
+        if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'clear_checkpoint' ) ) {
+            PressHub_AI_Research_Orchestrator::clear_checkpoint( $post_id );
+        }
         self::save_state( $post_id, $state );
         self::set_marker( $post_id, 'comments_open' );
         self::audit( 'journalist_approval_comments', $post_id, [ 'round' => (int) $state['round'], 'comment_round' => $next_round, 'user_id' => $user_id, 'comment_id' => $comment_id, 'via' => $via ] );
@@ -2054,6 +2057,9 @@ class PressHub_AI_Journalist_Approval {
         }
         $result = self::run_comments_revision( $post_id, $comments, $user_id, $next_round, $combined['pooled'], 'mailbox_reply' === $via ? [ 'automatic' => true ] : [] );
         if ( is_wp_error( $result ) ) {
+            if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'clear_checkpoint' ) ) {
+                PressHub_AI_Research_Orchestrator::clear_checkpoint( $post_id );
+            }
             $state = self::get_state( $post_id );
             $state['approval_state'] = 'awaiting_approval';
             $state['comment_round']  = max( 0, $next_round - 1 );
@@ -2120,10 +2126,11 @@ class PressHub_AI_Journalist_Approval {
      * #581: WP-Cron handler for a queued comment revision. Runs only while the
      * article is still in the same comments_open round.
      */
-    public static function handle_comments_revision( $post_id, $user_id = 0, $comment_round = 0 ): void {
+    public static function handle_comments_revision( $post_id, $user_id = 0, $comment_round = 0, $tick = 0 ): void {
         $post_id       = (int) $post_id;
         $user_id       = (int) $user_id;
         $comment_round = (int) $comment_round;
+        $tick          = max( 0, (int) $tick );
         $state         = self::get_state( $post_id );
         if ( 'comments_open' !== (string) ( $state['approval_state'] ?? '' ) || $comment_round !== (int) ( $state['comment_round'] ?? 0 ) ) {
             return;
@@ -2137,7 +2144,18 @@ class PressHub_AI_Journalist_Approval {
                 $texts[] = $t;
             }
         }
-        $result = self::run_comments_revision( $post_id, implode( "\n\n", $texts ), $user_id, $comment_round, (array) ( $combined['pooled'] ?? [] ), [ 'automatic' => true ] );
+        $result = self::run_comments_revision(
+            $post_id,
+            implode( "\n\n", $texts ),
+            $user_id,
+            $comment_round,
+            (array) ( $combined['pooled'] ?? [] ),
+            [
+                'automatic'        => true,
+                'allow_checkpoint' => true,
+                'checkpoint_tick'  => $tick,
+            ]
+        );
         if ( is_wp_error( $result ) ) {
             self::comments_revision_failed( $post_id, $result, (array) ( $combined['pooled'] ?? [] ), $comment_round, 'cron' );
         }
@@ -2145,6 +2163,9 @@ class PressHub_AI_Journalist_Approval {
 
     /** #581: shared failure handling for a comment revision that could not finish. */
     private static function comments_revision_failed( int $post_id, WP_Error $result, array $pooled, int $next_round, string $via ): void {
+        if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'clear_checkpoint' ) ) {
+            PressHub_AI_Research_Orchestrator::clear_checkpoint( $post_id );
+        }
         $state = self::get_state( $post_id );
         $state['approval_state'] = 'awaiting_approval';
         $state['comment_round']  = max( 0, $next_round - 1 );
@@ -2253,6 +2274,38 @@ class PressHub_AI_Journalist_Approval {
         ], $options );
         if ( is_wp_error( $out ) ) {
             return $out;
+        }
+        if ( is_array( $out ) && 'checkpointed' === (string) ( $out['status'] ?? '' ) ) {
+            self::attach_records( $post_id, (array) ( $out['generation_record_ids'] ?? [] ) );
+            $next_tick = max( 0, (int) ( $options['checkpoint_tick'] ?? 0 ) ) + 1;
+            $next_args = [ $post_id, $user_id, $comment_round, $next_tick ];
+            $scheduled = function_exists( 'wp_schedule_single_event' )
+                ? wp_schedule_single_event( time() + 2, self::COMMENTS_HOOK, $next_args )
+                : false;
+            if ( false === $scheduled || is_wp_error( $scheduled ) ) {
+                if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'clear_checkpoint' ) ) {
+                    PressHub_AI_Research_Orchestrator::clear_checkpoint( $post_id );
+                }
+                return new WP_Error( 'approval_checkpoint_schedule_failed', __( 'Could not schedule the next background step for the comment revision.', 'presshub-ai-editor' ) );
+            }
+            $state                        = self::get_state( $post_id );
+            $state['comments_started_at'] = self::now();
+            $state['comments_queued']     = $next_args;
+            self::save_state( $post_id, $state );
+            if ( function_exists( 'spawn_cron' ) ) {
+                spawn_cron();
+            }
+            self::log( 'info', 'Research comment revision checkpointed; scheduled next background step.', [
+                'post_id'       => $post_id,
+                'comment_round' => $comment_round,
+                'tick'          => $next_tick,
+            ] );
+            return [
+                'outcome'       => 'checkpointed',
+                'comment_round' => $comment_round,
+                'tick'          => $next_tick,
+                'state'         => $state,
+            ];
         }
         $comment_report = (array) ( $out['comment_report'] ?? [] );
         if ( ! empty( $out['escalated'] ) || in_array( (string) ( $out['status'] ?? '' ), [ 'conflict', 'escalated', 'needs_editors' ], true ) ) {
@@ -2752,6 +2805,9 @@ class PressHub_AI_Journalist_Approval {
         $state['conflicts']      = [];
         $state['error']          = '';
         $state['comments_started_at'] = self::now();
+        if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'clear_checkpoint' ) ) {
+            PressHub_AI_Research_Orchestrator::clear_checkpoint( $post_id );
+        }
         self::save_state( $post_id, $state );
         self::set_marker( $post_id, 'comments_open' );
         self::audit( 'journalist_approval_pending_comments_started', $post_id, [ 'round' => (int) $state['round'], 'comment_round' => $next_round, 'user_id' => $user_id ] );
@@ -2761,6 +2817,9 @@ class PressHub_AI_Journalist_Approval {
         }
         $result = self::run_comments_revision( $post_id, $comments_text, $user_id, $next_round, $combined['pooled'] );
         if ( is_wp_error( $result ) ) {
+            if ( class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'clear_checkpoint' ) ) {
+                PressHub_AI_Research_Orchestrator::clear_checkpoint( $post_id );
+            }
             $state = self::get_state( $post_id );
             $state['approval_state'] = 'awaiting_approval';
             $state['comment_round']  = max( 0, $next_round - 1 );

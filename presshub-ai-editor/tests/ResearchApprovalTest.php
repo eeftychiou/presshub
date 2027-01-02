@@ -749,16 +749,25 @@ $p_loop = $make_ready_post();
 $A::start_approval( $p_loop );
 $tok_l1 = $raw_token_from_emails( 'approver@example.test' );
 $GLOBALS['SENT_EMAILS'] = [];
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) {
+    $tools['web_search'] = [
+        'label' => 'Web search stub', 'description' => 'Stubbed successful search', 'cost_class' => 'search', 'required' => [],
+        'call'  => static function () {
+            return [ 'sources' => [ [ 'title' => 'Νέα πηγή', 'url' => 'https://news.example/c', 'date' => '2026-12-20', 'snippet' => 'Νέα στοιχεία.', 'source_type' => 'web_search', 'language' => 'el' ] ] ];
+        },
+    ];
+    return $tools;
+}, 'priority' => 10, 'accepted_args' => 1 ];
 $orch_search_l1 = wp_json_encode( [ 'decision' => 'continue', 'reason' => 'search', 'assignment' => [ 'tool' => 'web_search', 'args' => [ 'queries' => [ 'έργα κέντρο' ] ] ] ], JSON_UNESCAPED_UNICODE );
 $orch_search_l2 = wp_json_encode( [ 'decision' => 'continue', 'reason' => 'search 2', 'assignment' => [ 'tool' => 'web_search', 'args' => [ 'queries' => [ 'κίνηση δρόμοι' ] ] ] ], JSON_UNESCAPED_UNICODE );
-$search_ok      = wp_json_encode( [ 'sources' => [ [ 'title' => 'Νέα πηγή', 'url' => 'https://news.example/c', 'date' => '2026-12-20', 'snippet' => 'Νέα στοιχεία.' ] ] ], JSON_UNESCAPED_UNICODE );
-$queue_openai( [ $orch_search_l1, $search_ok, $orch_ready, $article_json( 'Loop 1 draft' ), $review_none, $good_qa ] );
+$queue_openai( [ $orch_search_l1, $orch_ready, $article_json( 'Loop 1 draft' ), $review_none, $good_qa ] );
 $res_l1 = $A::submit_comments( $p_loop, $tok_l1, 'Πρόσθεσε στοιχεία.', 9 );
 $usage_l1 = PressHub_AI_Research_Orchestrator::usage( $p_loop, $date, 1 );
 $tok_l2 = $raw_token_from_emails( 'approver@example.test' );
 $GLOBALS['SENT_EMAILS'] = [];
-$queue_openai( [ $orch_search_l2, $search_ok, $orch_ready, $article_json( 'Loop 2 draft' ), $review_none, $good_qa ] );
+$queue_openai( [ $orch_search_l2, $orch_ready, $article_json( 'Loop 2 draft' ), $review_none, $good_qa ] );
 $res_l2 = $A::submit_comments( $p_loop, $tok_l2, 'Πρόσθεσε κι άλλα.', 9 );
+unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );
 $usage_l2 = PressHub_AI_Research_Orchestrator::usage( $p_loop, $date, 1 );
 // Starting a fresh approval round resets comment_round to 0.
 $fresh_round = $A::start_approval( $p_loop );
@@ -981,12 +990,21 @@ update_post_meta( $rt_post, PressHub_AI_Research_Orchestrator::USAGE_META, [ 'ar
 $A::start_approval( $rt_post );
 $rt_tok = $raw_token_from_emails( 'approver@example.test' );
 $GLOBALS['SENT_EMAILS'] = [];
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) {
+    $tools['web_search'] = [
+        'label' => 'Web search stub', 'description' => 'Stubbed successful search', 'cost_class' => 'search', 'required' => [],
+        'call'  => static function () {
+            return [ 'sources' => [ [ 'title' => 'Επιπλέον πηγή', 'url' => 'https://news.example/extra', 'date' => '2026-12-20', 'snippet' => 'Επιπλέον στοιχεία.', 'source_type' => 'web_search', 'language' => 'el' ] ] ];
+        },
+    ];
+    return $tools;
+}, 'priority' => 10, 'accepted_args' => 1 ];
 $orch_search_rt = wp_json_encode( [ 'decision' => 'continue', 'reason' => 'additional search requested', 'assignment' => [ 'tool' => 'web_search', 'args' => [ 'queries' => [ 'έργα κέντρο' ] ] ] ], JSON_UNESCAPED_UNICODE );
-$search_ok_rt   = wp_json_encode( [ 'sources' => [ [ 'title' => 'Επιπλέον πηγή', 'url' => 'https://news.example/extra', 'date' => '2026-12-20', 'snippet' => 'Επιπλέον στοιχεία.' ] ] ], JSON_UNESCAPED_UNICODE );
-$queue_openai( [ $orch_search_rt, $search_ok_rt, $orch_ready, $article_json( 'Revised with extra search' ), $review_none, $good_qa ] );
+$queue_openai( [ $orch_search_rt, $orch_ready, $article_json( 'Revised with extra search' ), $review_none, $good_qa ] );
 $rt_res = $A::submit_comments( $rt_post, $rt_tok, 'Please run additional research and searches.', 9 );
+unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );
 $rt_usage = PressHub_AI_Research_Orchestrator::usage( $rt_post, $date, 1 );
-rap_check( 'submit_comments runs web_search tool even when round 1 finished at 8/8 round_turns', is_array( $rt_res ) && ! is_wp_error( $rt_res ) && 'awaiting_approval' === ( $rt_res['outcome'] ?? '' ) && 1 === (int) ( $rt_usage['round_searches'] ?? 0 ) && (int) ( $rt_usage['article_turns'] ?? 0 ) >= 9 && 1 === (int) ( $rt_usage['round_turns'] ?? 0 ) );
+rap_check( 'submit_comments runs web_search tool even when round 1 finished at 8/8 round_turns', is_array( $rt_res ) && ! is_wp_error( $rt_res ) && 'awaiting_approval' === ( $rt_res['outcome'] ?? '' ) && 1 === (int) ( $rt_usage['round_searches'] ?? 0 ) && (int) ( $rt_usage['article_turns'] ?? 0 ) >= 9 && 2 === (int) ( $rt_usage['round_turns'] ?? 0 ) );
 
 // v2.143.48: One-click Run pending comments recovery on a parked comments_open post.
 $reset_world( [ 'presshub_ai_research_approvers' => [ 9, 10 ], 'presshub_ai_research_round_max_loops' => 2 ] );
@@ -1166,6 +1184,72 @@ $recovered = $A::recover_stale_comments( $q_post, 45 * 60 );
 $s_after   = $A::get_state( $q_post );
 rap_check( '#581 a comments_open round older than the window is reopened with an error', true === $recovered && 'awaiting_approval' === ( $s_after['approval_state'] ?? '' ) && 1 === (int) ( $s_after['comment_round'] ?? 0 ) && '' !== (string) ( $s_after['error'] ?? '' ) && 'awaiting_approval' === get_post_meta( $q_post, '_presshub_journalist_team_state', true ) );
 rap_check( '#581 a fresh comments_open round is left alone', false === $A::recover_stale_comments( $q_post, 45 * 60 ) );
+
+// ---------------------------------------------------------------------
+// #636: multi-tick checkpointed approval comment revision does not reset round_turns.
+// ---------------------------------------------------------------------
+$reset_world( [
+    'presshub_ai_research_articles_enabled'               => 1,
+    'presshub_ai_research_round_max_loops'                => 2,
+    'presshub_ai_research_orchestrator_max_turns_per_round' => 8,
+    'presshub_ai_research_orchestrator_max_turns_per_article' => 20,
+] );
+$cp_post = $make_ready_post();
+$A::start_approval( $cp_post );
+$cp_tok = $raw_token_from_emails();
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$GLOBALS['CURRENT_USER_ID']   = 9;
+$GLOBALS['CURRENT_USER_CAPS'] = [ 'read', 'edit_posts', 'edit_others_posts', 'publish_posts', 'manage_options' ];
+$GLOBALS['NONCE_VALID']       = true;
+$_POST = [ '_wpnonce' => 'valid', 'post_id' => $cp_post, 'approval_action' => 'comments', 'approval_token' => $cp_tok, 'comments' => 'Check airport connectivity data.' ];
+try { $A::handle_action(); } catch ( Throwable $t ) { /* redirect */ }
+$_POST = [];
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$cp_clock = 10000.0;
+PressHub_AI_Research_Orchestrator::set_clock( static function () use ( &$cp_clock ) {
+    return $cp_clock;
+} );
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) use ( &$cp_clock ) {
+    $tools['web_search'] = [
+        'label'       => 'Web search stub',
+        'description' => 'Advances fake clock past 300s budget then returns source',
+        'cost_class'  => 'search',
+        'required'    => [],
+        'call'        => static function () use ( &$cp_clock ) {
+            $cp_clock += 350.0;
+            return [ 'sources' => [ [ 'url' => 'https://example.org/cp-source', 'title' => 'CP Source', 'content' => 'Air connectivity data.', 'language' => 'en', 'source_type' => 'web_search' ] ] ];
+        },
+    ];
+    return $tools;
+}, 'priority' => 10, 'accepted_args' => 1 ];
+$orch_search = wp_json_encode( [ 'decision' => 'continue', 'reason' => 'search first', 'assignment' => [ 'tool' => 'web_search', 'reason' => 'research', 'comment_id' => 'c_1_9_1', 'args' => [ 'queries' => [ [ 'query' => 'cyprus connectivity', 'language' => 'en' ] ] ] ] ] );
+$queue_openai( [ $orch_search ] );
+$A::handle_comments_revision( $cp_post, 9, 1, 0 );
+$cp_state1  = $A::get_state( $cp_post );
+$cp_events1 = array_values( array_filter( (array) $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) use ( $A ) { return $A::COMMENTS_HOOK === ( $e['hook'] ?? '' ); } ) );
+$cp_usage1  = PressHub_AI_Research_Orchestrator::usage( $cp_post, $date, 1 );
+rap_check(
+    '#636 tick 1 checkpoints comment revision, keeps comments_open, and schedules tick 1',
+    'comments_open' === ( $cp_state1['approval_state'] ?? '' )
+    && is_array( PressHub_AI_Research_Orchestrator::load_checkpoint( $cp_post, 'approval:1:1' ) )
+    && 1 === count( $cp_events1 )
+    && [ $cp_post, 9, 1, 1 ] === array_map( 'intval', (array) ( $cp_events1[0]['args'] ?? [] ) )
+    && 1 === (int) ( $cp_usage1['round_turns'] ?? 0 )
+);
+// Tick 2 resumes without resetting round_turns and finishes revising.
+PressHub_AI_Research_Orchestrator::set_clock( null );
+$queue_openai( [ $orch_ready, $article_json( 'Μετά από checkpoint' ), $review_none, $good_qa ] );
+$A::handle_comments_revision( $cp_post, 9, 1, 1 );
+unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );
+$cp_state2 = $A::get_state( $cp_post );
+$cp_usage2 = PressHub_AI_Research_Orchestrator::usage( $cp_post, $date, 1 );
+rap_check(
+    '#636 tick 2 resumes without resetting round_turns, clears checkpoint, and completes approval round',
+    'awaiting_approval' === ( $cp_state2['approval_state'] ?? '' )
+    && null === PressHub_AI_Research_Orchestrator::load_checkpoint( $cp_post )
+    && (int) ( $cp_usage2['round_turns'] ?? 0 ) >= 2
+    && ! empty( $cp_state2['comment_report'] )
+);
 
 if ( $failures > 0 ) {
     echo "ResearchApprovalTest: FAIL ({$failures} of {$checks} checks failed)\n";

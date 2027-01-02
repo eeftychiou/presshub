@@ -758,6 +758,140 @@ $pdf_run = $O::run( [
 } ] );
 s3_check( 'orchestrator counts the PDF extraction call toward the per-article and per-day cost ceilings', is_array( $pdf_run ) && (float) ( $pdf_run['usage']['cost_article_usd'] ?? 0 ) > 0.0 && (float) ( $pdf_run['usage']['cost_day_usd'] ?? 0 ) > 0.0 && 1 === count( $pdf_captured ) );
 
+// C4. Default PDF extraction caps maxOutputTokens and timeout when unset/0, and honors explicit overrides.
+s3_reset( [ 'presshub_ai_research_pdf_max_tokens' => 0, 'presshub_ai_research_pdf_timeout' => '' ] );
+$cap_pdf_bytes = s3_pdf( 1, 'cap check' );
+$GLOBALS['GET_RESPONSE_FILTER'] = static function () use ( $cap_pdf_bytes ) {
+    return [ 'response' => [ 'code' => 200 ], 'headers' => [ 'Content-Type' => 'application/pdf' ], 'body' => $cap_pdf_bytes ];
+};
+$cap_captured = [];
+$cap_timeouts = [];
+$GLOBALS['CAPTURE_FILTER'] = static function ( $existing, $req ) use ( &$cap_captured, &$cap_timeouts ) {
+    [ $url, $args ] = $req;
+    if ( false !== strpos( (string) $url, 'generativelanguage.googleapis.com' ) ) {
+        $cap_captured[] = json_decode( (string) ( $args['body'] ?? '' ), true );
+        $cap_timeouts[] = (int) ( $args['timeout'] ?? 0 );
+        return s3_gemini_answer( 'Extracted within cap.' );
+    }
+    return [ 'response' => [ 'code' => 500 ], 'body' => 'unexpected' ];
+};
+$cap_res = $F::fetch( 'https://data.gov.cy/cap.pdf' );
+s3_check(
+    'PDF extraction caps maxOutputTokens and timeout to defaults when module overrides are unset/0',
+    is_array( $cap_res )
+    && $F::PDF_DEFAULT_MAX_TOKENS === (int) ( $cap_captured[0]['generationConfig']['maxOutputTokens'] ?? 0 )
+    && 8192 === $F::PDF_DEFAULT_MAX_TOKENS
+    && $F::PDF_DEFAULT_TIMEOUT === (int) ( $cap_timeouts[0] ?? 0 )
+    && 45 === $F::PDF_DEFAULT_TIMEOUT
+);
+
+s3_reset( [ 'presshub_ai_research_pdf_max_tokens' => 9000, 'presshub_ai_research_pdf_timeout' => 75 ] );
+$GLOBALS['GET_RESPONSE_FILTER'] = static function () use ( $cap_pdf_bytes ) {
+    return [ 'response' => [ 'code' => 200 ], 'headers' => [ 'Content-Type' => 'application/pdf' ], 'body' => $cap_pdf_bytes ];
+};
+$cap_captured = [];
+$cap_timeouts = [];
+$GLOBALS['CAPTURE_FILTER'] = static function ( $existing, $req ) use ( &$cap_captured, &$cap_timeouts ) {
+    [ $url, $args ] = $req;
+    if ( false !== strpos( (string) $url, 'generativelanguage.googleapis.com' ) ) {
+        $cap_captured[] = json_decode( (string) ( $args['body'] ?? '' ), true );
+        $cap_timeouts[] = (int) ( $args['timeout'] ?? 0 );
+        return s3_gemini_answer( 'Extracted within cap.' );
+    }
+    return [ 'response' => [ 'code' => 500 ], 'body' => 'unexpected' ];
+};
+$override_res = $F::fetch( 'https://data.gov.cy/override.pdf' );
+s3_check(
+    'PDF extraction honors explicit non-zero max_tokens and timeout options',
+    is_array( $override_res )
+    && 9000 === (int) ( $cap_captured[0]['generationConfig']['maxOutputTokens'] ?? 0 )
+    && 75 === (int) ( $cap_timeouts[0] ?? 0 )
+);
+
+// C5. Truncated PDF extraction keeps non-empty verbatim prefix; non-PDF calls still return output_truncated.
+s3_reset( [ 'presshub_ai_research_pdf_max_tokens' => 0 ] );
+$GLOBALS['GET_RESPONSE_FILTER'] = static function () use ( $cap_pdf_bytes ) {
+    return [ 'response' => [ 'code' => 200 ], 'headers' => [ 'Content-Type' => 'application/pdf' ], 'body' => $cap_pdf_bytes ];
+};
+$GLOBALS['CAPTURE_FILTER'] = static function ( $existing, $req ) {
+    [ $url ] = $req;
+    if ( false !== strpos( (string) $url, 'generativelanguage.googleapis.com' ) ) {
+        return [
+            'response' => [ 'code' => 200 ],
+            'body'     => wp_json_encode( [
+                'candidates'    => [ [
+                    'finishReason' => 'MAX_TOKENS',
+                    'content'      => [ 'parts' => [
+                        [ 'thought' => true, 'text' => 'internal thought' ],
+                        [ 'text' => 'Verbatim extracted PDF prefix before cap.' ],
+                    ] ],
+                ] ],
+                'usageMetadata' => [ 'promptTokenCount' => 300, 'candidatesTokenCount' => 4096 ],
+            ] ),
+        ];
+    }
+    return [ 'response' => [ 'code' => 500 ], 'body' => 'unexpected' ];
+};
+$trunc_pdf = $F::fetch( 'https://data.gov.cy/long.pdf' );
+$trunc_tok = PressHub_AI_Token_Logger::get_logs( [ 'action' => 'research_pdf_extract', 'per_page' => 5 ] );
+s3_check(
+    'PDF extraction keeps non-empty non-thought prefix when finishReason is MAX_TOKENS',
+    is_array( $trunc_pdf )
+    && 'Verbatim extracted PDF prefix before cap.' === (string) ( $trunc_pdf['text'] ?? '' )
+    && ! empty( $trunc_pdf['truncated'] )
+    && 'success' === (string) ( $trunc_tok['items'][0]['status'] ?? '' )
+);
+$normal_client = new PressHub_AI_API_Client( 'research_pdf' );
+$normal_trunc  = $normal_client->call_provider( 'System', 'User', false, [], 0.0, [ 'action' => 'custom_test' ] );
+s3_check(
+    'non-PDF call without allow_truncated_text still fails with output_truncated on MAX_TOKENS',
+    is_wp_error( $normal_trunc ) && 'output_truncated' === $normal_trunc->get_error_code()
+);
+
+// C6. Thinking-only MAX_TOKENS response never returns internal thought text as PDF content.
+s3_reset( [ 'presshub_ai_research_pdf_max_tokens' => 0 ] );
+$GLOBALS['GET_RESPONSE_FILTER'] = static function () use ( $cap_pdf_bytes ) {
+    return [ 'response' => [ 'code' => 200 ], 'headers' => [ 'Content-Type' => 'application/pdf' ], 'body' => $cap_pdf_bytes ];
+};
+$GLOBALS['CAPTURE_FILTER'] = static function ( $existing, $req ) {
+    [ $url ] = $req;
+    if ( false !== strpos( (string) $url, 'generativelanguage.googleapis.com' ) ) {
+        return [
+            'response' => [ 'code' => 200 ],
+            'body'     => wp_json_encode( [
+                'candidates'    => [ [
+                    'finishReason' => 'MAX_TOKENS',
+                    'content'      => [ 'parts' => [
+                        [ 'thought' => true, 'text' => 'internal reasoning only' ],
+                    ] ],
+                ] ],
+                'usageMetadata' => [ 'promptTokenCount' => 300, 'candidatesTokenCount' => 8192 ],
+            ] ),
+        ];
+    }
+    return [ 'response' => [ 'code' => 500 ], 'body' => 'unexpected' ];
+};
+$thought_only = $F::fetch( 'https://data.gov.cy/thoughts.pdf' );
+s3_check(
+    'thinking-only MAX_TOKENS PDF response fails with pdf_extraction_failed and never leaks thought text',
+    is_wp_error( $thought_only ) && 'pdf_extraction_failed' === $thought_only->get_error_code()
+);
+
+// C7. Setup Check warns when PDF reader uses a provider that cannot read inline PDFs.
+s3_reset( [ 'presshub_ai_research_articles_enabled' => 1, 'presshub_ai_research_pdf_provider' => 'deepseek-main' ] );
+$pdf_bad_prob  = $F::pdf_setup_problem();
+$setup_probs   = class_exists( 'PressHub_Setup_Check' ) ? PressHub_Setup_Check::problems() : [];
+$setup_texts   = array_column( $setup_probs, 'text' );
+s3_check(
+    'Setup Check warns when PDF reader provider cannot read inline PDFs',
+    '' !== $pdf_bad_prob && false !== stripos( $pdf_bad_prob, 'deepseek' ) && in_array( $pdf_bad_prob, $setup_texts, true )
+);
+s3_reset( [ 'presshub_ai_research_articles_enabled' => 1, 'presshub_ai_research_pdf_provider' => 'gemini-main' ] );
+s3_check(
+    'pdf_setup_problem is empty when PDF reader uses a Gemini provider',
+    '' === $F::pdf_setup_problem()
+);
+
 // =========================================================================
 // F. Docs / Help updates.
 // =========================================================================

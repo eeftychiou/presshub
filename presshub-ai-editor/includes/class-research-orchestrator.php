@@ -31,6 +31,12 @@ class PressHub_AI_Research_Orchestrator {
     /** Post meta: latest escalation notice for human editors. */
     const NOTICE_META = '_presshub_research_orchestrator_notice';
 
+    /** Post meta: lightweight loop checkpoint for resuming across WP-Cron requests. */
+    const CHECKPOINT_META = '_presshub_research_orchestrator_checkpoint';
+
+    /** Default per-request wall-clock budget (seconds) before checkpointing to a fresh cron tick. */
+    const DEFAULT_TIME_BUDGET_SECONDS = 300;
+
     /** Option: per-day estimated cost ledger (date => USD). */
     const DAY_COST_OPTION = 'presshub_ai_research_orchestrator_day_costs';
 
@@ -59,6 +65,14 @@ class PressHub_AI_Research_Orchestrator {
     const DISCOVERY_TOOLS = [ 'web_search', 'academic_search', 'fetch_source', 'archive_search', 'social_monitor', 'document_portal' ];
 
     private static bool $hooks_registered = false;
+
+    /** @var callable|null Test seam: fn(): float (seconds). */
+    private static $clock = null;
+
+    /** Set (or clear with null) the wall-clock callable used for checkpoint tests. */
+    public static function set_clock( ?callable $clock ): void {
+        self::$clock = $clock;
+    }
 
     public static function table(): string {
         global $wpdb;
@@ -694,6 +708,54 @@ class PressHub_AI_Research_Orchestrator {
         global $wpdb;
         if ( $post_id > 0 && isset( $wpdb ) && is_object( $wpdb ) && method_exists( $wpdb, 'delete' ) ) {
             $wpdb->delete( self::table(), [ 'post_id' => $post_id ] );
+        }
+        self::clear_checkpoint( $post_id );
+    }
+
+    /** Load a saved loop checkpoint for a post, optionally requiring a matching scope. */
+    public static function load_checkpoint( int $post_id, string $scope = '' ): ?array {
+        if ( $post_id <= 0 || ! function_exists( 'get_post_meta' ) ) {
+            return null;
+        }
+        $cp = get_post_meta( $post_id, self::CHECKPOINT_META, true );
+        if ( ! is_array( $cp ) || empty( $cp ) ) {
+            return null;
+        }
+        if ( '' !== $scope && (string) ( $cp['scope'] ?? '' ) !== $scope ) {
+            return null;
+        }
+        return $cp;
+    }
+
+    /** Persist a lightweight loop checkpoint (never stores evidence_pack or request blobs). */
+    private static function save_checkpoint( int $post_id, array $checkpoint ): void {
+        if ( $post_id > 0 && function_exists( 'update_post_meta' ) ) {
+            unset( $checkpoint['evidence_pack'], $checkpoint['request'] );
+            update_post_meta( $post_id, self::CHECKPOINT_META, $checkpoint );
+        }
+    }
+
+    /** Remove any saved loop checkpoint for a post. */
+    public static function clear_checkpoint( int $post_id ): void {
+        if ( $post_id > 0 && function_exists( 'delete_post_meta' ) ) {
+            delete_post_meta( $post_id, self::CHECKPOINT_META );
+        }
+    }
+
+    /** Persist newly merged discovery evidence immediately so crashes never lose verified sources. */
+    private static function persist_merged_evidence( int $post_id, array $request, array $evidence_pack ): void {
+        if ( $post_id <= 0 ) {
+            return;
+        }
+        if ( class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'record_work_request' ) ) {
+            PressHub_AI_Journalist_History::record_work_request( $post_id, $request, $evidence_pack );
+        }
+        if ( function_exists( 'update_post_meta' ) ) {
+            $verified_meta = array_values( (array) ( $evidence_pack['verified_sources'] ?? [] ) );
+            if ( class_exists( 'PressHub_AI_Research_Articles' ) && defined( 'PressHub_AI_Research_Articles::META_SOURCES' ) ) {
+                update_post_meta( $post_id, PressHub_AI_Research_Articles::META_SOURCES, $verified_meta );
+            }
+            update_post_meta( $post_id, '_sources', $verified_meta );
         }
     }
 
@@ -1348,24 +1410,173 @@ class PressHub_AI_Research_Orchestrator {
         };
 
         $force_draft = ! empty( $context['force_draft'] );
+        $scope       = ! empty( $context['checkpoint_scope'] )
+            ? (string) $context['checkpoint_scope']
+            : ( ! empty( $context['is_approval_round'] )
+                ? 'approval:' . $round . ':' . max( 1, (int) ( $context['loop'] ?? 1 ) )
+                : 'topic:' . $round );
+        $allow_checkpoint = ! empty( $options['allow_checkpoint'] ) && $post_id > 0;
+        $clock            = ( isset( $options['clock'] ) && is_callable( $options['clock'] ) )
+            ? $options['clock']
+            : ( is_callable( self::$clock )
+                ? self::$clock
+                : static function (): float {
+                    return microtime( true );
+                } );
+        $request_started  = (float) call_user_func( $clock );
+        $time_budget      = array_key_exists( 'time_budget_seconds', $options )
+            ? (float) $options['time_budget_seconds']
+            : (float) ( class_exists( 'PressHub_AI_Settings_Storage' )
+                ? PressHub_AI_Settings_Storage::get_research_orchestrator_time_budget_sec()
+                : self::DEFAULT_TIME_BUDGET_SECONDS );
+        $turns_in_request = 0;
+
+        $repair_used        = false;
+        $seq                = 0;
+        $latest_draft       = is_array( $context['draft'] ?? null ) ? $context['draft'] : null;
+        $draft_dirty        = false;
+        $written_checks     = [];
+        $written_warnings   = [];
+        $role_reviews       = [ 'fact_checker' => null, 'legal_reviewer' => null ];
+        $prompt_refs        = [];
+        $blocked_calls      = 0;
+        $last_blocked_error = '';
+        $resuming_cp        = null;
+
+        if ( $force_draft ) {
+            self::clear_checkpoint( $post_id );
+        } elseif ( $post_id > 0 ) {
+            $resuming_cp = self::load_checkpoint( $post_id, $scope );
+        }
+
         if ( ! $force_draft ) {
             $usage = self::grant_answered_question_headroom( $context, $post_id, $date, $round, $usage, $limits );
             $pre = self::limit_stop_for_context( $context, $usage, $limits );
-            if ( null !== $pre ) {
+            $pre_can_reserve_init = ( is_array( $resuming_cp ) && null !== $pre && 'max_turns_per_round' === (string) ( $pre['code'] ?? '' ) && self::can_reserve_draft( $context, $round, $usage, $limits ) );
+            if ( null !== $pre && ! $pre_can_reserve_init ) {
+                self::clear_checkpoint( $post_id );
                 return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
             }
         }
 
-        $repair_used  = false;
-        $seq          = 0;
-        $latest_draft = is_array( $context['draft'] ?? null ) ? $context['draft'] : null;
-        $draft_dirty  = false;
-        $written_checks   = [];
-        $written_warnings = [];
-        $role_reviews     = [ 'fact_checker' => null, 'legal_reviewer' => null ];
-        $prompt_refs  = [];
-        $blocked_calls = 0;
-        $last_blocked_error = '';
+        if ( is_array( $resuming_cp ) ) {
+            $cp                 = $resuming_cp;
+            $seq                = max( 0, (int) ( $cp['seq'] ?? 0 ) );
+            $summaries          = is_array( $cp['summaries'] ?? null ) ? array_values( $cp['summaries'] ) : [];
+            $events             = is_array( $cp['events'] ?? null ) ? array_values( $cp['events'] ) : [];
+            $records            = is_array( $cp['records'] ?? null ) ? array_values( array_map( 'intval', $cp['records'] ) ) : [];
+            $prompt_refs        = is_array( $cp['prompt_refs'] ?? null ) ? array_values( $cp['prompt_refs'] ) : [];
+            $draft_dirty        = ! empty( $cp['draft_dirty'] );
+            if ( $draft_dirty && is_array( $cp['latest_draft'] ?? null ) ) {
+                $latest_draft = $cp['latest_draft'];
+            }
+            if ( is_array( $cp['role_reviews'] ?? null ) ) {
+                $role_reviews = [
+                    'fact_checker'   => is_array( $cp['role_reviews']['fact_checker'] ?? null ) ? $cp['role_reviews']['fact_checker'] : null,
+                    'legal_reviewer' => is_array( $cp['role_reviews']['legal_reviewer'] ?? null ) ? $cp['role_reviews']['legal_reviewer'] : null,
+                ];
+            }
+            if ( array_key_exists( 'qa_gate', $cp ) && null !== $cp['qa_gate'] ) {
+                $context['qa_gate'] = $cp['qa_gate'];
+            }
+            $blocked_calls      = max( 0, (int) ( $cp['blocked_calls'] ?? 0 ) );
+            $last_blocked_error = (string) ( $cp['last_blocked_error'] ?? '' );
+            $repair_used        = ! empty( $cp['repair_used'] );
+            foreach ( (array) ( $cp['opened_ids'] ?? [] ) as $oid ) {
+                $oid = trim( (string) $oid );
+                if ( '' === $oid ) {
+                    continue;
+                }
+                $loaded = self::get_result( $oid, $post_id );
+                if ( ! is_wp_error( $loaded ) && is_array( $loaded ) ) {
+                    $opened[ $oid ] = isset( $loaded['payload'] ) && is_array( $loaded['payload'] ) ? $loaded['payload'] : $loaded;
+                }
+            }
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::info( 'Research Orchestrator resumed from saved checkpoint.', [
+                    'action'    => self::ACTION,
+                    'post_id'   => $post_id,
+                    'round'     => $round,
+                    'scope'     => $scope,
+                    'summaries' => count( $summaries ),
+                ] );
+            }
+        }
+
+        $make_checkpoint_return = static function () use (
+            $post_id,
+            $date,
+            $round,
+            $scope,
+            $clock,
+            $request_started,
+            $time_budget,
+            &$seq,
+            &$summaries,
+            &$opened,
+            &$events,
+            &$records,
+            &$prompt_refs,
+            &$draft_dirty,
+            &$latest_draft,
+            &$role_reviews,
+            &$context,
+            &$blocked_calls,
+            &$last_blocked_error,
+            &$repair_used,
+            &$usage,
+            $limits
+        ): array {
+            $elapsed = max( 0.0, (float) call_user_func( $clock ) - $request_started );
+            $cp_data = [
+                'scope'              => $scope,
+                'post_id'            => $post_id,
+                'date'               => $date,
+                'round'              => $round,
+                'seq'                => $seq,
+                'summaries'          => $summaries,
+                'opened_ids'         => array_keys( $opened ),
+                'events'             => $events,
+                'records'            => $records,
+                'prompt_refs'        => $prompt_refs,
+                'draft_dirty'        => $draft_dirty,
+                'latest_draft'       => $draft_dirty && is_array( $latest_draft ) ? $latest_draft : null,
+                'role_reviews'       => $role_reviews,
+                'qa_gate'            => $context['qa_gate'] ?? null,
+                'blocked_calls'      => $blocked_calls,
+                'last_blocked_error' => $last_blocked_error,
+                'repair_used'        => $repair_used,
+                'updated_at'         => time(),
+            ];
+            self::save_checkpoint( $post_id, $cp_data );
+            self::log_and_audit( 'info', 'Research Orchestrator checkpointed for next background request.', [
+                'action'    => self::ACTION,
+                'post_id'   => $post_id,
+                'date'      => $date,
+                'round'     => $round,
+                'turn'      => (int) $usage['article_turns'],
+                'scope'     => $scope,
+                'elapsed_s' => round( $elapsed, 2 ),
+                'budget_s'  => round( $time_budget, 2 ),
+                'summaries' => count( $summaries ),
+                'event'     => 'checkpointed',
+            ] );
+            return [
+                'status'                => 'checkpointed',
+                'reason_code'           => 'time_budget',
+                'reason'                => __( 'The Research Orchestrator saved its progress and scheduled the next turn in a fresh background request.', 'presshub-ai-editor' ),
+                'checkpoint'            => $cp_data,
+                'context'               => $context,
+                'usage'                 => $usage,
+                'limits'                => $limits,
+                'summaries'             => $summaries,
+                'opened'                => array_keys( $opened ),
+                'events'                => $events,
+                'generation_record_ids' => $records,
+                'prompt_version_refs'   => $prompt_refs,
+            ];
+        };
+
         if ( $force_draft ) {
             $cost_stop = self::cost_limit_stop( $usage, $limits );
             if ( null !== $cost_stop ) {
@@ -1453,15 +1664,20 @@ class PressHub_AI_Research_Orchestrator {
         }
         while ( true ) {
             $pre = self::limit_stop_for_context( $context, $usage, $limits );
-            if ( null !== $pre ) {
-                // Approval revisions are reset to round_turns 0 before run(); the refused-call cap,
-                // the reserve below and the post-turn check cover them (and keep cost stops first).
-                if ( 'max_turns_per_round' === (string) ( $pre['code'] ?? '' ) && self::can_draft_round_one( $context, $round ) ) {
-                    return self::reserved_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
-                }
+            $pre_can_reserve = ( null !== $pre && 'max_turns_per_round' === (string) ( $pre['code'] ?? '' ) && self::can_reserve_draft( $context, $round, $usage, $limits ) );
+            if ( null !== $pre && ! $pre_can_reserve ) {
+                self::clear_checkpoint( $post_id );
                 return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
             }
+            if ( $turns_in_request > 0 && $allow_checkpoint && $time_budget > 0 && ( (float) call_user_func( $clock ) - $request_started ) >= $time_budget ) {
+                return $make_checkpoint_return();
+            }
+            if ( $pre_can_reserve ) {
+                self::clear_checkpoint( $post_id );
+                return self::reserved_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
+            }
             if ( $blocked_calls >= self::MAX_BLOCKED_TOOL_CALLS ) {
+                self::clear_checkpoint( $post_id );
                 if ( self::can_reserve_draft( $context, $round, $usage, $limits ) ) {
                     return self::reserved_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
                 }
@@ -1485,9 +1701,11 @@ class PressHub_AI_Research_Orchestrator {
             // #503/#626: reserve the last turns of round 1 or an approval comment revision for the draft.
             $eff_round = self::effective_turn_limits( $usage, $limits );
             if ( self::can_reserve_draft( $context, $round, $usage, $limits ) && ! $draft_dirty && (int) $usage['round_turns'] >= max( 1, (int) $eff_round['round_limit'] - self::DRAFT_RESERVE_TURNS ) ) {
+                self::clear_checkpoint( $post_id );
                 return self::reserved_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
             }
 
+            $turns_in_request++;
             $usage['article_turns']++;
             $usage['round_turns']++;
             self::save_usage( $post_id, $date, $usage );
@@ -1503,6 +1721,7 @@ class PressHub_AI_Research_Orchestrator {
             $plan = self::decide( $view, $context, $options );
             self::charge( $post_id, $date, $usage, $decide_mark );
             if ( is_wp_error( $plan ) ) {
+                self::clear_checkpoint( $post_id );
                 self::log_and_audit( 'error', 'Research Orchestrator decision failed: ' . $plan->get_error_message(), [
                     'action'  => self::ACTION,
                     'post_id' => $post_id,
@@ -1523,6 +1742,7 @@ class PressHub_AI_Research_Orchestrator {
                 self::save_usage( $post_id, $date, $usage );
                 $pre = self::limit_stop_for_context( $context, $usage, $limits );
                 if ( null !== $pre ) {
+                    self::clear_checkpoint( $post_id );
                     return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
                 }
                 $usage['article_turns']++;
@@ -1536,6 +1756,7 @@ class PressHub_AI_Research_Orchestrator {
                 $plan        = self::decide( $repair_view, $context, $options );
                 self::charge( $post_id, $date, $usage, $decide_mark );
                 if ( is_wp_error( $plan ) ) {
+                    self::clear_checkpoint( $post_id );
                     return $plan;
                 }
                 $keep_plan_record( $plan );
@@ -1547,6 +1768,7 @@ class PressHub_AI_Research_Orchestrator {
                 $usage['round_turns']   = max( 0, (int) $usage['round_turns'] - 1 );
                 self::save_usage( $post_id, $date, $usage );
                 $msg = sprintf( /* translators: %s: validation error */ __( 'The Research Orchestrator returned an invalid plan: %s', 'presshub-ai-editor' ), $validation['error'] );
+                self::clear_checkpoint( $post_id );
                 return self::escalate( $context, $usage, $limits, 'invalid_plan', $msg, [ 'validation_error' => $validation['error'] ], $summaries, $events, $records );
             }
 
@@ -1559,6 +1781,7 @@ class PressHub_AI_Research_Orchestrator {
             ];
 
             if ( 'ready' === $decision || 'report' === $decision ) {
+                self::clear_checkpoint( $post_id );
                 if ( 'ready' === $decision && ! $draft_dirty && ! empty( $context['request'] ) && is_array( $context['request'] ) && class_exists( 'PressHub_AI_Journalist_Pipeline' ) ) {
                     $written = self::writer_round_draft( $context, $latest_draft, $records, $prompt_refs, (string) ( $plan['reason'] ?? '' ), $usage );
                     if ( empty( $written['ok'] ) ) {
@@ -1635,6 +1858,7 @@ class PressHub_AI_Research_Orchestrator {
                 if ( '' === trim( $msg ) ) {
                     $msg = $issues ? implode( '; ', $issues ) : __( 'The Research Orchestrator asked for human editors.', 'presshub-ai-editor' );
                 }
+                self::clear_checkpoint( $post_id );
                 return self::escalate( $context, $usage, $limits, 'stuck_or_unsure', $msg, [
                     'issues'           => $issues,
                     'open_doubts'      => array_values( array_map( 'strval', (array) ( $plan['open_doubts'] ?? [] ) ) ),
@@ -1686,6 +1910,9 @@ class PressHub_AI_Research_Orchestrator {
                 if ( is_array( $merge_result ) ) {
                     $context['evidence_pack'] = $merge_result['pack'];
                     $context['request']       = $merge_result['request'];
+                    if ( ! empty( $merge_result['added'] ) ) {
+                        self::persist_merged_evidence( $post_id, $context['request'], $context['evidence_pack'] );
+                    }
                     if ( class_exists( 'PressHub_AI_Logger' ) ) {
                         PressHub_AI_Logger::info( 'Research Orchestrator merged verified discovery sources into the writer evidence.', [
                             'action'  => self::ACTION,
@@ -1816,10 +2043,18 @@ class PressHub_AI_Research_Orchestrator {
                 $last_blocked_error = (string) ( $execution['error'] ?? '' );
                 $usage['article_turns'] = max( 0, (int) $usage['article_turns'] - 1 );
                 $usage['round_turns']   = max( 0, (int) $usage['round_turns'] - 1 );
+                if ( $is_search_tool ) {
+                    if ( ! empty( $context['is_approval_round'] ) ) {
+                        $usage['round_searches'] = max( 0, (int) ( $usage['round_searches'] ?? 0 ) - 1 );
+                    } else {
+                        $usage['round1_searches'] = max( 0, (int) ( $usage['round1_searches'] ?? 0 ) - 1 );
+                    }
+                }
                 self::save_usage( $post_id, $date, $usage );
             }
 
             if ( 'ask_human' === $tool && ! $blocked && is_array( $execution['payload'] ?? null ) && ! empty( $execution['payload']['id'] ) ) {
+                self::clear_checkpoint( $post_id );
                 $question = $execution['payload'];
                 $qtext    = (string) ( $question['question'] ?? __( 'The Research Orchestrator asked for human editors.', 'presshub-ai-editor' ) );
                 $events[] = [
@@ -1858,8 +2093,13 @@ class PressHub_AI_Research_Orchestrator {
             $post = self::limit_stop_for_context( $context, $usage, $limits );
             if ( null !== $post ) {
                 if ( 'max_turns_per_round' === (string) ( $post['code'] ?? '' ) && self::can_reserve_draft( $context, $round, $usage, $limits ) ) {
+                    if ( $allow_checkpoint && $time_budget > 0 && ( (float) call_user_func( $clock ) - $request_started ) >= $time_budget ) {
+                        return $make_checkpoint_return();
+                    }
+                    self::clear_checkpoint( $post_id );
                     return self::reserved_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
                 }
+                self::clear_checkpoint( $post_id );
                 return self::escalate( $context, $usage, $limits, $post['code'], $post['message'], $post['details'], $summaries, $events, $records );
             }
         }
@@ -3158,9 +3398,14 @@ class PressHub_AI_Research_Orchestrator {
         $run_out = null;
         if ( ! empty( $sorted ) ) {
             $date_for_usage = (string) ( $context['date'] ?? '' );
+            $scope          = ! empty( $context['checkpoint_scope'] )
+                ? (string) $context['checkpoint_scope']
+                : 'approval:' . $round . ':' . $loop;
+            $resuming       = ( $post_id > 0 && is_array( self::load_checkpoint( $post_id, $scope ) ) );
             // Each approval revision loop gets a fresh round-turn budget while
             // preserving article_turns, round_searches, extra_turns, and costs.
-            if ( $post_id > 0 ) {
+            // Never reset round_turns when resuming a checkpointed tick.
+            if ( $post_id > 0 && ! $resuming ) {
                 $u = self::usage( $post_id, $date_for_usage, $round );
                 $u['round_turns']       = 0;
                 $u['extra_round_turns'] = 0;
@@ -3169,6 +3414,7 @@ class PressHub_AI_Research_Orchestrator {
             $before_verified_ids = array_values( array_map( 'strval', array_column( (array) ( $context['request']['verified_sources'] ?? [] ), 'id' ) ) );
             $run_ctx = array_merge( $context, [
                 'is_approval_round' => true,
+                'checkpoint_scope'  => $scope,
                 'sorted_comments'   => $sorted,
                 'goal'              => (string) ( $context['goal'] ?? 'Handle approver comments for round ' . $round ),
             ] );
@@ -3187,25 +3433,38 @@ class PressHub_AI_Research_Orchestrator {
             if ( is_wp_error( $run_out ) ) {
                 return $run_out;
             }
-            // #554 slice 1: persist verified discovery sources added during the round.
+            if ( is_array( $run_out ) && 'checkpointed' === (string) ( $run_out['status'] ?? '' ) ) {
+                return [
+                    'status'                => 'checkpointed',
+                    'escalated'             => false,
+                    'reason_code'           => (string) ( $run_out['reason_code'] ?? 'time_budget' ),
+                    'reason'                => (string) ( $run_out['reason'] ?? '' ),
+                    'checkpoint'            => (array) ( $run_out['checkpoint'] ?? [] ),
+                    'sorted_comments'       => $sorted,
+                    'summaries'             => (array) ( $run_out['summaries'] ?? [] ),
+                    'generation_record_ids' => (array) ( $run_out['generation_record_ids'] ?? [] ),
+                    'prompt_version_refs'   => (array) ( $run_out['prompt_version_refs'] ?? [] ),
+                    'context'               => is_array( $run_out['context'] ?? null ) ? $run_out['context'] : $context,
+                ];
+            }
+            // #554 slice 1: persist verified discovery sources added during the round
+            // if run() has not already persisted the exact same verified source list.
             if ( is_array( $run_out['context'] ?? null ) ) {
                 $merged_ctx   = $run_out['context'];
                 $merged_req   = is_array( $merged_ctx['request'] ?? null ) ? $merged_ctx['request'] : null;
                 $merged_pack  = is_array( $merged_ctx['evidence_pack'] ?? null ) ? $merged_ctx['evidence_pack'] : null;
                 if ( null !== $merged_req && null !== $merged_pack ) {
                     $after_verified_ids = array_values( array_map( 'strval', array_column( (array) ( $merged_req['verified_sources'] ?? [] ), 'id' ) ) );
-                    if ( $after_verified_ids !== $before_verified_ids && ! empty( $context['post_id'] ) ) {
-                        $pid = max( 0, (int) $context['post_id'] );
-                        if ( $pid > 0 && class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'record_work_request' ) ) {
-                            PressHub_AI_Journalist_History::record_work_request( $pid, $merged_req, $merged_pack );
+                    $pid = ! empty( $context['post_id'] ) ? max( 0, (int) $context['post_id'] ) : 0;
+                    $stored_verified_ids = $before_verified_ids;
+                    if ( $pid > 0 && class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'latest_evidence_pack' ) ) {
+                        $latest_pack = PressHub_AI_Journalist_History::latest_evidence_pack( $pid );
+                        if ( is_array( $latest_pack ) && ! empty( $latest_pack['verified_sources'] ) && is_array( $latest_pack['verified_sources'] ) ) {
+                            $stored_verified_ids = array_values( array_map( 'strval', array_column( $latest_pack['verified_sources'], 'id' ) ) );
                         }
-                        if ( $pid > 0 && function_exists( 'update_post_meta' ) ) {
-                            $verified_meta = array_values( (array) ( $merged_pack['verified_sources'] ?? [] ) );
-                            if ( class_exists( 'PressHub_AI_Research_Articles' ) && defined( 'PressHub_AI_Research_Articles::META_SOURCES' ) ) {
-                                update_post_meta( $pid, PressHub_AI_Research_Articles::META_SOURCES, $verified_meta );
-                            }
-                            update_post_meta( $pid, '_sources', $verified_meta );
-                        }
+                    }
+                    if ( $after_verified_ids !== $before_verified_ids && $after_verified_ids !== $stored_verified_ids && $pid > 0 ) {
+                        self::persist_merged_evidence( $pid, $merged_req, $merged_pack );
                     }
                 }
             }
