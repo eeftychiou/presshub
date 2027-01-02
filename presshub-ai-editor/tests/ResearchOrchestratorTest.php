@@ -1731,10 +1731,217 @@ $noop_replay = $O::run( $noop_ctx, [ 'decide' => static function () { return [ '
 $noop_replay_usage = $O::usage( 956, '2026-12-28', 1 );
 ro_check( '#623 no-op answered question records the marker so a stale replay does not grant headroom', 'report' === ( $noop_run['status'] ?? '' ) && 0 === (int) ( $noop_meta['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_meta['extra_turns'] ?? -1 ) && 6239 === (int) ( $noop_meta['headroom_qid'] ?? 0 ) && 'needs_editors' === ( $noop_replay['status'] ?? '' ) && 'max_turns_per_round' === ( $noop_replay['reason_code'] ?? '' ) && 0 === (int) ( $noop_replay_usage['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_replay_usage['extra_turns'] ?? -1 ) );
 
-if ( $failures > 0 ) {
-    echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
-    exit( 1 );
-}
+ro_check( '#623 no-op answered question records the marker so a stale replay does not grant headroom', 'report' === ( $noop_run['status'] ?? '' ) && 0 === (int) ( $noop_meta['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_meta['extra_turns'] ?? -1 ) && 6239 === (int) ( $noop_meta['headroom_qid'] ?? 0 ) && 'needs_editors' === ( $noop_replay['status'] ?? '' ) && 'max_turns_per_round' === ( $noop_replay['reason_code'] ?? '' ) && 0 === (int) ( $noop_replay_usage['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_replay_usage['extra_turns'] ?? -1 ) );
+
+// ---------------------------------------------------------------------
+// #636: blocked search rolls back round_searches / round1_searches.
+// ---------------------------------------------------------------------
+ro_reset();
+$GLOBALS['POSTS_STORE'][960] = [ 'ID' => 960, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Blocked search rollback', 'post_content' => '' ];
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) {
+    $tools['web_search'] = [
+        'label'       => 'Web search stub',
+        'description' => 'Fails once',
+        'cost_class'  => 'search',
+        'required'    => [],
+        'call'        => static function () {
+            return new WP_Error( 'research_invalid_query_language', 'bad language' );
+        },
+    ];
+    return $tools;
+}, 'priority' => 10, 'accepted_args' => 1 ];
+$rb_step = 0;
+$rb_r1 = $O::run( [ 'post_id' => 960, 'date' => '2026-12-28', 'round' => 1, 'goal' => 'r1 rollback' ], [
+    'decide' => static function () use ( &$rb_step ) {
+        $rb_step++;
+        if ( 1 === $rb_step ) {
+            return [ 'decision' => 'continue', 'reason' => 'try search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 'search', 'args' => [] ] ];
+        }
+        return [ 'decision' => 'report', 'reason' => 'done' ];
+    },
+] );
+$rb_u1 = $O::usage( 960, '2026-12-28', 1 );
+$rb_step = 0;
+$rb_ap = $O::run( [ 'post_id' => 960, 'date' => '2026-12-28', 'round' => 1, 'is_approval_round' => true, 'goal' => 'ap rollback' ], [
+    'decide' => static function () use ( &$rb_step ) {
+        $rb_step++;
+        if ( 1 === $rb_step ) {
+            return [ 'decision' => 'continue', 'reason' => 'try search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 'search', 'args' => [] ] ];
+        }
+        return [ 'decision' => 'report', 'reason' => 'done' ];
+    },
+] );
+$rb_u2 = $O::usage( 960, '2026-12-28', 1 );
+unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );
+ro_check(
+    '#636 refused/failed web_search rolls back both round1_searches and round_searches',
+    'report' === ( $rb_r1['status'] ?? '' ) && 0 === (int) ( $rb_u1['round1_searches'] ?? -1 )
+    && 'report' === ( $rb_ap['status'] ?? '' ) && 0 === (int) ( $rb_u2['round_searches'] ?? -1 )
+);
+
+// ---------------------------------------------------------------------
+// #636: wall-clock checkpointing & resume across requests, plus scope mismatch and terminal clear.
+// ---------------------------------------------------------------------
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['POSTS_STORE'][961] = [ 'ID' => 961, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Checkpoint test', 'post_content' => '' ];
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) {
+    $tools['cp_echo'] = [
+        'label'       => 'Checkpoint echo',
+        'description' => 'Echo value',
+        'cost_class'  => 'deterministic',
+        'required'    => [],
+        'call'        => static function ( $args ) { return [ 'echo' => (string) ( $args['value'] ?? '' ) ]; },
+    ];
+    return $tools;
+}, 'priority' => 10, 'accepted_args' => 1 ];
+$cp_clock = 1000.0;
+$cp_step  = 0;
+$cp_ctx   = [
+    'post_id'          => 961,
+    'date'             => '2026-12-28',
+    'round'            => 1,
+    'checkpoint_scope' => 'topic:1',
+    'goal'             => 'Multi-tick checkpoint',
+    'evidence_pack'    => [ 'sources' => [ [ 'id' => 's1' ] ], 'verified_sources' => [ [ 'id' => 's1' ] ] ],
+];
+$cp_tick1 = $O::run( $cp_ctx, [
+    'allow_checkpoint'    => true,
+    'time_budget_seconds' => 60,
+    'clock'               => static function () use ( &$cp_clock ) { return $cp_clock; },
+    'decide'              => static function () use ( &$cp_step, &$cp_clock ) {
+        $cp_step++;
+        if ( 1 === $cp_step ) {
+            $cp_clock += 75.0;
+            return [ 'decision' => 'continue', 'reason' => 'echo step 1', 'assignment' => [ 'tool' => 'cp_echo', 'reason' => 'gather', 'args' => [ 'value' => 'first' ] ] ];
+        }
+        return [ 'decision' => 'ready', 'reason' => 'should not reach in tick 1' ];
+    },
+] );
+$cp_saved = $O::load_checkpoint( 961, 'topic:1' );
+$cp_wrong = $O::load_checkpoint( 961, 'approval:1:1' );
+$cp_audit = array_values( array_filter( (array) ( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ?? [] ), static function ( $a ) { return is_array( $a ) && 'research_orchestrator_checkpointed' === ( $a['event_type'] ?? '' ); } ) );
+ro_check(
+    '#636 wall-clock budget saves lightweight checkpoint without evidence blobs, logs audit, and ignores mismatched scope',
+    'checkpointed' === ( $cp_tick1['status'] ?? '' )
+    && 'time_budget' === ( $cp_tick1['reason_code'] ?? '' )
+    && 1 === $cp_step
+    && is_array( $cp_saved )
+    && ! array_key_exists( 'evidence_pack', $cp_saved )
+    && ! array_key_exists( 'request', $cp_saved )
+    && 1 === count( (array) ( $cp_saved['summaries'] ?? [] ) )
+    && null === $cp_wrong
+    && count( $cp_audit ) >= 1
+);
+$cp_seen_summaries = 0;
+$cp_tick2 = $O::run( $cp_ctx, [
+    'allow_checkpoint'    => true,
+    'time_budget_seconds' => 60,
+    'clock'               => static function () use ( &$cp_clock ) { return $cp_clock; },
+    'decide'              => static function ( $view ) use ( &$cp_seen_summaries ) {
+        $cp_seen_summaries = count( (array) ( $view['summaries'] ?? [] ) );
+        return [ 'decision' => 'ready', 'reason' => 'finished on tick 2' ];
+    },
+] );
+ro_check(
+    '#636 resumed run restores saved summaries, finishes ready, and clears checkpoint',
+    'ready' === ( $cp_tick2['status'] ?? '' )
+    && 1 === $cp_seen_summaries
+    && 1 === count( (array) ( $cp_tick2['summaries'] ?? [] ) )
+    && null === $O::load_checkpoint( 961 )
+);
+
+// End-of-round reserve yields checkpoint when time budget is already exhausted, then runs draft on next tick.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 4;
+$GLOBALS['POSTS_STORE'][962] = [ 'ID' => 962, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Reserve checkpoint', 'post_content' => '' ];
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) {
+    $tools['cp_echo'] = [
+        'label'       => 'Checkpoint echo',
+        'description' => 'Echo value',
+        'cost_class'  => 'deterministic',
+        'required'    => [],
+        'call'        => static function ( $args ) { return [ 'echo' => (string) ( $args['value'] ?? '' ) ]; },
+    ];
+    return $tools;
+}, 'priority' => 10, 'accepted_args' => 1 ];
+update_post_meta( 962, $O::USAGE_META, [ 'article_turns' => 1, 'round' => 1, 'round_turns' => 1, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$res_clock = 2000.0;
+$res_ctx   = [
+    'post_id'          => 962,
+    'date'             => '2026-12-28',
+    'round'            => 1,
+    'checkpoint_scope' => 'topic:1',
+    'goal'             => 'Reserve draft checkpoint',
+    'request'          => $ap_req,
+];
+$res_tick1 = $O::run( $res_ctx, [
+    'allow_checkpoint'    => true,
+    'time_budget_seconds' => 60,
+    'clock'               => static function () use ( &$res_clock ) { return $res_clock; },
+    'decide'              => static function () use ( &$res_clock ) {
+        $res_clock += 90.0;
+        return [ 'decision' => 'continue', 'reason' => 'one more tool', 'assignment' => [ 'tool' => 'cp_echo', 'reason' => 'gather', 'args' => [ 'value' => 'v' ] ] ];
+    },
+] );
+unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );
+ro_check(
+    '#636 end-of-round reserve yields checkpoint when time budget is spent',
+    'checkpointed' === ( $res_tick1['status'] ?? '' ) && is_array( $O::load_checkpoint( 962, 'topic:1' ) )
+);
+
+// Immediate persistence of merged discovery sources inside run() before subsequent turns.
+ro_reset();
+$GLOBALS['POSTS_STORE'][963] = [ 'ID' => 963, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Persist discovery', 'post_content' => '' ];
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) {
+    $tools['web_search'] = [
+        'label'       => 'Web search stub',
+        'description' => 'Returns one public source',
+        'cost_class'  => 'search',
+        'required'    => [],
+        'call'        => static function () {
+            return [
+                'sources' => [ [
+                    'url'      => 'https://example.org/new-source',
+                    'title'    => 'New verified source',
+                    'content'  => 'Cyprus airport connectivity data and passenger figures.',
+                    'language' => 'en',
+                    'source_type' => 'web_search',
+                ] ],
+            ];
+        },
+    ];
+    return $tools;
+}, 'priority' => 10, 'accepted_args' => 1 ];
+$pd_mid_count = 0;
+$pd_step = 0;
+$pd_ctx = [
+    'post_id'       => 963,
+    'date'          => '2026-12-28',
+    'round'         => 1,
+    'goal'          => 'Persist merged sources immediately',
+    'evidence_pack' => [ 'sources' => [], 'verified_sources' => [] ],
+    'request'       => [ 'date' => '2026-12-28', 'topic_key' => 'persist', 'story_key' => 'persist', 'verified_sources' => [], 'evidence_pack' => [ 'sources' => [], 'verified_sources' => [] ] ],
+];
+$pd_run = $O::run( $pd_ctx, [
+    'decide' => static function () use ( &$pd_step, &$pd_mid_count ) {
+        $pd_step++;
+        if ( 1 === $pd_step ) {
+            return [ 'decision' => 'continue', 'reason' => 'search once', 'assignment' => [ 'tool' => 'web_search', 'reason' => 'find source', 'args' => [ 'queries' => [ [ 'query' => 'cyprus airports', 'language' => 'en' ] ] ] ] ];
+        }
+        $meta_now = get_post_meta( 963, '_sources', true );
+        $pd_mid_count = is_array( $meta_now ) ? count( $meta_now ) : 0;
+        return [ 'decision' => 'report', 'reason' => 'done after checking mid-run persistence' ];
+    },
+] );
+unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );
+ro_check(
+    '#636 newly merged discovery sources persist to post meta during run() before the next turn',
+    'report' === ( $pd_run['status'] ?? '' ) && $pd_mid_count >= 1
+);
+
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

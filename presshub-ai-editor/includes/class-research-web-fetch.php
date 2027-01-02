@@ -41,6 +41,12 @@ class PressHub_AI_Research_Web_Fetch {
     /** Action and generation record kind of the PDF reader model call (#564). */
     const PDF_ACTION = 'research_pdf_extract';
 
+    /** Default output token cap for PDF extraction when no module override is set. */
+    const PDF_DEFAULT_MAX_TOKENS = 4096;
+
+    /** Default timeout (seconds) for PDF extraction when no module override is set. */
+    const PDF_DEFAULT_TIMEOUT = 45;
+
     /** Longest page text treated as a possible consent/paywall stub (#564). */
     const CONSENT_PAYWALL_MAX_CHARS = 2500;
 
@@ -486,6 +492,20 @@ class PressHub_AI_Research_Web_Fetch {
         $client = new PressHub_AI_API_Client( 'research_pdf' );
         $client->set_action( self::PDF_ACTION );
         $client->suppress_provider_prompt_log = true;
+        $opt_max_tokens = function_exists( 'get_option' ) ? get_option( 'presshub_ai_research_pdf_max_tokens', null ) : null;
+        if ( null === $opt_max_tokens || '' === $opt_max_tokens || (int) $opt_max_tokens <= 0 ) {
+            $default_cap = function_exists( 'apply_filters' )
+                ? (int) apply_filters( 'presshub_ai_research_pdf_default_max_tokens', self::PDF_DEFAULT_MAX_TOKENS )
+                : self::PDF_DEFAULT_MAX_TOKENS;
+            $client->set_max_tokens_cap( max( 256, $default_cap ) );
+        }
+        $opt_timeout = function_exists( 'get_option' ) ? get_option( 'presshub_ai_research_pdf_timeout', null ) : null;
+        if ( null === $opt_timeout || '' === $opt_timeout || (int) $opt_timeout <= 0 ) {
+            $default_timeout = function_exists( 'apply_filters' )
+                ? (int) apply_filters( 'presshub_ai_research_pdf_default_timeout', self::PDF_DEFAULT_TIMEOUT )
+                : self::PDF_DEFAULT_TIMEOUT;
+            $client->set_timeout_cap( max( 5, $default_timeout ) );
+        }
         $started   = class_exists( 'PressHub_AI_Generation_Recorder' ) ? PressHub_AI_Generation_Recorder::begin_call() : microtime( true );
         $post_id   = isset( $context['post_id'] ) && is_numeric( $context['post_id'] ) ? max( 0, (int) $context['post_id'] ) : 0;
         $date      = isset( $context['date'] ) && is_scalar( $context['date'] ) ? trim( (string) $context['date'] ) : '';
@@ -497,11 +517,12 @@ class PressHub_AI_Research_Web_Fetch {
                 [ $tmp ],
                 0.0,
                 [
-                    'action' => self::PDF_ACTION,
-                    'url'    => $url,
-                    'bytes'  => strlen( $bytes ),
-                    'pages'  => $pages,
-                    'date'   => $date,
+                    'action'               => self::PDF_ACTION,
+                    'url'                  => $url,
+                    'bytes'                => strlen( $bytes ),
+                    'pages'                => $pages,
+                    'date'                 => $date,
+                    'allow_truncated_text' => true,
                 ]
             );
         } catch ( \Throwable $t ) {

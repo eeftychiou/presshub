@@ -1169,6 +1169,12 @@ class PressHub_AI_Research_Articles {
                 return $result;
             }
             // #578: merge only this topic into the freshest state.
+            $checkpointed_slug = '';
+            if ( is_array( $result ) && ! empty( $result['checkpointed'] ) ) {
+                $result['attempts'] = $attempts_before;
+                unset( $result['checkpointed'] );
+                $checkpointed_slug = $slug;
+            }
             $state = self::save_topic( $date, $result, $state );
             // The whole-run alert (#520) already covers a run that failed outright.
             if ( 'failed' === (string) ( $result['status'] ?? '' ) && 'failed' !== (string) ( $state['status'] ?? '' ) ) {
@@ -1197,7 +1203,15 @@ class PressHub_AI_Research_Articles {
                 }
                 return new WP_Error( 'research_save_state_failed', __( 'Could not save the daily research run state; step stopped to avoid looping.', 'presshub-ai-editor' ) );
             }
-            if ( $pending_left && function_exists( 'wp_schedule_single_event' ) ) {
+            if ( '' !== $checkpointed_slug && function_exists( 'wp_schedule_single_event' ) ) {
+                $cp_args = [ $date, $checkpointed_slug ];
+                if ( ! function_exists( 'wp_next_scheduled' ) || ! wp_next_scheduled( self::STEP_HOOK, $cp_args ) ) {
+                    wp_schedule_single_event( time() + 2, self::STEP_HOOK, $cp_args );
+                }
+                if ( function_exists( 'spawn_cron' ) ) {
+                    spawn_cron();
+                }
+            } elseif ( $pending_left && function_exists( 'wp_schedule_single_event' ) ) {
                 wp_schedule_single_event( time() + 60, self::STEP_HOOK, [ $date ] );
             }
             return $state;
@@ -1326,6 +1340,9 @@ class PressHub_AI_Research_Articles {
             return new WP_Error( 'research_attempts_exhausted', __( 'This research topic already used its 3 attempts for today; the editor was alerted.', 'presshub-ai-editor' ) );
         }
         self::clear_save_failed_halt( $date, (string) ( $topic['slug'] ?? $slug ) );
+        if ( (int) ( $topic['post_id'] ?? 0 ) > 0 && class_exists( 'PressHub_AI_Research_Orchestrator' ) && method_exists( 'PressHub_AI_Research_Orchestrator', 'clear_checkpoint' ) ) {
+            PressHub_AI_Research_Orchestrator::clear_checkpoint( (int) $topic['post_id'] );
+        }
         $topic['status'] = 'pending';
         $topic['error']  = '';
         $topic['next_at'] = 0;
@@ -1540,6 +1557,7 @@ class PressHub_AI_Research_Articles {
                 'post_id'       => $post_id,
                 'date'          => $date,
                 'round'         => $round,
+                'checkpoint_scope' => 'topic:' . $round,
                 'topic_key'     => $slug,
                 'topic'         => $topic,
                 'evidence_pack' => $pack,
@@ -1552,6 +1570,8 @@ class PressHub_AI_Research_Articles {
                 'goal'          => ! empty( $topic['editor_instructions'] )
                     ? sprintf( 'Research and draft one verified article commissioned by an editor: "%s". Follow the editor instructions in topic.editor_instructions using web_search, academic_search, fetch_source, archive_search, and social_monitor as needed.', (string) ( $topic['title'] ?? $slug ) )
                     : sprintf( 'Research and draft one verified article for topic "%s"', (string) ( $topic['title'] ?? $slug ) ),
+            ], [
+                'allow_checkpoint' => true,
             ] );
             if ( is_wp_error( $out ) ) {
                 return self::failed_topic( $topic, $out->get_error_message(), $post_id, $all_records, $out->get_error_message() );
@@ -1568,12 +1588,33 @@ class PressHub_AI_Research_Articles {
                     $base_req = $out['context']['request'];
                 }
                 $after_req_ids = array_values( array_map( 'strval', array_column( (array) ( $base_req['verified_sources'] ?? [] ), 'id' ) ) );
-                if ( $after_req_ids !== $before_req_ids && class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'record_work_request' ) ) {
+                $stored_req_ids = $before_req_ids;
+                if ( class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'latest_evidence_pack' ) ) {
+                    $latest_pack = PressHub_AI_Journalist_History::latest_evidence_pack( $post_id );
+                    if ( is_array( $latest_pack ) && ! empty( $latest_pack['verified_sources'] ) && is_array( $latest_pack['verified_sources'] ) ) {
+                        $stored_req_ids = array_values( array_map( 'strval', array_column( $latest_pack['verified_sources'], 'id' ) ) );
+                    }
+                }
+                if ( $after_req_ids !== $before_req_ids && $after_req_ids !== $stored_req_ids && class_exists( 'PressHub_AI_Journalist_History' ) && method_exists( 'PressHub_AI_Journalist_History', 'record_work_request' ) ) {
                     PressHub_AI_Journalist_History::record_work_request( $post_id, $base_req, $pack );
                 }
             }
             $all_records = self::merge_records( $post_id, $all_records, (array) ( $out['generation_record_ids'] ?? [] ) );
             $prompt_refs = array_values( array_unique( array_merge( $prompt_refs, (array) ( $out['prompt_version_refs'] ?? [] ) ), SORT_REGULAR ) );
+
+            if ( 'checkpointed' === (string) ( $out['status'] ?? '' ) ) {
+                $topic['status']                = 'pending';
+                $topic['checkpointed']          = true;
+                $topic['post_id']               = $post_id;
+                $topic['path']                  = $path;
+                $topic['generation_record_ids'] = $all_records;
+                $topic['prompt_version_refs']   = $prompt_refs;
+                $topic['source_stats']          = self::pack_source_stats( $pack );
+                $topic['next_at']               = 0;
+                $topic['error']                 = '';
+                unset( $topic['evidence_pack'] );
+                return $topic;
+            }
 
             if ( 'ready' !== (string) ( $out['status'] ?? '' ) ) {
                 $question_id = (int) ( $out['question_id'] ?? 0 );

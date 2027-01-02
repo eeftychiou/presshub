@@ -586,7 +586,10 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_pool_min_scraped_words` | code only |
 | `presshub_ai_pool_promo_patterns` | code only |
 | `presshub_ai_research_articles_evidence_pack` | code only |
+| `presshub_ai_research_orchestrator_time_budget_seconds` | code only |
 | `presshub_ai_research_orchestrator_tools` | code only |
+| `presshub_ai_research_pdf_default_max_tokens` | code only |
+| `presshub_ai_research_pdf_default_timeout` | code only |
 | `presshub_ai_research_system_prompt` | code only |
 | `presshub_ai_research_watchdog_days` | code only |
 | `presshub_ai_scorecard_system_prompt` | code only |
