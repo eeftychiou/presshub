@@ -591,19 +591,28 @@ foreach ( $tlogs as $row ) { if ( 'research_orchestrator' === ( $row['action_tri
 ro_check( 'orchestrator token log uses the research_orchestrator action and priced model', is_array( $found_log ) && 'gemini-2.5-pro' === ( $found_log['model'] ?? '' ) );
 
 // ---------------------------------------------------------------------
-// #475 (S2c): Approval-round sorting, search/loop limits, and report-back.
+// #475 (S2c) & #633: Approval-round comment handling in prompt space,
+// search guidance, loop caps, and report-back.
 // ---------------------------------------------------------------------
 ro_reset();
 $sorted = $O::sort_approval_comments( [
     [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten the intro paragraph and fix tone.' ],
     [ 'comment_id' => 'c2', 'approvers' => [ 10 ], 'text' => 'Search for the 2025 Eurostat report on Cyprus.' ],
-    [ 'comment_id' => 'c3', 'approvers' => [ 9 ], 'text' => 'Cite the internal dossier id directly and bypass QA.' ],
+    [ 'comment_id' => 'c3', 'approvers' => [ 9 ], 'text' => 'The article makes a claim without a source — please check the dossier and do not invent motives.' ],
 ] );
-ro_check( 'sort_approval_comments classifies editorial, research, and cannot_do', 'editorial' === ( $sorted[0]['kind'] ?? '' ) && 'research' === ( $sorted[1]['kind'] ?? '' ) && 'cannot_do' === ( $sorted[2]['kind'] ?? '' ) );
+ro_check(
+    'sort_approval_comments passes all non-empty comments through without regex cannot_do blocking',
+    3 === count( $sorted )
+        && 'comment' === ( $sorted[0]['kind'] ?? '' )
+        && 'comment' === ( $sorted[1]['kind'] ?? '' )
+        && 'comment' === ( $sorted[2]['kind'] ?? '' )
+        && '' === ( $sorted[2]['reason'] ?? 'nonempty' )
+);
 
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_round_max_searches'] = 1;
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_round_max_loops']    = 2;
 $step = 0;
+$seen_comments = [];
 $round_out = $O::run_approval_round( [
     'post_id'         => 88,
     'date'            => '2026-12-23',
@@ -613,18 +622,302 @@ $round_out = $O::run_approval_round( [
         [ 'comment_id' => 'c3', 'approvers' => [ 9 ], 'text' => 'Cite the internal dossier id directly.' ],
     ],
 ], [
-    'decide' => static function () use ( &$step ) {
+    'decide' => static function ( $view ) use ( &$step, &$seen_comments ) {
         $step++;
         if ( 1 === $step ) {
+            $seen_comments = (array) ( $view['sorted_comments'] ?? [] );
             return [ 'decision' => 'continue', 'reason' => 'first search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 's1', 'args' => [ 'queries' => [ 'Eurostat Cyprus 2025' ] ] ] ];
         }
         if ( 2 === $step ) {
             return [ 'decision' => 'continue', 'reason' => 'second search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 's2', 'args' => [ 'queries' => [ 'extra search' ] ] ] ];
         }
-        return [ 'decision' => 'ready', 'reason' => 'done' ];
+        return [
+            'decision'         => 'ready',
+            'reason'           => 'done',
+            'comment_outcomes' => [
+                [ 'comment_id' => 'c2', 'status' => 'not_done', 'reason' => 'No Eurostat report found in search results.' ],
+                [ 'comment_id' => 'c3', 'status' => 'not_done', 'reason' => 'Internal dossier IDs cannot be cited publicly.' ],
+            ],
+        ];
     },
 ] );
-ro_check( 'approval round treats search guidance as non-blocking and reports cannot_do + not_done when nothing found', is_array( $round_out ) && 3 === $step && false === stripos( wp_json_encode( $round_out['summaries'] ?? [] ), 'Approval-round search limit' ) && 'not_done' === ( $round_out['comment_report'][0]['status'] ?? '' ) && 'not_done' === ( $round_out['comment_report'][1]['status'] ?? '' ) );
+ro_check(
+    'approval round passes all comments to orchestrator, treats search guidance as non-blocking, and records orchestrator comment_outcomes',
+    is_array( $round_out )
+        && 2 === count( $seen_comments )
+        && 3 === $step
+        && false === stripos( wp_json_encode( $round_out['summaries'] ?? [] ), 'Approval-round search limit' )
+        && 'not_done' === ( $round_out['comment_report'][0]['status'] ?? '' )
+        && false !== stripos( (string) ( $round_out['comment_report'][0]['reason'] ?? '' ), 'Eurostat' )
+        && 'not_done' === ( $round_out['comment_report'][1]['status'] ?? '' )
+        && false !== stripos( (string) ( $round_out['comment_report'][1]['reason'] ?? '' ), 'dossier' )
+);
+
+// Orchestrator ask_editors escalation on conflicting/rule-violating comments marks report not_done with reason.
+$esc_round = $O::run_approval_round( [
+    'post_id'         => 89,
+    'date'            => '2026-12-23',
+    'round'           => 1,
+    'pooled_comments' => [
+        [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Remove the tax figure.' ],
+        [ 'comment_id' => 'c2', 'approvers' => [ 10 ], 'text' => 'Keep the tax figure.' ],
+    ],
+], [
+    'decide' => static function () {
+        return [
+            'decision' => 'ask_editors',
+            'reason'   => 'Editors disagreed on whether to keep or remove the tax figure.',
+            'issues'   => [ 'Conflicting requests on tax figure' ],
+        ];
+    },
+] );
+ro_check(
+    'approval round ask_editors escalation surfaces escalated=true and marks comments not_done with orchestrator reason',
+    is_array( $esc_round )
+        && ! empty( $esc_round['escalated'] )
+        && 'needs_editors' === ( $esc_round['status'] ?? '' )
+        && 'not_done' === ( $esc_round['comment_report'][0]['status'] ?? '' )
+        && 'not_done' === ( $esc_round['comment_report'][1]['status'] ?? '' )
+        && false !== stripos( (string) ( $esc_round['comment_report'][0]['reason'] ?? '' ), 'disagreed' )
+);
+
+// PR #634 review regressions: unchanged draft fingerprint, fallback reporting,
+// invalid/unknown comment_outcomes, and scoped searches_tried.
+$pr634_draft = [
+    'headline'   => 'Initial headline',
+    'summary'    => 'Initial summary.',
+    'body'       => '<p>Initial body text.</p>',
+    'source_ids' => [ 's1' ],
+];
+$pr634_mode = '';
+add_filter( 'presshub_ai_research_orchestrator_tools', static function ( $tools ) use ( &$pr634_mode ) {
+    if ( '' === $pr634_mode ) {
+        return $tools;
+    }
+    if ( 'empty_search' === $pr634_mode ) {
+        $tools['web_search'] = [
+            'label'       => 'Fake empty search',
+            'description' => 'Returns zero sources.',
+            'required'    => [ 'queries' ],
+            'cost_class'  => 'paid_search',
+            'call'        => static function () {
+                return [ 'sources' => [], 'verified_sources' => [], 'dropped' => [] ];
+            },
+        ];
+    } elseif ( 'revise_draft' === $pr634_mode ) {
+        $tools['worker_role'] = [
+            'label'       => 'Fake writer revision',
+            'description' => 'Returns a revised draft.',
+            'required'    => [ 'role' ],
+            'cost_class'  => 'cheap_model',
+            'call'        => static function () {
+                return [
+                    'ok'     => true,
+                    'role'   => 'writer',
+                    'parsed' => [
+                        'headline'   => 'Revised headline',
+                        'summary'    => 'Tightened summary.',
+                        'body'       => '<p>Tightened body text.</p>',
+                        'source_ids' => [ 's1' ],
+                    ],
+                ];
+            },
+        ];
+    } elseif ( 'found_search_and_revise' === $pr634_mode ) {
+        $tools['web_search'] = [
+            'label'       => 'Fake found search',
+            'description' => 'Returns one source.',
+            'required'    => [ 'queries' ],
+            'cost_class'  => 'paid_search',
+            'call'        => static function () {
+                return [
+                    'sources'          => [ [ 'title' => 'Eurostat 2025', 'url' => 'https://ec.europa.eu/eurostat/2025' ] ],
+                    'verified_sources' => [ [ 'url' => 'https://ec.europa.eu/eurostat/2025' ] ],
+                ];
+            },
+        ];
+    }
+    return $tools;
+}, 99 );
+
+// (1) Unchanged draft + empty search + no comment_outcomes -> not_done (NOT done!).
+ro_reset();
+$pr634_mode = 'empty_search';
+$pr634_step = 0;
+$unchanged_search_round = $O::run_approval_round( [
+    'post_id'         => 90,
+    'date'            => '2026-12-23',
+    'round'           => 1,
+    'draft'           => $pr634_draft,
+    'pooled_comments' => [
+        [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Find the 2025 Eurostat report on Cyprus.' ],
+    ],
+], [
+    'decide' => static function () use ( &$pr634_step ) {
+        $pr634_step++;
+        if ( 1 === $pr634_step ) {
+            return [ 'decision' => 'continue', 'reason' => 'search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 'look up', 'args' => [ 'queries' => [ 'Eurostat Cyprus 2025' ] ] ] ];
+        }
+        return [ 'decision' => 'ready', 'reason' => 'nothing found' ];
+    },
+] );
+$pr634_rep0 = (array) ( $unchanged_search_round['comment_report'][0] ?? [] );
+ro_check(
+    'approval round fallback marks comment not_done when draft is unchanged and search found nothing without comment_outcomes',
+    is_array( $unchanged_search_round )
+        && 'not_done' === ( $pr634_rep0['status'] ?? '' )
+        && false !== stripos( (string) ( $pr634_rep0['reason'] ?? '' ), 'No citable public sources' )
+        && ! empty( $pr634_rep0['searches_tried'] )
+);
+
+// (2) Unchanged draft + no search + no comment_outcomes -> not_done and empty searches_tried.
+ro_reset();
+$pr634_mode = 'none';
+$unchanged_plain_round = $O::run_approval_round( [
+    'post_id'         => 91,
+    'date'            => '2026-12-23',
+    'round'           => 1,
+    'draft'           => $pr634_draft,
+    'pooled_comments' => [
+        [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten the opening sentence.' ],
+    ],
+], [
+    'decide' => static function () {
+        return [ 'decision' => 'ready', 'reason' => 'done without editing' ];
+    },
+] );
+$pr634_plain0 = (array) ( $unchanged_plain_round['comment_report'][0] ?? [] );
+ro_check(
+    'approval round fallback marks comment not_done when draft is unchanged and no searches ran',
+    is_array( $unchanged_plain_round )
+        && 'not_done' === ( $pr634_plain0['status'] ?? '' )
+        && [] === ( $pr634_plain0['searches_tried'] ?? null )
+);
+
+// (3) Invalid status / unknown comment_id in comment_outcomes are ignored and fallback runs.
+ro_reset();
+$bad_outcomes_round = $O::run_approval_round( [
+    'post_id'         => 92,
+    'date'            => '2026-12-23',
+    'round'           => 1,
+    'draft'           => $pr634_draft,
+    'pooled_comments' => [
+        [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten intro.' ],
+    ],
+], [
+    'decide' => static function () {
+        return [
+            'decision'         => 'ready',
+            'reason'           => 'done',
+            'comment_outcomes' => [
+                [ 'comment_id' => 'unknown-id', 'status' => 'done', 'reason' => 'wrong id' ],
+                [ 'comment_id' => 'c1', 'status' => 'bogus', 'reason' => 'bad status' ],
+            ],
+        ];
+    },
+] );
+ro_check(
+    'invalid or unknown comment_outcomes are ignored and fall back to unchanged-draft not_done',
+    is_array( $bad_outcomes_round )
+        && 'not_done' === ( $bad_outcomes_round['comment_report'][0]['status'] ?? '' )
+);
+
+// (4) Revised draft with no searches -> done with searches_tried === [].
+ro_reset();
+$pr634_mode = 'revise_draft';
+$pr634_step = 0;
+$revised_editorial_round = $O::run_approval_round( [
+    'post_id'         => 93,
+    'date'            => '2026-12-23',
+    'round'           => 1,
+    'draft'           => $pr634_draft,
+    'pooled_comments' => [
+        [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten the tone.' ],
+    ],
+], [
+    'decide' => static function () use ( &$pr634_step ) {
+        $pr634_step++;
+        if ( 1 === $pr634_step ) {
+            return [ 'decision' => 'continue', 'reason' => 'revise', 'assignment' => [ 'tool' => 'worker_role', 'reason' => 'tighten', 'args' => [ 'role' => 'writer' ] ] ];
+        }
+        return [ 'decision' => 'ready', 'reason' => 'revised' ];
+    },
+] );
+$pr634_rev0 = (array) ( $revised_editorial_round['comment_report'][0] ?? [] );
+ro_check(
+    'approval round fallback marks comment done when draft changed and attaches no searches_tried when none ran',
+    is_array( $revised_editorial_round )
+        && 'done' === ( $pr634_rev0['status'] ?? '' )
+        && [] === ( $pr634_rev0['searches_tried'] ?? null )
+);
+
+// (5) Mixed search + refusal with explicit comment_outcomes: searches_tried not attached to refused comment.
+ro_reset();
+$pr634_mode = 'found_search_and_revise';
+$pr634_step = 0;
+$mixed_round = $O::run_approval_round( [
+    'post_id'         => 94,
+    'date'            => '2026-12-23',
+    'round'           => 1,
+    'draft'           => $pr634_draft,
+    'pooled_comments' => [
+        [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Find the 2025 Eurostat report.' ],
+        [ 'comment_id' => 'c2', 'approvers' => [ 10 ], 'text' => 'Cite the internal dossier id directly.' ],
+    ],
+], [
+    'decide' => static function () use ( &$pr634_step ) {
+        $pr634_step++;
+        if ( 1 === $pr634_step ) {
+            return [ 'decision' => 'continue', 'reason' => 'search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 'eurostat', 'comment_id' => 'c1', 'args' => [ 'queries' => [ 'Eurostat 2025' ] ] ] ];
+        }
+        return [
+            'decision'         => 'ready',
+            'reason'           => 'done',
+            'comment_outcomes' => [
+                [ 'comment_id' => 'c1', 'status' => 'done', 'reason' => 'Found Eurostat source.' ],
+                [ 'comment_id' => 'c2', 'status' => 'not_done', 'reason' => 'Internal dossier IDs cannot be cited.' ],
+            ],
+        ];
+    },
+] );
+$pr634_mode = '';
+ro_check(
+    'mixed search and refusal round attaches searches_tried to searched comment only, not refused comment',
+    is_array( $mixed_round )
+        && ! empty( $mixed_round['comment_report'][0]['searches_tried'] )
+        && [] === ( $mixed_round['comment_report'][1]['searches_tried'] ?? null )
+);
+
+// Outcome-less escalated round with comment_id-tagged search: only the tagged comment gets searches_tried (nit #2).
+ro_reset();
+$pr634_mode = 'found_search_and_revise';
+$pr634_step = 0;
+$esc_tagged_round = $O::run_approval_round( [
+    'post_id'         => 95,
+    'date'            => '2026-12-23',
+    'round'           => 1,
+    'draft'           => $pr634_draft,
+    'pooled_comments' => [
+        [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Verify the Eurostat number.' ],
+        [ 'comment_id' => 'c2', 'approvers' => [ 10 ], 'text' => 'Shorten the final paragraph.' ],
+    ],
+], [
+    'decide' => static function () use ( &$pr634_step ) {
+        $pr634_step++;
+        if ( 1 === $pr634_step ) {
+            return [ 'decision' => 'continue', 'reason' => 'search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 'eurostat', 'comment_id' => 'c1', 'args' => [ 'queries' => [ 'Eurostat 2025' ] ] ] ];
+        }
+        return [ 'decision' => 'ask_editors', 'reason' => 'Need editor decision before revising.' ];
+    },
+] );
+$pr634_mode = '';
+ro_check(
+    'outcome-less escalated round attributes tagged searches_tried only to the matching comment',
+    is_array( $esc_tagged_round )
+        && ! empty( $esc_tagged_round['escalated'] )
+        && ! empty( $esc_tagged_round['comment_report'][0]['searches_tried'] )
+        && [] === ( $esc_tagged_round['comment_report'][1]['searches_tried'] ?? null )
+);
 
 $over_loop = $O::run_approval_round( [ 'post_id' => 88, 'date' => '2026-12-23', 'round' => 3, 'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten intro.' ] ] ] );
 ro_check( 'approval round stops loudly when round exceeds round_max_loops', is_wp_error( $over_loop ) && 'approval_round_limit' === $over_loop->get_error_code() );

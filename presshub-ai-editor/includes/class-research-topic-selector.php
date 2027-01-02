@@ -382,7 +382,6 @@ class PressHub_AI_Research_Topic_Selector {
 
         while ( $attempt < self::MAX_ATTEMPTS ) {
             $attempt++;
-            $story_dropped = [];
             $context    = self::build_context( $date );
             $user       = self::build_user_prompt( $date, $count, $max_queries, $context );
             if ( $attempt > 1 ) {
@@ -474,13 +473,27 @@ class PressHub_AI_Research_Topic_Selector {
                 if ( $attempt < self::MAX_ATTEMPTS ) {
                     continue;
                 }
-                return self::no_topics_result( $date, $cfg, $records, $prompt_refs, $rejections, $attempt, $calls, $message );
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Topic chooser returned no topics after exhausting retries on schema/parse error.', [
+                        'action'          => self::ACTION,
+                        'date'            => $date,
+                        'attempts'        => $attempt,
+                        'error_code'      => 'topic_json',
+                        'reason'          => $message,
+                        'prompt_versions' => $prompt_refs,
+                    ] );
+                }
+                return self::no_topics_result( $date, $cfg, $records, $prompt_refs, $rejections, $attempt, $calls, $message, $story_dropped );
             }
 
             $parsed = self::parse_topics( $decoded, $max_queries );
             if ( is_wp_error( $parsed ) ) {
-                $message = $parsed->get_error_message();
-                $code    = (string) $parsed->get_error_code();
+                $message  = $parsed->get_error_message();
+                $code     = (string) $parsed->get_error_code();
+                $err_data = $parsed->get_error_data();
+                if ( is_array( $err_data ) && ! empty( $err_data['dropped'] ) && is_array( $err_data['dropped'] ) ) {
+                    $story_dropped = array_values( $err_data['dropped'] );
+                }
                 if ( in_array( $code, [ 'research_query_language_mismatch', 'research_invalid_query_language' ], true ) || false !== stripos( $message, 'language' ) ) {
                     if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
                         PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, 'topic chooser web_queries (missing/mismatched language)', 'no_room', count( PressHub_AI_Settings_Storage::get_research_search_languages() ), 0 );
@@ -501,7 +514,39 @@ class PressHub_AI_Research_Topic_Selector {
                 if ( $attempt < self::MAX_ATTEMPTS ) {
                     continue;
                 }
-                return self::no_topics_result( $date, $cfg, $records, $prompt_refs, $rejections, $attempt, $calls, $message );
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Topic chooser returned no topics after exhausting retries on schema/parse error.', [
+                        'action'          => self::ACTION,
+                        'date'            => $date,
+                        'attempts'        => $attempt,
+                        'error_code'      => $code,
+                        'reason'          => $message,
+                        'prompt_versions' => $prompt_refs,
+                    ] );
+                }
+                return self::no_topics_result( $date, $cfg, $records, $prompt_refs, $rejections, $attempt, $calls, $message, $story_dropped );
+            }
+
+            if ( ! empty( $parsed['dropped'] ) ) {
+                foreach ( (array) $parsed['dropped'] as $dropped_slot ) {
+                    if ( ! is_array( $dropped_slot ) ) {
+                        continue;
+                    }
+                    $slot_reason = (string) ( $dropped_slot['reason'] ?? '' );
+                    $rejections[]    = $slot_reason;
+                    $story_dropped[] = $dropped_slot;
+                }
+                if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                    PressHub_AI_Logger::warning( 'Topic chooser dropped invalid topic slot(s) and kept valid topics.', [
+                        'action'          => self::ACTION,
+                        'date'            => $date,
+                        'attempt'         => $attempt,
+                        'dropped_count'   => count( (array) $parsed['dropped'] ),
+                        'dropped'         => $parsed['dropped'],
+                        'kept_count'      => count( (array) $parsed['topics'] ),
+                        'prompt_versions' => $prompt_refs,
+                    ] );
+                }
             }
 
             // Quiet day: the model returned no topics, with a plain reason.
@@ -625,9 +670,17 @@ class PressHub_AI_Research_Topic_Selector {
     /**
      * Validate and normalize the decoded topics answer.
      *
+     * Code enforces only structural invariants per topic (object shape, unique
+     * slug/story_key, non-empty title/angle, executable web_queries/primary_queries).
+     * Editorial metadata (story_summary style/length, key_names languages,
+     * key_questions and hindsight_queries counts, dossier keys) are prompt-space
+     * guidance and normalized safely here. Invalid individual slots are dropped
+     * so valid siblings are kept; a WP_Error is returned only when zero topics
+     * survive from a non-empty list.
+     *
      * @param array $decoded     Decoded JSON object.
      * @param int   $max_queries Deprecated guidance value (kept for callers; never a hard clip).
-     * @return array{topics:array<int,array>,quiet_reason:string}|WP_Error
+     * @return array{topics:array<int,array>,quiet_reason:string,dropped:array<int,array>}|WP_Error
      */
     public static function parse_topics( array $decoded, int $max_queries = 0 ) {
         if ( ! isset( $decoded['topics'] ) || ! is_array( $decoded['topics'] ) ) {
@@ -641,90 +694,69 @@ class PressHub_AI_Research_Topic_Selector {
                     break;
                 }
             }
-            return [ 'topics' => [], 'quiet_reason' => $reason ];
+            return [ 'topics' => [], 'quiet_reason' => $reason, 'dropped' => [] ];
         }
-        $out   = [];
+        $out        = [];
+        $dropped    = [];
         $seen_slugs = [];
         $seen_keys  = [];
+        $drop = static function ( int $n, string $slug, string $code, string $reason ) use ( &$dropped ): void {
+            $dropped[] = [
+                'index'  => $n,
+                'slug'   => $slug,
+                'code'   => $code,
+                'reason' => $reason,
+            ];
+        };
         foreach ( array_values( $decoded['topics'] ) as $index => $topic ) {
             $n = $index + 1;
             if ( ! is_array( $topic ) ) {
                 /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d is not an object.', 'presshub-ai-editor' ), $n ) );
+                $drop( $n, '', 'topic_schema', sprintf( __( 'topic %d is not an object.', 'presshub-ai-editor' ), $n ) );
+                continue;
             }
             $raw_slug = $topic['slug'] ?? ( $topic['topic_key'] ?? '' );
             $slug     = self::normalize_key( is_scalar( $raw_slug ) ? (string) $raw_slug : '' );
             if ( '' === $slug ) {
                 /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d has no valid slug.', 'presshub-ai-editor' ), $n ) );
+                $drop( $n, '', 'topic_schema', sprintf( __( 'topic %d has no valid slug.', 'presshub-ai-editor' ), $n ) );
+                continue;
             }
             if ( isset( $seen_slugs[ $slug ] ) ) {
                 /* translators: %s: topic slug */
-                return new WP_Error( 'topic_schema', sprintf( __( 'duplicate topic slug "%s" in the answer.', 'presshub-ai-editor' ), $slug ) );
+                $drop( $n, $slug, 'topic_schema', sprintf( __( 'duplicate topic slug "%s" in the answer.', 'presshub-ai-editor' ), $slug ) );
+                continue;
             }
-            $seen_slugs[ $slug ] = true;
             $title = is_scalar( $topic['title'] ?? null ) ? trim( (string) $topic['title'] ) : '';
             $angle = is_scalar( $topic['angle'] ?? null ) ? trim( (string) $topic['angle'] ) : '';
             if ( '' === $title || '' === $angle ) {
                 /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs a title and an angle.', 'presshub-ai-editor' ), $n ) );
-            }
-            $story_summary = is_scalar( $topic['story_summary'] ?? null ) ? trim( (string) preg_replace( '/\s+/u', ' ', (string) $topic['story_summary'] ) ) : '';
-            if ( '' === $story_summary ) {
-                /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs a one-sentence story_summary and key_names in el, en and tr.', 'presshub-ai-editor' ), $n ) );
-            }
-            if ( preg_match_all( '/[.!?;]+(?:\s|$)/u', $story_summary ) > 1 ) {
-                /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs a one-sentence story_summary (one sentence, not several).', 'presshub-ai-editor' ), $n ) );
-            }
-            $raw_key_names = $topic['key_names'] ?? null;
-            if ( ! is_array( $raw_key_names ) ) {
-                /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs key_names with el, en and tr lists.', 'presshub-ai-editor' ), $n ) );
-            }
-            $key_names = [];
-            foreach ( [ 'el', 'en', 'tr' ] as $lang ) {
-                $names = self::string_list( $raw_key_names[ $lang ] ?? [] );
-                if ( empty( $names ) ) {
-                    return new WP_Error(
-                        'topic_schema',
-                        sprintf(
-                            /* translators: 1: topic number, 2: language code */
-                            __( 'topic %1$d needs at least one key name in "key_names.%2$s".', 'presshub-ai-editor' ),
-                            $n,
-                            $lang
-                        )
-                    );
-                }
-                $key_names[ $lang ] = $names;
+                $drop( $n, $slug, 'topic_schema', sprintf( __( 'topic %d needs a title and an angle.', 'presshub-ai-editor' ), $n ) );
+                continue;
             }
             $story_key = self::normalize_key( is_scalar( $topic['story_key'] ?? null ) ? (string) $topic['story_key'] : '' );
             if ( '' === $story_key ) {
                 /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d has no valid story_key.', 'presshub-ai-editor' ), $n ) );
+                $drop( $n, $slug, 'topic_schema', sprintf( __( 'topic %d has no valid story_key.', 'presshub-ai-editor' ), $n ) );
+                continue;
             }
             if ( isset( $seen_keys[ $story_key ] ) ) {
                 /* translators: %s: story key */
-                return new WP_Error( 'topic_schema', sprintf( __( 'duplicate story_key "%s" in the answer.', 'presshub-ai-editor' ), $story_key ) );
+                $drop( $n, $slug, 'topic_schema', sprintf( __( 'duplicate story_key "%s" in the answer.', 'presshub-ai-editor' ), $story_key ) );
+                continue;
             }
-            $seen_keys[ $story_key ] = true;
 
-            $questions = self::string_list( $topic['key_questions'] ?? null );
-            $q_count   = count( $questions );
-            if ( $q_count < 3 || $q_count > 5 ) {
-                /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs 3 to 5 key_questions.', 'presshub-ai-editor' ), $n ) );
-            }
             $raw_queries = $topic['web_queries'] ?? null;
             if ( ! is_array( $raw_queries ) || empty( $raw_queries ) ) {
                 /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs a non-empty web_queries list of query objects.', 'presshub-ai-editor' ), $n ) );
+                $drop( $n, $slug, 'topic_schema', sprintf( __( 'topic %d needs a non-empty web_queries list of query objects.', 'presshub-ai-editor' ), $n ) );
+                continue;
             }
-            $queries = [];
+            $queries       = [];
+            $query_err     = null;
             foreach ( array_values( $raw_queries ) as $qi => $entry ) {
                 if ( ! is_array( $entry ) || ! isset( $entry['query'] ) || ! is_scalar( $entry['query'] ) || '' === trim( (string) $entry['query'] ) ) {
-                    return new WP_Error(
+                    $query_err = new WP_Error(
                         'topic_schema',
                         sprintf(
                             /* translators: 1: topic number, 2: query number */
@@ -733,9 +765,10 @@ class PressHub_AI_Research_Topic_Selector {
                             (int) $qi + 1
                         )
                     );
+                    break;
                 }
                 if ( ! isset( $entry['language'] ) || ! is_scalar( $entry['language'] ) || '' === trim( (string) $entry['language'] ) ) {
-                    return new WP_Error(
+                    $query_err = new WP_Error(
                         'topic_schema',
                         sprintf(
                             /* translators: 1: topic number, 2: query number */
@@ -744,6 +777,7 @@ class PressHub_AI_Research_Topic_Selector {
                             (int) $qi + 1
                         )
                     );
+                    break;
                 }
                 $q_text = trim( (string) $entry['query'] );
                 $q_lang = sanitize_key( trim( (string) $entry['language'] ) );
@@ -754,12 +788,18 @@ class PressHub_AI_Research_Topic_Selector {
                     'localization' => isset( $entry['localization'] ) && is_scalar( $entry['localization'] ) ? trim( (string) $entry['localization'] ) : '',
                 ];
             }
+            if ( is_wp_error( $query_err ) ) {
+                $drop( $n, $slug, (string) $query_err->get_error_code(), $query_err->get_error_message() );
+                continue;
+            }
             $queries_valid = class_exists( 'PressHub_AI_Web_Search' )
                 ? PressHub_AI_Web_Search::validate_query_entries( $queries, 0 )
                 : true;
             if ( is_wp_error( $queries_valid ) ) {
-                return new WP_Error(
-                    $queries_valid->get_error_code(),
+                $drop(
+                    $n,
+                    $slug,
+                    (string) $queries_valid->get_error_code(),
                     sprintf(
                         /* translators: 1: topic number, 2: query validation error */
                         __( 'topic %1$d %2$s', 'presshub-ai-editor' ),
@@ -767,13 +807,15 @@ class PressHub_AI_Research_Topic_Selector {
                         $queries_valid->get_error_message()
                     )
                 );
+                continue;
             }
             // #564 slice 3: optional primary-source and academic query fields.
             $primary_queries = [];
+            $primary_err     = null;
             $raw_primary     = isset( $topic['primary_queries'] ) && is_array( $topic['primary_queries'] ) ? $topic['primary_queries'] : [];
             foreach ( array_values( $raw_primary ) as $qi => $entry ) {
                 if ( ! is_array( $entry ) || ! isset( $entry['query'] ) || ! is_scalar( $entry['query'] ) || '' === trim( (string) $entry['query'] ) ) {
-                    return new WP_Error(
+                    $primary_err = new WP_Error(
                         'topic_schema',
                         sprintf(
                             /* translators: 1: topic number, 2: query number */
@@ -782,9 +824,10 @@ class PressHub_AI_Research_Topic_Selector {
                             (int) $qi + 1
                         )
                     );
+                    break;
                 }
                 if ( ! isset( $entry['language'] ) || ! is_scalar( $entry['language'] ) || '' === trim( (string) $entry['language'] ) ) {
-                    return new WP_Error(
+                    $primary_err = new WP_Error(
                         'topic_schema',
                         sprintf(
                             /* translators: 1: topic number, 2: query number */
@@ -793,6 +836,7 @@ class PressHub_AI_Research_Topic_Selector {
                             (int) $qi + 1
                         )
                     );
+                    break;
                 }
                 $primary_queries[] = [
                     'query'        => trim( (string) $entry['query'] ),
@@ -802,13 +846,19 @@ class PressHub_AI_Research_Topic_Selector {
                     'primary'      => true,
                 ];
             }
+            if ( is_wp_error( $primary_err ) ) {
+                $drop( $n, $slug, (string) $primary_err->get_error_code(), $primary_err->get_error_message() );
+                continue;
+            }
             if ( ! empty( $primary_queries ) ) {
                 $primary_valid = class_exists( 'PressHub_AI_Web_Search' )
                     ? PressHub_AI_Web_Search::validate_query_entries( $primary_queries, 0 )
                     : true;
                 if ( is_wp_error( $primary_valid ) ) {
-                    return new WP_Error(
-                        $primary_valid->get_error_code(),
+                    $drop(
+                        $n,
+                        $slug,
+                        (string) $primary_valid->get_error_code(),
                         sprintf(
                             /* translators: 1: topic number, 2: query validation error */
                             __( 'topic %1$d %2$s', 'presshub-ai-editor' ),
@@ -816,27 +866,27 @@ class PressHub_AI_Research_Topic_Selector {
                             $primary_valid->get_error_message()
                         )
                     );
+                    continue;
                 }
             }
-            $academic_queries = self::string_list( $topic['academic_queries'] ?? [] );
-            $hq = self::string_list( $topic['hindsight_queries'] ?? null );
-            if ( count( $hq ) < 1 || count( $hq ) > 2 ) {
-                /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs 1 or 2 hindsight_queries.', 'presshub-ai-editor' ), $n ) );
+
+            // Editorial metadata fields are normalized safely (guidance lives in topic_selector.txt).
+            $story_summary = is_scalar( $topic['story_summary'] ?? null ) ? trim( (string) preg_replace( '/\s+/u', ' ', (string) $topic['story_summary'] ) ) : '';
+            $raw_key_names = is_array( $topic['key_names'] ?? null ) ? $topic['key_names'] : [];
+            $key_names     = [];
+            foreach ( [ 'el', 'en', 'tr' ] as $lang ) {
+                $key_names[ $lang ] = self::string_list( $raw_key_names[ $lang ] ?? [] );
             }
-            if ( ! isset( $topic['matched_dossier_keys'] ) || ! is_array( $topic['matched_dossier_keys'] ) || ! isset( $topic['matched_entities'] ) || ! is_array( $topic['matched_entities'] ) ) {
-                /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d needs matched_dossier_keys and matched_entities arrays.', 'presshub-ai-editor' ), $n ) );
-            }
-            if ( isset( $topic['whats_new'] ) && ! is_scalar( $topic['whats_new'] ) ) {
-                /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d has a non-text whats_new.', 'presshub-ai-editor' ), $n ) );
-            }
-            $whats_new = isset( $topic['whats_new'] ) ? trim( (string) $topic['whats_new'] ) : '';
-            if ( isset( $topic['suggested_category'] ) && ! is_scalar( $topic['suggested_category'] ) ) {
-                /* translators: %d: topic number */
-                return new WP_Error( 'topic_schema', sprintf( __( 'topic %d has an invalid suggested_category.', 'presshub-ai-editor' ), $n ) );
-            }
+            $questions            = self::string_list( $topic['key_questions'] ?? [] );
+            $academic_queries     = self::string_list( $topic['academic_queries'] ?? [] );
+            $hq                   = self::string_list( $topic['hindsight_queries'] ?? [] );
+            $matched_dossier_keys = is_array( $topic['matched_dossier_keys'] ?? null ) ? self::string_list( $topic['matched_dossier_keys'] ) : [];
+            $matched_entities     = is_array( $topic['matched_entities'] ?? null ) ? self::string_list( $topic['matched_entities'] ) : [];
+            $whats_new            = is_scalar( $topic['whats_new'] ?? null ) ? trim( (string) $topic['whats_new'] ) : '';
+            $suggested_category   = is_scalar( $topic['suggested_category'] ?? null ) ? trim( (string) $topic['suggested_category'] ) : '';
+
+            $seen_slugs[ $slug ]     = true;
+            $seen_keys[ $story_key ] = true;
             $out[] = [
                 'slug'                 => $slug,
                 'topic_key'            => $slug,
@@ -850,13 +900,21 @@ class PressHub_AI_Research_Topic_Selector {
                 'primary_queries'      => $primary_queries,
                 'academic_queries'     => $academic_queries,
                 'hindsight_queries'    => $hq,
-                'matched_dossier_keys' => self::string_list( $topic['matched_dossier_keys'] ),
-                'matched_entities'     => self::string_list( $topic['matched_entities'] ),
+                'matched_dossier_keys' => $matched_dossier_keys,
+                'matched_entities'     => $matched_entities,
                 'whats_new'            => $whats_new,
-                'suggested_category'   => isset( $topic['suggested_category'] ) ? trim( (string) $topic['suggested_category'] ) : '',
+                'suggested_category'   => $suggested_category,
             ];
         }
-        return [ 'topics' => $out, 'quiet_reason' => '' ];
+        if ( empty( $out ) ) {
+            $first   = $dropped[0] ?? [ 'code' => 'topic_schema', 'reason' => __( 'No valid topics in the answer.', 'presshub-ai-editor' ) ];
+            $reasons = array_values( array_unique( array_filter( array_map( static function ( $d ) {
+                return trim( (string) ( $d['reason'] ?? '' ) );
+            }, $dropped ), 'strlen' ) ) );
+            $message = ! empty( $reasons ) ? implode( ' | ', $reasons ) : (string) $first['reason'];
+            return new WP_Error( (string) $first['code'], $message, [ 'dropped' => $dropped ] );
+        }
+        return [ 'topics' => $out, 'quiet_reason' => '', 'dropped' => $dropped ];
     }
 
     /** @return string[] */
@@ -969,6 +1027,9 @@ class PressHub_AI_Research_Topic_Selector {
      * Rejects a topic tied to more than one Dossier story, a web query that
      * does not mention the story, and a question naming a person/body from
      * another story of the day.
+     *
+     * Diagnostic/guidance helper only — must not be wired as a hard rejection
+     * gate in topic selection (Code Space vs. Prompt Space principle).
      *
      * @return array{passed:bool,reason:string}
      */

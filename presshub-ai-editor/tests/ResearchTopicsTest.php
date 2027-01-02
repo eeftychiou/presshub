@@ -293,24 +293,61 @@ $GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'road-changes', 'road-changes' ) ] )
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
 rt_check( 'usable provider default model succeeds', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === count( $GLOBALS['JT_REQUESTS'] ) && false !== strpos( (string) ( $GLOBALS['JT_REQUESTS'][0]['url'] ?? '' ), 'gemini-3.1-flash' ) );
 
-// 2d. Schema errors retry once with the error explained.
+// 2d. Structural schema errors retry once with the error explained; editorial
+//     counts (like key_questions) are accepted on the first call.
 $reset_world();
 $make_dossier( '2026-12-20' );
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'bad', 'bad', '', [ 'key_questions' => [ 'only one' ] ] ) ] ), $answer( [ $topic( 'good', 'good' ) ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'bad', 'bad', '', [ 'title' => '' ] ) ] ), $answer( [ $topic( 'good', 'good' ) ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
 rt_check( 'invalid schema retries once and succeeds', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 'good' === ( $res['topics'][0]['slug'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) );
 rt_check( 'retry prompt explains the previous unusable answer', 2 === count( $GLOBALS['JT_REQUESTS'] ) && false !== stripos( (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' ), 'previous answer was unusable' ) );
 rt_check( 'two records: first error, second success', 2 === count( $res['generation_record_ids'] ?? [] ) && 'error' === ( PressHub_AI_Generation_Recorder::get( (int) $res['generation_record_ids'][0] )['status'] ?? '' ) && 'success' === ( PressHub_AI_Generation_Recorder::get( (int) $res['generation_record_ids'][1] )['status'] ?? '' ) );
-// Invalid answers twice -> no topics with a plain reason; no filler.
+// Invalid answers twice -> no topics with a plain reason AND a WARNING log; no filler.
 $reset_world();
+@file_put_contents( $rt_log, '' );
 $GLOBALS['JT_QUEUE'] = [ 'not json at all', 'still not json' ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-rt_check( 'unusable answers twice returns no topics with reason', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && [] === ( $res['topics'] ?? null ) && '' !== ( $res['reason'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) );
-// Internal duplicates rejected (and retry works).
+$rt_log_txt = (string) @file_get_contents( $rt_log );
+rt_check( 'unusable answers twice returns no topics with reason and logs WARNING', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && [] === ( $res['topics'] ?? null ) && '' !== ( $res['reason'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $rt_log_txt, '[WARNING]' ) && false !== stripos( $rt_log_txt, 'exhausting retries' ) );
+// Schema errors twice -> also logs WARNING before returning no_topics.
 $reset_world();
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'dup', 'same-key' ), $topic( 'dup2', 'same-key' ) ] ), $answer( [] , 'Ήσυχη μέρα χωρίς νέο θέμα.' ) ];
+@file_put_contents( $rt_log, '' );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'bad', 'bad', '', [ 'title' => '' ] ) ] ), $answer( [ $topic( 'bad2', 'bad2', '', [ 'angle' => '' ] ) ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-rt_check( 'duplicate story keys rejected as invalid, retry quiet day accepted', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && false !== stripos( $res['reason'] ?? '', 'Ήσυχη' ) && 2 === ( $res['calls'] ?? 0 ) );
+$rt_log_txt = (string) @file_get_contents( $rt_log );
+rt_check( 'schema errors twice returns no topics and logs WARNING', is_array( $res ) && 'no_topics' === ( $res['status'] ?? '' ) && [] === ( $res['topics'] ?? null ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $rt_log_txt, '[WARNING]' ) && false !== stripos( $rt_log_txt, 'exhausting retries' ) );
+// All slots invalid in parse_topics: WP_Error joins every slot reason (nit #1).
+$all_bad_err = $TS::parse_topics( [ 'topics' => [
+    $topic( 'bad-a', 'bad-a', '', [ 'title' => '' ] ),
+    $topic( 'bad-b', 'bad-b', '', [ 'story_key' => '' ] ),
+] ] );
+$all_bad_msg = is_wp_error( $all_bad_err ) ? $all_bad_err->get_error_message() : '';
+rt_check( 'parse_topics joins all dropped slot reasons when zero topics survive', is_wp_error( $all_bad_err ) && false !== strpos( $all_bad_msg, 'topic 1' ) && false !== strpos( $all_bad_msg, 'topic 2' ) );
+// select() preserves rejected_slots in no_topics_result after exhausting retries when a prior attempt dropped a slot (nit #2).
+$reset_world();
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'bad-a', 'bad-a', '', [ 'title' => '' ] ), $topic( 'bad-b', 'bad-b', '', [ 'story_key' => '' ] ) ] ), 'not json' ];
+$no_top_slots = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check(
+    'no_topics result carries rejected_slots after retries exhaust',
+    is_array( $no_top_slots )
+        && 'no_topics' === ( $no_top_slots['status'] ?? '' )
+        && ! empty( $no_top_slots['rejected_slots'] )
+        && 1 === (int) ( $no_top_slots['rejected_slots'][0]['index'] ?? 0 )
+        && 'bad-a' === (string) ( $no_top_slots['rejected_slots'][0]['slug'] ?? '' )
+);
+// Per-topic validation: one invalid topic is dropped with WARNING while valid sibling is kept.
+$reset_world();
+@file_put_contents( $rt_log, '' );
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_count'] = 2;
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'good-one', 'good-one' ), $topic( 'broken-two', 'broken-two', '', [ 'title' => '' ] ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+$rt_log_txt = (string) @file_get_contents( $rt_log );
+rt_check( 'one invalid topic slot is dropped with WARNING while valid sibling is kept', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 1 === count( $res['topics'] ?? [] ) && 'good-one' === ( $res['topics'][0]['slug'] ?? '' ) && ! empty( $res['rejected_slots'] ) && ! empty( $res['rejections'] ) && false !== stripos( $rt_log_txt, '[WARNING]' ) );
+// Internal duplicate story key: first topic is kept and duplicate second topic is dropped.
+$reset_world();
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'dup', 'same-key' ), $topic( 'dup2', 'same-key' ) ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'duplicate story key drops only the duplicate slot and keeps the first topic', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 1 === count( $res['topics'] ?? [] ) && 'dup' === ( $res['topics'][0]['slug'] ?? '' ) && ! empty( $res['rejected_slots'] ) );
 // More topics than the guidance count are not clipped: the Orchestrator decides.
 $reset_world();
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_articles_count'] = 1;
@@ -494,20 +531,47 @@ $add_other_story = static function () use ( $D ): void {
 $reset_world();
 $make_dossier( '2026-12-20' );
 $add_other_story();
-$no_story_summary = $topic( 'road-changes', 'road-changes' );
-unset( $no_story_summary['story_summary'], $no_story_summary['key_names'] );
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $no_story_summary ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$partial_meta = $topic( 'road-changes', 'road-changes' );
+unset( $partial_meta['story_summary'], $partial_meta['matched_dossier_keys'], $partial_meta['matched_entities'] );
+$partial_meta['key_names'] = [ 'el' => [ 'Λευκωσία' ] ];
+$partial_meta['key_questions'] = [ 'Ερώτηση 1;', 'Ερώτηση 2;' ];
+$partial_meta['hindsight_queries'] = [];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $partial_meta ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
-rt_check( 'topic schema requires story_summary and key_names in el/en/tr', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'story_summary' ) && false !== stripos( $retry_text, 'key_names' ) );
+$t_norm = $res['topics'][0] ?? [];
+rt_check(
+    'editorial metadata fields (missing story_summary, partial key_names, flexible key_questions/hindsight_queries, omitted dossier arrays) are accepted and normalized safely',
+    is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 )
+        && '' === ( $t_norm['story_summary'] ?? null )
+        && [ 'el' => [ 'Λευκωσία' ], 'en' => [], 'tr' => [] ] === ( $t_norm['key_names'] ?? null )
+        && 2 === count( $t_norm['key_questions'] ?? [] )
+        && [] === ( $t_norm['hindsight_queries'] ?? null )
+        && [] === ( $t_norm['matched_dossier_keys'] ?? null )
+        && [] === ( $t_norm['matched_entities'] ?? null )
+);
+$reset_world();
+$make_dossier( '2026-12-20' );
+$six_q = $topic( 'road-changes', 'road-changes', '', [
+    'key_questions'     => [ 'Ε1', 'Ε2', 'Ε3', 'Ε4', 'Ε5', 'Ε6' ],
+    'hindsight_queries' => [ 'q1', 'q2', 'q3' ],
+] );
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $six_q ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( '6 key_questions and 3 hindsight_queries are accepted on the first call', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) && 6 === count( $res['topics'][0]['key_questions'] ?? [] ) && 3 === count( $res['topics'][0]['hindsight_queries'] ?? [] ) );
+$reset_world();
+$make_dossier( '2026-12-20' );
+$abbrev_summary = $topic( 'road-changes', 'road-changes' );
+$abbrev_summary['story_summary'] = 'Επενδύσεις 170 εκατ. ευρώ στα αεροδρόμια, π.χ. Λάρνακας και Πάφου, παρά την εκτίμηση των U.S. αναλυτών για πτώση 8,7%.';
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $abbrev_summary ] ) ];
+$res = $TS::select( [ 'date' => '2026-12-20' ] );
+rt_check( 'story_summary with Greek/English abbreviations (170 εκατ. ευρώ, π.χ., U.S.) is accepted on first call', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) );
 $reset_world();
 $make_dossier( '2026-12-20' );
 $multi_sentence = $topic( 'road-changes', 'road-changes' );
 $multi_sentence['story_summary'] = 'Πρώτη πρόταση για το θέμα. Δεύτερη πρόταση για δεύτερο γεγονός.';
-$GLOBALS['JT_QUEUE'] = [ $answer( [ $multi_sentence ] ), $answer( [ $topic( 'road-changes', 'road-changes' ) ] ) ];
+$GLOBALS['JT_QUEUE'] = [ $answer( [ $multi_sentence ] ) ];
 $res = $TS::select( [ 'date' => '2026-12-20' ] );
-$retry_text = (string) ( json_decode( (string) $GLOBALS['JT_REQUESTS'][1]['body'], true )['contents'][0]['parts'][0]['text'] ?? '' );
-rt_check( 'story_summary must be one sentence, retried with the reason', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 2 === ( $res['calls'] ?? 0 ) && false !== stripos( $retry_text, 'one-sentence story_summary' ) );
+rt_check( 'multi-sentence story_summary is accepted as prompt-space guidance on the first call', is_array( $res ) && 'selected' === ( $res['status'] ?? '' ) && 1 === ( $res['calls'] ?? 0 ) );
 $reset_world();
 $make_dossier( '2026-12-20' );
 $add_other_story();

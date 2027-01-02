@@ -195,7 +195,14 @@ $round_out = $O::run_approval_round( [
 ], [ 'decide' => static function () use ( &$step ) {
     $step++;
     if ( 1 === $step ) { return [ 'decision' => 'continue', 'reason' => 'search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 'find', 'args' => [ 'queries' => [ 'Eurostat Cyprus 2025' ] ] ] ]; }
-    return [ 'decision' => 'ready', 'reason' => 'done' ];
+    return [
+        'decision'         => 'ready',
+        'reason'           => 'done',
+        'comment_outcomes' => [
+            [ 'comment_id' => 'c1', 'status' => 'done', 'reason' => 'Found Eurostat source.' ],
+            [ 'comment_id' => 'c2', 'status' => 'not_done', 'reason' => 'Cannot cite internal dossier IDs or bypass QA.' ],
+        ],
+    ];
 } ] );
 $rep0 = (array) ( $round_out['comment_report'][0] ?? [] );
 $rep1 = (array) ( $round_out['comment_report'][1] ?? [] );
