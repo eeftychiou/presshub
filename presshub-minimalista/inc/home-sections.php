@@ -95,9 +95,29 @@ function presshub_minimalista_card( $post, $size ) {
 			<?php endif; ?>
 			<h2 class="phm-card-title"><a href="<?php echo esc_url( $link ); ?>"><?php echo esc_html( get_the_title( $post ) ); ?></a></h2>
 			<?php presshub_minimalista_byline( $post ); ?>
+			<?php presshub_minimalista_card_excerpt( $post, $size ); ?>
 		</div>
 	</article>
 	<?php
+}
+
+/**
+ * Short excerpt under a featured card: longer under the large card.
+ * Word counts can be changed with the presshub_minimalista_card_excerpt_words filter.
+ *
+ * @param WP_Post $post Post.
+ * @param string  $size small or large.
+ */
+function presshub_minimalista_card_excerpt( $post, $size ) {
+	$words = (int) apply_filters( 'presshub_minimalista_card_excerpt_words', 'large' === $size ? 40 : 18, $size, $post );
+	if ( $words < 1 ) {
+		return;
+	}
+	$text = wp_trim_words( wp_strip_all_tags( get_the_excerpt( $post ) ), $words, '&hellip;' );
+	if ( '' === trim( $text ) ) {
+		return;
+	}
+	echo '<p class="phm-card-excerpt">' . esc_html( html_entity_decode( $text, ENT_QUOTES, 'UTF-8' ) ) . '</p>';
 }
 
 /**

@@ -157,6 +157,17 @@
 	line-height: 1.4;
 }
 
+.phm .phm-card-excerpt {
+	font-size: 14px;
+	line-height: 1.7;
+	color: var(--global-palette5);
+	margin: 8px 0 0;
+}
+
+.phm .phm-card-large .phm-card-excerpt {
+	font-size: 15px;
+}
+
 .phm .phm-card-title a,
 .phm .phm-trending-post a {
 	color: var(--global-palette4);
