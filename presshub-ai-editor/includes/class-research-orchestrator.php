@@ -286,6 +286,8 @@ class PressHub_AI_Research_Orchestrator {
             'round1_searches'   => 0,
             'extra_turns'       => 0,
             'extra_round_turns' => 0,
+            // #623: question id that already received answered-resume headroom.
+            'headroom_qid'      => 0,
             'cost_article_usd'  => 0.0,
             'cost_day_date'     => $date,
             'cost_day_usd'      => 0.0,
@@ -300,6 +302,7 @@ class PressHub_AI_Research_Orchestrator {
                 $usage['round1_searches']   = max( 0, (int) ( $meta['round1_searches'] ?? 0 ) );
                 $usage['extra_turns']       = max( 0, (int) ( $meta['extra_turns'] ?? 0 ) );
                 $usage['extra_round_turns'] = max( 0, (int) ( $meta['extra_round_turns'] ?? 0 ) );
+                $usage['headroom_qid']      = max( 0, (int) ( $meta['headroom_qid'] ?? 0 ) );
                 $usage['cost_article_usd']  = max( 0.0, (float) ( $meta['cost_article_usd'] ?? 0.0 ) );
             }
         }
@@ -308,6 +311,7 @@ class PressHub_AI_Research_Orchestrator {
             $usage['round_turns']       = 0;
             $usage['round_searches']    = 0;
             $usage['extra_round_turns'] = 0;
+            $usage['headroom_qid']      = 0;
         }
         $days = get_option( self::DAY_COST_OPTION, [] );
         if ( is_array( $days ) && isset( $days[ $date ] ) ) {
@@ -326,6 +330,7 @@ class PressHub_AI_Research_Orchestrator {
                 'round1_searches'   => max( 0, (int) ( $usage['round1_searches'] ?? 0 ) ),
                 'extra_turns'       => max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ),
                 'extra_round_turns' => max( 0, (int) ( $usage['extra_round_turns'] ?? 0 ) ),
+                'headroom_qid'      => max( 0, (int) ( $usage['headroom_qid'] ?? 0 ) ),
                 'cost_article_usd'  => round( max( 0.0, (float) $usage['cost_article_usd'] ), 6 ),
             ] );
         }
@@ -423,8 +428,73 @@ class PressHub_AI_Research_Orchestrator {
         $usage['round1_searches']   = 0;
         $usage['extra_turns']       = 0;
         $usage['extra_round_turns'] = 0;
+        $usage['headroom_qid']      = 0;
         self::save_usage( $post_id, $date, $usage );
         return $usage;
+    }
+
+    /**
+     * #623: resuming from an answered non-limit question grants one base round
+     * of extra turns (clamped at 2× by grant_extra_turns()/the cap check) so
+     * the editor's instruction is applied before a turn-limit stop. Logged and
+     * audited; the granted question id is remembered so retries do not stack.
+     */
+    private static function grant_answered_question_headroom( array $context, int $post_id, string $date, int $round, array $usage, array $limits ): array {
+        $question_id = max( 0, (int) ( $context['resume_question_id'] ?? 0 ) );
+        if ( $question_id <= 0 ) {
+            return $usage;
+        }
+        if ( (int) ( $usage['headroom_qid'] ?? 0 ) === $question_id ) {
+            return $usage;
+        }
+        $answer = null;
+        foreach ( (array) ( $context['human_answers'] ?? [] ) as $row ) {
+            if ( is_array( $row ) && (int) ( $row['question_id'] ?? 0 ) === $question_id ) {
+                $answer = $row;
+                break;
+            }
+        }
+        if ( ! is_array( $answer ) ) {
+            return $usage;
+        }
+        $status = sanitize_key( (string) ( $answer['status'] ?? '' ) );
+        if ( ! in_array( $status, [ 'answered', 'declined' ], true ) ) {
+            return $usage;
+        }
+        $reason = sanitize_key( (string) ( $answer['reason'] ?? '' ) );
+        if ( in_array( $reason, [ 'max_turns_per_article', 'max_turns_per_round', 'max_cost_per_article', 'max_cost_per_day' ], true ) ) {
+            return $usage;
+        }
+        $base_round = max( 0, (int) ( $limits['max_turns_per_round'] ?? 0 ) );
+        if ( ! self::can_authorize_extra_turns( $post_id, $date, 'max_turns_per_round', $limits ) ) {
+            return $usage;
+        }
+        $before  = self::effective_turn_limits( $usage, $limits );
+        $granted = self::grant_extra_turns( $post_id, $date, $base_round, $round );
+        $after   = self::effective_turn_limits( $granted, $limits );
+        $granted['headroom_qid'] = $question_id;
+        self::save_usage( $post_id, $date, $granted );
+        self::log_and_audit( 'info', 'Research Orchestrator granted bounded turn headroom after an editor answered a non-limit question.', [
+            'action'               => self::ACTION,
+            'post_id'              => $post_id,
+            'date'                 => $date,
+            'round'                => $round,
+            'question_id'          => $question_id,
+            'reason_code'          => $reason,
+            'answer_status'        => $status,
+            'event'                => 'answered_question_headroom',
+            'turn_limit'           => 'round',
+            'granted_turns'        => $base_round,
+            'extra_turns'          => (int) $granted['extra_turns'],
+            'extra_round_turns'    => (int) $granted['extra_round_turns'],
+            'round_limit_before'   => (int) $before['round_limit'],
+            'round_limit_after'    => (int) $after['round_limit'],
+            'article_limit_before' => (int) $before['article_limit'],
+            'article_limit_after'  => (int) $after['article_limit'],
+            'max_round_limit'      => (int) $after['max_round'],
+            'max_article_limit'    => (int) $after['max_article'],
+        ] );
+        return $granted;
     }
 
     /**
@@ -1260,6 +1330,7 @@ class PressHub_AI_Research_Orchestrator {
 
         $force_draft = ! empty( $context['force_draft'] );
         if ( ! $force_draft ) {
+            $usage = self::grant_answered_question_headroom( $context, $post_id, $date, $round, $usage, $limits );
             $pre = self::limit_stop( $usage, $limits );
             if ( null !== $pre ) {
                 return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
