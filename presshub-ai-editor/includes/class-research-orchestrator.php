@@ -434,10 +434,11 @@ class PressHub_AI_Research_Orchestrator {
     }
 
     /**
-     * #623: resuming from an answered non-limit question grants one base round
-     * of extra turns (clamped at 2× by grant_extra_turns()/the cap check) so
-     * the editor's instruction is applied before a turn-limit stop. Logged and
-     * audited; the granted question id is remembered so retries do not stack.
+     * #623: resuming from an answered non-limit question grants only the turn
+     * headroom still missing so at least one base round of turns remains from
+     * the current counters (round and article), never at a cost-cap stop and
+     * strictly inside the 2x cap. Logged/audited with the real grant and
+     * remembered per question id so retries do not stack.
      */
     private static function grant_answered_question_headroom( array $context, int $post_id, string $date, int $round, array $usage, array $limits ): array {
         $question_id = max( 0, (int) ( $context['resume_question_id'] ?? 0 ) );
@@ -465,15 +466,30 @@ class PressHub_AI_Research_Orchestrator {
         if ( in_array( $reason, [ 'max_turns_per_article', 'max_turns_per_round', 'max_cost_per_article', 'max_cost_per_day' ], true ) ) {
             return $usage;
         }
-        $base_round = max( 0, (int) ( $limits['max_turns_per_round'] ?? 0 ) );
-        if ( ! self::can_authorize_extra_turns( $post_id, $date, 'max_turns_per_round', $limits ) ) {
+        if ( null !== self::cost_limit_stop( $usage, $limits ) ) {
             return $usage;
         }
-        $before  = self::effective_turn_limits( $usage, $limits );
-        $granted = self::grant_extra_turns( $post_id, $date, $base_round, $round );
-        $after   = self::effective_turn_limits( $granted, $limits );
-        $granted['headroom_qid'] = $question_id;
-        self::save_usage( $post_id, $date, $granted );
+        $base_round   = max( 0, (int) ( $limits['max_turns_per_round'] ?? 0 ) );
+        $base_article = max( 0, (int) ( $limits['max_turns_per_article'] ?? 0 ) );
+        if ( $base_round <= 0 || ! self::can_authorize_extra_turns( $post_id, $date, 'max_turns_per_round', $limits ) ) {
+            return $usage;
+        }
+        $before = self::effective_turn_limits( $usage, $limits );
+        // Leave at least one base round of turns available from the current counters, inside 2x caps.
+        $target_round_limit   = min( (int) $before['max_round'], (int) $usage['round_turns'] + $base_round );
+        $target_article_limit = min( (int) $before['max_article'], (int) $usage['article_turns'] + $base_round );
+        $add_round   = max( 0, $target_round_limit - (int) $before['round_limit'] );
+        $add_article = max( 0, $target_article_limit - (int) $before['article_limit'] );
+        if ( 0 === $add_round && 0 === $add_article ) {
+            return $usage;
+        }
+        $usage['extra_round_turns'] = min( $base_round, max( 0, (int) ( $usage['extra_round_turns'] ?? 0 ) ) + $add_round );
+        $usage['extra_turns']       = min( $base_article, max( 0, (int) ( $usage['extra_turns'] ?? 0 ) ) + $add_article );
+        $usage['headroom_qid']      = $question_id;
+        self::save_usage( $post_id, $date, $usage );
+        $after = self::effective_turn_limits( $usage, $limits );
+        $granted_round   = (int) $after['extra_round'] - (int) $before['extra_round'];
+        $granted_article = (int) $after['extra_article'] - (int) $before['extra_article'];
         self::log_and_audit( 'info', 'Research Orchestrator granted bounded turn headroom after an editor answered a non-limit question.', [
             'action'               => self::ACTION,
             'post_id'              => $post_id,
@@ -484,9 +500,10 @@ class PressHub_AI_Research_Orchestrator {
             'answer_status'        => $status,
             'event'                => 'answered_question_headroom',
             'turn_limit'           => 'round',
-            'granted_turns'        => $base_round,
-            'extra_turns'          => (int) $granted['extra_turns'],
-            'extra_round_turns'    => (int) $granted['extra_round_turns'],
+            'granted_turns'        => $granted_round,
+            'granted_article_turns' => $granted_article,
+            'extra_turns'          => (int) $usage['extra_turns'],
+            'extra_round_turns'    => (int) $usage['extra_round_turns'],
             'round_limit_before'   => (int) $before['round_limit'],
             'round_limit_after'    => (int) $after['round_limit'],
             'article_limit_before' => (int) $before['article_limit'],
@@ -494,7 +511,7 @@ class PressHub_AI_Research_Orchestrator {
             'max_round_limit'      => (int) $after['max_round'],
             'max_article_limit'    => (int) $after['max_article'],
         ] );
-        return $granted;
+        return $usage;
     }
 
     /**
@@ -1436,13 +1453,13 @@ class PressHub_AI_Research_Orchestrator {
             $pre = self::limit_stop( $usage, $limits );
             if ( null !== $pre ) {
                 if ( 'max_turns_per_round' === (string) ( $pre['code'] ?? '' ) && self::can_draft_round_one( $context, $round ) ) {
-                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
+                    return self::reserved_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
                 }
                 return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
             }
             if ( $blocked_calls >= self::MAX_BLOCKED_TOOL_CALLS ) {
-                if ( self::can_draft_round_one( $context, $round ) ) {
-                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
+                if ( self::can_reserve_draft( $context, $round, $usage, $limits ) ) {
+                    return self::reserved_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
                 }
                 return self::escalate(
                     $context,
@@ -1461,10 +1478,10 @@ class PressHub_AI_Research_Orchestrator {
                     $records
                 );
             }
-            // #503: reserve the last turns of round 1 for the first draft.
+            // #503/#626: reserve the last turns of round 1 or an approval comment revision for the draft.
             $eff_round = self::effective_turn_limits( $usage, $limits );
-            if ( self::can_draft_round_one( $context, $round ) && ! $draft_dirty && (int) $usage['round_turns'] >= max( 1, (int) $eff_round['round_limit'] - self::DRAFT_RESERVE_TURNS ) ) {
-                return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
+            if ( self::can_reserve_draft( $context, $round, $usage, $limits ) && ! $draft_dirty && (int) $usage['round_turns'] >= max( 1, (int) $eff_round['round_limit'] - self::DRAFT_RESERVE_TURNS ) ) {
+                return self::reserved_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
             }
 
             $usage['article_turns']++;
@@ -1831,8 +1848,8 @@ class PressHub_AI_Research_Orchestrator {
 
             $post = self::limit_stop( $usage, $limits );
             if ( null !== $post ) {
-                if ( 'max_turns_per_round' === (string) ( $post['code'] ?? '' ) && self::can_draft_round_one( $context, $round ) ) {
-                    return self::round_one_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
+                if ( 'max_turns_per_round' === (string) ( $post['code'] ?? '' ) && self::can_reserve_draft( $context, $round, $usage, $limits ) ) {
+                    return self::reserved_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
                 }
                 return self::escalate( $context, $usage, $limits, $post['code'], $post['message'], $post['details'], $summaries, $events, $records );
             }
@@ -1846,6 +1863,24 @@ class PressHub_AI_Research_Orchestrator {
             && class_exists( 'PressHub_AI_Journalist_Pipeline' )
             && ! empty( $context['request'] )
             && is_array( $context['request'] );
+    }
+
+    /** Whether an approval comment revision has a request, comments and the writer role available to revise (#626). */
+    private static function can_draft_approval_round( array $context ): bool {
+        return ! empty( $context['is_approval_round'] )
+            && class_exists( 'PressHub_AI_Journalist_Pipeline' )
+            && ! empty( $context['request'] )
+            && is_array( $context['request'] )
+            && ! empty( $context['sorted_comments'] )
+            && is_array( $context['sorted_comments'] );
+    }
+
+    /** Whether this run can reserve its last round turns for a draft (round 1 or an approval revision). */
+    private static function can_reserve_draft( array $context, int $round, array $usage, array $limits ): bool {
+        if ( self::can_draft_round_one( $context, $round ) ) {
+            return true;
+        }
+        return self::can_draft_approval_round( $context ) && null === self::cost_limit_stop( $usage, $limits );
     }
 
     /**
@@ -2059,7 +2094,7 @@ class PressHub_AI_Research_Orchestrator {
      *
      * Normal `ready` enforces `limit_stop()` (`$enforce_turn_limit = true`).
      * Bounded exception paths (`force_draft` WRITE NOW human override and
-     * `round_one_draft_result` system-reserved end-of-round draft) pass
+     * `reserved_draft_result` system-reserved end-of-round draft) pass
      * `$enforce_turn_limit = false` so they still enforce `cost_limit_stop()`
      * and record turns/cost in `usage` without being blocked by the turn cap.
      */
@@ -2229,18 +2264,23 @@ class PressHub_AI_Research_Orchestrator {
     }
 
     /**
-     * Finish round 1 with a draft produced with the current evidence, before
-     * the per-round turn limit can escalate without one (#503).
+     * Finish round 1 or an approval comment revision with a draft produced from
+     * the current request, evidence and editor comments, before the per-round
+     * turn limit can escalate without one (#503, #626).
      */
-    private static function round_one_draft_result( array $context, array $usage, array $limits, array $summaries, array $events, array $records, array $prompt_refs, ?array $latest_draft, bool $draft_dirty, array $opened, array $role_reviews = [] ): array {
-        $post_id = max( 0, (int) ( $context['post_id'] ?? 0 ) );
-        $date    = (string) ( $context['date'] ?? '' );
-        $round   = max( 1, (int) ( $context['round'] ?? 1 ) );
-        $turn    = (int) $usage['article_turns'];
-        $reason  = __( 'Round 1 reserved its last turns for the draft; drafting now with the current evidence.', 'presshub-ai-editor' );
+    private static function reserved_draft_result( array $context, array $usage, array $limits, array $summaries, array $events, array $records, array $prompt_refs, ?array $latest_draft, bool $draft_dirty, array $opened, array $role_reviews = [] ): array {
+        $post_id   = max( 0, (int) ( $context['post_id'] ?? 0 ) );
+        $date      = (string) ( $context['date'] ?? '' );
+        $round     = max( 1, (int) ( $context['round'] ?? 1 ) );
+        $turn      = (int) $usage['article_turns'];
+        $is_approval = ! empty( $context['is_approval_round'] );
+        $reason    = $is_approval
+            ? __( 'The approval comment revision reserved its last turns for the revised draft; drafting now with the editor comments and the current evidence.', 'presshub-ai-editor' )
+            : __( 'Round 1 reserved its last turns for the draft; drafting now with the current evidence.', 'presshub-ai-editor' );
         $events[] = [
             'turn'       => $turn,
             'decision'   => 'forced_draft',
+            'reserved_for' => $is_approval ? 'approval_round' : 'round_one',
             'reason'     => $reason,
             'assignment' => null,
             'forced'     => true,

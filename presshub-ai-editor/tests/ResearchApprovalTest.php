@@ -1063,6 +1063,66 @@ rap_check(
 );
 
 // ---------------------------------------------------------------------
+// #626: approval comment revision draft reserve and clean limit/timeout stops.
+// ---------------------------------------------------------------------
+$fc_ok_626 = wp_json_encode( [ 'summary' => 'Verified.', 'ledger' => [] ] );
+$lr_ok_626 = wp_json_encode( [ 'risk' => 'low', 'has_allegation' => false, 'right_of_reply_status' => 'not_applicable', 'summary' => 'OK.', 'recommend_human_review' => false, 'findings' => [] ] );
+$cont_626  = wp_json_encode( [ 'decision' => 'continue', 'reason' => 'More research', 'assignment' => [ 'tool' => 'knowledge_read', 'reason' => 'check guidance', 'args' => [] ] ], JSON_UNESCAPED_UNICODE );
+$reset_world( [ 'presshub_ai_research_round_max_loops' => 2, 'presshub_ai_research_orchestrator_max_turns_per_round' => 4, 'presshub_ai_research_orchestrator_max_turns_per_article' => 20 ] );
+$post_id = $make_ready_post();
+$A::start_approval( $post_id );
+$tok = $raw_token_from_emails();
+$queue_openai( [ $cont_626, $cont_626, $article_json( 'Διορθωμένος τίτλος #626' ), $fc_ok_626, $lr_ok_626, $good_qa ] );
+$GLOBALS['SENT_EMAILS'] = [];
+$c626 = $A::submit_comments( $post_id, $tok, 'Διόρθωσε την πρώτη παράγραφο #626.', 9 );
+$st626 = $A::get_state( $post_id );
+$u626  = PressHub_AI_Research_Orchestrator::usage( $post_id, $date, 1 );
+$v626  = $H::versions( $post_id );
+$latest626 = ! empty( $v626 ) ? (array) end( $v626 ) : [];
+$cr626 = (array) ( $latest626['data']['comment_report'][0] ?? [] );
+rap_check( '#626 approval comment revision reserves turns, forces the revised draft and reports the comment done', ! is_wp_error( $c626 ) && 'awaiting_approval' === ( $c626['outcome'] ?? '' ) && 1 === (int) ( $st626['comment_round'] ?? 0 ) && 'Διορθωμένος τίτλος #626' === (string) ( $GLOBALS['POSTS_STORE'][ $post_id ]['post_title'] ?? '' ) && 'done' === ( $cr626['status'] ?? '' ) && 'Διόρθωσε την πρώτη παράγραφο #626.' === (string) ( $cr626['text'] ?? '' ) && 4 === (int) ( $u626['round_turns'] ?? 0 ) );
+
+// Cost ceiling reached during a comment revision stops cleanly with the comments kept for Run pending comments.
+$reset_world( [ 'presshub_ai_research_round_max_loops' => 2, 'presshub_ai_research_max_cost_per_article' => 5.0 ] );
+$post_id = $make_ready_post();
+$A::start_approval( $post_id );
+$tok = $raw_token_from_emails();
+update_post_meta( $post_id, PressHub_AI_Research_Orchestrator::USAGE_META, [ 'article_turns' => 3, 'round' => 1, 'round_turns' => 2, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 5.0 ] );
+$queue_openai( [] );
+$GLOBALS['SENT_EMAILS'] = [];
+$c626_cost = $A::submit_comments( $post_id, $tok, 'Add background after the cost stop #626.', 9 );
+$st626_cost = $A::get_state( $post_id );
+$box626_cost = $A::render_box( get_post( $post_id ) );
+$cr626_cost = (array) ( $st626_cost['comment_report'][0] ?? [] );
+rap_check( '#626 comment revision stopped on cost limit keeps the comments and Run pending comments', is_wp_error( $c626_cost ) && 'awaiting_approval' === ( $st626_cost['approval_state'] ?? '' ) && 0 === (int) ( $st626_cost['comment_round'] ?? -1 ) && 1 === count( (array) ( $st626_cost['round_comments'] ?? [] ) ) && 'Add background after the cost stop #626.' === (string) ( $st626_cost['round_comments'][0]['text'] ?? '' ) && $A::can_run_pending_comments( $st626_cost ) && false !== strpos( $box626_cost, 'value="run_pending_comments"' ) && 'not_done' === ( $cr626_cost['status'] ?? '' ) );
+
+// A comment revision that timed out keeps the saved comments and offers Run pending comments.
+$reset_world( [ 'presshub_ai_research_round_max_loops' => 2 ] );
+$post_id = $make_ready_post();
+$A::start_approval( $post_id );
+$st626_to = $A::get_state( $post_id );
+$st626_to['approval_state']      = 'comments_open';
+$st626_to['comment_round']       = 1;
+$st626_to['round_comments']      = [ [
+    'comment_id'   => 'c_1_9_1',
+    'approver_id'  => 9,
+    'round'        => 1,
+    'version_hash' => (string) ( $st626_to['version_hash'] ?? '' ),
+    'text'         => 'Keep this comment after timeout #626.',
+    'at'           => time(),
+    'via'          => 'mailbox_reply',
+] ];
+$st626_to['comments_started_at'] = time() - 3 * 3600;
+$st626_to['comments_queued']     = [];
+$A::save_state( $post_id, $st626_to );
+update_post_meta( $post_id, '_presshub_journalist_team_state', 'comments_open' );
+$GLOBALS['SENT_EMAILS'] = [];
+$rec626 = $A::recover_stale_comments( $post_id, 45 * 60 );
+$st626_after = $A::get_state( $post_id );
+$box626_to = $A::render_box( get_post( $post_id ) );
+rap_check( '#626 timed-out comment revision keeps comments and Run pending comments', true === $rec626 && 'awaiting_approval' === ( $st626_after['approval_state'] ?? '' ) && 0 === (int) ( $st626_after['comment_round'] ?? -1 ) && 1 === count( (array) ( $st626_after['round_comments'] ?? [] ) ) && 'Keep this comment after timeout #626.' === (string) ( $st626_after['round_comments'][0]['text'] ?? '' ) && $A::can_run_pending_comments( $st626_after ) && false !== strpos( $box626_to, 'value="run_pending_comments"' ) && '' !== (string) ( $st626_after['error'] ?? '' ) );
+
+// ---------------------------------------------------------------------
 // #581: approval-box comments are queued for WP-Cron; a lost revision is reopened by the watchdog.
 // ---------------------------------------------------------------------
 $reset_world( [ 'presshub_ai_research_round_max_loops' => 2 ] );
