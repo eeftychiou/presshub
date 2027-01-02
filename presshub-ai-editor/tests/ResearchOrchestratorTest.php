@@ -934,19 +934,27 @@ $hr_run = $O::run(
 $hr_usage = $O::usage( 940, '2026-12-28', 1 );
 $hr_eff   = $O::effective_turn_limits( $hr_usage, $O::limits() );
 $hr_audit = wp_json_encode( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ?? [] );
-ro_check( '#623 answered non-limit question at 8/8 round turns grants bounded headroom and resumes the loop with the answer', is_array( $hr_run ) && 'report' === ( $hr_run['status'] ?? '' ) && 2 === $hr_calls && is_array( $hr_view ) && 1 === count( (array) ( $hr_view['human_answers'] ?? [] ) ) && false !== strpos( (string) wp_json_encode( $hr_view['human_answers'] ?? [] ), 'Use the official table value 42.' ) && 8 === (int) ( $hr_usage['extra_turns'] ?? 0 ) && 8 === (int) ( $hr_usage['extra_round_turns'] ?? 0 ) && 16 === (int) $hr_eff['round_limit'] && 28 === (int) $hr_eff['article_limit'] );
-ro_check( '#623 answer headroom grant is logged and audited with question and reason', false !== strpos( $hr_audit, 'answered_question_headroom' ) && false !== strpos( $hr_audit, 'review_blocking_findings' ) );
+$hr_audit_row = null;
+foreach ( (array) ( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ?? [] ) as $audit_row ) {
+    if ( is_array( $audit_row ) && 'research_orchestrator_answered_question_headroom' === (string) ( $audit_row['event_type'] ?? '' ) ) {
+        $hr_audit_row = $audit_row;
+        break;
+    }
+}
+$hr_details = is_array( $hr_audit_row ) ? json_decode( (string) ( $hr_audit_row['details'] ?? '' ), true ) : [];
+ro_check( '#623 answered non-limit question at 8/8 round turns grants bounded headroom and resumes the loop with the answer', is_array( $hr_run ) && 'report' === ( $hr_run['status'] ?? '' ) && 2 === $hr_calls && is_array( $hr_view ) && 1 === count( (array) ( $hr_view['human_answers'] ?? [] ) ) && false !== strpos( (string) wp_json_encode( $hr_view['human_answers'] ?? [] ), 'Use the official table value 42.' ) && 0 === (int) ( $hr_usage['extra_turns'] ?? 0 ) && 8 === (int) ( $hr_usage['extra_round_turns'] ?? 0 ) && 16 === (int) $hr_eff['round_limit'] && 20 === (int) $hr_eff['article_limit'] );
+ro_check( '#623 answer headroom grant is logged and audited with the real grant', false !== strpos( $hr_audit, 'answered_question_headroom' ) && false !== strpos( $hr_audit, 'review_blocking_findings' ) && is_array( $hr_details ) && 8 === (int) ( $hr_details['granted_turns'] ?? -1 ) && 0 === (int) ( $hr_details['granted_article_turns'] ?? -1 ) );
 // Re-entering with the same answered question id must not stack extra turns.
 $hr_repeat_run   = $O::run( $hr_ctx, [ 'decide' => static function () { return [ 'decision' => 'report', 'reason' => 'Already applied.' ]; } ] );
 $hr_repeat_usage = $O::usage( 940, '2026-12-28', 1 );
-ro_check( '#623 repeated resume for the same answered question keeps the same bounded headroom', is_array( $hr_repeat_run ) && 'report' === ( $hr_repeat_run['status'] ?? '' ) && 8 === (int) ( $hr_repeat_usage['extra_turns'] ?? 0 ) && 8 === (int) ( $hr_repeat_usage['extra_round_turns'] ?? 0 ) );
+ro_check( '#623 repeated resume for the same answered question keeps the same bounded headroom', is_array( $hr_repeat_run ) && 'report' === ( $hr_repeat_run['status'] ?? '' ) && 0 === (int) ( $hr_repeat_usage['extra_turns'] ?? 0 ) && 8 === (int) ( $hr_repeat_usage['extra_round_turns'] ?? 0 ) );
 
 // The 2x cap still wins: at 2x per-round turns no further headroom is granted.
 ro_reset();
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 8;
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 2;
 $GLOBALS['POSTS_STORE'][941] = [ 'ID' => 941, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Capped headroom', 'post_content' => '' ];
-update_post_meta( 941, $O::USAGE_META, [ 'article_turns' => 4, 'round' => 1, 'round_turns' => 4, 'round_searches' => 0, 'extra_turns' => 2, 'extra_round_turns' => 2, 'cost_article_usd' => 0.1 ] );
+update_post_meta( 941, $O::USAGE_META, [ 'article_turns' => 7, 'round' => 1, 'round_turns' => 4, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 2, 'cost_article_usd' => 0.1 ] );
 $cap_hr_calls = 0;
 $cap_hr_run   = $O::run(
     [
@@ -971,7 +979,7 @@ $cap_hr_run   = $O::run(
     [ 'decide' => static function () use ( &$cap_hr_calls ) { $cap_hr_calls++; return [ 'decision' => 'report', 'reason' => 'Should not run.' ]; } ]
 );
 $cap_hr_usage = $O::usage( 941, '2026-12-28', 1 );
-ro_check( '#623 answered non-limit question headroom stays inside the 2x cap', 'needs_editors' === ( $cap_hr_run['status'] ?? '' ) && 'max_turns_per_round' === ( $cap_hr_run['reason_code'] ?? '' ) && 0 === $cap_hr_calls && 2 === (int) ( $cap_hr_usage['extra_turns'] ?? 0 ) && 2 === (int) ( $cap_hr_usage['extra_round_turns'] ?? 0 ) );
+ro_check( '#623 answered non-limit question headroom stays inside the 2x cap', 'needs_editors' === ( $cap_hr_run['status'] ?? '' ) && 'max_turns_per_round' === ( $cap_hr_run['reason_code'] ?? '' ) && 0 === $cap_hr_calls && 0 === (int) ( $cap_hr_usage['extra_turns'] ?? -1 ) && 2 === (int) ( $cap_hr_usage['extra_round_turns'] ?? 0 ) );
 
 // Answered limit questions never receive answer headroom.
 ro_reset();
@@ -1036,6 +1044,399 @@ $expq_run   = $O::run(
 );
 $expq_usage = $O::usage( 943, '2026-12-28', 1 );
 ro_check( '#623 expired non-limit question gets no answer headroom and stops at the limit', 'needs_editors' === ( $expq_run['status'] ?? '' ) && 'max_turns_per_round' === ( $expq_run['reason_code'] ?? '' ) && 0 === $expq_calls && 0 === (int) ( $expq_usage['extra_turns'] ?? 0 ) && 0 === (int) ( $expq_usage['extra_round_turns'] ?? 0 ) );
+
+// #623 review: at low round turns only the missing headroom is granted.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['POSTS_STORE'][944] = [ 'ID' => 944, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Low turns headroom', 'post_content' => '' ];
+update_post_meta( 944, $O::USAGE_META, [ 'article_turns' => 2, 'round' => 1, 'round_turns' => 2, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$low_hr_calls = 0;
+$low_hr_run   = $O::run(
+    [
+        'post_id'            => 944,
+        'date'               => '2026-12-28',
+        'round'              => 1,
+        'goal'               => 'Low turns headroom',
+        'topic_key'          => 'roads',
+        'resume_question_id' => 6235,
+        'human_answers'      => [ [
+            'question_id'    => 6235,
+            'question'       => 'Draft blocked.',
+            'answer'         => 'Use the official table value 42.',
+            'decline_reason' => '',
+            'action'         => 'answer',
+            'status'         => 'answered',
+            'answered_by'    => 9,
+            'answered_at'    => time(),
+            'reason'         => 'review_blocking_findings',
+        ] ],
+    ],
+    [ 'decide' => static function () use ( &$low_hr_calls ) { $low_hr_calls++; return [ 'decision' => 'report', 'reason' => 'Applied at low turns.' ]; } ]
+);
+$low_hr_usage = $O::usage( 944, '2026-12-28', 1 );
+$low_hr_eff   = $O::effective_turn_limits( $low_hr_usage, $O::limits() );
+ro_check( '#623 answered non-limit question at low round turns grants only the missing headroom', 'report' === ( $low_hr_run['status'] ?? '' ) && 1 === $low_hr_calls && 2 === (int) ( $low_hr_usage['extra_round_turns'] ?? 0 ) && 0 === (int) ( $low_hr_usage['extra_turns'] ?? 0 ) && 10 === (int) $low_hr_eff['round_limit'] && 20 === (int) $low_hr_eff['article_limit'] );
+// Replaying the same question id after later turns does not stack more headroom.
+$low_hr_meta = $O::usage( 944, '2026-12-28', 1 );
+$low_hr_meta['round_turns']   = 5;
+$low_hr_meta['article_turns'] = 5;
+update_post_meta( 944, $O::USAGE_META, $low_hr_meta );
+$low_hr_replay = $O::run( [
+    'post_id'            => 944,
+    'date'               => '2026-12-28',
+    'round'              => 1,
+    'goal'               => 'Low turns headroom replay',
+    'topic_key'          => 'roads',
+    'resume_question_id' => 6235,
+    'human_answers'      => [ [
+        'question_id'    => 6235,
+        'question'       => 'Draft blocked.',
+        'answer'         => 'Use the official table value 42.',
+        'decline_reason' => '',
+        'action'         => 'answer',
+        'status'         => 'answered',
+        'answered_by'    => 9,
+        'answered_at'    => time(),
+        'reason'         => 'review_blocking_findings',
+    ] ],
+], [ 'decide' => static function () { return [ 'decision' => 'report', 'reason' => 'Replay.' ]; } ] );
+$low_hr_replay_usage = $O::usage( 944, '2026-12-28', 1 );
+ro_check( '#623 replaying the same answered question id after progress does not stack headroom', 'report' === ( $low_hr_replay['status'] ?? '' ) && 2 === (int) ( $low_hr_replay_usage['extra_round_turns'] ?? 0 ) && 0 === (int) ( $low_hr_replay_usage['extra_turns'] ?? 0 ) );
+
+// #623 review: no answer headroom at a cost-ceiling stop.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_cost_per_article']               = 1.0;
+$GLOBALS['POSTS_STORE'][945] = [ 'ID' => 945, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Cost stop headroom', 'post_content' => '' ];
+update_post_meta( 945, $O::USAGE_META, [ 'article_turns' => 2, 'round' => 1, 'round_turns' => 2, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 1.0 ] );
+$cost_hr_calls = 0;
+$cost_hr_run   = $O::run(
+    [
+        'post_id'            => 945,
+        'date'               => '2026-12-28',
+        'round'              => 1,
+        'goal'               => 'Cost stop headroom',
+        'topic_key'          => 'roads',
+        'resume_question_id' => 6236,
+        'human_answers'      => [ [
+            'question_id'    => 6236,
+            'question'       => 'Draft failed code checks.',
+            'answer'         => 'Fix the Πηγές list.',
+            'decline_reason' => '',
+            'action'         => 'answer',
+            'status'         => 'answered',
+            'answered_by'    => 9,
+            'answered_at'    => time(),
+            'reason'         => 'code_checks_failed',
+        ] ],
+    ],
+    [ 'decide' => static function () use ( &$cost_hr_calls ) { $cost_hr_calls++; return [ 'decision' => 'report', 'reason' => 'Should not run.' ]; } ]
+);
+$cost_hr_usage = $O::usage( 945, '2026-12-28', 1 );
+$cost_hr_audits = array_values( array_filter( (array) ( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ?? [] ), static function ( $r ) { return is_array( $r ) && 'research_orchestrator_answered_question_headroom' === (string) ( $r['event_type'] ?? '' ); } ) );
+ro_check( '#623 answered non-limit question grants no headroom when a cost ceiling already stops the run', 'needs_editors' === ( $cost_hr_run['status'] ?? '' ) && 'max_cost_per_article' === ( $cost_hr_run['reason_code'] ?? '' ) && 0 === $cost_hr_calls && 0 === (int) ( $cost_hr_usage['extra_turns'] ?? 0 ) && 0 === (int) ( $cost_hr_usage['extra_round_turns'] ?? 0 ) && [] === $cost_hr_audits );
+
+// #623 review: declined non-limit questions also get the missing headroom.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['POSTS_STORE'][946] = [ 'ID' => 946, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Declined question', 'post_content' => '' ];
+update_post_meta( 946, $O::USAGE_META, [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$dec_hr_calls = 0;
+$dec_hr_run   = $O::run(
+    [
+        'post_id'            => 946,
+        'date'               => '2026-12-28',
+        'round'              => 1,
+        'goal'               => 'Declined question',
+        'topic_key'          => 'roads',
+        'resume_question_id' => 6237,
+        'human_answers'      => [ [
+            'question_id'    => 6237,
+            'question'       => 'Need a decision.',
+            'answer'         => '',
+            'decline_reason' => 'Continue without an answer.',
+            'action'         => '',
+            'status'         => 'declined',
+            'answered_by'    => 9,
+            'answered_at'    => time(),
+            'reason'         => 'stuck_or_unsure',
+        ] ],
+    ],
+    [ 'decide' => static function () use ( &$dec_hr_calls ) { $dec_hr_calls++; return [ 'decision' => 'report', 'reason' => 'Applied after decline.' ]; } ]
+);
+$dec_hr_usage = $O::usage( 946, '2026-12-28', 1 );
+$dec_hr_eff   = $O::effective_turn_limits( $dec_hr_usage, $O::limits() );
+$dec_hr_audit_details = [];
+foreach ( (array) ( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ?? [] ) as $audit_row ) {
+    if ( is_array( $audit_row ) && 'research_orchestrator_answered_question_headroom' === (string) ( $audit_row['event_type'] ?? '' ) ) {
+        $dec_hr_audit_details = json_decode( (string) ( $audit_row['details'] ?? '' ), true );
+        break;
+    }
+}
+ro_check( '#623 declined non-limit question gets the missing headroom', 'report' === ( $dec_hr_run['status'] ?? '' ) && 1 === $dec_hr_calls && 0 === (int) ( $dec_hr_usage['extra_turns'] ?? 0 ) && 8 === (int) ( $dec_hr_usage['extra_round_turns'] ?? 0 ) && 16 === (int) $dec_hr_eff['round_limit'] && is_array( $dec_hr_audit_details ) && 8 === (int) ( $dec_hr_audit_details['granted_turns'] ?? -1 ) );
+
+// #623 review: a second answered non-limit question in the same round adds only missing article headroom.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['POSTS_STORE'][947] = [ 'ID' => 947, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Second question', 'post_content' => '' ];
+update_post_meta( 947, $O::USAGE_META, [ 'article_turns' => 20, 'round' => 1, 'round_turns' => 10, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 8, 'headroom_qid' => 6231, 'cost_article_usd' => 0.1 ] );
+$sec_hr_calls = 0;
+$sec_hr_run   = $O::run(
+    [
+        'post_id'            => 947,
+        'date'               => '2026-12-28',
+        'round'              => 1,
+        'goal'               => 'Second question',
+        'topic_key'          => 'roads',
+        'resume_question_id' => 6238,
+        'human_answers'      => [ [
+            'question_id'    => 6238,
+            'question'       => 'Second block.',
+            'answer'         => 'Apply this fix too.',
+            'decline_reason' => '',
+            'action'         => 'answer',
+            'status'         => 'answered',
+            'answered_by'    => 9,
+            'answered_at'    => time(),
+            'reason'         => 'code_checks_failed',
+        ] ],
+    ],
+    [ 'decide' => static function () use ( &$sec_hr_calls ) { $sec_hr_calls++; return [ 'decision' => 'report', 'reason' => 'Applied second answer.' ]; } ]
+);
+$sec_hr_usage = $O::usage( 947, '2026-12-28', 1 );
+$sec_hr_eff   = $O::effective_turn_limits( $sec_hr_usage, $O::limits() );
+$sec_hr_audit_details = [];
+foreach ( (array) ( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ?? [] ) as $audit_row ) {
+    if ( is_array( $audit_row ) && 'research_orchestrator_answered_question_headroom' === (string) ( $audit_row['event_type'] ?? '' ) ) {
+        $sec_hr_audit_details = json_decode( (string) ( $audit_row['details'] ?? '' ), true );
+        break;
+    }
+}
+ro_check( '#623 second answered non-limit question in the same round adds only missing article headroom', 'report' === ( $sec_hr_run['status'] ?? '' ) && 1 === $sec_hr_calls && 8 === (int) ( $sec_hr_usage['extra_turns'] ?? -1 ) && 8 === (int) ( $sec_hr_usage['extra_round_turns'] ?? -1 ) && 28 === (int) $sec_hr_eff['article_limit'] && 16 === (int) $sec_hr_eff['round_limit'] && is_array( $sec_hr_audit_details ) && 0 === (int) ( $sec_hr_audit_details['granted_turns'] ?? -1 ) && 8 === (int) ( $sec_hr_audit_details['granted_article_turns'] ?? -1 ) );
+
+// ---------------------------------------------------------------------
+// #626: approval-round comment revisions reserve turns for a revised draft.
+// ---------------------------------------------------------------------
+$ap_req       = PressHub_AI_Journalist_Research_Profile::sample_work_request();
+$ap_writer_json = $draft_article( $ap_req );
+$ap_fc_json   = wp_json_encode( [ 'summary' => 'Verified.', 'ledger' => [] ] );
+$ap_lr_json   = wp_json_encode( [ 'risk' => 'low', 'has_allegation' => false, 'right_of_reply_status' => 'not_applicable', 'summary' => 'OK.', 'recommend_human_review' => false, 'findings' => [] ] );
+$ap_capture = static function ( $pre, $args ) {
+    $GLOBALS['RO_REQUESTS'][] = [ 'url' => (string) ( $args[0] ?? '' ), 'args' => (array) ( $args[1] ?? [] ) ];
+    $next = array_shift( $GLOBALS['RO_QUEUE'] );
+    if ( $next instanceof WP_Error ) { return $next; }
+    return ro_gemini_ok( (string) $next );
+};
+$ap_input_draft = [ 'headline' => 'Old title', 'summary' => 'Old summary', 'body' => '<p>Old body.</p>', 'source_ids' => [ 's1', 's2' ] ];
+
+// At 4 round turns the approval revision forces the writer at 2 turns instead of exhausting the limit without a draft.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 4;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider']                    = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model']                       = 'gemini-2.5-pro';
+$GLOBALS['POSTS_STORE'][950] = [ 'ID' => 950, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Approval reserve', 'post_content' => '' ];
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $ap_writer_json, $ap_fc_json, $ap_lr_json ];
+$GLOBALS['CAPTURE_FILTER'] = $ap_capture;
+$ap_reserve_calls = 0;
+$ap_reserve_out   = $O::run_approval_round(
+    [
+        'post_id'         => 950,
+        'date'            => '2026-12-28',
+        'round'           => 1,
+        'loop'            => 1,
+        'request'         => $ap_req,
+        'draft'           => $ap_input_draft,
+        'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Διόρθωσε την πρώτη παράγραφο.' ] ],
+    ],
+    [ 'decide' => static function () use ( &$ap_reserve_calls ) {
+        $ap_reserve_calls++;
+        return [ 'decision' => 'continue', 'reason' => 'More research', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'more', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+$ap_reserve_usage = $O::usage( 950, '2026-12-28', 1 );
+ro_check( '#626 approval comment revision reserves turns and forces the revised draft before max_turns_per_round', is_array( $ap_reserve_out ) && 'ready' === ( $ap_reserve_out['status'] ?? '' ) && is_array( $ap_reserve_out['draft'] ?? null ) && 2 === $ap_reserve_calls && 3 === count( $GLOBALS['RO_REQUESTS'] ) && 'done' === ( $ap_reserve_out['comment_report'][0]['status'] ?? '' ) && 4 === (int) ( $ap_reserve_usage['round_turns'] ?? 0 ) );
+$ap_reserve_writer_args = is_array( $GLOBALS['RO_REQUESTS'][0]['args'] ?? null ) ? $GLOBALS['RO_REQUESTS'][0]['args'] : [];
+$ap_reserve_writer_body = isset( $ap_reserve_writer_args['body'] ) && is_string( $ap_reserve_writer_args['body'] ) ? (array) json_decode( $ap_reserve_writer_args['body'], true ) : $ap_reserve_writer_args;
+$ap_reserve_writer_req = (string) wp_json_encode( $ap_reserve_writer_body, JSON_UNESCAPED_UNICODE );
+ro_check( '#626 forced writer call includes the editor comments and the current draft', false !== strpos( $ap_reserve_writer_req, 'Διόρθωσε την πρώτη παράγραφο.' ) && false !== strpos( $ap_reserve_writer_req, 'Old title' ) );
+
+// With max_turns_per_round = 1 the post-turn limit check still drafts instead of escalating.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 1;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider']                    = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model']                       = 'gemini-2.5-pro';
+$GLOBALS['POSTS_STORE'][951] = [ 'ID' => 951, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Approval reserve one turn', 'post_content' => '' ];
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $ap_writer_json, $ap_fc_json, $ap_lr_json ];
+$GLOBALS['CAPTURE_FILTER'] = $ap_capture;
+$ap_one_calls = 0;
+$ap_one_out   = $O::run_approval_round(
+    [
+        'post_id'         => 951,
+        'date'            => '2026-12-28',
+        'round'           => 1,
+        'loop'            => 1,
+        'request'         => $ap_req,
+        'draft'           => $ap_input_draft,
+        'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Διόρθωσε την πρώτη παράγραφο.' ] ],
+    ],
+    [ 'decide' => static function () use ( &$ap_one_calls ) {
+        $ap_one_calls++;
+        return [ 'decision' => 'continue', 'reason' => 'One turn', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'more', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+ro_check( '#626 approval comment revision still drafts when max_turns_per_round is one', is_array( $ap_one_out ) && 'ready' === ( $ap_one_out['status'] ?? '' ) && is_array( $ap_one_out['draft'] ?? null ) && 1 === $ap_one_calls && 3 === count( $GLOBALS['RO_REQUESTS'] ) && 'done' === ( $ap_one_out['comment_report'][0]['status'] ?? '' ) );
+
+// A model stuck on refused tools still reaches the revised draft at the blocked-call cap.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider']                    = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model']                       = 'gemini-2.5-pro';
+$GLOBALS['POSTS_STORE'][952] = [ 'ID' => 952, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Approval blocked reserve', 'post_content' => '' ];
+$GLOBALS['RO_REQUESTS'] = [];
+$GLOBALS['RO_QUEUE']    = [ $ap_writer_json, $ap_fc_json, $ap_lr_json ];
+$GLOBALS['CAPTURE_FILTER'] = $ap_capture;
+$ap_block_calls = 0;
+$ap_block_out   = $O::run_approval_round(
+    [
+        'post_id'         => 952,
+        'date'            => '2026-12-28',
+        'round'           => 1,
+        'loop'            => 1,
+        'request'         => $ap_req,
+        'draft'           => $ap_input_draft,
+        'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Διόρθωσε την πρώτη παράγραφο.' ] ],
+    ],
+    [ 'decide' => static function () use ( &$ap_block_calls ) {
+        $ap_block_calls++;
+        return [ 'decision' => 'continue', 'reason' => 'Refused again', 'assignment' => [ 'tool' => 'test_refuse', 'reason' => 'refused', 'args' => [] ] ];
+    } ]
+);
+ro_check( '#626 approval comment revision reaches the revised draft when the model is stuck on refused calls', is_array( $ap_block_out ) && 'ready' === ( $ap_block_out['status'] ?? '' ) && is_array( $ap_block_out['draft'] ?? null ) && $O::MAX_BLOCKED_TOOL_CALLS === $ap_block_calls && 3 === count( $GLOBALS['RO_REQUESTS'] ) && 'done' === ( $ap_block_out['comment_report'][0]['status'] ?? '' ) );
+
+// An approval revision does not force a draft when a cost ceiling is reached on the same turn.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 1;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_max_cost_per_article']               = 0.01;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider']                    = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model']                       = 'gemini-2.5-pro';
+$GLOBALS['POSTS_STORE'][953] = [ 'ID' => 953, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Approval cost guard', 'post_content' => '' ];
+$GLOBALS['RO_REQUESTS'] = [];
+$ap_cost_calls = 0;
+$ap_cost_payload = wp_json_encode( [ 'decision' => 'continue', 'reason' => 'One costly decision', 'assignment' => [ 'tool' => 'knowledge_read', 'reason' => 'check guidance', 'args' => [] ] ], JSON_UNESCAPED_UNICODE );
+$GLOBALS['CAPTURE_FILTER'] = static function ( $pre, $args ) use ( &$ap_cost_calls, $ap_cost_payload ) {
+    $ap_cost_calls++;
+    $GLOBALS['RO_REQUESTS'][] = [ 'url' => (string) ( $args[0] ?? '' ), 'args' => (array) ( $args[1] ?? [] ) ];
+    return [ 'response' => [ 'code' => 200 ], 'body' => wp_json_encode( [
+        'candidates'    => [ [ 'content' => [ 'parts' => [ [ 'text' => $ap_cost_payload ] ] ], 'finishReason' => 'STOP' ] ],
+        'usageMetadata' => [ 'promptTokenCount' => 2000000, 'candidatesTokenCount' => 1000000 ],
+    ] ) ];
+};
+$ap_cost_out = $O::run_approval_round(
+    [
+        'post_id'         => 953,
+        'date'            => '2026-12-28',
+        'round'           => 1,
+        'loop'            => 1,
+        'request'         => $ap_req,
+        'draft'           => $ap_input_draft,
+        'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Διόρθωσε την πρώτη παράγραφο.' ] ],
+    ]
+);
+$ap_cost_notice = get_post_meta( 953, $O::NOTICE_META, true );
+ro_check( '#626 approval comment revision does not force a draft and reports the cost stop reason when the cost ceiling is reached', is_array( $ap_cost_out ) && 'needs_editors' === ( $ap_cost_out['status'] ?? '' ) && 'max_cost_per_article' === ( $ap_cost_out['reason_code'] ?? '' ) && is_array( $ap_cost_notice ) && 'max_cost_per_article' === ( $ap_cost_notice['code'] ?? '' ) && null === ( $ap_cost_out['draft'] ?? null ) && 1 === $ap_cost_calls && 'not_done' === ( $ap_cost_out['comment_report'][0]['status'] ?? '' ) );
+
+// An approval round without saved comments never forces a draft at the turn limit.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 1;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_provider']                    = 'gemini-main';
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_writer_model']                       = 'gemini-2.5-pro';
+$GLOBALS['POSTS_STORE'][954] = [ 'ID' => 954, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Approval no comments', 'post_content' => '' ];
+$GLOBALS['RO_REQUESTS'] = [];
+$ap_nocomments_calls = 0;
+$ap_nocomments_run = $O::run(
+    [
+        'post_id'           => 954,
+        'date'              => '2026-12-28',
+        'round'             => 1,
+        'goal'              => 'Approval without comments',
+        'topic_key'         => 'roads',
+        'is_approval_round' => true,
+        'request'           => $ap_req,
+        'draft'             => $ap_input_draft,
+    ],
+    [ 'decide' => static function () use ( &$ap_nocomments_calls ) {
+        $ap_nocomments_calls++;
+        return [ 'decision' => 'continue', 'reason' => 'One turn', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'more', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+ro_check( '#626 approval run without comments does not force a draft', is_array( $ap_nocomments_run ) && 'needs_editors' === ( $ap_nocomments_run['status'] ?? '' ) && 'max_turns_per_round' === ( $ap_nocomments_run['reason_code'] ?? '' ) && 1 === $ap_nocomments_calls && 0 === count( $GLOBALS['RO_REQUESTS'] ) );
+
+// Sorted comments without a work request also cannot force a draft.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 1;
+$GLOBALS['POSTS_STORE'][955] = [ 'ID' => 955, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Approval no request', 'post_content' => '' ];
+$GLOBALS['RO_REQUESTS'] = [];
+$ap_noreq_calls = 0;
+$ap_noreq_run = $O::run(
+    [
+        'post_id'           => 955,
+        'date'              => '2026-12-28',
+        'round'             => 1,
+        'goal'              => 'Approval without request',
+        'topic_key'         => 'roads',
+        'is_approval_round' => true,
+        'sorted_comments'   => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten intro.', 'kind' => 'editorial', 'reason' => '' ] ],
+    ],
+    [ 'decide' => static function () use ( &$ap_noreq_calls ) {
+        $ap_noreq_calls++;
+        return [ 'decision' => 'continue', 'reason' => 'One turn', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'more', 'args' => [ 'value' => 'x' ] ] ];
+    } ]
+);
+ro_check( '#626 approval run without a request does not force a draft', is_array( $ap_noreq_run ) && 'needs_editors' === ( $ap_noreq_run['status'] ?? '' ) && 'max_turns_per_round' === ( $ap_noreq_run['reason_code'] ?? '' ) && 1 === $ap_noreq_calls && 0 === count( $GLOBALS['RO_REQUESTS'] ) );
+
+// A no-op answer records the question marker so a later stale replay cannot grant headroom.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['POSTS_STORE'][956] = [ 'ID' => 956, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'No-op answer marker', 'post_content' => '' ];
+update_post_meta( 956, $O::USAGE_META, [ 'article_turns' => 0, 'round' => 1, 'round_turns' => 0, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$noop_ctx = [
+    'post_id'            => 956,
+    'date'               => '2026-12-28',
+    'round'              => 1,
+    'goal'               => 'No-op answered question',
+    'topic_key'          => 'roads',
+    'resume_question_id' => 6239,
+    'human_answers'      => [ [
+        'question_id'    => 6239,
+        'question'       => 'Draft blocked.',
+        'answer'         => 'Use the official table value 42.',
+        'decline_reason' => '',
+        'action'         => 'answer',
+        'status'         => 'answered',
+        'answered_by'    => 9,
+        'answered_at'    => time(),
+        'reason'         => 'review_blocking_findings',
+    ] ],
+];
+$noop_run  = $O::run( $noop_ctx, [ 'decide' => static function () { return [ 'decision' => 'report', 'reason' => 'No headroom needed.' ]; } ] );
+$noop_meta = get_post_meta( 956, $O::USAGE_META, true );
+update_post_meta( 956, $O::USAGE_META, array_merge( (array) $noop_meta, [ 'article_turns' => 8, 'round_turns' => 8 ] ) );
+$noop_replay = $O::run( $noop_ctx, [ 'decide' => static function () { return [ 'decision' => 'report', 'reason' => 'Stale replay.' ]; } ] );
+$noop_replay_usage = $O::usage( 956, '2026-12-28', 1 );
+ro_check( '#623 no-op answered question records the marker so a stale replay does not grant headroom', 'report' === ( $noop_run['status'] ?? '' ) && 0 === (int) ( $noop_meta['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_meta['extra_turns'] ?? -1 ) && 6239 === (int) ( $noop_meta['headroom_qid'] ?? 0 ) && 'needs_editors' === ( $noop_replay['status'] ?? '' ) && 'max_turns_per_round' === ( $noop_replay['reason_code'] ?? '' ) && 0 === (int) ( $noop_replay_usage['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_replay_usage['extra_turns'] ?? -1 ) );
 
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";

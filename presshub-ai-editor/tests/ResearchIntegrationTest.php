@@ -777,7 +777,7 @@ $hq_usage = $QO::usage( (int) $hq_post, $hq_date, 1 );
 $hq_bodies = '';
 foreach ( $GLOBALS['RT_REQUESTS'] as $rq ) { $hq_bodies .= wp_json_encode( $rq['args'], JSON_UNESCAPED_UNICODE ); }
 $hq_audit = wp_json_encode( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ?? [] );
-ri_check( '#623 answering a non-limit question at 8/8 grants headroom, applies the answer and finishes', ! is_wp_error( $hq_mark ) && ! is_wp_error( $hq_step ) && 'done' === ( $hq_step['topics'][0]['status'] ?? '' ) && false !== strpos( $hq_bodies, 'Use the official table value 42.' ) && 8 === (int) ( $hq_usage['extra_turns'] ?? 0 ) && 8 === (int) ( $hq_usage['extra_round_turns'] ?? 0 ) && 9 === (int) ( $hq_usage['round_turns'] ?? 0 ) && 9 === (int) ( $hq_usage['article_turns'] ?? 0 ) );
+ri_check( '#623 answering a non-limit question at 8/8 grants headroom, applies the answer and finishes', ! is_wp_error( $hq_mark ) && ! is_wp_error( $hq_step ) && 'done' === ( $hq_step['topics'][0]['status'] ?? '' ) && false !== strpos( $hq_bodies, 'Use the official table value 42.' ) && 0 === (int) ( $hq_usage['extra_turns'] ?? -1 ) && 8 === (int) ( $hq_usage['extra_round_turns'] ?? 0 ) && 9 === (int) ( $hq_usage['round_turns'] ?? 0 ) && 9 === (int) ( $hq_usage['article_turns'] ?? 0 ) );
 ri_check( '#623 answer headroom grant is logged in the audit trail', false !== strpos( $hq_audit, 'answered_question_headroom' ) && false !== strpos( $hq_audit, 'review_blocking_findings' ) );
 // WRITE NOW forces exactly one writer call and no orchestrator decision call, even at/above the turn limit.
 $reset_world( [ 'presshub_ai_research_orchestrator_max_turns_per_article' => 8, 'presshub_ai_research_orchestrator_max_turns_per_round' => 8 ] );
