@@ -890,6 +890,153 @@ $rev_round_out  = $O::run_approval_round(
 $rev_u_after = $O::usage( 935, '2026-12-27', 1 );
 ro_check( 'approval revision resets round_turns, skips round-1 draft reserve, hydrates evidence_sources, and runs tools', is_array( $rev_round_out ) && $rev_tool_calls >= 2 && is_array( $rev_view_seen ) && 1 === (int) ( $rev_view_seen['limits']['turns_round_used'] ?? -1 ) && ! empty( $rev_view_seen['evidence_sources'] ) && 1 === count( array_filter( (array) ( $rev_round_out['summaries'] ?? [] ), static function ( $s ) { return 'test_echo' === ( $s['tool'] ?? '' ) && ! empty( $s['ok'] ); } ) ) && 10 === (int) $rev_u_after['article_turns'] && 2 === (int) $rev_u_after['round_turns'] );
 
+// ---------------------------------------------------------------------
+// #623: resuming from an answered non-limit question at the per-round limit
+// grants bounded headroom inside the 2x cap instead of stopping immediately.
+// ---------------------------------------------------------------------
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['POSTS_STORE'][940] = [ 'ID' => 940, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Headroom', 'post_content' => '' ];
+update_post_meta( 940, $O::USAGE_META, [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$hr_view  = null;
+$hr_calls = 0;
+$hr_ctx   = [
+    'post_id'            => 940,
+    'date'               => '2026-12-28',
+    'round'              => 1,
+    'goal'               => 'Headroom after answer',
+    'topic_key'          => 'roads',
+    'resume_question_id' => 6231,
+    'human_answers'      => [ [
+        'question_id'    => 6231,
+        'question'       => 'Fact-check blocked the draft.',
+        'answer'         => 'Use the official table value 42.',
+        'decline_reason' => '',
+        'action'         => 'answer',
+        'status'         => 'answered',
+        'answered_by'    => 9,
+        'answered_at'    => time(),
+        'reason'         => 'review_blocking_findings',
+    ] ],
+];
+$hr_run = $O::run(
+    $hr_ctx,
+    [ 'decide' => static function ( array $view ) use ( &$hr_view, &$hr_calls ) {
+        $hr_view = $view;
+        $hr_calls++;
+        if ( 1 === $hr_calls ) {
+            return [ 'decision' => 'continue', 'reason' => 'Apply the editor instruction', 'assignment' => [ 'tool' => 'test_echo', 'reason' => 'Apply editor answer', 'args' => [ 'value' => 'editor-answer' ] ] ];
+        }
+        return [ 'decision' => 'report', 'reason' => 'Applied the editor instruction.' ];
+    } ]
+);
+$hr_usage = $O::usage( 940, '2026-12-28', 1 );
+$hr_eff   = $O::effective_turn_limits( $hr_usage, $O::limits() );
+$hr_audit = wp_json_encode( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ?? [] );
+ro_check( '#623 answered non-limit question at 8/8 round turns grants bounded headroom and resumes the loop with the answer', is_array( $hr_run ) && 'report' === ( $hr_run['status'] ?? '' ) && 2 === $hr_calls && is_array( $hr_view ) && 1 === count( (array) ( $hr_view['human_answers'] ?? [] ) ) && false !== strpos( (string) wp_json_encode( $hr_view['human_answers'] ?? [] ), 'Use the official table value 42.' ) && 8 === (int) ( $hr_usage['extra_turns'] ?? 0 ) && 8 === (int) ( $hr_usage['extra_round_turns'] ?? 0 ) && 16 === (int) $hr_eff['round_limit'] && 28 === (int) $hr_eff['article_limit'] );
+ro_check( '#623 answer headroom grant is logged and audited with question and reason', false !== strpos( $hr_audit, 'answered_question_headroom' ) && false !== strpos( $hr_audit, 'review_blocking_findings' ) );
+// Re-entering with the same answered question id must not stack extra turns.
+$hr_repeat_run   = $O::run( $hr_ctx, [ 'decide' => static function () { return [ 'decision' => 'report', 'reason' => 'Already applied.' ]; } ] );
+$hr_repeat_usage = $O::usage( 940, '2026-12-28', 1 );
+ro_check( '#623 repeated resume for the same answered question keeps the same bounded headroom', is_array( $hr_repeat_run ) && 'report' === ( $hr_repeat_run['status'] ?? '' ) && 8 === (int) ( $hr_repeat_usage['extra_turns'] ?? 0 ) && 8 === (int) ( $hr_repeat_usage['extra_round_turns'] ?? 0 ) );
+
+// The 2x cap still wins: at 2x per-round turns no further headroom is granted.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 8;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 2;
+$GLOBALS['POSTS_STORE'][941] = [ 'ID' => 941, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Capped headroom', 'post_content' => '' ];
+update_post_meta( 941, $O::USAGE_META, [ 'article_turns' => 4, 'round' => 1, 'round_turns' => 4, 'round_searches' => 0, 'extra_turns' => 2, 'extra_round_turns' => 2, 'cost_article_usd' => 0.1 ] );
+$cap_hr_calls = 0;
+$cap_hr_run   = $O::run(
+    [
+        'post_id'            => 941,
+        'date'               => '2026-12-28',
+        'round'              => 1,
+        'goal'               => 'Capped headroom',
+        'topic_key'          => 'roads',
+        'resume_question_id' => 6232,
+        'human_answers'      => [ [
+            'question_id'    => 6232,
+            'question'       => 'Draft failed code checks.',
+            'answer'         => 'Fix the Πηγές list.',
+            'decline_reason' => '',
+            'action'         => 'answer',
+            'status'         => 'answered',
+            'answered_by'    => 9,
+            'answered_at'    => time(),
+            'reason'         => 'code_checks_failed',
+        ] ],
+    ],
+    [ 'decide' => static function () use ( &$cap_hr_calls ) { $cap_hr_calls++; return [ 'decision' => 'report', 'reason' => 'Should not run.' ]; } ]
+);
+$cap_hr_usage = $O::usage( 941, '2026-12-28', 1 );
+ro_check( '#623 answered non-limit question headroom stays inside the 2x cap', 'needs_editors' === ( $cap_hr_run['status'] ?? '' ) && 'max_turns_per_round' === ( $cap_hr_run['reason_code'] ?? '' ) && 0 === $cap_hr_calls && 2 === (int) ( $cap_hr_usage['extra_turns'] ?? 0 ) && 2 === (int) ( $cap_hr_usage['extra_round_turns'] ?? 0 ) );
+
+// Answered limit questions never receive answer headroom.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['POSTS_STORE'][942] = [ 'ID' => 942, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Limit question', 'post_content' => '' ];
+update_post_meta( 942, $O::USAGE_META, [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$limq_calls = 0;
+$limq_run   = $O::run(
+    [
+        'post_id'            => 942,
+        'date'               => '2026-12-28',
+        'round'              => 1,
+        'goal'               => 'Limit question',
+        'topic_key'          => 'roads',
+        'resume_question_id' => 6233,
+        'human_answers'      => [ [
+            'question_id'    => 6233,
+            'question'       => 'Reached the per-round limit.',
+            'answer'         => 'CONTINUE',
+            'decline_reason' => '',
+            'action'         => 'continue',
+            'status'         => 'answered',
+            'answered_by'    => 9,
+            'answered_at'    => time(),
+            'reason'         => 'max_turns_per_round',
+        ] ],
+    ],
+    [ 'decide' => static function () use ( &$limq_calls ) { $limq_calls++; return [ 'decision' => 'report', 'reason' => 'Should not run.' ]; } ]
+);
+$limq_usage = $O::usage( 942, '2026-12-28', 1 );
+ro_check( '#623 answered turn-limit question gets no answer headroom and still stops at the limit', 'needs_editors' === ( $limq_run['status'] ?? '' ) && 'max_turns_per_round' === ( $limq_run['reason_code'] ?? '' ) && 0 === $limq_calls && 0 === (int) ( $limq_usage['extra_turns'] ?? 0 ) && 0 === (int) ( $limq_usage['extra_round_turns'] ?? 0 ) );
+
+// Expired non-limit questions are not human answers and get no headroom.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['POSTS_STORE'][943] = [ 'ID' => 943, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Expired question', 'post_content' => '' ];
+update_post_meta( 943, $O::USAGE_META, [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$expq_calls = 0;
+$expq_run   = $O::run(
+    [
+        'post_id'            => 943,
+        'date'               => '2026-12-28',
+        'round'              => 1,
+        'goal'               => 'Expired question',
+        'topic_key'          => 'roads',
+        'resume_question_id' => 6234,
+        'human_answers'      => [ [
+            'question_id'    => 6234,
+            'question'       => 'Draft blocked.',
+            'answer'         => '',
+            'decline_reason' => '',
+            'action'         => '',
+            'status'         => 'expired',
+            'answered_by'    => 0,
+            'answered_at'    => 0,
+            'reason'         => 'review_blocking_findings',
+        ] ],
+    ],
+    [ 'decide' => static function () use ( &$expq_calls ) { $expq_calls++; return [ 'decision' => 'report', 'reason' => 'Should not run.' ]; } ]
+);
+$expq_usage = $O::usage( 943, '2026-12-28', 1 );
+ro_check( '#623 expired non-limit question gets no answer headroom and stops at the limit', 'needs_editors' === ( $expq_run['status'] ?? '' ) && 'max_turns_per_round' === ( $expq_run['reason_code'] ?? '' ) && 0 === $expq_calls && 0 === (int) ( $expq_usage['extra_turns'] ?? 0 ) && 0 === (int) ( $expq_usage['extra_round_turns'] ?? 0 ) );
+
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

@@ -762,6 +762,23 @@ $ans_step = $RA::step( $ans_date );
 $ans_bodies = '';
 foreach ( $GLOBALS['RT_REQUESTS'] as $rq ) { $ans_bodies .= wp_json_encode( $rq['args'], JSON_UNESCAPED_UNICODE ); }
 ri_check( '#502 B answered free-text guidance is passed into the resumed orchestrator view and the run finishes', ! is_wp_error( $ans_mark ) && ! is_wp_error( $ans_step ) && 'done' === ( $ans_step['topics'][0]['status'] ?? '' ) && false !== strpos( $ans_bodies, 'Use the official table value 42.' ) && false !== strpos( $ans_bodies, 'human_answers' ) );
+// #623: answering a non-limit question at 8/8 round turns grants bounded headroom and resumes with the answer.
+$reset_world( [ 'presshub_ai_journalist_team_max_human_questions' => 2, 'presshub_ai_research_orchestrator_max_turns_per_article' => 20, 'presshub_ai_research_orchestrator_max_turns_per_round' => 8 ] );
+$hq_date = '2026-12-21';
+$seed_state( $hq_date );
+$hq_post = $RA::ensure_working_post( $hq_date, $topic );
+$sync_posts();
+update_post_meta( (int) $hq_post, $QO::USAGE_META, [ 'article_turns' => 8, 'round' => 1, 'round_turns' => 8, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$hq_q = $seed_waiting_question( $hq_date, (int) $hq_post, 'review_blocking_findings', 'review_blocking_findings', [ 'topic_key' => 'roads' ] );
+$hq_mark = $Q::respond( (int) $hq_q['id'], 'Use the official table value 42.', false, '', 9 );
+$queue_openai( [ $orch_ready, $article_json( 'Headroom article' ) ] );
+$hq_step = $RA::step( $hq_date );
+$hq_usage = $QO::usage( (int) $hq_post, $hq_date, 1 );
+$hq_bodies = '';
+foreach ( $GLOBALS['RT_REQUESTS'] as $rq ) { $hq_bodies .= wp_json_encode( $rq['args'], JSON_UNESCAPED_UNICODE ); }
+$hq_audit = wp_json_encode( $GLOBALS['wpdb']->tables['wp_presshub_ai_audit_logs'] ?? [] );
+ri_check( '#623 answering a non-limit question at 8/8 grants headroom, applies the answer and finishes', ! is_wp_error( $hq_mark ) && ! is_wp_error( $hq_step ) && 'done' === ( $hq_step['topics'][0]['status'] ?? '' ) && false !== strpos( $hq_bodies, 'Use the official table value 42.' ) && 8 === (int) ( $hq_usage['extra_turns'] ?? 0 ) && 8 === (int) ( $hq_usage['extra_round_turns'] ?? 0 ) && 9 === (int) ( $hq_usage['round_turns'] ?? 0 ) && 9 === (int) ( $hq_usage['article_turns'] ?? 0 ) );
+ri_check( '#623 answer headroom grant is logged in the audit trail', false !== strpos( $hq_audit, 'answered_question_headroom' ) && false !== strpos( $hq_audit, 'review_blocking_findings' ) );
 // WRITE NOW forces exactly one writer call and no orchestrator decision call, even at/above the turn limit.
 $reset_world( [ 'presshub_ai_research_orchestrator_max_turns_per_article' => 8, 'presshub_ai_research_orchestrator_max_turns_per_round' => 8 ] );
 $wn_date = '2026-12-22';

@@ -1525,6 +1525,7 @@ class PressHub_AI_Research_Articles {
                         'decline_reason' => (string) ( $qrow['decline_reason'] ?? '' ),
                         'action'         => (string) ( $qrow['run_action'] ?? '' ),
                         'status'         => $qstatus,
+                        'reason'         => (string) ( $qrow['reason'] ?? '' ),
                         'answered_by'    => (int) ( $qrow['answered_by'] ?? 0 ),
                         'answered_at'    => (int) ( $qrow['answered_at'] ?? 0 ),
                     ];
@@ -1547,6 +1548,7 @@ class PressHub_AI_Research_Articles {
                 'human_answers' => $human_answers,
                 'force_draft'   => 'write_now' === $resume_action,
                 'resume_action' => $resume_action,
+                'resume_question_id' => max( 0, (int) ( $topic['resume_question_id'] ?? 0 ) ),
                 'goal'          => ! empty( $topic['editor_instructions'] )
                     ? sprintf( 'Research and draft one verified article commissioned by an editor: "%s". Follow the editor instructions in topic.editor_instructions using web_search, academic_search, fetch_source, archive_search, and social_monitor as needed.', (string) ( $topic['title'] ?? $slug ) )
                     : sprintf( 'Research and draft one verified article for topic "%s"', (string) ( $topic['title'] ?? $slug ) ),
