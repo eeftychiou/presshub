@@ -1261,6 +1261,10 @@ $ap_reserve_out   = $O::run_approval_round(
 );
 $ap_reserve_usage = $O::usage( 950, '2026-12-28', 1 );
 ro_check( '#626 approval comment revision reserves turns and forces the revised draft before max_turns_per_round', is_array( $ap_reserve_out ) && 'ready' === ( $ap_reserve_out['status'] ?? '' ) && is_array( $ap_reserve_out['draft'] ?? null ) && 2 === $ap_reserve_calls && 3 === count( $GLOBALS['RO_REQUESTS'] ) && 'done' === ( $ap_reserve_out['comment_report'][0]['status'] ?? '' ) && 4 === (int) ( $ap_reserve_usage['round_turns'] ?? 0 ) );
+$ap_reserve_writer_args = is_array( $GLOBALS['RO_REQUESTS'][0]['args'] ?? null ) ? $GLOBALS['RO_REQUESTS'][0]['args'] : [];
+$ap_reserve_writer_body = isset( $ap_reserve_writer_args['body'] ) && is_string( $ap_reserve_writer_args['body'] ) ? (array) json_decode( $ap_reserve_writer_args['body'], true ) : $ap_reserve_writer_args;
+$ap_reserve_writer_req = (string) wp_json_encode( $ap_reserve_writer_body, JSON_UNESCAPED_UNICODE );
+ro_check( '#626 forced writer call includes the editor comments and the current draft', false !== strpos( $ap_reserve_writer_req, 'Διόρθωσε την πρώτη παράγραφο.' ) && false !== strpos( $ap_reserve_writer_req, 'Old title' ) );
 
 // With max_turns_per_round = 1 the post-turn limit check still drafts instead of escalating.
 ro_reset();
@@ -1348,7 +1352,8 @@ $ap_cost_out = $O::run_approval_round(
         'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Διόρθωσε την πρώτη παράγραφο.' ] ],
     ]
 );
-ro_check( '#626 approval comment revision does not force a draft when the cost ceiling is reached', is_array( $ap_cost_out ) && 'needs_editors' === ( $ap_cost_out['status'] ?? '' ) && null === ( $ap_cost_out['draft'] ?? null ) && 1 === $ap_cost_calls && 'not_done' === ( $ap_cost_out['comment_report'][0]['status'] ?? '' ) );
+$ap_cost_notice = get_post_meta( 953, $O::NOTICE_META, true );
+ro_check( '#626 approval comment revision does not force a draft and reports the cost stop reason when the cost ceiling is reached', is_array( $ap_cost_out ) && 'needs_editors' === ( $ap_cost_out['status'] ?? '' ) && 'max_cost_per_article' === ( $ap_cost_out['reason_code'] ?? '' ) && is_array( $ap_cost_notice ) && 'max_cost_per_article' === ( $ap_cost_notice['code'] ?? '' ) && null === ( $ap_cost_out['draft'] ?? null ) && 1 === $ap_cost_calls && 'not_done' === ( $ap_cost_out['comment_report'][0]['status'] ?? '' ) );
 
 // An approval round without saved comments never forces a draft at the turn limit.
 ro_reset();
@@ -1400,6 +1405,38 @@ $ap_noreq_run = $O::run(
     } ]
 );
 ro_check( '#626 approval run without a request does not force a draft', is_array( $ap_noreq_run ) && 'needs_editors' === ( $ap_noreq_run['status'] ?? '' ) && 'max_turns_per_round' === ( $ap_noreq_run['reason_code'] ?? '' ) && 1 === $ap_noreq_calls && 0 === count( $GLOBALS['RO_REQUESTS'] ) );
+
+// A no-op answer records the question marker so a later stale replay cannot grant headroom.
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_article'] = 20;
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_max_turns_per_round']   = 8;
+$GLOBALS['POSTS_STORE'][956] = [ 'ID' => 956, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'No-op answer marker', 'post_content' => '' ];
+update_post_meta( 956, $O::USAGE_META, [ 'article_turns' => 0, 'round' => 1, 'round_turns' => 0, 'round_searches' => 0, 'extra_turns' => 0, 'extra_round_turns' => 0, 'cost_article_usd' => 0.1 ] );
+$noop_ctx = [
+    'post_id'            => 956,
+    'date'               => '2026-12-28',
+    'round'              => 1,
+    'goal'               => 'No-op answered question',
+    'topic_key'          => 'roads',
+    'resume_question_id' => 6239,
+    'human_answers'      => [ [
+        'question_id'    => 6239,
+        'question'       => 'Draft blocked.',
+        'answer'         => 'Use the official table value 42.',
+        'decline_reason' => '',
+        'action'         => 'answer',
+        'status'         => 'answered',
+        'answered_by'    => 9,
+        'answered_at'    => time(),
+        'reason'         => 'review_blocking_findings',
+    ] ],
+];
+$noop_run  = $O::run( $noop_ctx, [ 'decide' => static function () { return [ 'decision' => 'report', 'reason' => 'No headroom needed.' ]; } ] );
+$noop_meta = get_post_meta( 956, $O::USAGE_META, true );
+update_post_meta( 956, $O::USAGE_META, array_merge( (array) $noop_meta, [ 'article_turns' => 8, 'round_turns' => 8 ] ) );
+$noop_replay = $O::run( $noop_ctx, [ 'decide' => static function () { return [ 'decision' => 'report', 'reason' => 'Stale replay.' ]; } ] );
+$noop_replay_usage = $O::usage( 956, '2026-12-28', 1 );
+ro_check( '#623 no-op answered question records the marker so a stale replay does not grant headroom', 'report' === ( $noop_run['status'] ?? '' ) && 0 === (int) ( $noop_meta['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_meta['extra_turns'] ?? -1 ) && 6239 === (int) ( $noop_meta['headroom_qid'] ?? 0 ) && 'needs_editors' === ( $noop_replay['status'] ?? '' ) && 'max_turns_per_round' === ( $noop_replay['reason_code'] ?? '' ) && 0 === (int) ( $noop_replay_usage['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_replay_usage['extra_turns'] ?? -1 ) );
 
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";

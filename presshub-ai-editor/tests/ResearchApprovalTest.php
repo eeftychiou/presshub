@@ -1094,7 +1094,7 @@ $c626_cost = $A::submit_comments( $post_id, $tok, 'Add background after the cost
 $st626_cost = $A::get_state( $post_id );
 $box626_cost = $A::render_box( get_post( $post_id ) );
 $cr626_cost = (array) ( $st626_cost['comment_report'][0] ?? [] );
-rap_check( '#626 comment revision stopped on cost limit keeps the comments and Run pending comments', is_wp_error( $c626_cost ) && 'awaiting_approval' === ( $st626_cost['approval_state'] ?? '' ) && 0 === (int) ( $st626_cost['comment_round'] ?? -1 ) && 1 === count( (array) ( $st626_cost['round_comments'] ?? [] ) ) && 'Add background after the cost stop #626.' === (string) ( $st626_cost['round_comments'][0]['text'] ?? '' ) && $A::can_run_pending_comments( $st626_cost ) && false !== strpos( $box626_cost, 'value="run_pending_comments"' ) && 'not_done' === ( $cr626_cost['status'] ?? '' ) );
+rap_check( '#626 comment revision stopped on cost limit keeps the comments and Run pending comments', is_wp_error( $c626_cost ) && false !== stripos( $c626_cost->get_error_message(), 'cost limit' ) && 'awaiting_approval' === ( $st626_cost['approval_state'] ?? '' ) && 0 === (int) ( $st626_cost['comment_round'] ?? -1 ) && 1 === count( (array) ( $st626_cost['round_comments'] ?? [] ) ) && 'Add background after the cost stop #626.' === (string) ( $st626_cost['round_comments'][0]['text'] ?? '' ) && $A::can_run_pending_comments( $st626_cost ) && false !== strpos( $box626_cost, 'value="run_pending_comments"' ) && 'not_done' === ( $cr626_cost['status'] ?? '' ) );
 
 // A comment revision that timed out keeps the saved comments and offers Run pending comments.
 $reset_world( [ 'presshub_ai_research_round_max_loops' => 2 ] );

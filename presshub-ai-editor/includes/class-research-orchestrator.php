@@ -481,6 +481,8 @@ class PressHub_AI_Research_Orchestrator {
         $add_round   = max( 0, $target_round_limit - (int) $before['round_limit'] );
         $add_article = max( 0, $target_article_limit - (int) $before['article_limit'] );
         if ( 0 === $add_round && 0 === $add_article ) {
+            $usage['headroom_qid'] = $question_id;
+            self::save_usage( $post_id, $date, $usage );
             return $usage;
         }
         $usage['extra_round_turns'] = min( $base_round, max( 0, (int) ( $usage['extra_round_turns'] ?? 0 ) ) + $add_round );
@@ -1348,7 +1350,7 @@ class PressHub_AI_Research_Orchestrator {
         $force_draft = ! empty( $context['force_draft'] );
         if ( ! $force_draft ) {
             $usage = self::grant_answered_question_headroom( $context, $post_id, $date, $round, $usage, $limits );
-            $pre = self::limit_stop( $usage, $limits );
+            $pre = self::limit_stop_for_context( $context, $usage, $limits );
             if ( null !== $pre ) {
                 return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
             }
@@ -1450,8 +1452,10 @@ class PressHub_AI_Research_Orchestrator {
             ];
         }
         while ( true ) {
-            $pre = self::limit_stop( $usage, $limits );
+            $pre = self::limit_stop_for_context( $context, $usage, $limits );
             if ( null !== $pre ) {
+                // Approval revisions are reset to round_turns 0 before run(); the refused-call cap,
+                // the reserve below and the post-turn check cover them (and keep cost stops first).
                 if ( 'max_turns_per_round' === (string) ( $pre['code'] ?? '' ) && self::can_draft_round_one( $context, $round ) ) {
                     return self::reserved_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
                 }
@@ -1517,7 +1521,7 @@ class PressHub_AI_Research_Orchestrator {
                 $usage['article_turns'] = max( 0, (int) $usage['article_turns'] - 1 );
                 $usage['round_turns']   = max( 0, (int) $usage['round_turns'] - 1 );
                 self::save_usage( $post_id, $date, $usage );
-                $pre = self::limit_stop( $usage, $limits );
+                $pre = self::limit_stop_for_context( $context, $usage, $limits );
                 if ( null !== $pre ) {
                     return self::escalate( $context, $usage, $limits, $pre['code'], $pre['message'], $pre['details'], $summaries, $events, $records );
                 }
@@ -1846,7 +1850,7 @@ class PressHub_AI_Research_Orchestrator {
                 ];
             }
 
-            $post = self::limit_stop( $usage, $limits );
+            $post = self::limit_stop_for_context( $context, $usage, $limits );
             if ( null !== $post ) {
                 if ( 'max_turns_per_round' === (string) ( $post['code'] ?? '' ) && self::can_reserve_draft( $context, $round, $usage, $limits ) ) {
                     return self::reserved_draft_result( $context, $usage, $limits, $summaries, $events, $records, $prompt_refs, $latest_draft, $draft_dirty, $opened, $role_reviews );
@@ -1881,6 +1885,22 @@ class PressHub_AI_Research_Orchestrator {
             return true;
         }
         return self::can_draft_approval_round( $context ) && null === self::cost_limit_stop( $usage, $limits );
+    }
+
+    /**
+     * #626: in an approval revision a cost ceiling takes precedence over a round
+     * turn-limit stop when both are reached on the same turn, so editors are not
+     * offered a CONTINUE that cannot succeed until the cost cap changes.
+     */
+    private static function limit_stop_for_context( array $context, array $usage, array $limits ): ?array {
+        $stop = self::limit_stop( $usage, $limits );
+        if ( null !== $stop && self::can_draft_approval_round( $context ) ) {
+            $cost_stop = self::cost_limit_stop( $usage, $limits );
+            if ( null !== $cost_stop ) {
+                return $cost_stop;
+            }
+        }
+        return $stop;
     }
 
     /**
@@ -3248,6 +3268,9 @@ class PressHub_AI_Research_Orchestrator {
 
         return [
             'status'                => is_array( $run_out ) ? (string) ( $run_out['status'] ?? 'ready' ) : 'ready',
+            'escalated'             => is_array( $run_out ) && ! empty( $run_out['escalated'] ),
+            'reason_code'           => is_array( $run_out ) ? (string) ( $run_out['reason_code'] ?? '' ) : '',
+            'reason'                => is_array( $run_out ) ? (string) ( $run_out['reason'] ?? '' ) : '',
             'draft'                 => is_array( $run_out ) && isset( $run_out['draft'] ) ? $run_out['draft'] : null,
             'comment_report'        => $report,
             'sorted_comments'       => $sorted,
