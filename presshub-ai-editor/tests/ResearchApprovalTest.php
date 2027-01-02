@@ -796,7 +796,13 @@ $combined = $A::combine_comments( [
     [ 'comment_id' => 'c2', 'approver_id' => 10, 'text' => 'Remove the Cyprus tax figure from paragraph 2.' ],
     [ 'comment_id' => 'c3', 'approver_id' => 11, 'text' => 'Keep the Cyprus tax figure in paragraph 2.' ],
 ] );
-rap_check( 'combine_comments deduplicates identical requests and detects direct conflicts', 2 === count( $combined['pooled'] ) && [ 9, 10 ] === $combined['pooled'][0]['approvers'] && 1 === count( $combined['conflicts'] ) );
+rap_check( 'combine_comments deduplicates identical requests and leaves conflict detection to the orchestrator', 2 === count( $combined['pooled'] ) && [ 9, 10 ] === $combined['pooled'][0]['approvers'] && [] === $combined['conflicts'] );
+
+$non_conflict = $A::combine_comments( [
+    [ 'comment_id' => 'c4', 'approver_id' => 9, 'text' => 'Remove the repetitive intro about the minister.' ],
+    [ 'comment_id' => 'c5', 'approver_id' => 10, 'text' => 'Add the minister quote from Parliament.' ],
+] );
+rap_check( 'combine_comments does not flag bag-of-words false conflicts sharing a noun', 2 === count( $non_conflict['pooled'] ) && [] === $non_conflict['conflicts'] );
 
 // Setup Check errors when research articles on and approvers empty.
 $GLOBALS['OPTIONS_STORE'] = [ 'presshub_ai_research_articles_enabled' => 1, 'presshub_ai_research_approvers' => [] ];

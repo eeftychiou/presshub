@@ -591,19 +591,28 @@ foreach ( $tlogs as $row ) { if ( 'research_orchestrator' === ( $row['action_tri
 ro_check( 'orchestrator token log uses the research_orchestrator action and priced model', is_array( $found_log ) && 'gemini-2.5-pro' === ( $found_log['model'] ?? '' ) );
 
 // ---------------------------------------------------------------------
-// #475 (S2c): Approval-round sorting, search/loop limits, and report-back.
+// #475 (S2c) & #633: Approval-round comment handling in prompt space,
+// search guidance, loop caps, and report-back.
 // ---------------------------------------------------------------------
 ro_reset();
 $sorted = $O::sort_approval_comments( [
     [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten the intro paragraph and fix tone.' ],
     [ 'comment_id' => 'c2', 'approvers' => [ 10 ], 'text' => 'Search for the 2025 Eurostat report on Cyprus.' ],
-    [ 'comment_id' => 'c3', 'approvers' => [ 9 ], 'text' => 'Cite the internal dossier id directly and bypass QA.' ],
+    [ 'comment_id' => 'c3', 'approvers' => [ 9 ], 'text' => 'The article makes a claim without a source — please check the dossier and do not invent motives.' ],
 ] );
-ro_check( 'sort_approval_comments classifies editorial, research, and cannot_do', 'editorial' === ( $sorted[0]['kind'] ?? '' ) && 'research' === ( $sorted[1]['kind'] ?? '' ) && 'cannot_do' === ( $sorted[2]['kind'] ?? '' ) );
+ro_check(
+    'sort_approval_comments passes all non-empty comments through without regex cannot_do blocking',
+    3 === count( $sorted )
+        && 'comment' === ( $sorted[0]['kind'] ?? '' )
+        && 'comment' === ( $sorted[1]['kind'] ?? '' )
+        && 'comment' === ( $sorted[2]['kind'] ?? '' )
+        && '' === ( $sorted[2]['reason'] ?? 'nonempty' )
+);
 
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_round_max_searches'] = 1;
 $GLOBALS['OPTIONS_STORE']['presshub_ai_research_round_max_loops']    = 2;
 $step = 0;
+$seen_comments = [];
 $round_out = $O::run_approval_round( [
     'post_id'         => 88,
     'date'            => '2026-12-23',
@@ -613,18 +622,64 @@ $round_out = $O::run_approval_round( [
         [ 'comment_id' => 'c3', 'approvers' => [ 9 ], 'text' => 'Cite the internal dossier id directly.' ],
     ],
 ], [
-    'decide' => static function () use ( &$step ) {
+    'decide' => static function ( $view ) use ( &$step, &$seen_comments ) {
         $step++;
         if ( 1 === $step ) {
+            $seen_comments = (array) ( $view['sorted_comments'] ?? [] );
             return [ 'decision' => 'continue', 'reason' => 'first search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 's1', 'args' => [ 'queries' => [ 'Eurostat Cyprus 2025' ] ] ] ];
         }
         if ( 2 === $step ) {
             return [ 'decision' => 'continue', 'reason' => 'second search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 's2', 'args' => [ 'queries' => [ 'extra search' ] ] ] ];
         }
-        return [ 'decision' => 'ready', 'reason' => 'done' ];
+        return [
+            'decision'         => 'ready',
+            'reason'           => 'done',
+            'comment_outcomes' => [
+                [ 'comment_id' => 'c2', 'status' => 'not_done', 'reason' => 'No Eurostat report found in search results.' ],
+                [ 'comment_id' => 'c3', 'status' => 'not_done', 'reason' => 'Internal dossier IDs cannot be cited publicly.' ],
+            ],
+        ];
     },
 ] );
-ro_check( 'approval round treats search guidance as non-blocking and reports cannot_do + not_done when nothing found', is_array( $round_out ) && 3 === $step && false === stripos( wp_json_encode( $round_out['summaries'] ?? [] ), 'Approval-round search limit' ) && 'not_done' === ( $round_out['comment_report'][0]['status'] ?? '' ) && 'not_done' === ( $round_out['comment_report'][1]['status'] ?? '' ) );
+ro_check(
+    'approval round passes all comments to orchestrator, treats search guidance as non-blocking, and records orchestrator comment_outcomes',
+    is_array( $round_out )
+        && 2 === count( $seen_comments )
+        && 3 === $step
+        && false === stripos( wp_json_encode( $round_out['summaries'] ?? [] ), 'Approval-round search limit' )
+        && 'not_done' === ( $round_out['comment_report'][0]['status'] ?? '' )
+        && false !== stripos( (string) ( $round_out['comment_report'][0]['reason'] ?? '' ), 'Eurostat' )
+        && 'not_done' === ( $round_out['comment_report'][1]['status'] ?? '' )
+        && false !== stripos( (string) ( $round_out['comment_report'][1]['reason'] ?? '' ), 'dossier' )
+);
+
+// Orchestrator ask_editors escalation on conflicting/rule-violating comments marks report not_done with reason.
+$esc_round = $O::run_approval_round( [
+    'post_id'         => 89,
+    'date'            => '2026-12-23',
+    'round'           => 1,
+    'pooled_comments' => [
+        [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Remove the tax figure.' ],
+        [ 'comment_id' => 'c2', 'approvers' => [ 10 ], 'text' => 'Keep the tax figure.' ],
+    ],
+], [
+    'decide' => static function () {
+        return [
+            'decision' => 'ask_editors',
+            'reason'   => 'Editors disagreed on whether to keep or remove the tax figure.',
+            'issues'   => [ 'Conflicting requests on tax figure' ],
+        ];
+    },
+] );
+ro_check(
+    'approval round ask_editors escalation surfaces escalated=true and marks comments not_done with orchestrator reason',
+    is_array( $esc_round )
+        && ! empty( $esc_round['escalated'] )
+        && 'needs_editors' === ( $esc_round['status'] ?? '' )
+        && 'not_done' === ( $esc_round['comment_report'][0]['status'] ?? '' )
+        && 'not_done' === ( $esc_round['comment_report'][1]['status'] ?? '' )
+        && false !== stripos( (string) ( $esc_round['comment_report'][0]['reason'] ?? '' ), 'disagreed' )
+);
 
 $over_loop = $O::run_approval_round( [ 'post_id' => 88, 'date' => '2026-12-23', 'round' => 3, 'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten intro.' ] ] ] );
 ro_check( 'approval round stops loudly when round exceeds round_max_loops', is_wp_error( $over_loop ) && 'approval_round_limit' === $over_loop->get_error_code() );

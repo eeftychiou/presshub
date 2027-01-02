@@ -6501,6 +6501,7 @@ class PressHub_AI_Settings_Storage {
     private const LEGACY_RESEARCH_TOPIC_PROMPT_HASHES = [
         'f6f3ad65082a350efff8ec7702bb84468697f5b36138ad66dc2ab369becf63d1', // #434: before #460 (no story_summary/key_names; string web queries).
         'd95ef1f0db2d5ac6c4666f434594e0bc9e1089187be1f21af7225cd213de07a5', // #460/#462-pre: no per-query language objects (#462).
+        'fc5e72b1b09876831b6b61c28561e3add64a4cc9c670ae4d59846bb68c3f085a', // #564/#633-pre: rigid story_summary/key_names/count rules in prompt.
     ];
 
     public static function is_legacy_research_topic_prompt( string $prompt ): bool {
