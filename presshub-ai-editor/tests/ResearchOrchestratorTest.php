@@ -1731,8 +1731,6 @@ $noop_replay = $O::run( $noop_ctx, [ 'decide' => static function () { return [ '
 $noop_replay_usage = $O::usage( 956, '2026-12-28', 1 );
 ro_check( '#623 no-op answered question records the marker so a stale replay does not grant headroom', 'report' === ( $noop_run['status'] ?? '' ) && 0 === (int) ( $noop_meta['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_meta['extra_turns'] ?? -1 ) && 6239 === (int) ( $noop_meta['headroom_qid'] ?? 0 ) && 'needs_editors' === ( $noop_replay['status'] ?? '' ) && 'max_turns_per_round' === ( $noop_replay['reason_code'] ?? '' ) && 0 === (int) ( $noop_replay_usage['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_replay_usage['extra_turns'] ?? -1 ) );
 
-ro_check( '#623 no-op answered question records the marker so a stale replay does not grant headroom', 'report' === ( $noop_run['status'] ?? '' ) && 0 === (int) ( $noop_meta['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_meta['extra_turns'] ?? -1 ) && 6239 === (int) ( $noop_meta['headroom_qid'] ?? 0 ) && 'needs_editors' === ( $noop_replay['status'] ?? '' ) && 'max_turns_per_round' === ( $noop_replay['reason_code'] ?? '' ) && 0 === (int) ( $noop_replay_usage['extra_round_turns'] ?? -1 ) && 0 === (int) ( $noop_replay_usage['extra_turns'] ?? -1 ) );
-
 // ---------------------------------------------------------------------
 // #636: blocked search rolls back round_searches / round1_searches.
 // ---------------------------------------------------------------------

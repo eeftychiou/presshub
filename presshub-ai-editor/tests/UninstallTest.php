@@ -207,6 +207,16 @@ class UninstallTest
         $GLOBALS['USERS']           = [ 1, 2 ];
         $GLOBALS['GET_POSTS_RESULT'] = [ 101, 102 ];
         $GLOBALS['CLEARED_HOOKS']    = [];
+        // #638: Research Orchestrator post meta on a surviving normal post (999 is not deleted).
+        $GLOBALS['POST_META_STORE'] = [
+            999 => [
+                '_presshub_research_orchestrator_checkpoint' => [ 'scope' => 'topic:1' ],
+                '_presshub_research_orchestrator_summary'    => [ 'rounds' => 1 ],
+                '_presshub_research_orchestrator_usage'      => [ 'article_turns' => 1 ],
+                '_presshub_research_orchestrator_notice'     => 'notice',
+                'unrelated_meta'                             => 'must-survive',
+            ],
+        ];
 
         defined( 'WP_UNINSTALL_PLUGIN' ) || define( 'WP_UNINSTALL_PLUGIN', 'presshub-ai-editor/presshub-ai-editor.php' );
         self::run_uninstall();
@@ -238,6 +248,14 @@ class UninstallTest
             if ( ! in_array( $hook, $cleared, true ) ) {
                 $failures[] = "Uninstall should wp_clear_scheduled_hook( '{$hook}' ); cleared: " . json_encode( $cleared );
             }
+        }
+        foreach ( [ '_presshub_research_orchestrator_checkpoint', '_presshub_research_orchestrator_summary', '_presshub_research_orchestrator_usage', '_presshub_research_orchestrator_notice' ] as $orch_meta_key ) {
+            if ( isset( $GLOBALS['POST_META_STORE'][999][ $orch_meta_key ] ) ) {
+                $failures[] = "Uninstall should delete post meta {$orch_meta_key}; remaining: " . json_encode( array_keys( (array) ( $GLOBALS['POST_META_STORE'][999] ?? [] ) ) );
+            }
+        }
+        if ( ( $GLOBALS['POST_META_STORE'][999]['unrelated_meta'] ?? null ) !== 'must-survive' ) {
+            $failures[] = 'Uninstall must not delete unrelated post meta.';
         }
         // The per-user path must batch: 200 at a time, never unbounded.
         foreach ( $GLOBALS['GET_USERS_ARGS'] as $args ) {
@@ -403,6 +421,7 @@ class UninstallTest
             $GLOBALS['USERS'],
             $GLOBALS['GET_USERS_ARGS'],
             $GLOBALS['GET_POSTS_ARGS'],
+            $GLOBALS['POST_META_STORE'],
             $GLOBALS['wpdb']
         );
         $GLOBALS['GET_USERS_ARGS']  = [];

@@ -1620,6 +1620,121 @@ ri_check(
     && null === PressHub_AI_Research_Orchestrator::load_checkpoint( $cp_pid )
 );
 
+// ---------------------------------------------------------------------
+// #638: checkpoint resume past MAX_ATTEMPTS keeps the Hub Retry manual_override.
+// ---------------------------------------------------------------------
+$reset_world( [
+    'presshub_ai_research_articles_enabled'                 => 1,
+    'presshub_ai_research_orchestrator_max_turns_per_round' => 8,
+    'presshub_ai_research_orchestrator_max_turns_per_article' => 20,
+] );
+$mo_date  = '2026-12-31';
+$mo_topic = array_merge( $topic, [ 'slug' => 'mo-topic', 'topic_key' => 'mo-topic', 'story_key' => 'mo-topic', 'status' => 'pending', 'attempts' => $RA::MAX_ATTEMPTS, 'manual_override' => true, 'evidence_pack' => $pack ] );
+$RA::save_run_state( $mo_date, [ 'date' => $mo_date, 'status' => 'running', 'step' => 'draft', 'topics' => [ $mo_topic ], 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
+$mo_pid = $RA::ensure_working_post( $mo_date, $mo_topic );
+$sync_posts();
+PressHub_AI_Journalist_History::record_work_request( (int) $mo_pid, PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $mo_date, $mo_topic, $pack, (int) $mo_pid, 'orchestrator' ), $pack );
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$mo_clock = 30000.0;
+PressHub_AI_Research_Orchestrator::set_clock( static function () use ( &$mo_clock ) {
+    return $mo_clock;
+} );
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) use ( &$mo_clock ) {
+    $tools['mo_wait'] = [
+        'label'       => 'Manual override checkpoint wait',
+        'description' => 'Advances fake clock past 300s budget',
+        'cost_class'  => 'deterministic',
+        'required'    => [],
+        'call'        => static function () use ( &$mo_clock ) {
+            $mo_clock += 350.0;
+            return [ 'ok' => true ];
+        },
+    ];
+    return $tools;
+}, 'priority' => 10, 'accepted_args' => 1 ];
+$queue_openai( [ wp_json_encode( [ 'decision' => 'continue', 'reason' => 'wait once', 'assignment' => [ 'tool' => 'mo_wait', 'reason' => 'step', 'args' => [] ] ] ) ] );
+$mo_tick1 = $RA::step( $mo_date, 'mo-topic' );
+$mo_t1    = $mo_tick1['topics'][0] ?? [];
+ri_check(
+    '#638 Hub Retry override survives a checkpoint tick (attempts restored, manual_override kept)',
+    is_array( $mo_tick1 )
+    && 'pending' === ( $mo_t1['status'] ?? '' )
+    && $RA::MAX_ATTEMPTS === (int) ( $mo_t1['attempts'] ?? -1 )
+    && ! empty( $mo_t1['manual_override'] )
+    && is_array( PressHub_AI_Research_Orchestrator::load_checkpoint( $mo_pid, 'topic:1' ) )
+);
+PressHub_AI_Research_Orchestrator::set_clock( null );
+$queue_openai( [ $orch_ready, $article_json( 'Μετά από checkpoint override' ) ] );
+$mo_tick2 = $RA::step( $mo_date, 'mo-topic' );
+unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );
+$mo_t2 = $mo_tick2['topics'][0] ?? [];
+ri_check(
+    '#638 checkpoint resume past MAX_ATTEMPTS completes the manual override topic',
+    is_array( $mo_tick2 )
+    && 'done' === ( $mo_t2['status'] ?? '' )
+    && $RA::MAX_ATTEMPTS + 1 === (int) ( $mo_t2['attempts'] ?? -1 )
+    && null === PressHub_AI_Research_Orchestrator::load_checkpoint( $mo_pid )
+);
+
+// ---------------------------------------------------------------------
+// #638: a failed checkpoint reschedule is logged at WARNING with structured context.
+// ---------------------------------------------------------------------
+$reset_world( [
+    'presshub_ai_research_articles_enabled'                 => 1,
+    'presshub_ai_research_orchestrator_max_turns_per_round' => 8,
+    'presshub_ai_research_orchestrator_max_turns_per_article' => 20,
+] );
+$rs_date    = '2027-01-02';
+$rs_topic   = array_merge( $topic, [ 'slug' => 'cp-sched', 'topic_key' => 'cp-sched', 'story_key' => 'cp-sched', 'status' => 'pending', 'attempts' => 0, 'evidence_pack' => $pack ] );
+$RA::save_run_state( $rs_date, [ 'date' => $rs_date, 'status' => 'running', 'step' => 'draft', 'topics' => [ $rs_topic ], 'attempts' => 0, 'started_at' => time(), 'updated_at' => time(), 'next_at' => 0, 'error' => '' ] );
+$rs_pid = $RA::ensure_working_post( $rs_date, $rs_topic );
+$sync_posts();
+PressHub_AI_Journalist_History::record_work_request( (int) $rs_pid, PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $rs_date, $rs_topic, $pack, (int) $rs_pid, 'orchestrator' ), $pack );
+$rs_log_file = sys_get_temp_dir() . '/presshub-ri-sched-' . uniqid() . '.log';
+file_put_contents( $rs_log_file, '' );
+PressHub_AI_Logger::set_log_file_path( $rs_log_file );
+$GLOBALS['SCHEDULED_EVENTS'] = [];
+$rs_clock = 40000.0;
+PressHub_AI_Research_Orchestrator::set_clock( static function () use ( &$rs_clock ) {
+    return $rs_clock;
+} );
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) use ( &$rs_clock ) {
+    $tools['rs_wait'] = [
+        'label'       => 'Reschedule checkpoint wait',
+        'description' => 'Advances fake clock past 300s budget',
+        'cost_class'  => 'deterministic',
+        'required'    => [],
+        'call'        => static function () use ( &$rs_clock ) {
+            $rs_clock += 350.0;
+            return [ 'ok' => true ];
+        },
+    ];
+    return $tools;
+}, 'priority' => 10, 'accepted_args' => 1 ];
+$queue_openai( [ wp_json_encode( [ 'decision' => 'continue', 'reason' => 'wait once', 'assignment' => [ 'tool' => 'rs_wait', 'reason' => 'step', 'args' => [] ] ] ) ] );
+$GLOBALS['SCHEDULE_SINGLE_EVENT_FAIL'] = true;
+$rs_step = $RA::step( $rs_date, 'cp-sched' );
+$GLOBALS['SCHEDULE_SINGLE_EVENT_FAIL'] = false;
+PressHub_AI_Research_Orchestrator::set_clock( null );
+unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );
+$rs_log      = (string) @file_get_contents( $rs_log_file );
+PressHub_AI_Logger::set_log_file_path( null );
+@unlink( $rs_log_file );
+$rs_events = array_values( array_filter( (array) $GLOBALS['SCHEDULED_EVENTS'], static function ( $e ) use ( $RA, $rs_date ) { return $RA::STEP_HOOK === ( $e['hook'] ?? '' ) && [ $rs_date, 'cp-sched' ] === ( $e['args'] ?? [] ); } ) );
+ri_check(
+    '#638 failed checkpoint reschedule is checked and logged at WARNING with structured context',
+    is_array( $rs_step )
+    && 'pending' === ( $rs_step['topics'][0]['status'] ?? '' )
+    && 0 === (int) ( $rs_step['topics'][0]['attempts'] ?? -1 )
+    && is_array( PressHub_AI_Research_Orchestrator::load_checkpoint( $rs_pid, 'topic:1' ) )
+    && [] === $rs_events
+    && false !== strpos( $rs_log, '[WARNING]' )
+    && false !== strpos( $rs_log, 'could not reschedule the checkpointed topic' )
+    && false !== strpos( $rs_log, '"date":"' . $rs_date . '"' )
+    && false !== strpos( $rs_log, '"slug":"cp-sched"' )
+    && false !== strpos( $rs_log, '"hook":"' . $RA::STEP_HOOK . '"' )
+);
+
 if ( $failures > 0 ) {
     echo "ResearchIntegrationTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );
