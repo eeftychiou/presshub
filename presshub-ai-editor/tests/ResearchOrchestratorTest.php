@@ -888,6 +888,37 @@ ro_check(
         && [] === ( $mixed_round['comment_report'][1]['searches_tried'] ?? null )
 );
 
+// Outcome-less escalated round with comment_id-tagged search: only the tagged comment gets searches_tried (nit #2).
+ro_reset();
+$pr634_mode = 'found_search_and_revise';
+$pr634_step = 0;
+$esc_tagged_round = $O::run_approval_round( [
+    'post_id'         => 95,
+    'date'            => '2026-12-23',
+    'round'           => 1,
+    'draft'           => $pr634_draft,
+    'pooled_comments' => [
+        [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Verify the Eurostat number.' ],
+        [ 'comment_id' => 'c2', 'approvers' => [ 10 ], 'text' => 'Shorten the final paragraph.' ],
+    ],
+], [
+    'decide' => static function () use ( &$pr634_step ) {
+        $pr634_step++;
+        if ( 1 === $pr634_step ) {
+            return [ 'decision' => 'continue', 'reason' => 'search', 'assignment' => [ 'tool' => 'web_search', 'reason' => 'eurostat', 'comment_id' => 'c1', 'args' => [ 'queries' => [ 'Eurostat 2025' ] ] ] ];
+        }
+        return [ 'decision' => 'ask_editors', 'reason' => 'Need editor decision before revising.' ];
+    },
+] );
+$pr634_mode = '';
+ro_check(
+    'outcome-less escalated round attributes tagged searches_tried only to the matching comment',
+    is_array( $esc_tagged_round )
+        && ! empty( $esc_tagged_round['escalated'] )
+        && ! empty( $esc_tagged_round['comment_report'][0]['searches_tried'] )
+        && [] === ( $esc_tagged_round['comment_report'][1]['searches_tried'] ?? null )
+);
+
 $over_loop = $O::run_approval_round( [ 'post_id' => 88, 'date' => '2026-12-23', 'round' => 3, 'pooled_comments' => [ [ 'comment_id' => 'c1', 'approvers' => [ 9 ], 'text' => 'Tighten intro.' ] ] ] );
 ro_check( 'approval round stops loudly when round exceeds round_max_loops', is_wp_error( $over_loop ) && 'approval_round_limit' === $over_loop->get_error_code() );
 

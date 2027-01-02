@@ -327,7 +327,14 @@ rt_check( 'parse_topics joins all dropped slot reasons when zero topics survive'
 $reset_world();
 $GLOBALS['JT_QUEUE'] = [ $answer( [ $topic( 'bad-a', 'bad-a', '', [ 'title' => '' ] ), $topic( 'bad-b', 'bad-b', '', [ 'story_key' => '' ] ) ] ), 'not json' ];
 $no_top_slots = $TS::select( [ 'date' => '2026-12-20' ] );
-rt_check( 'no_topics result carries rejected_slots after retries exhaust', is_array( $no_top_slots ) && 'no_topics' === ( $no_top_slots['status'] ?? '' ) && isset( $no_top_slots['rejected_slots'] ) && is_array( $no_top_slots['rejected_slots'] ) );
+rt_check(
+    'no_topics result carries rejected_slots after retries exhaust',
+    is_array( $no_top_slots )
+        && 'no_topics' === ( $no_top_slots['status'] ?? '' )
+        && ! empty( $no_top_slots['rejected_slots'] )
+        && 1 === (int) ( $no_top_slots['rejected_slots'][0]['index'] ?? 0 )
+        && 'bad-a' === (string) ( $no_top_slots['rejected_slots'][0]['slug'] ?? '' )
+);
 // Per-topic validation: one invalid topic is dropped with WARNING while valid sibling is kept.
 $reset_world();
 @file_put_contents( $rt_log, '' );

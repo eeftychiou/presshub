@@ -3255,7 +3255,10 @@ class PressHub_AI_Research_Orchestrator {
 
         $report = [];
         foreach ( $sorted as $c ) {
-            $cid   = (string) ( $c['comment_id'] ?? '' );
+            $cid              = (string) ( $c['comment_id'] ?? '' );
+            $comment_searches = ! empty( $searches_by_comment )
+                ? (array) ( $searches_by_comment[ $cid ] ?? [] )
+                : $searches_tried;
             $entry = [
                 'comment_id'     => $cid,
                 'approvers'      => $c['approvers'],
@@ -3275,7 +3278,7 @@ class PressHub_AI_Research_Orchestrator {
                         $entry['sources_used'] = $sources_added;
                     }
                 } elseif ( 'not_done' !== $entry['status'] && ! empty( $sources_added ) ) {
-                    $entry['searches_tried'] = $searches_tried;
+                    $entry['searches_tried'] = $comment_searches;
                     $entry['sources_used']   = $sources_added;
                 }
             } elseif ( $escalated ) {
@@ -3283,11 +3286,11 @@ class PressHub_AI_Research_Orchestrator {
                 $entry['reason'] = '' !== $run_reason
                     ? $run_reason
                     : __( 'The Research Orchestrator stopped and asked editors to decide.', 'presshub-ai-editor' );
-                if ( ! empty( $searches_tried ) ) {
-                    $entry['searches_tried'] = $searches_tried;
+                if ( ! empty( $comment_searches ) ) {
+                    $entry['searches_tried'] = $comment_searches;
                 }
-            } elseif ( ! empty( $searches_tried ) && empty( $sources_added ) ) {
-                $entry['searches_tried'] = $searches_tried;
+            } elseif ( ! empty( $comment_searches ) && empty( $sources_added ) ) {
+                $entry['searches_tried'] = $comment_searches;
                 if ( ! $draft_revised ) {
                     $entry['status'] = 'not_done';
                     $entry['reason'] = ( $search_failures > 0 || $search_limited )
@@ -3300,19 +3303,19 @@ class PressHub_AI_Research_Orchestrator {
             } elseif ( ! $draft_revised ) {
                 $entry['status'] = 'not_done';
                 $entry['reason'] = __( 'No revised draft was produced; the article was sent without this change.', 'presshub-ai-editor' );
-                if ( ! empty( $searches_tried ) ) {
-                    $entry['searches_tried'] = $searches_tried;
+                if ( ! empty( $comment_searches ) ) {
+                    $entry['searches_tried'] = $comment_searches;
                 }
-            } elseif ( ! empty( $searches_tried ) && ! empty( $sources_added ) && ( $search_failures > 0 || $search_limited ) ) {
+            } elseif ( ! empty( $comment_searches ) && ! empty( $sources_added ) && ( $search_failures > 0 || $search_limited ) ) {
                 $entry['status']         = 'done_in_part';
-                $entry['searches_tried'] = $searches_tried;
+                $entry['searches_tried'] = $comment_searches;
                 $entry['sources_used']   = $sources_added;
                 $entry['reason']         = __( 'Some searches failed or were skipped; the sources that were found were used.', 'presshub-ai-editor' );
             } else {
                 $entry['status'] = 'done';
                 $entry['reason'] = __( 'Handled in the new version.', 'presshub-ai-editor' );
-                if ( ! empty( $sources_added ) ) {
-                    $entry['searches_tried'] = $searches_tried;
+                if ( ! empty( $sources_added ) && ! empty( $comment_searches ) ) {
+                    $entry['searches_tried'] = $comment_searches;
                     $entry['sources_used']   = $sources_added;
                 }
             }

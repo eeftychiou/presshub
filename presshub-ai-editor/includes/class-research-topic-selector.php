@@ -382,7 +382,6 @@ class PressHub_AI_Research_Topic_Selector {
 
         while ( $attempt < self::MAX_ATTEMPTS ) {
             $attempt++;
-            $story_dropped = [];
             $context    = self::build_context( $date );
             $user       = self::build_user_prompt( $date, $count, $max_queries, $context );
             if ( $attempt > 1 ) {
@@ -489,8 +488,12 @@ class PressHub_AI_Research_Topic_Selector {
 
             $parsed = self::parse_topics( $decoded, $max_queries );
             if ( is_wp_error( $parsed ) ) {
-                $message = $parsed->get_error_message();
-                $code    = (string) $parsed->get_error_code();
+                $message  = $parsed->get_error_message();
+                $code     = (string) $parsed->get_error_code();
+                $err_data = $parsed->get_error_data();
+                if ( is_array( $err_data ) && ! empty( $err_data['dropped'] ) && is_array( $err_data['dropped'] ) ) {
+                    $story_dropped = array_values( $err_data['dropped'] );
+                }
                 if ( in_array( $code, [ 'research_query_language_mismatch', 'research_invalid_query_language' ], true ) || false !== stripos( $message, 'language' ) ) {
                     if ( class_exists( 'PressHub_AI_Knowledge_Cuts' ) ) {
                         PressHub_AI_Knowledge_Cuts::note_material( self::ACTION, 'topic chooser web_queries (missing/mismatched language)', 'no_room', count( PressHub_AI_Settings_Storage::get_research_search_languages() ), 0 );
@@ -909,7 +912,7 @@ class PressHub_AI_Research_Topic_Selector {
                 return trim( (string) ( $d['reason'] ?? '' ) );
             }, $dropped ), 'strlen' ) ) );
             $message = ! empty( $reasons ) ? implode( ' | ', $reasons ) : (string) $first['reason'];
-            return new WP_Error( (string) $first['code'], $message );
+            return new WP_Error( (string) $first['code'], $message, [ 'dropped' => $dropped ] );
         }
         return [ 'topics' => $out, 'quiet_reason' => '', 'dropped' => $dropped ];
     }
