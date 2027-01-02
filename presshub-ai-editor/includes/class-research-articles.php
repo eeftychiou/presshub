@@ -1171,7 +1171,8 @@ class PressHub_AI_Research_Articles {
             // #578: merge only this topic into the freshest state.
             $checkpointed_slug = '';
             if ( is_array( $result ) && ! empty( $result['checkpointed'] ) ) {
-                $result['attempts'] = $attempts_before;
+                $result['attempts']        = $attempts_before;
+                $result['manual_override'] = $had_override;
                 unset( $result['checkpointed'] );
                 $checkpointed_slug = $slug;
             }
@@ -1206,7 +1207,16 @@ class PressHub_AI_Research_Articles {
             if ( '' !== $checkpointed_slug && function_exists( 'wp_schedule_single_event' ) ) {
                 $cp_args = [ $date, $checkpointed_slug ];
                 if ( ! function_exists( 'wp_next_scheduled' ) || ! wp_next_scheduled( self::STEP_HOOK, $cp_args ) ) {
-                    wp_schedule_single_event( time() + 2, self::STEP_HOOK, $cp_args );
+                    $scheduled = wp_schedule_single_event( time() + 2, self::STEP_HOOK, $cp_args );
+                    if ( false === $scheduled || is_wp_error( $scheduled ) ) {
+                        if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                            PressHub_AI_Logger::warning( 'Research articles step could not reschedule the checkpointed topic; the hourly tick will pick it up.', [
+                                'date' => $date,
+                                'slug' => $checkpointed_slug,
+                                'hook' => self::STEP_HOOK,
+                            ] );
+                        }
+                    }
                 }
                 if ( function_exists( 'spawn_cron' ) ) {
                     spawn_cron();

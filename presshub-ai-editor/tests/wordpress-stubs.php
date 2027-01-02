@@ -555,6 +555,9 @@ if ( ! function_exists( 'wp_insert_post' ) ) {
 
 if ( ! function_exists( 'wp_schedule_single_event' ) ) {
     function wp_schedule_single_event( $timestamp, $hook, $args = [] ) {
+        if ( ! empty( $GLOBALS['SCHEDULE_SINGLE_EVENT_FAIL'] ) ) {
+            return false;
+        }
         $GLOBALS['SCHEDULED_EVENTS'][] = [ 'time' => $timestamp, 'hook' => $hook, 'args' => $args ];
         return true;
     }

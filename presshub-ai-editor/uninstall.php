@@ -425,6 +425,8 @@ $presshub_ai_uninstall_site = static function () use ( $presshub_ai_options ): v
         delete_post_meta_by_key( '_presshub_research_article_slot' );
         delete_post_meta_by_key( '_presshub_research_corrections' );
         delete_post_meta_by_key( '_presshub_research_corrections_html' );
+        delete_post_meta_by_key( '_presshub_research_orchestrator_checkpoint' );
+        delete_post_meta_by_key( '_presshub_research_orchestrator_summary' );
         delete_post_meta_by_key( '_presshub_research_orchestrator_usage' );
         delete_post_meta_by_key( '_presshub_research_orchestrator_notice' );
         delete_post_meta_by_key( '_presshub_light_story_source' );
