@@ -74,12 +74,12 @@ class PressHub_Model_Tasks {
         $temp    = static function ( string $opt, string $placeholder = '' ): array {
             return [ $opt => [ 'label' => __( 'Temperature', 'presshub-ai-editor' ), 'min' => '0', 'max' => '2', 'step' => '0.05', 'placeholder' => $placeholder, 'help' => __( 'How freely the model words its output, from 0 (most predictable) to 2.', 'presshub-ai-editor' ) ] ];
         };
-        $tokens  = static function ( string $opt, string $min = '64' ): array {
-            return [ $opt => [ 'label' => __( 'Max tokens', 'presshub-ai-editor' ), 'min' => $min, 'max' => '65536', 'step' => '1', 'placeholder' => __( 'provider', 'presshub-ai-editor' ), 'help' => __( 'Longest answer the model may write (64 to 65,536). Leave empty to use the provider\'s limit.', 'presshub-ai-editor' ) ] ];
+        $tokens  = static function ( string $opt, string $min = '64', string $placeholder = '', string $help = '' ): array {
+            return [ $opt => [ 'label' => __( 'Max tokens', 'presshub-ai-editor' ), 'min' => $min, 'max' => '65536', 'step' => '1', 'placeholder' => '' !== $placeholder ? $placeholder : __( 'provider', 'presshub-ai-editor' ), 'help' => '' !== $help ? $help : __( 'Longest answer the model may write (64 to 65,536). Leave empty to use the provider\'s limit.', 'presshub-ai-editor' ) ] ];
         };
-        $timeout = static function ( string $opt, string $min, string $max, string $placeholder = '' ): array {
+        $timeout = static function ( string $opt, string $min, string $max, string $placeholder = '', string $help = '' ): array {
             /* translators: 1: minimum seconds, 2: maximum seconds */
-            return [ $opt => [ 'label' => __( 'Timeout (s)', 'presshub-ai-editor' ), 'min' => $min, 'max' => $max, 'step' => '1', 'placeholder' => $placeholder, 'help' => sprintf( __( 'Seconds to wait for the model before giving up (%1$s to %2$s).', 'presshub-ai-editor' ), $min, $max ) ] ];
+            return [ $opt => [ 'label' => __( 'Timeout (s)', 'presshub-ai-editor' ), 'min' => $min, 'max' => $max, 'step' => '1', 'placeholder' => $placeholder, 'help' => '' !== $help ? $help : sprintf( __( 'Seconds to wait for the model before giving up (%1$s to %2$s).', 'presshub-ai-editor' ), $min, $max ) ] ];
         };
 
         return [
@@ -193,7 +193,9 @@ class PressHub_Model_Tasks {
                 'provider'  => 'presshub_ai_research_pdf_provider',
                 'providers' => 'text',
                 'model'     => 'presshub_ai_research_pdf_model',
-                'params'    => $temp( 'presshub_ai_research_pdf_temperature', '0' ) + $tokens( 'presshub_ai_research_pdf_max_tokens' ) + $timeout( 'presshub_ai_research_pdf_timeout', '10', '600', '300' ),
+                'params'    => $temp( 'presshub_ai_research_pdf_temperature', '0' )
+                    + $tokens( 'presshub_ai_research_pdf_max_tokens', '64', '8192', __( 'Longest answer the PDF reader model may write (64 to 65,536; includes thinking tokens on reasoning models). Default: 8,192.', 'presshub-ai-editor' ) )
+                    + $timeout( 'presshub_ai_research_pdf_timeout', '10', '600', '45', __( 'Seconds to wait for the PDF reader model before giving up (10 to 600). Default: 45.', 'presshub-ai-editor' ) ),
                 'module'    => 'research_pdf',
                 'feature'   => [ 'daily-briefing', 'briefing-research' ],
             ],

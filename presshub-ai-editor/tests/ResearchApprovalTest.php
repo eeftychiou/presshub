@@ -1205,17 +1205,18 @@ $_POST = [ '_wpnonce' => 'valid', 'post_id' => $cp_post, 'approval_action' => 'c
 try { $A::handle_action(); } catch ( Throwable $t ) { /* redirect */ }
 $_POST = [];
 $GLOBALS['SCHEDULED_EVENTS'] = [];
-$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_time_budget_seconds'][] = [ 'callback' => static function () {
-    return 0.000001;
-}, 'priority' => 10, 'accepted_args' => 2 ];
-$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) {
+$cp_clock = 10000.0;
+PressHub_AI_Research_Orchestrator::set_clock( static function () use ( &$cp_clock ) {
+    return $cp_clock;
+} );
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) use ( &$cp_clock ) {
     $tools['web_search'] = [
         'label'       => 'Web search stub',
-        'description' => 'Sleeps briefly then returns source',
+        'description' => 'Advances fake clock past 300s budget then returns source',
         'cost_class'  => 'search',
         'required'    => [],
-        'call'        => static function () {
-            usleep( 2000 );
+        'call'        => static function () use ( &$cp_clock ) {
+            $cp_clock += 350.0;
             return [ 'sources' => [ [ 'url' => 'https://example.org/cp-source', 'title' => 'CP Source', 'content' => 'Air connectivity data.', 'language' => 'en', 'source_type' => 'web_search' ] ] ];
         },
     ];
@@ -1236,7 +1237,7 @@ rap_check(
     && 1 === (int) ( $cp_usage1['round_turns'] ?? 0 )
 );
 // Tick 2 resumes without resetting round_turns and finishes revising.
-unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_time_budget_seconds'] );
+PressHub_AI_Research_Orchestrator::set_clock( null );
 $queue_openai( [ $orch_ready, $article_json( 'Μετά από checkpoint' ), $review_none, $good_qa ] );
 $A::handle_comments_revision( $cp_post, 9, 1, 1 );
 unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );

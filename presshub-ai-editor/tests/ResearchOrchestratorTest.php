@@ -1942,6 +1942,54 @@ ro_check(
     'report' === ( $pd_run['status'] ?? '' ) && $pd_mid_count >= 1
 );
 
+// Setting time_budget_sec = 0 disables checkpointing even past 900s; default 300s checkpoints via set_clock().
+ro_reset();
+$GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_time_budget_sec'] = 0;
+$GLOBALS['POSTS_STORE'][964] = [ 'ID' => 964, 'post_type' => 'post', 'post_status' => 'pending', 'post_title' => 'Budget 0', 'post_content' => '' ];
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) {
+    $tools['cp_tick'] = [
+        'label' => 'Tick', 'description' => 'Tick', 'cost_class' => 'deterministic', 'required' => [],
+        'call'  => static function () { return [ 'ok' => true ]; },
+    ];
+    return $tools;
+}, 'priority' => 10, 'accepted_args' => 1 ];
+$b0_clock = 5000.0;
+$O::set_clock( static function () use ( &$b0_clock ) { return $b0_clock; } );
+$b0_step = 0;
+$b0_run = $O::run( [ 'post_id' => 964, 'date' => '2026-12-28', 'round' => 1, 'goal' => 'No checkpoint when budget 0' ], [
+    'allow_checkpoint' => true,
+    'decide'           => static function () use ( &$b0_step, &$b0_clock ) {
+        $b0_step++;
+        if ( 1 === $b0_step ) {
+            $b0_clock += 1200.0;
+            return [ 'decision' => 'continue', 'reason' => 'tick', 'assignment' => [ 'tool' => 'cp_tick', 'reason' => 'tick', 'args' => [] ] ];
+        }
+        return [ 'decision' => 'report', 'reason' => 'finished without checkpointing' ];
+    },
+] );
+$b0_disabled_ok = ( 'report' === ( $b0_run['status'] ?? '' ) && 2 === $b0_step && null === $O::load_checkpoint( 964 ) );
+unset( $GLOBALS['OPTIONS_STORE']['presshub_ai_research_orchestrator_time_budget_sec'] );
+$bdef_clock = 6000.0;
+$O::set_clock( static function () use ( &$bdef_clock ) { return $bdef_clock; } );
+$bdef_step = 0;
+$bdef_run = $O::run( [ 'post_id' => 964, 'date' => '2026-12-28', 'round' => 1, 'goal' => 'Default 300s checkpoint' ], [
+    'allow_checkpoint' => true,
+    'decide'           => static function () use ( &$bdef_step, &$bdef_clock ) {
+        $bdef_step++;
+        if ( 1 === $bdef_step ) {
+            $bdef_clock += 350.0;
+            return [ 'decision' => 'continue', 'reason' => 'tick', 'assignment' => [ 'tool' => 'cp_tick', 'reason' => 'tick', 'args' => [] ] ];
+        }
+        return [ 'decision' => 'report', 'reason' => 'should checkpoint before turn 2' ];
+    },
+] );
+$O::set_clock( null );
+unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );
+ro_check(
+    '#636 time_budget_sec=0 disables checkpointing and default 300s checkpoints via registered setting',
+    $b0_disabled_ok && 'checkpointed' === ( $bdef_run['status'] ?? '' ) && 1 === $bdef_step && is_array( $O::load_checkpoint( 964, 'topic:1' ) )
+);
+
 if ( $failures > 0 ) {
     echo "ResearchOrchestratorTest: FAIL ({$failures} of {$checks} checks failed)\n";
     exit( 1 );

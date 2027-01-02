@@ -13,12 +13,12 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | Connections (`connections`) | 39 | 4 | 11 |
 | AI models (`ai-models`) | 79 | 0 | 0 |
 | Writing & QA (`writing-qa`) | 32 | 0 | 0 |
-| Daily Briefing (`daily-briefing`) | 144 | 0 | 0 |
+| Daily Briefing (`daily-briefing`) | 145 | 0 | 0 |
 | Editorial knowledge (`editorial-knowledge`) | 18 | 0 | 0 |
 | Social publishing (`social-publishing`) | 95 | 0 | 0 |
 | Social listening (`social-listening`) | 32 | 0 | 0 |
 | Site & system (`site-system`) | 20 | 0 | 0 |
-| **Total** | **459** | | |
+| **Total** | **460** | | |
 
 **Scheduled for removal:** 0 option(s). **Removed by the clean-up (#237):** 56 option(s); both lists are at the end.
 
@@ -187,7 +187,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_qa_seo_action` | When the SEO check fails | string |  | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 | `presshub_ai_qa_seo_min_score` | Minimum SEO score | integer | points | ai / coauthor | needs `presshub_ai_seo_review_enabled` on |
 
-## Daily Briefing (`daily-briefing`, 144)
+## Daily Briefing (`daily-briefing`, 145)
 
 | Option | Label | Type | Unit | Stored as | Notes |
 |---|---|---|---|---|---|
@@ -309,6 +309,7 @@ Every option belongs to one section of PressHub → Settings (`admin.php?page=pr
 | `presshub_ai_research_max_queries_per_topic` | Search query guidance per topic | integer | queries | ai / briefing |  |
 | `presshub_ai_research_orchestrator_max_turns_per_article` | Orchestrator turns per article | integer | turns | ai / briefing |  |
 | `presshub_ai_research_orchestrator_max_turns_per_round` | Orchestrator turns per approval round | integer | turns | ai / briefing |  |
+| `presshub_ai_research_orchestrator_time_budget_sec` | Orchestrator time budget per run (s) | integer | s | ai / briefing |  |
 | `presshub_ai_research_max_cost_per_article` | Orchestrator estimated cost limit per article (USD) | number | USD | ai / briefing |  |
 | `presshub_ai_research_max_cost_per_day` | Orchestrator estimated cost limit per day (USD) | number | USD | ai / briefing |  |
 | `presshub_ai_research_academic_search_enabled` | Academic search | integer |  | ai / briefing | checkbox |
@@ -586,10 +587,7 @@ Hooks for developers and hosting. Where a filter has a related setting, the filt
 | `presshub_ai_pool_min_scraped_words` | code only |
 | `presshub_ai_pool_promo_patterns` | code only |
 | `presshub_ai_research_articles_evidence_pack` | code only |
-| `presshub_ai_research_orchestrator_time_budget_seconds` | code only |
 | `presshub_ai_research_orchestrator_tools` | code only |
-| `presshub_ai_research_pdf_default_max_tokens` | code only |
-| `presshub_ai_research_pdf_default_timeout` | code only |
 | `presshub_ai_research_system_prompt` | code only |
 | `presshub_ai_research_watchdog_days` | code only |
 | `presshub_ai_scorecard_system_prompt` | code only |

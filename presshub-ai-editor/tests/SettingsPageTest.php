@@ -347,6 +347,7 @@ class SettingsPageTest
             // #473 — S2a research orchestrator limits and its own frontier model row.
             'presshub_ai_research_orchestrator_max_turns_per_article',
             'presshub_ai_research_orchestrator_max_turns_per_round',
+            'presshub_ai_research_orchestrator_time_budget_sec',
             'presshub_ai_research_max_cost_per_article',
             'presshub_ai_research_max_cost_per_day',
             'presshub_ai_research_round_max_searches',

@@ -66,6 +66,14 @@ class PressHub_AI_Research_Orchestrator {
 
     private static bool $hooks_registered = false;
 
+    /** @var callable|null Test seam: fn(): float (seconds). */
+    private static $clock = null;
+
+    /** Set (or clear with null) the wall-clock callable used for checkpoint tests. */
+    public static function set_clock( ?callable $clock ): void {
+        self::$clock = $clock;
+    }
+
     public static function table(): string {
         global $wpdb;
         $prefix = isset( $wpdb ) && is_object( $wpdb ) ? (string) ( $wpdb->prefix ?? 'wp_' ) : 'wp_';
@@ -1410,14 +1418,16 @@ class PressHub_AI_Research_Orchestrator {
         $allow_checkpoint = ! empty( $options['allow_checkpoint'] ) && $post_id > 0;
         $clock            = ( isset( $options['clock'] ) && is_callable( $options['clock'] ) )
             ? $options['clock']
-            : static function (): float {
-                return microtime( true );
-            };
+            : ( is_callable( self::$clock )
+                ? self::$clock
+                : static function (): float {
+                    return microtime( true );
+                } );
         $request_started  = (float) call_user_func( $clock );
         $time_budget      = array_key_exists( 'time_budget_seconds', $options )
             ? (float) $options['time_budget_seconds']
-            : (float) ( function_exists( 'apply_filters' )
-                ? apply_filters( 'presshub_ai_research_orchestrator_time_budget_seconds', self::DEFAULT_TIME_BUDGET_SECONDS, $context )
+            : (float) ( class_exists( 'PressHub_AI_Settings_Storage' )
+                ? PressHub_AI_Settings_Storage::get_research_orchestrator_time_budget_sec()
                 : self::DEFAULT_TIME_BUDGET_SECONDS );
         $turns_in_request = 0;
 
@@ -1450,47 +1460,47 @@ class PressHub_AI_Research_Orchestrator {
         }
 
         if ( is_array( $resuming_cp ) ) {
-            $cp = $resuming_cp;
-                $seq                = max( 0, (int) ( $cp['seq'] ?? 0 ) );
-                $summaries          = is_array( $cp['summaries'] ?? null ) ? array_values( $cp['summaries'] ) : [];
-                $events             = is_array( $cp['events'] ?? null ) ? array_values( $cp['events'] ) : [];
-                $records            = is_array( $cp['records'] ?? null ) ? array_values( array_map( 'intval', $cp['records'] ) ) : [];
-                $prompt_refs        = is_array( $cp['prompt_refs'] ?? null ) ? array_values( $cp['prompt_refs'] ) : [];
-                $draft_dirty        = ! empty( $cp['draft_dirty'] );
-                if ( $draft_dirty && is_array( $cp['latest_draft'] ?? null ) ) {
-                    $latest_draft = $cp['latest_draft'];
+            $cp                 = $resuming_cp;
+            $seq                = max( 0, (int) ( $cp['seq'] ?? 0 ) );
+            $summaries          = is_array( $cp['summaries'] ?? null ) ? array_values( $cp['summaries'] ) : [];
+            $events             = is_array( $cp['events'] ?? null ) ? array_values( $cp['events'] ) : [];
+            $records            = is_array( $cp['records'] ?? null ) ? array_values( array_map( 'intval', $cp['records'] ) ) : [];
+            $prompt_refs        = is_array( $cp['prompt_refs'] ?? null ) ? array_values( $cp['prompt_refs'] ) : [];
+            $draft_dirty        = ! empty( $cp['draft_dirty'] );
+            if ( $draft_dirty && is_array( $cp['latest_draft'] ?? null ) ) {
+                $latest_draft = $cp['latest_draft'];
+            }
+            if ( is_array( $cp['role_reviews'] ?? null ) ) {
+                $role_reviews = [
+                    'fact_checker'   => is_array( $cp['role_reviews']['fact_checker'] ?? null ) ? $cp['role_reviews']['fact_checker'] : null,
+                    'legal_reviewer' => is_array( $cp['role_reviews']['legal_reviewer'] ?? null ) ? $cp['role_reviews']['legal_reviewer'] : null,
+                ];
+            }
+            if ( array_key_exists( 'qa_gate', $cp ) && null !== $cp['qa_gate'] ) {
+                $context['qa_gate'] = $cp['qa_gate'];
+            }
+            $blocked_calls      = max( 0, (int) ( $cp['blocked_calls'] ?? 0 ) );
+            $last_blocked_error = (string) ( $cp['last_blocked_error'] ?? '' );
+            $repair_used        = ! empty( $cp['repair_used'] );
+            foreach ( (array) ( $cp['opened_ids'] ?? [] ) as $oid ) {
+                $oid = trim( (string) $oid );
+                if ( '' === $oid ) {
+                    continue;
                 }
-                if ( is_array( $cp['role_reviews'] ?? null ) ) {
-                    $role_reviews = [
-                        'fact_checker'   => is_array( $cp['role_reviews']['fact_checker'] ?? null ) ? $cp['role_reviews']['fact_checker'] : null,
-                        'legal_reviewer' => is_array( $cp['role_reviews']['legal_reviewer'] ?? null ) ? $cp['role_reviews']['legal_reviewer'] : null,
-                    ];
+                $loaded = self::get_result( $oid, $post_id );
+                if ( ! is_wp_error( $loaded ) && is_array( $loaded ) ) {
+                    $opened[ $oid ] = isset( $loaded['payload'] ) && is_array( $loaded['payload'] ) ? $loaded['payload'] : $loaded;
                 }
-                if ( array_key_exists( 'qa_gate', $cp ) && null !== $cp['qa_gate'] ) {
-                    $context['qa_gate'] = $cp['qa_gate'];
-                }
-                $blocked_calls      = max( 0, (int) ( $cp['blocked_calls'] ?? 0 ) );
-                $last_blocked_error = (string) ( $cp['last_blocked_error'] ?? '' );
-                $repair_used        = ! empty( $cp['repair_used'] );
-                foreach ( (array) ( $cp['opened_ids'] ?? [] ) as $oid ) {
-                    $oid = trim( (string) $oid );
-                    if ( '' === $oid ) {
-                        continue;
-                    }
-                    $loaded = self::get_result( $oid, $post_id );
-                    if ( ! is_wp_error( $loaded ) && is_array( $loaded ) ) {
-                        $opened[ $oid ] = isset( $loaded['payload'] ) && is_array( $loaded['payload'] ) ? $loaded['payload'] : $loaded;
-                    }
-                }
-                if ( class_exists( 'PressHub_AI_Logger' ) ) {
-                    PressHub_AI_Logger::info( 'Research Orchestrator resumed from saved checkpoint.', [
-                        'action'    => self::ACTION,
-                        'post_id'   => $post_id,
-                        'round'     => $round,
-                        'scope'     => $scope,
-                        'summaries' => count( $summaries ),
-                    ] );
-                }
+            }
+            if ( class_exists( 'PressHub_AI_Logger' ) ) {
+                PressHub_AI_Logger::info( 'Research Orchestrator resumed from saved checkpoint.', [
+                    'action'    => self::ACTION,
+                    'post_id'   => $post_id,
+                    'round'     => $round,
+                    'scope'     => $scope,
+                    'summaries' => count( $summaries ),
+                ] );
+            }
         }
 
         $make_checkpoint_return = static function () use (

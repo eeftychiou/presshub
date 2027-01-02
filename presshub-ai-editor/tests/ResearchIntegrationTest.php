@@ -1579,17 +1579,18 @@ $cp_pre_post = $RA::ensure_working_post( $cp_date, $cp_topic );
 $sync_posts();
 PressHub_AI_Journalist_History::record_work_request( (int) $cp_pre_post, PressHub_AI_Journalist_Research_Profile::work_request_from_evidence( $cp_date, $cp_topic, $pack, (int) $cp_pre_post, 'orchestrator' ), $pack );
 $GLOBALS['SCHEDULED_EVENTS'] = [];
-$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_time_budget_seconds'][] = [ 'callback' => static function () {
-    return 0.000001;
-}, 'priority' => 10, 'accepted_args' => 2 ];
-$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) {
+$cp_clock = 20000.0;
+PressHub_AI_Research_Orchestrator::set_clock( static function () use ( &$cp_clock ) {
+    return $cp_clock;
+} );
+$GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'][] = [ 'callback' => static function ( $tools ) use ( &$cp_clock ) {
     $tools['cp_wait'] = [
         'label'       => 'Checkpoint wait',
-        'description' => 'Sleeps briefly',
+        'description' => 'Advances fake clock past 300s budget',
         'cost_class'  => 'deterministic',
         'required'    => [],
-        'call'        => static function () {
-            usleep( 2000 );
+        'call'        => static function () use ( &$cp_clock ) {
+            $cp_clock += 350.0;
             return [ 'ok' => true ];
         },
     ];
@@ -1608,7 +1609,7 @@ ri_check(
     && is_array( PressHub_AI_Research_Orchestrator::load_checkpoint( $cp_pid, 'topic:1' ) )
     && ! empty( array_filter( $cp_ev1, static function ( $e ) use ( $cp_date ) { return [ $cp_date, 'cp-topic' ] === ( $e['args'] ?? [] ); } ) )
 );
-unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_time_budget_seconds'] );
+PressHub_AI_Research_Orchestrator::set_clock( null );
 $queue_openai( [ $orch_ready, $article_json( 'Μετά από checkpoint topic' ) ] );
 $step_cp2 = $RA::step( $cp_date, 'cp-topic' );
 unset( $GLOBALS['FILTERS']['presshub_ai_research_orchestrator_tools'] );
